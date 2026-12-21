@@ -15,7 +15,7 @@ This tour walks through a conversation with an Agent Client Protocol (ACP) agent
 
 ## 1. Start the server and open the app
 
-Run `npm run build:webapp` once, start the local server with `npm run start:web`, then open the loopback address it prints in a browser on the same computer. The page exchanges the one-time token for a session cookie and shows the start page with recent projects.
+From a checkout, run `npm run build:webapp` once, then start the local server with `npm run start:web` or `node dist/server/main.js`. A downloaded tarball already contains the build: extract it and run `node server/main.js`, with no build step needed. The `--help` (or `-h`) flag lists every server option and exits without starting. Open the loopback address the server prints in a browser on the same computer. The page exchanges the one-time token for a session cookie and shows the start page with recent projects.
 
 <TutorialShot surface="webapp" id="01-start" title={"Start page"} />
 

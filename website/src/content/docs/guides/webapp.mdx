@@ -15,6 +15,8 @@ The web app runs the same agent chats as the VS Code extension, served to a loca
 npm run start:web        # or: node dist/server/main.js
 ```
 
+From a checkout, run `npm run build:webapp` once before starting. A downloaded tarball already contains the build: extract it and run `node server/main.js`; no build step is needed.
+
 `node dist/server/main.js --help` (or `-h`) prints every server option and exits without starting the server.
 
 <Aside type="caution">

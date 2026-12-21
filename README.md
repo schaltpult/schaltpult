@@ -59,6 +59,9 @@ node dist/server/main.js    # same, without npm
 Run `node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- --help`)
 to list every server option and exit without starting the server.
 
+A packaged tarball (`npm run package:webapp`) already contains the build: extract
+it and run `node server/main.js`; no build step is needed.
+
 - **Loopback by default.** The server prints a URL carrying a one-time fragment
   token on stdout at startup (one line per bound address for a wildcard bind);
   the page exchanges it for a session cookie on first load. `--port`/`--host` override the bind;

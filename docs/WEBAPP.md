@@ -40,6 +40,9 @@ node dist/server/main.js
 `node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- --help`)
 prints every server option and exits without starting the server.
 
+A packaged tarball (`npm run package:webapp`) already contains the build: extract
+it and run `node server/main.js`; no build step is needed.
+
 `start:web` prints one line: the loopback URL (for example
 `http://127.0.0.1:41234/#<one-time-token>`). Open it in a browser on the same
 machine. By default the server binds loopback only; it is not reachable from
