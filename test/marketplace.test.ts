@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 interface MarketplaceApi {
-  readonly MARKETPLACE_SHOTS: Readonly<Record<string, string>>;
+  readonly MARKETPLACE_SHOTS: readonly { surface: string; id: string; name: string }[];
   readonly MARKETPLACE_VIDEO: string;
   syncMarketplace(root?: string): Promise<string[]>;
 }
@@ -16,21 +16,24 @@ interface MarketplaceApi {
 // Plain ESM outside the TypeScript build; Node 24 loads it through require(esm).
 const api = createRequire(__filename)("../../scripts/screenshots/marketplace.mjs") as MarketplaceApi;
 
-const SHOTS: Readonly<Record<string, string>> = {
-  "01-chat": "vscode-chat.png",
-  "03-diff": "vscode-diff.png",
-  "06-editor-tab": "vscode-editor-tab.png",
-};
+const SHOTS = [
+  { surface: "vscode", id: "01-chat", name: "vscode-chat.png" },
+  { surface: "vscode", id: "03-diff", name: "vscode-diff.png" },
+  { surface: "vscode", id: "06-editor-tab", name: "vscode-editor-tab.png" },
+  { surface: "webapp", id: "04-chat", name: "webapp-chat.png" },
+];
 const VIDEO = "vscode-demo.webm";
 const VIDEO_SOURCE = join("website", "src", "assets", "videos", "dark", "vscode.webm");
 
 async function makeRoot(options: { video?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "schaltpult-marketplace-"));
   const site = join(root, "website", "src");
-  await mkdir(join(site, "assets", "screenshots", "vscode", "dark"), { recursive: true });
+  for (const surface of ["vscode", "webapp"]) {
+    await mkdir(join(site, "assets", "screenshots", surface, "dark"), { recursive: true });
+  }
   await mkdir(join(site, "assets", "videos", "dark"), { recursive: true });
-  for (const id of Object.keys(SHOTS)) {
-    await writeFile(join(site, "assets", "screenshots", "vscode", "dark", `${id}.png`), `shot:${id}`);
+  for (const { surface, id } of SHOTS) {
+    await writeFile(join(site, "assets", "screenshots", surface, "dark", `${id}.png`), `shot:${id}`);
   }
   if (options.video !== false) {
     await writeFile(join(site, "assets", "videos", "dark", "vscode.webm"), "video-bytes");
@@ -41,18 +44,19 @@ async function makeRoot(options: { video?: boolean } = {}) {
 const names = async (dir: string): Promise<string[]> => (await readdir(dir)).sort();
 
 describe("marketplace asset sync", () => {
-  it("holds the single mapping and copies all four files when every source exists", async () => {
+  it("holds the single mapping and copies every file when every source exists", async () => {
     const { root, out } = await makeRoot();
     try {
       assert.deepEqual(api.MARKETPLACE_SHOTS, SHOTS);
       assert.equal(api.MARKETPLACE_VIDEO, VIDEO);
       const missing = await api.syncMarketplace(root);
       assert.deepEqual(missing, []);
-      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-demo.webm", "vscode-diff.png", "vscode-editor-tab.png"]);
+      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-demo.webm", "vscode-diff.png", "vscode-editor-tab.png", "webapp-chat.png"]);
       const expected: [string, string][] = [
         ["vscode-chat.png", "shot:01-chat"],
         ["vscode-diff.png", "shot:03-diff"],
         ["vscode-editor-tab.png", "shot:06-editor-tab"],
+        ["webapp-chat.png", "shot:04-chat"],
         ["vscode-demo.webm", "video-bytes"],
       ];
       for (const [name, bytes] of expected) {
@@ -68,7 +72,7 @@ describe("marketplace asset sync", () => {
     try {
       const missing = await api.syncMarketplace(root);
       assert.deepEqual(missing, [VIDEO_SOURCE]);
-      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-diff.png", "vscode-editor-tab.png"]);
+      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-diff.png", "vscode-editor-tab.png", "webapp-chat.png"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

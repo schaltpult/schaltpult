@@ -11,7 +11,12 @@
     "E": 6410,
     "R": 394
   },
-  "defaulted": [],
+  "defaulted": [
+    [
+      "test/marketplace.test.ts",
+      "marketplace asset sync > holds the single mapping and copies every file when every source exists"
+    ]
+  ],
   "tests": {
     "test/about.test.ts": {
       "formatAboutDetail > renders build version and license on separate lines": "E",
@@ -5180,7 +5185,7 @@
     "test/marketplace.test.ts": {
       "marketplace asset sync > copies the shots and reports a missing video without throwing": "E",
       "marketplace asset sync > does not rewrite a target whose bytes already match": "E",
-      "marketplace asset sync > holds the single mapping and copies all four files when every source exists": "E",
+      "marketplace asset sync > holds the single mapping and copies every file when every source exists": "E",
       "marketplace asset sync > recopies a changed source and leaves unchanged targets alone": "E"
     },
     "test/messageBarMount.test.ts": {

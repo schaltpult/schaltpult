@@ -1,19 +1,20 @@
-// Marketplace README assets: the generated dark VS Code shots and demo clip
+// README and Marketplace assets: the generated dark shots and VS Code demo clip
 // copied to website/public/marketplace/. Plain ESM so ensure.mjs and the
 // Playwright generators share the one mapping and copy rule.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-export const MARKETPLACE_SHOTS = {
-  "01-chat": "vscode-chat.png",
-  "03-diff": "vscode-diff.png",
-  "06-editor-tab": "vscode-editor-tab.png",
-};
+export const MARKETPLACE_SHOTS = [
+  { surface: "vscode", id: "01-chat", name: "vscode-chat.png" },
+  { surface: "vscode", id: "03-diff", name: "vscode-diff.png" },
+  { surface: "vscode", id: "06-editor-tab", name: "vscode-editor-tab.png" },
+  { surface: "webapp", id: "04-chat", name: "webapp-chat.png" },
+];
 export const MARKETPLACE_VIDEO = "vscode-demo.webm";
 
 const SOURCES = [
-  ...Object.entries(MARKETPLACE_SHOTS).map(([id, name]) => ({
-    from: join("website", "src", "assets", "screenshots", "vscode", "dark", `${id}.png`),
+  ...MARKETPLACE_SHOTS.map(({ surface, id, name }) => ({
+    from: join("website", "src", "assets", "screenshots", surface, "dark", `${id}.png`),
     to: join("website", "public", "marketplace", name),
   })),
   {

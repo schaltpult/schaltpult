@@ -10,7 +10,9 @@ dedicated virtual machine.** Both surfaces spawn real agent processes that
 run locally under your user account and credentials. Also, keep backups. This is 
 good practice for any agents. You've been warned.
 
-## Install and use
+## VS Code extension
+
+[![Schaltpult chat in the VS Code sidebar](https://schaltpult.github.io/marketplace/vscode-chat.png)](https://schaltpult.github.io/gallery/vscode/)
 
 1. Install the VSIX (`Extensions: Install from VSIX`).
 2. Open the **Schaltpult** view in the Activity Bar.
@@ -34,6 +36,8 @@ good practice for any agents. You've been warned.
 Full specification: `docs/VSCODE.md`.
 
 ## Standalone web app
+
+[![Schaltpult chat in the standalone web app](https://schaltpult.github.io/marketplace/webapp-chat.png)](https://schaltpult.github.io/gallery/webapp/)
 
 The same agent chats in a browser instead of a webview panel: a local server
 serves the app over loopback HTTP + WebSocket and spawns the same agent child
