@@ -14,7 +14,7 @@ good practice for any agents. You've been warned.
 
 [![Schaltpult chat in the VS Code sidebar](https://schaltpult.github.io/marketplace/vscode-chat.png)](https://schaltpult.github.io/gallery/vscode/)
 
-1. Install the VSIX (`Extensions: Install from VSIX`).
+1. Install the VSIX  (VSCode Marketplace: https://marketplace.visualstudio.com/items?itemName=schaltpult-dev.schaltpult)
 2. Open the **Schaltpult** view in the Activity Bar.
 3. Define at least one agent: run **Schaltpult: Add Agent Configuration** from the
    Command Palette, or set `schaltpult.agents` in your settings. For example:
