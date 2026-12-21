@@ -55,6 +55,9 @@ npm run set-webapp-auth # optional: prompts for a username/password, writes auth
 npm run start:web    # prints http://127.0.0.1:<port>/#<one-time-token>
 ```
 
+Run `node dist/server/main.js --help` (or `-h`) to list every server option and
+exit without starting the server.
+
 - **Loopback by default.** The server prints a URL carrying a one-time fragment
   token on stdout at startup (one line per bound address for a wildcard bind);
   the page exchanges it for a session cookie on first load. `--port`/`--host` override the bind;

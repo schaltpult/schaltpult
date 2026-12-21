@@ -36,6 +36,9 @@ npm run set-webapp-auth # optional: password sign-in (needs build:webapp)
 npm run start:web    # node dist/server/main.js
 ```
 
+Run `node dist/server/main.js --help` (or `-h`) to list every server option
+and exit without starting the server.
+
 `start:web` prints one line: the loopback URL (for example
 `http://127.0.0.1:41234/#<one-time-token>`). Open it in a browser on the same
 machine. By default the server binds loopback only; it is not reachable from

@@ -29,7 +29,44 @@ const rawProcessLog: Log = {
   debug: (line) => console.error(line),
 };
 
+const USAGE = `Usage: node dist/server/main.js [options]
+       node dist/server/main.js --set-auth [--auth-file <path>] [--allowed-host <host:port>]... [--force]
+
+Starts the Schaltpult web app server. On startup it prints a login URL carrying
+a one-time token on stdout (one line per address for a wildcard bind).
+
+Server options:
+  --port <n>              Port to bind, 0-65535 (default: 0, a free port is picked)
+  --host <addr>           Address to bind (default: 127.0.0.1). A non-loopback
+                          address exposes the server to the network.
+  --config <path>         Agent definitions file
+                          (default: $SCHALTPULT_CONFIG, else ~/.config/schaltpult/agents.json)
+  --auth-file <path>      Password credential file
+                          (default: $SCHALTPULT_AUTH_FILE, else ~/.config/schaltpult/auth.json;
+                          an explicit path must exist, the default is optional)
+  --elicit <modes>        Testing only: advertise elicitation support, a comma
+                          list of "form" and/or "url"
+
+Credential setup (--set-auth):
+  --set-auth              Prompt for a username and password, write the auth file, exit
+  --allowed-host <h:p>    Extra Host/Origin (host:port) accepted for password sign-in,
+                          e.g. behind a reverse proxy; repeatable
+  --force                 Overwrite an existing auth file
+
+  -h, --help              Show this help and exit
+
+Environment:
+  SCHALTPULT_CONFIG       Agent definitions file (overridden by --config)
+  SCHALTPULT_AUTH_FILE    Password credential file (overridden by --auth-file)
+  SCHALTPULT_STATE_DIR    Absolute application state root
+                          (default: $XDG_STATE_HOME/schaltpult, else ~/.local/state/schaltpult)
+`;
+
 async function main(args = process.argv.slice(2), env = process.env) {
+  if (args.includes("--help") || args.includes("-h")) {
+    process.stdout.write(USAGE);
+    return;
+  }
   let port = 0;
   let portExplicit = false;
   let host: string | undefined;

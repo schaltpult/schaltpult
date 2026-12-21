@@ -7,16 +7,11 @@
     "R"
   ],
   "counts": {
-    "P": 1875,
+    "P": 1877,
     "E": 6410,
     "R": 394
   },
-  "defaulted": [
-    [
-      "test/marketplace.test.ts",
-      "marketplace asset sync > holds the single mapping and copies every file when every source exists"
-    ]
-  ],
+  "defaulted": [],
   "tests": {
     "test/about.test.ts": {
       "formatAboutDetail > renders build version and license on separate lines": "E",
@@ -7414,6 +7409,10 @@
       "51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14) > keeps a newer typed draft after the failure: tab/restore stays last and nothing writes it": "E",
       "51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14) > rehydrates one queued item and one failed row in a pinned order without replaying a prompt": "E",
       "51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14) > scopes failed rows to the presented chat and to the bound project": "E"
+    },
+    "test/serverHelp.test.ts": {
+      "server help flag > --help prints usage and exits 0": "P",
+      "server help flag > -h prints usage and exits 0": "P"
     },
     "test/serverHiddenOptions.test.ts": {
       "server hiddenOptions > filters show-chat/session-meta/cached prefill, re-pushes on save and refuses hidden selects": "E",
