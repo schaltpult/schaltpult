@@ -1,0 +1,222 @@
+---
+import { Image, getImage } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  surface: 'webapp' | 'vscode';
+  id: string;
+  title: string;
+}
+
+const { surface, id, title } = Astro.props;
+
+// Tolerant lookups: a missing screenshot directory must never fail the build.
+const images = import.meta.glob<{ default: ImageMetadata }>(
+  '/src/assets/tutorials/**/*.png',
+  { eager: true },
+);
+const dark = images[`/src/assets/tutorials/${surface}/dark/${id}.png`]?.default;
+const light = images[`/src/assets/tutorials/${surface}/light/${id}.png`]?.default;
+// Optional cropped thumbnail (`<id>.focus.png`); the full image stays the dialog's source.
+const darkFocus = images[`/src/assets/tutorials/${surface}/dark/${id}.focus.png`]?.default;
+const lightFocus = images[`/src/assets/tutorials/${surface}/light/${id}.focus.png`]?.default;
+
+let darkImg: ImageMetadata | undefined;
+let lightImg: ImageMetadata | undefined;
+let darkThumb: ImageMetadata | undefined;
+let lightThumb: ImageMetadata | undefined;
+let darkFull = '';
+let lightFull = '';
+if (dark || light) {
+  // If only one variant exists, show it for both themes.
+  darkImg = dark ?? light;
+  lightImg = light ?? dark;
+  darkThumb = darkFocus ?? darkImg;
+  lightThumb = lightFocus ?? lightImg;
+  const [darkResult, lightResult] = await Promise.all([
+    getImage({ src: darkImg!, width: 1920, format: 'webp' }),
+    getImage({ src: lightImg!, width: 1920, format: 'webp' }),
+  ]);
+  darkFull = darkResult.src;
+  lightFull = lightResult.src;
+}
+---
+
+{
+  darkThumb && lightThumb ? (
+    <figure class="tutorial-shot" data-tutorial-shot>
+      <button
+        type="button"
+        class="tutorial-shot-open"
+        data-full-dark={darkFull}
+        data-full-light={lightFull}
+        data-title={title}
+        aria-label={`Enlarge screenshot: ${title}`}
+      >
+        <Image
+          class="shot shot-dark"
+          src={darkThumb}
+          alt={title}
+          widths={[480, 800, 1200, 1600]}
+          sizes="(min-width: 72rem) 45rem, 95vw"
+          loading="lazy"
+          format="webp"
+        />
+        <Image
+          class="shot shot-light"
+          src={lightThumb}
+          alt={title}
+          widths={[480, 800, 1200, 1600]}
+          sizes="(min-width: 72rem) 45rem, 95vw"
+          loading="lazy"
+          format="webp"
+        />
+      </button>
+      <dialog class="tutorial-shot-dialog" aria-label={`Screenshot: ${title}`}>
+        <form method="dialog" class="tutorial-shot-bar">
+          <span class="tutorial-shot-heading">{title}</span>
+          <button value="close" aria-label="Close">✕</button>
+        </form>
+        <img alt={title} data-tutorial-shot-img />
+      </dialog>
+      <figcaption>
+        <span>{title}</span>
+        <button type="button" class="tutorial-shot-full" data-tutorial-shot-full>Full screenshot</button>
+      </figcaption>
+    </figure>
+  ) : (
+    <p class="tutorial-shot-missing">
+      Screenshot <code>{id}</code> is not generated yet. From the repository root, run <code>npm run tutorials:{surface}</code>.
+    </p>
+  )
+}
+
+<style is:global>
+  .tutorial-shot {
+    margin: 1rem 0 1.5rem;
+    border: 1px solid var(--sp-border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .tutorial-shot-open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: var(--sp-surface-2);
+    cursor: zoom-in;
+    line-height: 0;
+  }
+  .tutorial-shot-open:focus-visible {
+    outline: 2px solid var(--sp-focus);
+    outline-offset: -2px;
+  }
+  .tutorial-shot-open img {
+    width: 100%;
+    height: auto;
+    margin: 0;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    object-position: top left;
+  }
+  .tutorial-shot figcaption {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-top: 1px solid var(--sp-border);
+    background: var(--sp-bg);
+    font-size: 12.5px;
+    color: var(--sp-text-2);
+  }
+  .tutorial-shot-full {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--sp-accent-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .tutorial-shot-full:hover {
+    color: var(--sp-text);
+  }
+  /* Show only the variant that matches the active Starlight theme. */
+  :root[data-theme='light'] .tutorial-shot .shot-dark,
+  :root:not([data-theme='light']) .tutorial-shot .shot-light {
+    display: none;
+  }
+  .tutorial-shot-missing {
+    margin: 1rem 0 1.5rem;
+    padding: 1rem;
+    border: 1px dashed var(--sp-border);
+    border-radius: 8px;
+    color: var(--sp-text-3);
+  }
+  .tutorial-shot-dialog {
+    width: min(96vw, 1920px);
+    max-height: 96vh;
+    margin: auto;
+    padding: 0.75rem;
+    border: 1px solid var(--sp-border);
+    border-radius: var(--sp-radius-lg);
+    background: var(--sp-surface);
+    color: var(--sp-text);
+    box-shadow: var(--sp-shadow-3);
+  }
+  .tutorial-shot-dialog::backdrop {
+    background: var(--sp-scrim);
+  }
+  .tutorial-shot-dialog img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: calc(96vh - 4.5rem);
+    object-fit: contain;
+    margin: 0;
+  }
+  .tutorial-shot-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .tutorial-shot-heading {
+    flex: 1;
+    font-weight: 600;
+  }
+  .tutorial-shot-bar button {
+    min-width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--sp-border);
+    border-radius: 6px;
+    background: var(--sp-surface);
+    color: var(--sp-text);
+    font-size: 1.1rem;
+    cursor: pointer;
+  }
+  .tutorial-shot-bar button:hover {
+    background: var(--sp-surface-2);
+  }
+</style>
+
+<script>
+  function setupShot(figure: HTMLElement) {
+    const open = figure.querySelector<HTMLButtonElement>('.tutorial-shot-open');
+    const dialog = figure.querySelector<HTMLDialogElement>('.tutorial-shot-dialog');
+    const img = figure.querySelector<HTMLImageElement>('[data-tutorial-shot-img]');
+    if (!open || !dialog || !img) return;
+    const show = () => {
+      const light = document.documentElement.dataset.theme === 'light';
+      img.src = (light ? open.dataset.fullLight : open.dataset.fullDark) ?? '';
+      img.alt = open.dataset.title ?? '';
+      dialog.showModal();
+    };
+    open.addEventListener('click', show);
+    figure.querySelector('[data-tutorial-shot-full]')?.addEventListener('click', show);
+    dialog.addEventListener('close', () => img.removeAttribute('src'));
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+  }
+  document.querySelectorAll<HTMLElement>('[data-tutorial-shot]').forEach(setupShot);
+</script>

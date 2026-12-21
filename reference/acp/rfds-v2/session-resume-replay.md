@@ -1,0 +1,123 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# v2 Session Resume Replay
+
+Author(s): [@benbrandt](https://github.com/benbrandt)
+
+## Elevator pitch
+
+> What are you proposing to change?
+
+ACP v2 should unify `session/load` and `session/resume` into a single
+`session/resume` method. Clients that need replay can set a `replayFrom` cursor
+on `session/resume`; clients that omit `replayFrom` get the current resume
+behavior without history replay.
+
+## Status quo
+
+> How do things work today and what problems does this cause? Why would we change things?
+
+In v1, `session/load` and `session/resume` are separate methods. They restore
+the same existing session context, reconnect MCP servers, and accept the same
+workspace parameters. The main behavioral difference is replay:
+
+* `session/load` replays previous conversation history before responding.
+* `session/resume` restores the session without replaying previous history.
+
+Keeping both methods in v2 preserves a distinction that is better represented as
+an option on one restore operation. It also forces capability and transport docs
+to explain two methods when the client is choosing between replay modes.
+
+## What we propose to do about it
+
+> What are you proposing to improve the situation?
+
+Remove `session/load` from the v2 method surface and keep `session/resume`.
+`ResumeSessionRequest` gains an optional `replayFrom` field.
+
+Omitted `replayFrom` and `replayFrom: null` are equivalent: the Agent resumes
+without replaying previous conversation history.
+
+The initial replay cursor is:
+
+```json theme={null}
+{
+  "type": "start"
+}
+```
+
+`replayFrom: { "type": "start" }` means the Agent replays all retained
+conversation history through `session/update` notifications before responding to the
+`session/resume` request.
+
+The schema accepts custom and future cursor types for preservation by
+intermediaries. An Agent that does not support the supplied cursor type
+**MUST** reject `session/resume` with `-32602` (Invalid params), rather than
+substituting another cursor or resuming without replay. Malformed cursors also
+result in `-32602`.
+
+This does not require the Agent to retain every inserted user message.
+Live-only or discarded messages may be absent; retained user messages must
+preserve the ID returned on insertion, as defined by the [Prompt Lifecycle RFD](https://agentclientprotocol.com/rfds/v2/prompt.md#correlation-and-replay).
+
+Replay uses the same updates as live delivery. The Agent can send each entity's updates or only its current state, such as a terminal `output` snapshot instead of every chunk.
+
+When the Agent rebuilds an entity from chunks, it **MUST** first send that entity's update with the chunked field emptied, so the chunks do not append to content the Client already holds. This covers message, session-directed message, tool-call content, terminal output, and compaction summary chunks.
+
+Agents **SHOULD** preserve agent and thought message IDs, `toolCallId`, `terminalId`, and `planId` across replay when possible, but Clients cannot assume stability across reconnects or Agent restarts. A Client attaching to a session can rebuild its transcript from a full replay of the retained history. If that session is already active on the connection, sending `session/resume` does not [mark the start of replay](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete). The empty-content primer for chunked
+replay initializes or clears content only under the ID used in that replay;
+it does not reconcile messages previously delivered under different IDs.
+
+Replay cursors are inclusive: replay includes the position identified by the
+cursor. Future cursors that identify a message would replay that message before
+continuing with later history.
+
+## Shiny future
+
+> How will things play out once this feature exists?
+
+Clients always reconnect to existing sessions through `session/resume`. They
+choose replay behavior by setting or omitting `replayFrom`, rather than choosing
+between two different restore methods.
+
+This leaves room for future replay cursors, such as replaying from a specific
+message, checkpoint, or server-provided cursor, without adding more session
+restore methods.
+
+## Implementation details and plan
+
+> Tell me more about your implementation. What is your detailed implementation plan?
+
+1. Remove `session/load`, `LoadSessionRequest`, and `LoadSessionResponse` from
+   the v2 schema.
+2. Add `replayFrom` to `ResumeSessionRequest` as an optional tagged union.
+3. Add the initial `replayFrom` variant `{ "type": "start" }`.
+
+Replay applies top-level `_meta` as a [metadata patch](https://agentclientprotocol.com/rfds/v2/meta-patches.md), as
+live delivery does, and does not reset it. When the Client may already hold
+metadata for an entity, the Agent removes stale keys by setting them to `null`,
+or sends `_meta: null` before the current object.
+
+## Frequently asked questions
+
+> What questions have arisen over the course of authoring this document or during subsequent discussions?
+
+### Is `replayFrom` required?
+
+No. The field is optional. Omitted and `null` both mean no history replay.
+
+### Why use an object instead of a string?
+
+An object leaves room for future cursor forms that need fields. The initial
+`start` form has no fields beyond `type`.
+
+## Revision history
+
+* 2026-11-20: Moved to Preview with the other v2 RFDs.
+* 2026-11-17: Said what a resume without replay leaves out. It reports the current state and background items and does not resynchronize other entities, so a Client that wants them resynchronized requests replay. A requirement to resend work in progress is left until Agents on remote transports need it.
+* 2026-11-17: The rule to clear an entity before replaying its chunks covers every chunked entity. It named only user, agent, and thought messages before. Session-directed messages, tool-call content, terminal output, and compaction summaries are added.
+* 2026-10-28: Replay may send current state instead of every update, and covers tool calls, terminals, and plans, not only messages.
+* 2026-10-13: Replay applies top-level `_meta` as a key-level patch, per [Metadata Patches](https://agentclientprotocol.com/rfds/v2/meta-patches.md).
+* 2026-07-02: Initial draft.

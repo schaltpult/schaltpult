@@ -1,0 +1,314 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# Updates
+
+> Updates and announcements about the Agent Client Protocol
+
+This page is for larger ACP announcements and project updates. For lifecycle changes to Requests for Dialog, see [RFD Updates](https://agentclientprotocol.com/rfds/updates.md).
+
+**December 15, 2026**
+
+## Session options are stabilized
+
+Clients can call `session/options` to get the config options a session would start with, without creating or resuming it. They send the user's choices in `configOptions` on session setup, and the session starts with them.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-options-stabilized.md).
+
+**December 9, 2026**
+
+## Client-set session titles are stabilized
+
+Clients can rename a session with `session/set_title` without opening it first. The Agent returns the title it stored and stops replacing it with generated titles.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-titles-stabilized.md).
+
+**December 7, 2026**
+
+## Authentication status is stabilized
+
+Clients can ask an Agent whether the user needs to sign in before creating a session, and show which accounts the Agent uses. Agents report changes with a notification.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/auth-status-stabilized.md).
+
+**November 26, 2026**
+
+## The speed config option category is stable
+
+Agents can use the `speed` category for fast mode toggles and speed selectors. Clients can offer the same fast mode shortcut across Agents.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/speed-config-category-stabilized.md).
+
+**November 20, 2026**
+
+## ACP v2 is available in Preview
+
+ACP v2 has moved from Draft to Preview. Background work, subagents in the baseline, and replay and retry rules were added since the Draft.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/acp-v2-preview.md).
+
+**November 20, 2026**
+
+## Subagent sessions are stabilized
+
+Agents can expose the subagents they delegate work to as child sessions, each with its own messages, plans, and tool calls. V1 Clients opt in. No Client capability is needed in v2.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/subagents-stabilized.md).
+
+**November 20, 2026**
+
+## Plan operations are stabilized
+
+Agents can send multiple plans in one session, update each as a checklist or Markdown, and remove it by ID. V1 Clients opt in. No Client capability is needed in v2.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/plan-operations-stabilized.md).
+
+**November 6, 2026**
+
+## Client-Provided System Prompts are Stabilized
+
+The Client-Provided System Prompt RFD has moved to Completed, and `systemPrompt`
+on session setup is now stabilized in ACP v1 and v2.
+
+Agents that advertise `systemPrompt` accept system-level instructions in
+`append` mode. Agents that also advertise `mode.override` let Clients replace
+their built-in default instructions.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/client-system-prompt-stabilized.md).
+
+**October 9, 2026**
+
+## Session notices are stabilized
+
+Agents can send a `notice` session update to tell the user something that is not part of the conversation, such as an MCP server being unavailable. The Client decides how to present and dismiss it. V1 Clients opt in. No Client capability is needed in v2.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-notices-stabilized.md).
+
+**October 9, 2026**
+
+## Session compaction is stabilized
+
+Agents can report context compaction as an entry in the session timeline, with its status and the summary it retained. V1 Clients opt in. No Client capability is needed in v2.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-compaction-stabilized.md).
+
+**September 17, 2026**
+
+## Tool Call Names are Stabilized
+
+The Tool Call Name RFD has moved to Completed, and optional programmatic names
+for tool calls are now stabilized in ACP v1 and the v2 baseline.
+
+Agents can identify the invoked tool separately from its human-readable title
+without introducing capability or authorization semantics.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/tool-call-name-stabilized.md).
+
+**August 20, 2026**
+
+## Terminal authentication is stabilized
+
+Agents can advertise a `terminal` authentication method for a login flow that needs their terminal UI. The Client runs the configured Agent program in an interactive terminal and reconnects after the login succeeds. Clients opt in with the `auth.terminal` capability.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/auth-methods-stabilized.md).
+
+**July 22, 2026**
+
+## Elicitation is Stabilized
+
+The Elicitation RFD has moved to Completed, and structured form and URL-mode
+user interactions are now stabilized in ACP.
+
+Agents can request structured non-sensitive input or direct users to secure
+out-of-band flows, while Clients explicitly advertise the modes they support.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/elicitation-stabilized.md).
+
+**July 20, 2026**
+
+## ACP v2 is Available in Draft
+
+The ACP v2 protocol documentation and schema are now published in Draft form.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/acp-v2-draft.md).
+
+**July 6, 2026**
+
+## Boolean Config Options are Stabilized
+
+The Boolean Config Option Type RFD has moved to Completed and boolean session configuration options are stabilized.
+
+Agents can now expose native on/off controls, while v1 clients explicitly opt in through the `session.configOptions.boolean` capability.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/boolean-config-option-stabilized.md).
+
+**June 29, 2026**
+
+## Request Cancellation is Stabilized
+
+The Request Cancellation RFD has moved to Completed and the `$/cancel_request` notification is stabilized.
+
+Either side can now request cancellation of an outstanding JSON-RPC request by ID without relying on method-specific cancellation.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/request-cancellation-stabilized.md).
+
+**June 25, 2026**
+
+## Rust and TypeScript SDKs Reach 1.0
+
+The Rust SDK based on SACP RFD has moved to Completed after both the Rust and TypeScript ACP SDKs reached version 1.0.0.
+
+The releases provide stable foundations for building ACP clients, agents, and protocol adapters in both ecosystems.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/sdk-1-0-releases.md).
+
+**June 24, 2026**
+
+## Model Config Category is Stabilized
+
+The Model Config Option Category RFD has moved to Completed and the `model_config` category is stabilized.
+
+Agents can classify model-related parameters such as context size or speed and quality trade-offs so clients can present them alongside the main model selector.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/model-config-category-stabilized.md).
+
+**June 5, 2026**
+
+## Message IDs are Stabilized
+
+The Message ID RFD has moved to Completed and optional Agent-generated `messageId` fields are stabilized in ACP v1.
+
+Message IDs let clients group streamed chunks into individual messages and detect when a new message begins.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/message-id-stabilized.md).
+
+**June 5, 2026**
+
+## Session Usage Updates are Stabilized
+
+The Session Context Size and Cost RFD has moved to Completed and `usage_update` session notifications are stabilized.
+
+Agents can now report current context-window utilization and optional cumulative session cost so clients can keep usage displays up to date.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-usage-stabilized.md).
+
+**June 5, 2026**
+
+## Session Delete is Stabilized
+
+The Session Delete RFD has moved to Completed and the `session/delete` method is stabilized.
+
+This gives users a standard way to remove sessions from session history while leaving storage and retention policy to the Agent.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-delete-stabilized.md).
+
+**June 1, 2026**
+
+## Additional Workspace Roots are Stabilized
+
+The Additional Workspace Roots RFD has moved to Completed and `additionalDirectories` is stabilized for session lifecycle requests.
+
+Clients can declare absolute additional workspace roots while `cwd` remains the primary working directory.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/additional-directories-stabilized.md).
+
+**May 21, 2026**
+
+## Logout Method is Stabilized
+
+The Logout Method RFD has moved to Completed and the `logout` method is stabilized.
+
+This gives clients a standard way to end an authenticated state and let users authenticate again without restarting the ACP connection.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/logout-method-stabilized.md).
+
+**April 23, 2026**
+
+## Session Close is Stabilized
+
+The Session Close RFD has moved to Completed and the `session/close` method is stabilized.
+
+This gives clients a way to tell agents to cancel in-flight work for a session and free the resources tied to it without tearing down the whole ACP process.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-close-stabilized.md).
+
+**April 22, 2026**
+
+## Session Resume is Stabilized
+
+The Session Resume RFD has moved to Completed and the `session/resume` method is stabilized.
+
+This gives clients a way to reconnect to an existing session without replaying conversation history, and lets proxies and adapters build `session/load` semantics on top of the simpler primitive.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-resume-stabilized.md).
+
+**April 22, 2026**
+
+## Transports Working Group
+
+A new Transports Working Group has been formed to standardize remote agent transports like WebSockets and HTTP.
+
+Anna Zhdan (JetBrains / Core Maintainer) and Alex Hancock (Block / Goose) are leading the effort, with a Draft RFD already underway.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/transports-working-group.md).
+
+**March 9, 2026**
+
+## ACP Registry is Released
+
+The ACP Registry RFD has moved to Completed and the initial version of the registry is released.
+
+The registry gives ACP clients a standard way to discover, install, and configure compatible agents without inventing custom integration metadata.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/acp-agent-registry-stabilized.md).
+
+**March 9, 2026**
+
+## Session Info Update is Stabilized
+
+The Session Info Update RFD has moved to Completed and the session\_info\_update notification is stabilized.
+
+This lets agents push session metadata updates to clients in real time so titles and related metadata stay current without polling.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-info-update-stabilized.md).
+
+**March 9, 2026**
+
+## Session List is Stabilized
+
+The Session List RFD has moved to Completed and the session/list method is stabilized.
+
+This gives clients a standard way to discover existing sessions from an agent for features like history, switching, and cleanup.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-list-stabilized.md).
+
+**February 18, 2026**
+
+## Sergey Ignatov joins ACP as Lead Maintainer
+
+Sergey Ignatov from JetBrains is now a Lead Maintainer for ACP.
+
+This reflects the growing collaboration between Zed and JetBrains around ACP and recognizes Sergey’s significant contributions to the protocol.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/sergey-ignatov-lead-maintainer.md).
+
+**February 4, 2026**
+
+## Session Config Options are now Stabilized
+
+The Session Config Options RFD has moved to Completed and is stabilized.
+
+This gives agents a flexible way to expose session-level configuration such as models, modes, reasoning levels, and other selectors.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/session-config-options-stabilized.md).
+
+**October 24, 2025**
+
+## Implementation information for agents and clients
+
+ACP now allows agents and clients to share implementation details during initialization using the optional clientInfo and agentInfo fields.
+
+This makes it easier to identify which implementation is running, improve compatibility diagnostics, and understand adoption across the ecosystem.
+
+[Read the full announcement](https://agentclientprotocol.com/announcements/implementation-information.md).

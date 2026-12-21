@@ -1,0 +1,439 @@
+# Decision log
+
+Distilled on 2026-12-18 from the planning archive (`.planning/`: milestone and
+phase `CONTEXT` files, `PROJECT.md`, `ROADMAP.md`, `RETROSPECTIVE.md`,
+`research/*`, and milestone requirements). This is a record of durable product,
+architecture, protocol and delivery choices, not a plan archive.
+
+**Planning scope caveat:** the planning archive runs through v2.3 (shipped
+2026-12-02) and targeted ACP v1. Later protocol work (for example ACP v2 Preview
+support recorded in `docs/SUBAGENTS-SPEC-V2.md`) is outside these records.
+
+**Source tags:** `v1 P1`, `v1.1 P14`, `v2.0 P18`, `v2.1 P25`, `v2.2 P36`,
+`v2.3 P40` mean the `CONTEXT` file of that milestone's phase. `PROJECT`,
+`ROADMAP`, `MILESTONES`, `RETROSPECTIVE`, `STATE`, `research/*` and
+`v2.3 REQ` mean the top-level planning files.
+
+Status: all entries are active unless listed under **Superseded decisions**.
+
+## 1. Product and host boundary
+
+- **D-01 — Concurrent chats are the core product contract.** Multiple agent
+  chats run simultaneously; switching, selecting or viewing another chat never
+  pauses, serializes or cancels a turn and never destroys state. Global modal
+  dialogs are forbidden; chat-scoped inline confirmations are allowed. *(Why:
+  the core value is working across several chats without interruption.)
+  Source: PROJECT, v1 P1, v1 P2, v1 P6.3.*
+- **D-02 — The host owns all state; views are stateless renderers.** Hosts own
+  chats, timelines, process lifecycle, projections and all user-facing derived
+  labels. Webviews receive host-computed snapshots/ops and emit validated
+  intents; they never parse wire data, make policy decisions or derive host
+  facts. *(Why: one authority path prevents view drift and spoofing.) Source:
+  v1 P2, v1 P4, v1 P13, v2.0 P19, v2.0 P21, v2.2 P36, RETROSPECTIVE.*
+- **D-03 — One agent process per root chat; `chatId` is the conversation
+  identity.** Chat switching is a presentation operation (normally zero ACP
+  navigation calls); the raw agent session ID never becomes a UI key or command
+  target. *(Why: isolation and lossless switching.) Source: PROJECT, v1 P1,
+  v1 P2, v2.3 P47, v2.3 P57.*
+- **D-04 — One shared application core, two hosts.** The standalone browser app
+  is a second delivery target, not a second client: it shares the host-neutral
+  application core, projections, validators and plain-DOM components with the
+  VSIX, and the VSIX remains independently runnable. Sharing is behavioural via
+  explicit ports and contracts, not by importing host-specific modules. Build
+  gates keep Node/server/SDK code out of the browser graph and `vscode` out of
+  the server graph; server dependencies stay out of the VSIX. Source: v2.3 P40,
+  research/ARCHITECTURE, research/STACK, research/SUMMARY, PROJECT.*
+- **D-05 — The overview is the single live-conversation surface.** The native
+  sidebar stacks Agents, Running agents and Chat, with the Running agents
+  overview as the sole navigation and attention surface for live conversations
+  (one card per root, prominent state precedence, unread/attention rollups).
+  It replaced the in-panel chat tab strip and welcome pseudo-tabs.
+  Browser-level project tabs are a different concept (D-16). Source: v1 P4,
+  v1 P6.3, v1 P13, v2.3 P47.*
+- **D-06 — Host differences are explicit, named policies.** VS Code keeps its
+  native editor, settings, trust, telemetry and platform behaviour. Standalone
+  differences (local auth, contained file reads and the project file browser,
+  per-project favorites, independent tab contexts, upload-byte handles and
+  retained stopped/failed work) are explicit, named host rules, never silently
+  copied implementations. Source: PROJECT, research/ARCHITECTURE, v2.2 P39,
+  v2.3 P50, v2.3 P52, v2.3 P53.*
+- **D-07 — No frontend framework or custom UI stack.** Keep strict TypeScript,
+  plain DOM, existing webpack bundles, VS Code theme variables (no hard-coded
+  colours), text-plus-colour state (never glyph-only), ARIA/keyboard access and
+  reduced-motion support; renderer tests use one shared fake-DOM harness.
+  Source: v1 P4, v1 P6.3, v1 P12, v1 P13, research/STACK.*
+
+## 2. Protocol, authority, consent and security
+
+- **D-08 — The ACP boundary is isolated behind one typed adapter.** Protocol
+  traffic goes through the pinned SDK and explicit typed parsers/validators
+  with serialized fixtures; there is no second service layer, no browser ACP
+  runtime and no unchecked wire casts. *(Why: protocol drift and malformed
+  frames stay contained at one boundary.) Source: v2.0 P18,
+  research/ARCHITECTURE, research/STACK.*
+- **D-09 — Advertise and render only what is truthfully supported.** Capabilities
+  are advertised only after their complete contract passes (subagents
+  explicitly; optional features may be withheld until then). Unsupported
+  requests, malformed forms, unknown update variants and unavailable features
+  settle/display visibly and explicitly — never hang, never silently drop.
+  Source: v1 P5, v1 P6, v2.0 P24, v2.1 P25, v2.3 P43, v2.3 P56, v2.3 P57.*
+- **D-10 — Every command passes one fail-closed host authority gate.** Commands
+  carry runtime authority fields (project/connection, chat/root, child,
+  generation, captured turn, request/interaction identity) and are revalidated
+  against live ownership at entry. Stale, forged or cross-tab ids are inert;
+  hiding controls is not authorization. Source: v2.0 P20, v2.3 P40, v2.3 P47,
+  v2.3 P49, v2.3 P51, research/ARCHITECTURE.*
+- **D-11 — Standalone access is local-session auth, not a user account system.**
+  Bind `127.0.0.1`; `start:web` prints a one-time bootstrap URL whose fragment
+  token is exchanged for an `HttpOnly; SameSite=Strict` cookie; one in-memory
+  session exists per server runtime; Host and Origin are checked strictly with
+  no CORS; unauthorized/wrong-origin requests are refused before dispatch.
+  Session possession grants no launch authority. Extended by D-46: optional
+  single-operator password gate, bounded session set, still no per-user
+  accounts. Source: v2.3 P40, PROJECT.*
+- **D-12 — Consent is project-scoped and tied to the exact recipe.** Consent is
+  keyed by project identity plus the exact `(name, command, args, env)` tuple
+  (sorted env key names and a SHA-256 digest of the sorted key/value pairs;
+  values are never stored in clear); changing the recipe or environment
+  requires fresh consent; removal revokes the exact tuple grant. The exact
+  argv is shown in a collapsed escaped preview and is never written to logs.
+  Holding a session, selecting a project or possessing a token is never
+  consent to spawn. Source: v1 P1, v1 P3, v2.2 P36, v2.3 P40, v2.3 P42;
+  amended 2026-12-18 (`318dd041`) to include the launch environment.*
+- **D-13 — Durable configuration is layered, versioned and outside repos.**
+  Global recipes stay in a flat hand-editable `agents.json`; durable project
+  overrides and consent live in separate versioned state-root documents keyed
+  by opaque `projectId` (not path). Whole-recipe replacement, no field merge;
+  serialized atomic writes with compare-and-commit; unreadable/future-version
+  documents are explicit errors, never silently reset. No application state is
+  written inside a user repository. Source: v2.3 P41, v2.3 P42, v2.3 P44,
+  v2.3 P50, v2.3 P57.*
+- **D-14 — Approval policy is receipt-time, permission-only and auditable.**
+  Policy is `ask` or `allowAll` with layers global → project, plus a
+  non-persistent per-chat override (shared across tabs, inherited by children).
+  Each request snapshots its effective policy and provenance at receipt;
+  elicit/URL requests are never auto-answered; answers settle exactly once and
+  produce immutable audit cards stating whether Settings or the chat enabled
+  auto-approval. Source: v1 P5, v2.0 P20, v2.2 P36, v2.3 P40, v2.3 P44.*
+- **D-15 — Local security is explicit, not an OS sandbox.** Files read only stay
+  contained to the resolved project directory; rendered content is inert
+  `textContent` under CSP; traffic capture is default-off per server start,
+  opt-in per runtime, classified and redacted, never persisted; diagnostic
+  reports exclude argv, environment values and credentials; the client exposes
+  no agent-invoked fs/terminal service. Source: PROJECT, research/PITFALLS,
+  v2.3 P40, v2.3 P45, v2.3 P53, v2.3 P55.*
+- **D-46 — Optional single-operator password sign-in, still not a multi-user
+  account system.** `npm run set-webapp-auth` writes `~/.config/schaltpult/auth.json`
+  (or `--auth-file`, mode `0600`, `version: 1`, scrypt hash only, ≥16-character
+  password or generated 128-bit value, optional `allowedHosts`); config is file
+  only — no env/argv password, so secrets cannot leak into spawned agents.
+  Inert unless configured; the single-use token URL stays alongside it. Password
+  sign-in enables `POST /api/session/password` and makes `GET /api/session`
+  always return `loginMethods`. Sessions are a bounded in-memory set (up to 16,
+  oldest evicted) and survive reset-all restart through the handoff together
+  with the validated credential; `POST /api/logout` remains a global sign-out
+  that also revokes the token and closes sockets, after which the password can
+  sign in again. Optional `allowedHosts` (canonical `host:port`, requires an
+  explicit `--port` on non-loopback binds) replaces the port-only `Host`
+  check on every route to close DNS rebinding; without it, network binds warn
+  and rely on a strong password plus
+  a per-client capped exponential delay keyed by the remote socket address
+  (0, 1, 2, 4, 8, then 30 s; reset on success; bounded idle-expiring map; no
+  persistent lockout; restart resets), so one client's failures cannot lock
+  out another. The server stays plain HTTP:
+  password sign-in is for loopback, VPN or SSH-forwarded ports, never a public
+  port; no multi-user accounts, password reset, session TTL UI, TLS termination
+  or logout button UI. Source: `temp/user-pw-auth-proposal.md` §8 (confirmed
+  decisions), 2026-12-18.*
+## 3. Runtime state, lifecycle and persistence
+
+- **D-16 — Shared project facts and per-tab view contexts are separate
+  ownership domains.** A `ProjectRuntime` owns chats, processes, config,
+  consent, history documents, shared requests, queues and projections. Each tab
+  (view context) owns only selection, focus/navigation epoch, draft, viewport,
+  partial form values and read/unread watermarks. Another tab never moves this
+  tab, overwrites its input or shares unfinished work. Source: v2.3 P40,
+  v2.3 P48, research/ARCHITECTURE, PARITY-BASELINE.*
+- **D-17 — A project runtime may own many roots; navigation is presentation
+  only.** Switching, renaming, searching, expanding and "Next needing input"
+  use host facts and zero ACP calls; the host selects, the renderer cannot.
+  Root identity is host-minted; stale snapshots/epochs are ignored. Source:
+  PROJECT, v2.3 P47, v2.3 P48, v2.3 P57.*
+- **D-18 — Tab duplication is an explicit server-ticket operation.** The app's
+  Duplicate uses a one-use, expiring, source-bound clone ticket copying only
+  selection, viewport, draft and still-valid partial values; credentials,
+  leases, transients and retained stopped work are never copied. Native browser
+  Duplicate is best-effort (fresh context, may only re-present the selection).
+  Source: v2.3 P48.*
+- **D-19 — Refresh/reconnect continuation is per tab and runtime-scoped.** A
+  random resume token lives in `sessionStorage`, with a `pagehide` beacon;
+  reconnecting installs a revisioned snapshot base plus buffered newer ops; a
+  locally newer draft wins; superseded connections are fenced read-only;
+  reconnect uses bounded backoff and stops on authorization failure. No
+  transcript, draft, queue or uploaded bytes survive a full server restart.
+  Source: v2.3 P41, v2.3 P47, v2.3 P49, v2.3 P52.*
+- **D-20 — Submissions have identity and explicit receipts.** Every send receives
+  a host-minted `actionId` and immutable captured payload, ordered by server
+  acceptance; outcomes distinguish `accepted`, `sent`, `failed` and `uncertain`.
+  Uncertain delivery is never reported as success and never auto-retried;
+  identical text with a new id is a new submission; stale ids are inert.
+  Source: v2.3 P49, v2.3 P51.*
+- **D-47 — Input is queued as one chat-owned FIFO; Send now is explicit.**
+  (Supersedes D-21.) Typing during a turn is allowed and enqueued by default;
+  queued work drains only when the chat is idle, one item per turn settlement,
+  on v1 and v2 alike (a failure before insertion lets the next item try
+  immediately); a non-empty FIFO keeps the chat busy, so a new queue
+  submission joins its back. On ACP v2 the user may explicitly choose Send now:
+  it bypasses the FIFO and sends at once while the
+  agent decides whether to insert or hold it; if a session/prompt request is
+  already in flight it waits as a next row above the queued rows (not counted;
+  sent as soon as the request settles, before queued work). The mode is never
+  inferred from timing, text or agent options. The busy-send control is a send
+  action: the user setting `busySendMode` (`queue` by default, or
+  `sendNow`) selects Enter's mode while the control is shown, and the control
+  (with Alt+Enter) sends the current draft with the other mode; it is hidden on
+  v1/unknown (a stale busy v1 send-now is accepted as a queue submission). A user Stop of
+  the running turn keeps every queued row and next row and pauses them: nothing
+  drains (neither next nor queued rows) until the user chooses Send queued
+  (next rows first, then the idle-gated queue) or Discard (clears every queued
+  and next row), or the store empties; a message sent while paused joins the
+  back of the paused FIFO, while Send now still sends without resuming the
+  queue. A chat that is still connecting (first start or reconnect) counts as
+  busy: a send made then joins the queue and is delivered once the chat is
+  ready, never refused as "not ready" (user decision, 2026-12-19); a chat
+  waiting for sign-in or in an error state still refuses.
+  There is no editing or reordering; in the standalone app ordering is
+  server-owned so tabs agree; the queue, next rows and mode do not survive a
+  full server restart. Source: temp/queue-steer-functional-spec.md §12 (stage 2
+  decisions), 2026-12-19.*
+- **D-22 — Retained work has one owner and explicit recovery.** A draft transfers
+  to a chat-owned submission/failed item only at acceptance; failed and
+  uncertain sends retain full text/attachments/reason as shared recoverable
+  work. Recover/Discard is idempotent, single-winner and establishes the
+  destination before consuming the source; a non-empty newer draft requires
+  explicit Replace/Append/Cancel. Stopped work is retained explicitly, never
+  auto-sent or replayed, and recovery stays bound to the origin chat. Source:
+  v1 P2, v1 P5, v2.3 P51.*
+- **D-23 — Health observation never actuates.** The inactivity/stall watchdog
+  only reports a warnable fact (default 300 s, `0` disables; waits for user
+  input do not count); it never cancels, kills, restarts or replays. Crashes
+  and recovery are explicit user actions. Source: v1 P8, v2.3 P52.*
+- **D-24 — Recovery is explicit and same-chat in both hosts.** A restart or
+  crash reconnect retires only the captured generation, reuses current recipe
+  and existing consent, restores the session via advertised `session/load` or
+  `session/resume` with rollback, and retains transcript, draft, queue and
+  failed work. The VSIX and the browser both map `chat/reconnect` to this
+  same-chat restore (the VSIX shows the consent card again when the definition
+  changed). "Start a new session" requires explicit confirmation and preserves
+  the draft until creation succeeds. Source: v1 P2, v1 P6, v2.3 P52; amended
+  2026-12-18 (`77f9fe40`) for VSIX same-chat reconnect.*
+- **D-25 — Process ownership and cancellation are tracked and generation-scoped.**
+  Owned process trees/groups are terminated through the tracked POSIX/Windows
+  bridge with bounded teardown. Cancel targets one captured turn/generation
+  exactly once and reports "Cancelling…" until settlement; cancel-turn and
+  close-chat are distinct; no speculative ancestor cancellation cascade.
+  Source: v1 P2, v1 P4, v2.0 P20, v2.1 P28, v2.3 P40.*
+
+## 4. Interaction model
+
+- **D-26 — Cards are inline, chat-scoped and explicit.** Consent, permission,
+  elicitation/URL and recovery/restart confirmations render inline (no global
+  modal), require an explicit Send/Confirm/Open/Answer action, settle exactly
+  once and never auto-answer. Partial form values are tab-local and invalidated
+  on settlement; Escape is scoped so it never cancels another chat. Source:
+  v1 P1, v1 P5, v2.0 P20, v2.2 P38, v2.3 P40, v2.3 P43, v2.3 P48.*
+- **D-27 — The timeline is host-normalized and contract-pinned.** There is one
+  timeline item per user turn, including a plan item whose complete entry list
+  is replaced on updates; item timestamps/ids are host-owned and replay
+  byte-consistently; metadata boundaries close anonymous text runs; unknown
+  content/variants produce visible labelled rows, never silent drops. Source:
+  v1 P1, v1 P4, v1 P5, v2.1 P25, v2.1 P27.*
+- **D-28 — The reader controls scroll position and read state.** A detached
+  reader is never snapped back; pinning applies only near the bottom; a
+  deliberate return-to-latest control carries a quiet "New activity below" cue;
+  first-unseen placement precedes anchor/bottom; hidden→visible reveal scrolls
+  once; read acknowledgements are monotonic, revision-scoped, visibility-gated
+  and never clear newer or child content. Source: v1 P4, v1 P6, v2.1 P34,
+  v2.2 P37, v2.2 P38, v2.3 P48.*
+- **D-29 — The composer explains state from host facts only.** A visible status
+  line derives solely from host `ComposerState` (working / waiting for answer /
+  cancelling / recovery-blocked), with no timers, percentages or stalls
+  inferred; actions stay with the owning recovery card. Source: v2.2 P36.*
+- **D-30 — One shared model-picker pattern; controls are explicit and
+  host-backed.** Models use one editable, keyboard/ARIA-complete combobox with
+  substring filtering, a pinned Current row and explicit empty state; selecting
+  reuses the existing optimistic option command and rollback, with no new
+  option protocol. Favorites are host-authoritative (workspace-scoped in VSIX,
+  persisted per project in the browser). Reasoning/tool visibility toggles are
+  view-only and not persisted. Source: v2.1 P33, v2.2 P39, v2.3 P50.*
+- **D-31 — Attention and next-input reuse host selection.** Root cards show one
+  state and unread dot; overview counts/next-input send an untargeted intent and
+  the host selects; reveal never steals focus or changes ownership. Child rows
+  roll up attention without conflating levels; idle groups require observed
+  whole-subtree idle evidence. Source: v1 P6.3, v1 P7, v1 P8, v2.0 P21,
+  v2.0 P22, v2.1 P26, v2.1 P32, v2.2 P38.*
+- **D-32 — Compact responsive shell and accessibility are fixed floors.** Chat
+  uses a compact native-like layout with bottom-anchored composer and bottom
+  status bar; state text never collapses, text-plus-colour always holds, no
+  global hotkey collisions; controls remain reachable at narrow widths with no
+  page-level horizontal overflow. Source: v1 P4, v1 P6.1, v1 P6.3, v1 P12,
+  v2.2 P38.*
+- **D-33 — Browser gestures are truthful and never infer success.** URL opening
+  happens inside the click gesture and is host-validated before acceptance;
+  opened/blocked and accepted/completed are distinct; clipboard failures are
+  reported; manual terminal sign-in instructions are never reported as
+  success; no prefetch and no prompt replay. Source: v2.3 P43, v2.3 P46,
+  research/PARITY-BASELINE.*
+- **D-34 — User-facing vocabulary and copy follow the three concepts.**
+  "Conversation" is the workflow unit, "session" is agent history/IDs, "agent
+  recipe" is configuration. Copy must not imply false capability, local
+  transcript recovery or success it cannot prove; host owns all displayed
+  strings. Source: v2.2 P38, v2.3 P43, v2.3 P46, v2.3 P55.*
+
+## 5. Subagents
+
+- **D-35 — Children are restricted session nodes of their root, not processes
+  or chats.** No child process, no child registry entry and no direct promotion;
+  routing is generation-owned by root plus live child session ID, while
+  navigation uses a host-minted `childId`. Only cancellation (when the grant
+  permits) and request answers are child mutations; host authorization rejects
+  everything else. Source: v2.0 P19, v2.0 P20, v2.0 P21, v2.3 P56.*
+- **D-36 — Child inspection is restricted, shared and non-inventive.** A child
+  view omits forbidden controls, issues zero ACP navigation calls and keeps a
+  parent-assignment context; requests reuse the root's interaction machinery
+  with policy snapshotted at receipt; unread and attention roll up without
+  conflating levels; historical or unavailable children stay labelled read-only
+  with no silent redirect. Cost/usage is per session, never summed. Source:
+  v2.0 P21, v2.0 P22, v2.0 P23, v2.0 P24, v2.3 P56.*
+- **D-37 — Observation never fabricates child state; recovery is
+  parent-mediated.** Silence, sibling endings or root completion never infer
+  work transitions; unknown states are preserved as unknown; no local child
+  transcript store exists; restore is request-only where applicable and
+  reconciles by original generation/owner. Advertising `subagents` waits for
+  the complete contract. Source: v2.0 P19, v2.0 P23, v2.0 P24, v2.3 P56.*
+
+## 6. Files, diffs, uploads and history
+
+- **D-38 — Project file browsing is contained and read-only.** The containment
+  root is the saved project's canonical directory, verified at use including
+  symlink targets; clients send only relative paths/bounded ids; files render as
+  inert text. Tab-local navigation hints are revalidated on restore; there is no
+  editing, save, rename, delete, watch, search, syntax highlighting or
+  project-tree Attach. Source: v2.3 P53.*
+- **D-39 — Captured diffs and tool details come from a host store, never disk.**
+  Captured bodies are bounded host-owned opaque tokens; the host re-reads the
+  live stored item at dispatch and never substitutes current disk contents;
+  truncated content is visibly marked and partial copy disabled; raw detail is
+  host-escaped and capped. Source: v2.3 P54.*
+- **D-40 — Files, images, audio and pasted bytes are host-owned and validated.**
+  Hosts own file access, byte/base64 storage, magic-byte sniffing, size/cost
+  caps and prompt construction; rejected items are labelled visibly, never
+  silently dropped. Browser uploads use host-minted opaque handles following the
+  single-owner chain; URI-only file-manager paste is refused (picker
+  alternative), unrepresentable sends refuse whole and preserve the draft;
+  there is no cross-restart byte durability and no new byte LRU/TTL. Source:
+  v1 P9, v1 P9.1, v1.1 P14, v1.1 P15, v2.3 P40, v2.3 P55.*
+- **D-41 — History is metadata-only and reopening is explicit.** Versioned
+  per-project documents store session metadata, capabilities and options, never
+  transcripts or message content. Discovery starts only on expansion with
+  consent; agent-listed history is exclusive when available, local metadata is a
+  fallback and prunes only after a complete error-free canonical-folder sweep;
+  Forget affects local metadata only. Reopening reuses a live owner (never a
+  second process), uses advertised load/resume, and restart restores approved
+  metadata only — never sessions, drafts, queues, bytes or automatic actions.
+  Source: v2.3 P41, v2.3 P57.*
+
+## 7. Verification and delivery
+
+- **D-42 — Evidence layers are fixed.** Pure host-neutral modules and shared
+  fake-DOM tests prove structure; SDK mock agents prove protocol, races and
+  leaks; real server + real Chromium Playwright suites prove browser behaviour;
+  installed-VSIX and real-agent checks remain manual evidence. No suite fakes
+  what another layer is responsible for. Source: v1 P1, v1 P6.2, v1 P10,
+  v2.3 REQ, research/SUMMARY, research/PITFALLS.*
+- **D-43 — Unperformed evidence stays visibly pending.** A pending manual,
+  platform or external check is never closed by an automated pass; capability
+  flips wait for their named contract gates; evidence carries revision and
+  artifact identity. Source: PROJECT, v2.3 P24, v2.3 P56, v2.3 P57,
+  v2.3 REQ, RETROSPECTIVE.*
+- **D-44 — Test hygiene is part of the contract.** Never add Mocha `--exit`; a
+  leaked child makes the owning test fail and must be killed if later setup
+  throws; renderer tests use the shared fake-DOM harness; soak budgets are
+  frozen (a miss fails, it is not renegotiated). Source: v1 P10, v2.3 P49.1,
+  research/PITFALLS.*
+- **D-45 — Delivery proceeds by bounded outcome slices with a parity floor.**
+  Extract shared modules only with their first consuming workflow; keep
+  behaviour-preserving refactors separate from semantic changes; prove behaviour
+  across both hosts through their adapters; every phase keeps the continuing
+  gates (typecheck, unit, package freshness, boundary checks, affected
+  real-browser/process-ownership and VSIX smoke evidence). Source: v2.3 REQ,
+  v2.3 P40, research/SUMMARY, RETROSPECTIVE.*
+
+## Non-goals and deferred boundaries
+
+- **Standalone v2.3 explicitly excludes:** remote/LAN or multi-user serving,
+  cross-host live sharing/config sync, multi-folder projects, offline
+  transcripts, file editing, project-tree Attach, an embedded terminal,
+  agent-invoked client fs/terminal services, new protocol features, container
+  distribution, standalone telemetry and browser validation beyond
+  Linux/Chromium. Agent processes run with the user's OS privileges. *(Source:
+  PROJECT, research/SUMMARY, v2.3 REQ.)*
+- **No automatic continuity:** no automatic agent startup, automatic prompt
+  replay, automatic reconnect to an old generation, auto-restore of chats after
+  restart, or persistent drafts/queues/uploaded bytes across server restart.
+  *(Source: v1 P2, v2.3 P49, v2.3 P52, v2.3 P57.)*
+- **No child control beyond restricted observation:** no child process, direct
+  child prompting/mutation, child transcript store, per-child policy overrides
+  or speculative ancestor cancellation cascade. *(Source: v2.0 P19, v2.0 P20,
+  v2.3 P56.)*
+- **Deferred backlog:** `999.1` agent-invoked services and `999.2` image-heavy
+  switch-paint optimization under the 500 ms ceiling. *(Source: ROADMAP,
+  PROJECT.)*
+- **Deferred inside v2.3:** persisted per-chat approval policy, cross-restart
+  recovery, remote/multi-user features, URLs/permission auto-approval, and
+  child upload/navigation beyond the eventual restriction contract. *(Source:
+  v2.3 P44, v2.3 P52, v2.3 P55, v2.3 P56.)*
+
+## Superseded decisions
+
+- **Environment excluded from consent identity → launch consent covers the
+  environment (D-12).** The launch consent identity now includes the agent
+  definition's env (key names and a digest of the values); changing env
+  re-asks. *(v1 P1 → `318dd041`, 2026-12-18.)*
+- **VSIX teardown on reconnect → same-chat restore in both hosts (D-24).**
+  `chat/reconnect` restores the same conversation, cwd, session and queue in
+  the VSIX as well as the browser, with the consent card for a changed
+  definition. *(v2.3 P52 → `77f9fe40`, 2026-12-18.)*
+- **Strict FIFO only → explicit Send now (D-21 → D-47).** D-21 queued all
+  input during a turn with no steering; D-47 keeps the FIFO as the default and
+  adds an explicit per-submission ACP v2 Send now plus the Stop pause.
+  *(v1.1 P17, v2.3 P51 → 2026-12-19 queue/send-now spec.)*
+- **In-panel chat tabs → Running agents overview.** The v1 tab strip,
+  open-chats welcome rows and welcome pseudo-tabs were removed once the
+  Running agents overview became the single live-conversation navigation and
+  attention surface. *(v1 P4 → v1 P6.3, v1 P13.)*
+- **Queue failure handling → recoverable shared work.** v1.1 dropped a failed
+  queued item and moved to the next; v2.3 retains failed/uncertain submissions
+  as chat-owned recoverable work and shares the FIFO across tabs. *(v1.1 P17 →
+  v2.3 P51.)*
+- **Uncertain delivery tombstone → full payload retention.** Phase 49's
+  tombstone-after-delivery was amended by Phase 51 so uncertain sends keep their
+  complete payload for recovery. *(v2.3 P49 → v2.3 P51.)*
+- **Native browser duplicate full copy → explicit app ticket.** Full-copy tab
+  duplication is the app's server-minted one-use ticket; native browser
+  duplicate is best-effort selection/re-presentation only. *(v2.3 P48.)*
+- **Partial forms across refresh.** v2.3 P43 kept partial values strictly
+  tab-local; P49 later allowed *valid* partial values to be re-projected on
+  same-tab resume while still forbidding cross-tab sharing. *(v2.3 P43 → v2.3
+  P49.)*
+
+## Known open boundaries at v2.3 close
+
+- EVID-03 full multi-root/multi-project/multi-tab soak remained pending; v2.3
+  closed by owner override without a milestone audit. *(v2.3 REQ, PROJECT,
+  MILESTONES.)*
+- One pending todo remained: "New conversation from a subagent view is refused"
+  (recorded 2026-12-01). *(STATE, todos.)*
+- Accepted debt included the composer-reason reflow pending a UI-SPEC amendment,
+  favorite-star keyboard/AT gap, and pre-existing browser/test flakes.
+  *(research/PITFALLS, v2.3 REQ, STATE.)*

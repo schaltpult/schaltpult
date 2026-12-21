@@ -1,0 +1,23 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_diff",
+  "kind": "edit",
+  "status": "completed",
+  "content": [
+    {
+      "type": "diff",
+      "changes": [
+        {
+          "operation": "modify",
+          "path": "/home/user/project/src/config.json",
+          "fileType": "text",
+          "mimeType": "application/json"
+        }
+      ],
+      "patch": {
+        "format": "git_patch",
+        "text": "diff --git /home/user/project/src/config.json /home/user/project/src/config.json\n--- /home/user/project/src/config.json\n+++ /home/user/project/src/config.json\n@@ -1,3 +1,3 @@\n {\n-  \"debug\": false\n+  \"debug\": true\n }\n"
+      }
+    }
+  ]
+}

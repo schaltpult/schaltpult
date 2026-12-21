@@ -1,0 +1,97 @@
+---
+title: Configuration
+description: Agent definitions, the state directory and environment variables.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import HostBadge from '../../../components/HostBadge.astro';
+import Kbd from '../../../components/Kbd.astro';
+
+## Agent definitions
+
+An agent definition maps a name to a command. Values are passed as a **literal argv**: `command` plus `args`, with no shell interpretation. Empty arguments (`""`), quotes and whitespace are preserved exactly.
+
+| Field | Meaning |
+|---|---|
+| `command` | Executable to spawn (required). |
+| `args` | Array of literal arguments. |
+| `env` | Object of environment variables for the child. |
+| `displayName` | Label shown in the UI. |
+| `protocol` | ACP version: `v1`, `v2` or `auto`. Missing means `v1`. `auto` tries ACP v2 first, reconnects once with v1 when the agent only speaks v1, and caches the negotiated version for that launch definition. |
+| `hiddenOptions` | Array of session option ids to hide from the chat's session-options UI for this agent. Ids match a config option's `id` exactly; the literal id `"mode"` hides the mode selector when the agent uses legacy modes. Unknown ids are harmless. Display only — the agent keeps each option's current value. |
+
+An example definition:
+
+```json
+{ "my-agent": { "command": "my-agent", "args": ["--acp"] } }
+```
+
+A remote wrapper is just another definition. What it runs remotely is your responsibility:
+
+```json
+{ "my-agent": { "command": "ssh", "args": ["host.example", "agent", "--acp"] } }
+```
+
+### Hidden options
+
+`hiddenOptions` removes chosen session options from everything the chat's options UI renders for that agent. The aggregate keeps the full option list, so set-config handling, persistence and the pre-session prefill of persisted per-agent values are unchanged: a value picked before hiding keeps applying invisibly. Changing `hiddenOptions` takes effect in open chats of that agent without reconnecting.
+
+For example, if an agent advertises its own busy-send option while you want schaltpult's `busySendMode` to own that behavior, hide the agent option by id:
+
+```json
+{ "my-agent": { "command": "my-agent", "args": ["--acp"], "hiddenOptions": ["busy_prompt"] } }
+```
+
+In the web app editor, **Hidden options** shows the options the agent has advertised as checkboxes labelled with the option's display name and id, plus a free-text field for ids not currently known (comma or newline separated). In VS Code, edit `schaltpult.agents` in `settings.json`; the setting schema documents the field.
+
+### In VS Code
+
+<HostBadge host="vscode" />
+
+Definitions live in the `schaltpult.agents` setting. The commands **Schaltpult: Add Agent Configuration**, **Edit Agent**, **Remove Agent** and **Debug Agents Config** help manage it.
+
+The `command` is resolved from VS Code's environment, not an interactive login shell. If a version-managed tool is not found, start VS Code from a terminal (`code .`) or use an absolute path. See [Troubleshooting](/guides/troubleshooting/).
+
+### In the web app
+
+<HostBadge host="webapp" />
+
+Definitions come from the global file named by `SCHALTPULT_CONFIG` (default `~/.config/schaltpult/agents.json`) and per-project overrides.
+
+- **Global layer.** `agents.json` is a flat `name -> definition` map you can hand-edit. The editor writes the same shape. The merged catalog is never written into your file.
+- **Project overrides.** Whole-definition replacements are stored per project in `configuration.json` under the state directory. Overrides never merge fields: the highest defining layer wins as a whole. The **Agent management** drawer shows the effective value and its scope (`Global`, `This project`).
+- **Stale writes.** Saves and removals carry the revision they were edited from. On a mismatch nothing is written, and the editor offers **Apply mine with current revision** or **Use current**.
+- **Removal.** **Remove override** deletes only the project entry and keeps live processes running. **Remove agent** states the scope and affected chats, then retires only those.
+- **Environment values** are shown and edited only in the authorized agent management surface, never in the agent list, consent card, diagnostics or logs.
+
+## State directory
+
+The web app keeps saved projects, consent grants, settings and history under one application state root, outside every project repository. Nothing is written inside a project repository.
+
+1. `SCHALTPULT_STATE_DIR`, when set. It must be an absolute path; a relative value is refused.
+2. Otherwise `$XDG_STATE_HOME/schaltpult` (absolute).
+3. Otherwise `~/.local/state/schaltpult`.
+
+Files in the state root include `projects.json`, `configuration.json`, `consent.json`, `history.json` and `model-favorites.json`. The hand-editable global `agents.json` stays separate, at `SCHALTPULT_CONFIG`.
+
+<Aside type="caution">
+Two server processes sharing one state root are unsupported: there is no cross-process file lock. Run one server per state root.
+</Aside>
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `SCHALTPULT_CONFIG` | Path of the global agent definitions file. Default `~/.config/schaltpult/agents.json`. |
+| `SCHALTPULT_STATE_DIR` | Absolute application state root. |
+| `XDG_STATE_HOME` | Used for the state root when `SCHALTPULT_STATE_DIR` is unset. |
+
+## Behavioural settings
+
+These settings exist on both surfaces. In the web app they are in the **Settings** view, named without the `schaltpult.` prefix, with a global layer and per-project overrides.
+
+- `autoApprovePermissions`: `ask` (default) or `allowAll`.
+- `busySendMode`: `queue` (default) or `sendNow`. <Kbd>Enter</Kbd>'s mode on live ACP v2 chats while busy; the `Send now` / `Queue` send-action button and <Kbd>Alt+Enter</Kbd> send with the other mode. v1 always queues and the setting is never inferred from agent options.
+- `inactivityWarningSeconds`: whole seconds, default `300`. `0` disables the warning. In the web app the value must be between `0` and `86400`.
+
+The full VS Code list is in [VS Code settings and commands](/reference/vscode/).

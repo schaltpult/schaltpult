@@ -1,0 +1,25 @@
+---
+// Marks content that only applies to one host: neutral pill with a border.
+interface Props {
+  host: 'vscode' | 'webapp';
+}
+const { host } = Astro.props;
+const label = host === 'vscode' ? 'VS Code only' : 'Web app only';
+---
+
+<span class="sp-host-badge">{label}</span>
+
+<style>
+  .sp-host-badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border: 1px solid var(--sp-border);
+    border-radius: var(--sp-radius-pill);
+    background: var(--sp-surface-2);
+    color: var(--sp-text-2);
+    font-size: 11.5px;
+    line-height: 1.5;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+</style>

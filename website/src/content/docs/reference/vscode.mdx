@@ -1,0 +1,84 @@
+---
+title: VS Code settings and commands
+description: Every setting and command the extension contributes.
+---
+
+import Gallery from '../../../components/Gallery.astro';
+import HostBadge from '../../../components/HostBadge.astro';
+import Kbd from '../../../components/Kbd.astro';
+
+<HostBadge host="vscode" />
+
+## Settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `schaltpult.agents` | No default | Agent definitions: name to `{ command, args?, env?, displayName?, protocol?, hiddenOptions? }`. Passed as literal argv. `protocol` is `v1`, `v2` or `auto`. `hiddenOptions` lists session option ids hidden from the chat's options UI for that agent (use `"mode"` for the mode selector); display only, the agent keeps the option's current value. Example: `{ "my-agent": { "command": "my-agent", "args": ["--acp"] } }`. See [Configuration](/reference/configuration/). |
+| `schaltpult.defaultWorkingDirectory` | `""` | Default working directory for agent sessions. Empty: use the sole workspace folder, prompt on multi-root, or ask via a native dialog when no workspace is open. |
+| `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to the **Schaltpult Traffic** output channel. Frames can include sensitive content. |
+| `schaltpult.autoApprovePermissions` | `ask` | `ask` shows a permission card per request. `allowAll` auto-answers with the agent's first allow option and renders an audit card. A per-chat toggle can override it for one chat. |
+| `schaltpult.busySendMode` | `queue` | Busy-send mode when an agent connected with ACP v2 is working. `queue` holds the message until the turn ends; `sendNow` sends it at once and the agent decides whether to insert it into the current work or hold it. The `Send now` / `Queue` send-action button (and Alt+Enter) sends the current draft with the other mode. Applies only where the control is shown (ACP v2 while busy); on ACP v1 messages always queue. |
+| `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful agent activity before the Chat shows a warning with Cancel and Restart. Not an ACP deadline. `0` disables it; malformed values fall back to 300. |
+| `schaltpult.responseReasoningDisplay` | `auto` | Starting display mode of reasoning in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle still wins for that conversation, and your last toggle is remembered. |
+| `schaltpult.responseToolCallDisplay` | `auto` | Same modes, for tool calls. With `hide`, a failed call keeps its notice. |
+
+## Views
+
+The **Schaltpult** Activity Bar container holds three webview views: **Agents**, **Running agents** and **Chat**.
+
+### Chat in an editor tab
+
+**Open Chat in Editor** (also a button in the Chat view's title) moves the chat into an editor tab, which you can split, pin or move like any other editor. **Move Chat to Sidebar** (also a button at the top right of the editor), or closing the tab, moves it back. Conversations, running turns and unsent drafts carry over. There is one chat at a time: it is in the sidebar or in the tab, never both. The location is remembered per workspace.
+
+<Gallery surface="vscode" ids={['06-editor-tab', '07-editor-split']} />
+
+## Commands
+
+All commands are prefixed `Schaltpult:` in the Command Palette.
+
+| Command ID | Title |
+|---|---|
+| `schaltpult.showLog` | Show Log |
+| `schaltpult.showTraffic` | Show Protocol Traffic |
+| `schaltpult.about` | About |
+| `schaltpult.openSettings` | Settings |
+| `schaltpult.connectToAgent` | Connect to Agent |
+| `schaltpult.addAgent` | Add Agent Configuration |
+| `schaltpult.removeAgent` | Remove Agent |
+| `schaltpult.debugAgentsConfig` | Debug Agents Config |
+| `schaltpult.newConversation` | New Conversation |
+| `schaltpult.switchChat` | Switch Chat |
+| `schaltpult.cancelCurrentTurn` | Cancel Current Turn |
+| `schaltpult.stopChat` | Stop Chat |
+| `schaltpult.openChatPanel` | Open Chat Panel |
+| `schaltpult.openChatInEditor` | Open Chat in Editor |
+| `schaltpult.moveChatToSidebar` | Move Chat to Sidebar |
+| `schaltpult.setAgentMode` | Set Agent Mode |
+| `schaltpult.setAgentModel` | Set Agent Model |
+| `schaltpult.chooseHistoryFolder` | Choose History Folder |
+| `schaltpult.refreshSessions` | Refresh Sessions |
+| `schaltpult.overview.newConversation` | New Conversation from Overview |
+| `schaltpult.overview.findConversation` | Find Conversation from Overview |
+| `schaltpult.overview.nextInput` | Go to Next Conversation Needing Input |
+
+Some commands are not in the Command Palette and are used from tree rows or menus: **Edit Agent**, **Copy Session ID**, **Forget Session** (removes metadata only, never agent-side state) and **Load More Sessions**.
+
+## Keybinding
+
+<Kbd>Escape</Kbd> runs **Cancel Current Turn** while a turn is in progress and the chat has keyboard focus, except when a popup, load overlay or overview-local UI is open.
+
+## History and recovery
+
+- Only session **metadata** (title, agent, cwd, timestamps, session ID) is persisted, via VS Code workspace state. Transcripts are not persisted. After a restart, reopening a session re-establishes it through `session/resume` or `session/load` on the agent.
+- The history tree lists sessions per agent and history folder. Switch folders with **Choose History Folder**. Changing `schaltpult.defaultWorkingDirectory` re-scopes the tree.
+- `session/resume` keeps the existing transcript when the agent supports it. Otherwise `session/load` replays stored history into a fresh view. Rows marked *session gone* mean the agent no longer knows that session.
+- Failed reopens offer **retry**, **reconnect-and-restore** or **start a new session**. An unsent draft is preserved where recovery is safe.
+
+## Inactivity warning
+
+After `schaltpult.inactivityWarningSeconds` without meaningful agent activity in a running turn, the Chat shows a **possibly stalled** warning with **Cancel turn** and **Restart...** actions.
+
+- **Counts as progress:** accepted agent messages, tool calls and updates, plan changes and usage changes for the live session. Typing, stderr output, titles and traffic logs do not count. Time spent waiting for your input or sign-in is not counted.
+- **Observe-only.** Expiry alone never cancels, kills or restarts anything. Only your explicit Cancel, or a confirmed Restart, acts.
+- **Restart** stops the running turn, starts a fresh agent process for the same conversation and restores the saved session when the agent supports it. Your prompt is never resent. **Dismiss** hides the card for that stalled turn.
+- Changes apply live, without a reload.

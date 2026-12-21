@@ -1,0 +1,207 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# ACP v2 Proposal
+
+Author(s): [@benbrandt](https://github.com/benbrandt)
+
+This is a tracking RFD for the collection of RFDs that require breaking changes to the protocol and should make up ACP v2.
+
+## Elevator pitch
+
+> What are you proposing to change?
+
+With ACP, we aim to move fast while keeping breaking changes to a minimum. However, we've gotten to a point where there are enough changes we would like to do that would benefit from some core redesigns that will allow for extending the protocol with new features more easily.
+
+We've also managed to add new features that have led to learnings that would benefit from consolidation and alignment in other areas of the protocol to smooth things out and make things more consistent.
+
+## Status quo
+
+> How do things work today and what problems does this cause? Why would we change things?
+
+We have had a fairly successful time adding new features via new capabilities and adding in new features in a non-breaking way. But some of the learnings we have made will require breaking changes, and it feels like there are enough of these built up, or RFDs we are stuck due to required changes that now is a good time to do so.
+
+## What we propose to do about it
+
+> What are you proposing to improve the situation?
+
+### RFDs targeting v2
+
+The following RFDs target the v2 release:
+
+* [New Prompt Lifecycle](https://agentclientprotocol.com/rfds/v2/prompt.md)
+* [Enum Variant Extension](https://agentclientprotocol.com/rfds/v2/enum-variant-extension.md)
+* [Client Filesystem and Terminal Execution Surface](https://agentclientprotocol.com/rfds/v2/client-filesystem-terminal-capabilities.md)
+* [Plan Variants](https://agentclientprotocol.com/rfds/v2/plan-variants.md)
+* [Tool Call Updates](https://agentclientprotocol.com/rfds/v2/tool-call-updates.md)
+* [Message Updates and Chunks](https://agentclientprotocol.com/rfds/v2/message-updates.md)
+* [Permission Requests](https://agentclientprotocol.com/rfds/v2/permission-requests.md)
+* [Required Session Methods](https://agentclientprotocol.com/rfds/v2/required-session-methods.md)
+* [Session Resume Replay](https://agentclientprotocol.com/rfds/v2/session-resume-replay.md)
+* [Diff File States](https://agentclientprotocol.com/rfds/v2/diff-file-states.md)
+* [Terminal Output](https://agentclientprotocol.com/rfds/v2/terminal-output.md)
+* [Metadata Patches](https://agentclientprotocol.com/rfds/v2/meta-patches.md)
+* [Background Work](https://agentclientprotocol.com/rfds/v2/background-work.md)
+* [Replay Complete Signal](https://agentclientprotocol.com/rfds/v2/session-replay-complete.md)
+* [Idempotency Keys](https://agentclientprotocol.com/rfds/v2/idempotency-keys.md)
+
+These RFDs define v2's breaking changes, and they are the scope of the v2 Preview.
+
+[Subagent Sessions](https://agentclientprotocol.com/rfds/subagents.md) is in the scope of the v2 Preview too. It covers v1 and v2 and does not change existing v1 messages. In v2 it needs no capability: every Client handles `subagent_update`, child sessions, and session-directed messages. A requirement without a capability has to be in v2 before v2 is stable.
+
+Other RFDs, such as [Remote Transports](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport.md), add new transports, methods, or capabilities without changing existing messages, so they don't block v2. A transport can add its own requirements, such as reconnection, keepalive, or stream resumption, without changing the core protocol.
+
+Other RFDs will progress separately and are not dependent on breaking changes (specifically the new prompt lifecycle) and can land in either or both v1 and v2.
+
+### v2 Changes
+
+This list tracks every breaking change in v2. Smaller changes without their own RFD are recorded here and in the [migration guide](https://agentclientprotocol.com/protocol/v2/migration.md).
+
+* Remove the dedicated session modes API from v2. This includes the `modes` session response fields, `session/set_mode`, `current_mode_update`, and the `SessionMode*` types.
+* Agents should expose mode-like and model-related state through [Session Config Options](https://agentclientprotocol.com/rfds/session-config-options.md) instead of dedicated mode or model selector APIs.
+* Remove the v1 Client filesystem and terminal execution surface from v2. This includes `clientCapabilities.fs`, the top-level `clientCapabilities.terminal` field, `fs/*` methods, `terminal/*` methods, and the Client-owned semantics of v1 terminal tool-call content. Terminal authentication remains separate under `capabilities.auth.terminal`.
+* Remove `pattern` from elicitation string properties. MCP's string schema, which the form schema is based on, does not have it.
+* Add [Agent-owned, display-only terminal output](https://agentclientprotocol.com/rfds/v2/terminal-output.md). Tool calls reference terminals by `terminalId`; terminal upserts carry `command`, absolute `cwd`, replay snapshots, and exit status; terminal output chunks append independently base64-encoded bytes. The display surface is baseline v2 and does not add Client execution methods. Its one control is the opt-in `terminal/cancel` from [background work](https://agentclientprotocol.com/rfds/v2/background-work.md).
+* Make [plan variants](https://agentclientprotocol.com/rfds/v2/plan-variants.md) the default v2 plan shape by replacing the old `plan` session update with item-based `plan_update`.
+* Replace the v1 split between `tool_call` and `tool_call_update` with a single [tool-call update](https://agentclientprotocol.com/rfds/v2/tool-call-updates.md) upsert shape keyed by `toolCallId`.
+* Add [tool-call content chunks](https://agentclientprotocol.com/rfds/v2/tool-call-updates.md) so Agents can stream individual `ToolCallContent` items that append to a tool call.
+* Replace the v1 `Diff` `oldText` / `newText` shape with [diff file states](https://agentclientprotocol.com/rfds/v2/diff-file-states.md): optional Git `--patch` text (`git_patch`) plus structured file operations for add, delete, modify, move, copy, and non-text changes.
+* Make [permission requests](https://agentclientprotocol.com/rfds/v2/permission-requests.md) carry a required prompt `title` and optional extensible `subject` tagged union. Tool-call permissions use `subject.type: "tool_call"` with the same `ToolCallUpdate` payload shape as session updates, command permissions use `subject.type: "command"` with the command, required absolute working directory, and optional display associations, and subject-less permissions rely on the common prompt fields. If the user selects `reject_once` or `reject_always`, the Agent **MUST NOT** perform the requested operation.
+* Add [whole-message updates](https://agentclientprotocol.com/rfds/v2/message-updates.md) for `user_message`, `agent_message`, and `agent_thought` alongside streamed chunks. Message updates are upserts keyed by `messageId`; their `content` arrays replace current message content, while chunks append to the current content.
+* Apply the top-level `_meta` of upsert updates as a [metadata patch](https://agentclientprotocol.com/rfds/v2/meta-patches.md): omission leaves it unchanged, `null` clears it, and an object patches stored metadata by top-level key, where a key set to `null` is removed and any other value replaces that key whole.
+* Require [message IDs](https://agentclientprotocol.com/rfds/message-id.md) on streamed message chunks.
+* Acknowledge [prompt insertion](https://agentclientprotocol.com/rfds/v2/prompt.md) by returning the inserted user message's `messageId` from `session/prompt`, without waiting for foreground work to finish. Live user-message updates use the same ID; retention remains optional. Prompts sent during active work are inserted or held in order, not rejected.
+* Report foreground activity with [`state_update`](./prompt.mdx) (`running`, `idle`, `requires_action`), and move the stop reason from the `session/prompt` response to the idle update. A fourth state, `unknown`, reports that the Agent can no longer observe the foreground work.
+* Report [failures after prompt insertion](https://agentclientprotocol.com/rfds/v2/prompt.md#report-failures-after-insertion) by ending foreground work with an idle `state_update` whose `stopReason` is `error`, carrying an optional JSON-RPC error object. A JSON-RPC error on `session/prompt` always means the message was not inserted.
+* Do not use JSON-RPC 2.0 batches. Each transport message is a single request, notification, or response, and receivers reject an array with `-32600`, as MCP does since 2025-06-18.
+* Require a string or integer request ID. `null` is no longer a valid ID for a request.
+* Make five error rules requirements that v1 only recommended: `-32601` for a method the receiver does not implement or did not advertise, `-32002` for a session that does not exist or is not active on the connection, `-32600` for a request other than `initialize` before initialization completes, `-32602` for a `systemPrompt` the Agent cannot accept, and `-32602` for an invalid `session/list` cursor. Agents also reject an `initialize` repeated after another request with `-32600`.
+* Make [enums and tagged unions open](https://agentclientprotocol.com/rfds/v2/enum-variant-extension.md) where a safe fallback exists: `_`-prefixed values are for extensions, and other unknown values are reserved for future ACP versions.
+* Add the `cancelled` status for tool calls and plan entries.
+* Add [background work](https://agentclientprotocol.com/rfds/v2/background-work.md): a `paused` tool call status, opt-in `capabilities.cancel` on tool calls and terminals with `tool_call/cancel` and `terminal/cancel`, and a `background` list on state snapshots.
+* Add the [`replay_complete`](./session-replay-complete.mdx) session update, which marks the end of the history replay requested by `session/resume`. A replay that ends without it and without a successful response is truncated.
+* Add [subagent sessions](https://agentclientprotocol.com/rfds/subagents.md) to the v2 baseline, without a capability. `subagent_update` announces a child session on its parent, `session_message` and `session_message_chunk` report messages between sessions, `session` tool call content links a tool call to a session, and a child's `capabilities.cancel` permits `session/cancel` for that child. v1 keeps them behind the Client's `subagents` capability. The rules are on the v2 [Subagents](https://agentclientprotocol.com/protocol/v2/subagents.md) page.
+* Add an optional [`idempotencyKey`](./idempotency-keys.mdx) to `session/prompt`. Agents that advertise `capabilities.session` return the original `messageId` for a recorded insertion and reject a malformed key with `-32602`. If the Agent has forgotten the key, a retry is a new submission.
+* Add `availableCommands` to `session/new` and `session/resume` responses, make `configOptions` in those responses a non-null array, and add `type` discriminators to commands (`command`) and command input (`text`).
+* Remove the Client `session.notices`, `session.compaction`, and `session.configOptions.boolean` capabilities. Notices, compaction updates, and boolean config options need no Client capability.
+* Handle an unknown elicitation `action` as `cancel`. In v1 an Agent could not treat it as a known action.
+* Require exactly one of `sessionId` and `requestId` on `elicitation/create`.
+* Answer `elicitation/create` with `-32601` when the Client has no `elicitation` capability. `-32602` stays the code for a mode the Client did not advertise.
+* Tighten schema validation where v1 was loose, for example at least one content block in `session/prompt`, `type: "object"` and `properties` in an elicitation `requestedSchema`, and at least one entry in permission `options`. The [migration guide](https://agentclientprotocol.com/protocol/v2/migration.md#content-blocks) has the full list.
+* Reject `initialize` with `-32022` (Unsupported protocol version) when no supported version is at or below the requested one, with the requested and supported versions in the error data.
+* Require a `type` discriminator on `session/set_config_option` values, and rename the config option `id` field to `configId` and its `group` field to `groupId`.
+* Make `used`, `size`, and `cost` on `usage_update` patch fields: omitted leaves a value unchanged and `null` clears it. v1 requires `used` and `size` on every update.
+* Make `status` on `compaction_update` a patch field: omitted leaves it unchanged and `null` resets it to `in_progress`. v1 requires it on every update.
+* Make `mcpServers` optional on session setup requests.
+* Cancel a deleted session's work as if the session were closed. v1 left this to the implementation.
+* Narrow the `refusal` stop reason. It no longer says that the user prompt and what followed it are left out of the next prompt.
+* Reject a prompt that contains a content type the Agent did not advertise with `-32602`. v1 put the restriction only on Clients.
+* Require identifiers to be unique within their list: command names, authentication `methodId` values, permission `optionId` values, and config option, value, and group IDs.
+* Require receivers to ignore a `$/cancel_request` for a request ID that is unknown or already answered.
+* Clean up capability naming and organization:
+  * Use a single `capabilities` field in both `initialize` params and results, replacing the v1-style `clientCapabilities` and `agentCapabilities` fields.
+  * Require implementation metadata in both `initialize` params and results with a single role-agnostic `info` field, replacing the v1-style `clientInfo` and `agentInfo` fields so agent-to-agent and other symmetric ACP connections do not need role-specific field names.
+  * Group authentication methods under `auth/*`: v2 uses `auth/login` and `auth/logout` instead of v1's top-level `authenticate` and `logout` method names. An Agent that returns a non-empty `authMethods` list advertises the authentication surface and **MUST** implement both methods; if the field is omitted or empty, Clients **MUST NOT** call either method. There is no `capabilities.auth.logout` support marker, and `capabilities.auth` remains orthogonal for authentication-related extensions. The generated request and response type names follow the grouped method naming as `LoginAuthRequest` / `LoginAuthResponse` and `LogoutAuthRequest` / `LogoutAuthResponse`.
+  * Rename the authentication method descriptor's `id` to `methodId`, make its `type` discriminator required, and advertise Client support for `terminal` methods with a `capabilities.auth.terminal` object marker.
+  * Change a terminal authentication method's `env` from an object that maps names to values to an array of `{ name, value }` entries.
+  * Use concise capability group names such as `session` and `auth`, replacing names like `sessionCapabilities`.
+  * Make `session` optional so Agents that only expose non-session method surfaces can omit it.
+  * Require the baseline session lifecycle methods when `session` is present: `session/new`, `session/list`, `session/resume`, `session/close`, `session/prompt`, `session/cancel`, and `session/update`.
+  * Remove `session/load` from v2. `session/resume` handles both no-replay resume and full replay by using the optional `replayFrom` cursor from the [Session Resume Replay](https://agentclientprotocol.com/rfds/v2/session-resume-replay.md) RFD.
+  * Move optional session-scoped capability groups under `session`, including `prompt` and `mcp` as `session.prompt` and `session.mcp`.
+  * Represent support markers as capability objects instead of booleans. Supplying `{}` means supported, while omission or `null` means unsupported. Booleans remain appropriate for actual data or configuration inside an already-advertised capability.
+* Align MCP server transports with the current MCP transport model:
+  * Remove the deprecated HTTP+SSE MCP transport from v2.
+  * Make stdio an explicit `session.mcp.stdio` capability so Agents that cannot launch local subprocesses can opt out.
+  * Require MCP server configurations to include a `type` discriminator, including `type: "stdio"`, so unknown future transports can be preserved as extension/future variants.
+  * Keep HTTP as the remote MCP server transport capability.
+  * Require each server `name` to be unique within `mcpServers` and a stdio `command` to be an absolute path. Agents reject either with `-32602`.
+* Unify ID naming and typing across the v2 schema. Protocol fields should use domain-specific ID names such as `messageId`, `toolCallId`, `planId`, `terminalId`, `configId`, and `methodId` rather than a generic `id` whenever the field identifies a protocol entity or references another resource.
+
+## Shiny future
+
+> How will things play out once this feature exists?
+
+There is a lot of work to do, especially on the SDK side, to support both versions, but it is likely that we should be able to allow Agents specifically to target v2 APIs and gracefully fall back to v1 messages for v1 clients, to avoid huge support issues.
+
+However, once all of this work is in place, it should be much easier to make additional breaking changes in the future when necessary, we've been kind of letting this build up given the effort required for the entire ecosystem, but the ACP maintainers will be charting a course forward to make this as smooth as possible!
+
+## Implementation details and plan
+
+> Tell me more about your implementation. What is your detailed implementation plan?
+
+### v2 + v1 Schema publishing
+
+I created the initial [draft of the v2 schema](https://github.com/agentclientprotocol/agent-client-protocol/pull/1099) as a direct duplicate of v1. The side-by-side Rust types still make the schema differences explicit as v2 evolves.
+
+The Rust schema does not provide cross-version conversion. Even initialize-request normalization depends on SDK routing policy, while many v2 lifecycle and update semantics require state that a schema-level conversion cannot supply. SDKs supporting both versions should expose explicit versioned implementations or build a purpose-specific adapter at their runtime boundary.
+
+Both schemas are published with each release. While v2 was a Draft, SDKs exposed it as opt-in, off by default, and labeled unstable, and v2 was not meant to ship without feature flags.
+
+In Preview, v2 is ready to build on and is not frozen. Agents can serve v2 to any Client that requests it, because version negotiation decides what each connection speaks. Clients choose when to request v2, and we suggest keeping that choice opt-in for users while Preview feedback comes in.
+
+### SDK Support
+
+With the needed breaking changes, as much as possible I am targeting having a consistent API surface for Agents, since they will want to target v2 APIs but still support v1 clients. Because of how the version negotiation works, if we can achieve the same thing for clients that will be great, but if not, they will at least be provided clear version entry points.
+
+### Implementations
+
+These were checked on 2026-11-20.
+
+* The [Rust SDK](https://github.com/agentclientprotocol/rust-sdk) has v2 behind the `unstable_protocol_v2` feature, and the [TypeScript SDK](https://github.com/agentclientprotocol/typescript-sdk) has it under `@agentclientprotocol/sdk/experimental/v2`. Both have routers that negotiate the version and send each connection to a v1 or v2 implementation.
+* The [Claude Agent adapter](https://github.com/agentclientprotocol/claude-agent-acp) and the [Codex adapter](https://github.com/agentclientprotocol/codex-acp) serve v2 next to v1.
+* [Zed](https://github.com/zed-industries/zed) has a v2 Client behind its `acp-beta` feature flag.
+
+## Frequently asked questions
+
+> What questions have arisen over the course of authoring this document or during subsequent discussions?
+
+## Revision history
+
+* 2026-12-09: Made `used` and `size` on `usage_update` patch fields, so an update can carry only the usage values that changed.
+* 2026-11-20: Moved to Preview with the fifteen RFDs this one tracks. Replaced the plan for publishing the schemas with the Preview rollout guidance and added the implementations.
+* 2026-11-20: Added changes that the list missed and the migration guide already records: two more error rules that became requirements, the elicitation scope and capability rules, the `id` to `configId` rename, session deletion, the narrower `refusal`, the prompt content type rejection, the uniqueness rules, late `$/cancel_request`, and the MCP server `name` and `command` rules. Corrected the terminal output entry, which said there are no control methods.
+* 2026-11-19: Made `status` on `compaction_update` a patch field, so every upsert requires only its ID.
+* 2026-11-19: Removed the MCP revamp from this RFD. That work will be additive and does not need a breaking change.
+* 2026-11-19: Added the changes that the list missed: non-null request IDs, the error rules that became requirements, the removed Client capabilities, the terminal authentication `env` shape, the unknown elicitation `action` rule, and schema validation. Corrected the entry on setup responses, where only `availableCommands` is new.
+* 2026-11-17: Removed `pattern` from elicitation string properties in v2, to match MCP's string schema.
+* 2026-11-17: Added Subagent Sessions to the v2 Preview scope and to the change list, together with the `unknown` state. The v2 rules are on the v2 [Subagents](https://agentclientprotocol.com/protocol/v2/subagents.md) page.
+* 2026-11-17: Added `idempotencyKey` on `session/prompt` to the change list now that it is in the v2 schema.
+* 2026-11-13: Added the v2 Idempotency Keys RFD for retry classes on every method and an optional `idempotencyKey` on `session/prompt`.
+* 2026-11-13: Added the `replay_complete` session update to the change list now that it is in the v2 schema.
+* 2026-11-13: Added the v2 Replay Complete Signal RFD for a `replay_complete` update that marks the end of history replay on `session/resume`.
+* 2026-10-30: Added the v2 Background Work changes to the change list now that they are in the v2 schema.
+* 2026-10-30: Added the config option `type`/`groupId` changes and the `usage_update.cost` patch semantics to the change list.
+* 2026-10-29: Scoped the v2 Preview to the RFDs with breaking changes. Remote Transports and other additive work no longer block v2, and transport-specific reliability requirements belong to each transport.
+* 2026-10-29: Dropped JSON-RPC batches from v2, following MCP.
+* 2026-10-29: Reconciled the v2 change list with the migration guide, adding open enums, `state_update`, `cancelled` statuses, setup-response commands, `-32022`, optional `mcpServers`, and the auth method descriptor changes. ID examples now use stable fields only.
+* 2026-10-27: The v2 Background Work RFD now adds a `paused` tool call status, leaves agent-internal housekeeping out of the `background` list, and defines how permission requests for background work are identified.
+* 2026-10-26: The v2 Background Work RFD now lists background terminals, adds opt-in `terminal/cancel`, and defines ordering rules and background subagent listing.
+* 2026-10-21: Added the v2 Background Work RFD for tool calls that outlive foreground work, individual tool-call cancellation, and a `background` list on state snapshots.
+* 2026-10-13: Added the v2 Metadata Patches RFD so a top-level `_meta` object on an upsert patches stored metadata by key instead of replacing it.
+* 2026-10-01: Recorded that failures after prompt insertion end foreground work with an `error` stop reason that carries an optional JSON-RPC error.
+* 2026-10-12: Specified that every `git_patch` path, including rename and copy headers, is absolute with no `a/` or `b/` prefix, and otherwise follows Git, including `/dev/null` and path quoting.
+* 2026-09-30: Removed NES-specific capability and optional-session examples; `session` remains optional for Agents exposing non-session method surfaces.
+* 2026-07-20: Clarified `git_patch` and renamed its payload from `diff` to `text`.
+* 2026-07-20: Clarified that `idle` means ready for a new prompt while background updates may continue; steering and queueing remain separate concerns.
+* 2026-07-20: Scoped the v2 authentication surface to Agents that return one or more valid `authMethods`; those Agents must implement both `auth/login` and `auth/logout`, while omission or an empty array means Clients must not call either method.
+* 2026-07-14: Added the v2 Terminal Output RFD for Agent-owned, display-only terminal output.
+* 2026-07-02: Added the v2 Diff File States RFD for renderable git patches, structured file operations, and non-text file changes.
+* 2026-07-02: Moved the v2 RFD collection to Active.
+* 2026-07-02: Added the v2 Permission Requests RFD for required permission titles, optional structured subjects, and tool-call permission subjects.
+* 2026-07-02: Added the v2 Session Resume Replay RFD and recorded that `session/resume` replaces `session/load` in v2 by using optional `replayFrom` cursors.
+* 2026-07-02: Added the v2 Required Session Methods RFD and recorded that `session/list`, `session/resume`, and `session/close` are baseline when `session` is present.
+* 2026-06-30: Recorded the v2 ID unification principle: prefer domain-specific ID field names.
+* 2026-06-25: Recorded the v2 initialize information cleanup: required role-agnostic `info` in both params and results, replacing `clientInfo` and `agentInfo`.
+* 2026-06-25: Recorded the v2 authentication method cleanup: grouped `auth/login` and `auth/logout` method names replace v1's top-level `authenticate` and capability-gated `logout`, with matching generated type names for login and logout auth requests and responses.
+* 2026-06-09: Added tool-call content chunks for streaming individual `ToolCallContent` items.
+* 2026-06-09: Added the v2 Message Updates and Chunks RFD to define whole-message upserts alongside streamed message chunks.
+* 2026-06-08: Added the v2 Tool Call Updates RFD to make `tool_call_update` the single upsert-style tool-call session update.
+* 2026-06-05: Recorded the v2 capability cleanup: unified initialize capability fields, optional `session` support for NES-only agents, session-scoped `prompt` and `mcp` capabilities, object-shaped support markers, explicit `session.mcp.stdio`, removal of deprecated MCP SSE transport, and tagged MCP server transport configs.
+* 2026-06-02: Recorded the v2 decision to follow JSON-RPC 2.0 batch request and notification behavior.
+* 2026-06-02: Recorded the v2 decision to remove Client filesystem and terminal execution capabilities, methods, and Client-owned terminal tool-call content.
+* 2026-06-02: Added the v2 Plan Variants RFD to make item-based `plan_update` the default v2 plan shape.
+* 2026-06-01: Recorded that model selection should remain represented by session config options instead of a dedicated selector API.
+* 2026-05-28: Recorded the v2 decision to remove session modes in favor of session config options
+* 2026-05-06: Initial draft

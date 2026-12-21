@@ -1,0 +1,216 @@
+// 8E3: the per-connection Agents discovery handlers out of attachView.
+// The moved bodies are the pre-extraction text; only closure access became
+// `ctx.*`. `openSavedSession` moves with its only caller; the per-connection
+// `agentsSession`, overlay maps and facts/auth subscriptions stay on the
+// connection. No module-scope mutable state.
+
+import type { AgentsIntent } from "../../agentsView/contract.js";
+import type { ChatApplication } from "../../application/chatApplication.js";
+import type { HostMessage } from "../../wire/protocol.js";
+import { noticeFrame } from "../../messages/noticeFrames.js";
+import type { AgentsSession } from "../agentsSession.js";
+import { AGENTS_STATUS_TEXT } from "../agentsCopy.js";
+import { hostStatusSink } from "../../messages/deliveryMessages.js";
+import type { ProjectRuntimes } from "../projects.js";
+import type { ActivationPorts } from "../projectTypes.js";
+import type { ProjectRuntime } from "../projectTypes.js";
+import type { AuthorizedMemberFor } from "./authorizedMember.js";
+import type { ConnectionState } from "../connectionState.js";
+import type { ConnectionAccess } from "../connectionAccess.js";
+import { openSessionOutcomeEffects, type OpenSessionMessageKey } from "../../sessionTree/openSession.js";
+
+
+export const AGENTS_DISCOVERY_COMMANDS = [
+  "agents/toggle-expand",
+  "agents/refresh",
+  "agents/load-more",
+  "agents/retry",
+  "agents/consent",
+  "agents/authenticate",
+  "agents/copy-result",
+  "agents/forget-session",
+  "agents/open-session",
+] as const;
+
+export type AgentsDiscoveryCommand = (typeof AGENTS_DISCOVERY_COMMANDS)[number];
+
+type AgentsDiscoveryAuthorized = AuthorizedMemberFor<AgentsDiscoveryCommand>;
+
+/** The connection facts this family reads. The reassigned connection facts are the shared
+ * `state` record (N-2), so a read is always the live value. */
+export type AgentsDiscoveryHandlersCtx = {
+  readonly deps: {
+    readonly projects: ProjectRuntimes;
+  };
+  readonly agentsSession: AgentsSession;
+  readonly send: (message: unknown) => void;
+  readonly post: (message: HostMessage) => void;
+  readonly loadOverlays: Map<string, string>;
+  readonly seenOpenInFlight: Set<string>;
+  /** 4G: this connection's tab id (the unsupported-open sentence is its answer). */
+  readonly tabId: string;
+  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
+  postAgents(force?: boolean): void;
+  activationPorts(runtime: ProjectRuntime): ActivationPorts;
+  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
+  ensureAuthSubscribed(runtime: ProjectRuntime): void;
+  readonly state: Pick<ConnectionState, "view" | "focusedChatId">;
+} & Pick<ConnectionAccess, "runSafely" | "centerOf">;
+
+export type AgentsDiscoveryHandlers = {
+  handle(authorized: AgentsDiscoveryAuthorized): void;
+};
+
+export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): AgentsDiscoveryHandlers {
+  /** The shared effects' row status, written through the Agents session. */
+  function noteOutcomeStatus(agentName: string, effects: ReturnType<typeof openSessionOutcomeEffects>): void {
+    if (effects.rowStatus !== undefined) ctx.agentsSession.noteStatus(agentName, AGENTS_STATUS_TEXT[effects.rowStatus]);
+  }
+
+  /** The shared catalogue notice, raised at the project center for this tab. */
+  function raiseNotice(projectId: string, key: OpenSessionMessageKey): void {
+    const center = ctx.centerOf(projectId);
+    if (center === undefined) return;
+    hostStatusSink(center).raise(key, { kind: "project", projectId }, undefined, {
+      targetTabId: ctx.tabId,
+    });
+  }
+
+  async function openSavedSession(projectId: string, agentName: string, cwd: string, sessionId: string): Promise<void> {
+    const runtime = ctx.deps.projects.get(projectId);
+    if (runtime === undefined) {
+      noteOutcomeStatus(agentName, openSessionOutcomeEffects({ kind: "outcome", status: "unknown-agent" }));
+      return;
+    }
+    const target = ctx.agentsSession.openTarget(agentName, cwd, sessionId);
+    if (target === undefined) {
+      noteOutcomeStatus(agentName, openSessionOutcomeEffects({ kind: "refusal", reason: "stale" }));
+      return;
+    }
+    if (target.kind === "refuse") {
+      const effects = openSessionOutcomeEffects({
+        kind: "refusal",
+        reason: target.reason,
+        ...(target.reason === "consent-revoked" ? { entry: target.entry } : {}),
+      });
+      noteOutcomeStatus(agentName, effects);
+      if (target.reason === "list-only" && effects.noticeKey !== undefined) raiseNotice(projectId, effects.noticeKey);
+      return;
+    }
+    const { application } = runtime.activate(ctx.activationPorts(runtime));
+    ctx.ensureFactsSubscribed(runtime, application);
+    ctx.ensureAuthSubscribed(runtime);
+    const label = target.label;
+    let openingChatId: string | undefined;
+    let outcome: Awaited<ReturnType<typeof application.service.openSession>>;
+    try {
+      outcome = await application.service.openSession({
+        agentName,
+        cwd,
+        sessionId,
+        label,
+        via: target.via,
+        onRegistered: chatId => {
+          openingChatId = chatId;
+          ctx.loadOverlays.set(chatId, label);
+          ctx.presentLiveChat(runtime, application, chatId);
+        },
+        onOverlay: (chatId, up) => {
+          if (up) ctx.loadOverlays.set(chatId, label);
+          else {
+            ctx.loadOverlays.delete(chatId);
+            ctx.seenOpenInFlight.delete(chatId);
+          }
+          ctx.post({ t: "load/overlay", chatId, up, label: up ? label : null });
+        },
+      });
+    } finally {
+      // Every path lifts this tab's overlay, even one where the service
+      // short-circuited before its own down transition.
+      if (openingChatId !== undefined && ctx.loadOverlays.delete(openingChatId)) {
+        ctx.seenOpenInFlight.delete(openingChatId);
+        ctx.post({ t: "load/overlay", chatId: openingChatId, up: false, label: null });
+      }
+    }
+    const present = (chatId: string): void => {
+      if (!(ctx.state.view === "show-chat" && ctx.state.focusedChatId === chatId) && application.registry.get(chatId) !== undefined) {
+        ctx.presentLiveChat(runtime, application, chatId);
+      }
+      ctx.postAgents();
+    };
+    switch (outcome.status) {
+      case "opened":
+      case "focused":
+      case "kept":
+        present(outcome.chatId);
+        return;
+      case "unsupported": {
+        const effects = openSessionOutcomeEffects({ kind: "outcome", status: "unsupported" });
+        noteOutcomeStatus(agentName, effects);
+        if (effects.noticeKey !== undefined) raiseNotice(projectId, effects.noticeKey);
+        return;
+      }
+      case "unknown-agent":
+        noteOutcomeStatus(agentName, openSessionOutcomeEffects({ kind: "outcome", status: "unknown-agent" }));
+        return;
+      case "consent-required":
+        noteOutcomeStatus(agentName, openSessionOutcomeEffects({ kind: "outcome", status: "consent-required", entry: outcome.entry }));
+        return;
+      case "failed": {
+        const effects = openSessionOutcomeEffects({
+          kind: "outcome",
+          status: "failed",
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+        });
+        noteOutcomeStatus(agentName, effects);
+        if (effects.noticeKey !== undefined) ctx.send({ ...noticeFrame(effects.noticeKey), tone: "error" });
+        ctx.postAgents();
+        return;
+      }
+    }
+  }
+
+  function handle(authorized: AgentsDiscoveryAuthorized): void {
+    switch (authorized.command) {
+      case "agents/toggle-expand":
+      case "agents/refresh":
+      case "agents/load-more":
+      case "agents/retry":
+      case "agents/consent":
+      case "agents/authenticate": {
+        // The per-connection session owns slots, statuses and the
+        // snapshot re-projection. The intent's agentName was membership-checked
+        // by the authority chain; the operation id never crosses the wire.
+        ctx.runSafely(authorized.command, ctx.agentsSession.handle(authorized.intent as AgentsIntent));
+        return;
+      }
+      case "agents/copy-result": {
+        // The page reports the clipboard outcome it observed;
+        // the host echoes it as that row's one-shot status. Nothing mutates.
+        const intent = authorized.intent as Extract<AgentsIntent, { command: "agents/copy-result" }>;
+        ctx.agentsSession.copyResult(intent);
+        return;
+      }
+      case "agents/forget-session": {
+        // Local metadata only. The host re-checks the
+        // row's source and the entry's existence before one history.forget.
+        const intent = authorized.intent as Extract<AgentsIntent, { command: "agents/forget-session" }>;
+        ctx.runSafely("agents/forget-session", ctx.agentsSession.forget(intent));
+        return;
+      }
+      case "agents/open-session": {
+        // The explicit reopen. The validator matched the exact
+        // current row; the host derives the method and label.
+        const intent = authorized.intent as Extract<AgentsIntent, { command: "agents/open-session" }>;
+        // An explicit action supersedes the previous copy/forget status.
+        ctx.agentsSession.clearStatus(intent.agentName);
+        ctx.runSafely(
+          "agents/open-session",
+          openSavedSession(authorized.target.projectId, intent.agentName, intent.cwd, intent.sessionId),
+        );
+        return;
+      }
+    }
+  }
+  return { handle };
+}

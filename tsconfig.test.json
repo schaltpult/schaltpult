@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist-test",
+    "rootDir": ".",
+    // The unused-symbol flags apply to src only for now; test cleanup is separate (Phase 2).
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "types": ["node", "mocha"],
+    "noEmit": false,
+    "sourceMap": false,
+    "incremental": true,
+    "tsBuildInfoFile": "dist-test/.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["test/browser"]
+}

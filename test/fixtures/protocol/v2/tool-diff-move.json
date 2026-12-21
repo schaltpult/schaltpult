@@ -1,0 +1,19 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_move",
+  "kind": "move",
+  "status": "completed",
+  "content": [
+    {
+      "type": "diff",
+      "changes": [
+        {
+          "operation": "move",
+          "oldPath": "/home/user/project/src/old-name.ts",
+          "path": "/home/user/project/src/new-name.ts",
+          "fileType": "text"
+        }
+      ]
+    }
+  ]
+}

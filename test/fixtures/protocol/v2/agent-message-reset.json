@@ -1,0 +1,10 @@
+{
+  "sessionUpdate": "agent_message",
+  "messageId": "msg_agent_c42b9",
+  "content": [
+    {
+      "type": "text",
+      "text": "C"
+    }
+  ]
+}

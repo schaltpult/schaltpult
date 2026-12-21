@@ -1,0 +1,8 @@
+{
+  "spec": ["dist-test/**/*.test.js"],
+  "ignore": ["dist-test/test/soak/**"],
+  "timeout": 10000,
+  "parallel": true,
+  "jobs": 4,
+  "require": ["dist-test/test/support/processGuard.js"]
+}

@@ -1,0 +1,19 @@
+# Build outputs — tsc emissions land next to sources when a test-compile
+# runs with noEmit disabled; the webpack/extension bundle belongs in dist/.
+# webpack.config.js is the only intentional tracked .js source.
+*.js
+!webpack.config.js
+dist/
+dist-test/
+*.vsix
+node_modules/
+test-results/
+.planning/tmp/
+*.js.map
+.vsix-version
+.vscode-test/
+# Website screenshots, videos and tutorial assets: generated (npm run screenshots / videos / tutorials), never committed
+website/src/assets/screenshots/
+website/src/assets/tutorials/
+website/src/data/screenshots/
+website/src/assets/videos/

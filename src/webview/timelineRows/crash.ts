@@ -1,0 +1,38 @@
+// The crash row. Moved out of createTimelineView; it reads only what its
+// parameters carry.
+
+import { h } from "../dom.js";
+import { STDERR_CAP } from "./stderr.js";
+import type { Item, RowCacheState, TimelineEnv } from "../timelineView.js";
+
+/** The prominent crash item: snippet pre-expanded, Reconnect action. */
+export function buildCrashRow(item: Item, env: TimelineEnv, rowCache: RowCacheState): HTMLElement {
+  const id = typeof item.id === "string" ? item.id : "";
+  env.onCrashSeen();
+  // Prominent crash item, snippet pre-expanded, Reconnect action
+  const row = h("div", "row crash");
+  row.dataset.id = id;
+  const title = h("div");
+  title.textContent = "⚠ Agent process exited unexpectedly";
+  const text = h("div", "text");
+  const raw = String(item.text ?? "");
+  const tail = raw.length > STDERR_CAP ? raw.slice(raw.length - STDERR_CAP) : raw;
+  text.textContent = tail;
+  const reconnect = h("button", "btn-secondary");
+  reconnect.textContent = "Reconnect";
+  // One intent per activation. The row is never removed
+  // optimistically; busy clears only when the host fact changes.
+  if (rowCache.reconnectInFlight) {
+    reconnect.setAttribute("aria-busy", "true");
+    reconnect.setAttribute("aria-disabled", "true");
+  }
+  reconnect.addEventListener("click", () => {
+    if (rowCache.reconnectInFlight) return;
+    rowCache.reconnectInFlight = true;
+    reconnect.setAttribute("aria-busy", "true");
+    reconnect.setAttribute("aria-disabled", "true");
+    env.emit("chat/reconnect", { chatId: env.chatId() });
+  });
+  row.append(title, text, reconnect);
+  return row;
+}

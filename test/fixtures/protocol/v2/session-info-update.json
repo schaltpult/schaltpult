@@ -1,0 +1,11 @@
+{
+  "sessionUpdate": "session_info_update",
+  "title": "Implement user authentication",
+  "_meta": {
+    "com.example/tags": [
+      "feature",
+      "auth"
+    ],
+    "com.example/priority": "high"
+  }
+}

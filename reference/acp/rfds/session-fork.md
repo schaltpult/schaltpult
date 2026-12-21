@@ -1,0 +1,232 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# Forking of existing sessions
+
+* Author(s): [@josevalim](https://github.com/josevalim)
+* Champion: [@benbrandt](https://github.com/benbrandt)
+
+## Elevator pitch
+
+> What are you proposing to change?
+
+We propose adding the ability to "fork" a new session based on an existing one.
+This will allow us to use the current conversation as context to generate pull
+request descriptions, summaries, etc. without polluting the user history.
+
+## Status quo
+
+> How do things work today and what problems does this cause? Why would we change things?
+
+Imagine we want to summarize the current conversation to use it in a future chat. If we send a message
+asking for the summary, it will become part of its context, affecting future user interactions.
+Therefore we want to be able to fork a session, issue additional messages, and then close the fork.
+
+## What we propose to do about it
+
+> What are you proposing to improve the situation?
+
+Add a `session/fork` method.
+
+## Shiny future
+
+> How will things play out once this feature exists?
+
+We will be able to implement functionality that requires using the current chat
+without polluting its history, ranging from summaries to potentially subagents.
+
+A client that forks at a [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md) can also offer to
+edit an earlier message, regenerate a response, or branch from a reply.
+
+## Implementation details and plan
+
+> Tell me more about your implementation. What is your detailed implementation plan?
+
+The `session/fork` method creates a new session from the history of an existing one. Agents advertise it with `fork: {}` in their session capabilities: `sessionCapabilities.fork` in v1 and `session.fork` in v2. The object is reserved to declare future capabilities.
+
+A client requests a fork of a session:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "session/fork",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "cursorId": "cur_9f2c41",
+    "cwd": "/home/user/project",
+    "mcpServers": []
+  }
+}
+```
+
+`cursorId` names the position to fork at. See [The fork point](#the-fork-point).
+
+The request also takes the setup options of `session/new`: `cwd` and `mcpServers`, and, when the agent supports them, `additionalDirectories`, `systemPrompt`, and initial `configOptions`.
+
+The agent responds with the `sessionId` of the new session and the same optional data as a `session/new` response, such as config options. As with `session/new`, the new session is active once the agent responds, set up with the request's options. The client can prompt it right away, without calling `session/load` or `session/resume` first.
+
+The response carries none of the copied history. A client that shows that history replays the new session, with `session/load` in v1 or `session/resume` with `replayFrom` in v2. The replay also announces the new session's cursors. In v1, `session/resume` does not replay history, so an agent that advertises `sessionCapabilities.fork` **SHOULD** also advertise `loadSession`.
+
+An agent can reject a fork of a session, or with options, that it doesn't support. For example, it might not support a `cwd` that differs from the source session's.
+
+The draft Session Fork pages for [v1](https://agentclientprotocol.com/protocol/v1/draft/session-fork.md) and [v2](https://agentclientprotocol.com/protocol/v2/draft/session-fork.md) state the full rules.
+
+### The fork point
+
+A fork copies the source session's history up to one position, called the fork point. The new session starts with everything before the fork point and nothing after it.
+
+The client names the fork point by sending a [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md) in `cursorId`. The rules for the fork point are the same in v1 and v2.
+
+`cursorId` is optional. Omitted and `null` are equivalent. Without it, the agent chooses the fork point. A client **SHOULD** send a `cursorId` when it holds a cursor that advertises `capabilities.fork` for the position it wants.
+
+### Forking at a cursor
+
+The agent says which cursors it can fork at with a `fork` capability on the cursor:
+
+```json theme={null}
+{
+  "sessionUpdate": "cursor_update",
+  "cursorId": "cur_9f2c41",
+  "capabilities": {
+    "fork": {}
+  },
+  "anchor": {
+    "type": "user_message",
+    "messageId": "msg_user_2",
+    "position": "before"
+  }
+}
+```
+
+* `fork` is an optional, nullable capability object. Omitted or `null` means unsupported, and `{}` advertises support. It may carry `_meta`.
+* The client **MUST NOT** send a `cursorId` unless that cursor currently advertises `capabilities.fork`. The agent rejects any other `cursorId` with `-32602`, as the [session cursors RFD](https://agentclientprotocol.com/rfds/session-cursors.md#passing-a-cursor-to-a-method) requires.
+* The fork point is the cursor's position. It does not move when the source session continues.
+* The source session does not change, and its cursors stay valid.
+* The new session does not inherit the source session's cursors. The client learns the new session's cursors from `cursor_update` notifications on the new session.
+
+With a cursor, a client can build:
+
+* **Copy the conversation so far.** Fork at a cursor anchored `after` the last entity in the session, then prompt the new session for a summary or a pull request description.
+* **Edit a message.** Fork at a cursor anchored `before` the user message, then send the replacement with `session/prompt` in the new session.
+* **Regenerate a response.** Fork at the same cursor and send the original prompt again.
+* **Branch from a reply.** Fork at a cursor anchored `after` an agent message.
+
+The most common fork is at the end of the session. An agent that supports `session/fork` **SHOULD** announce a cursor with `capabilities.fork` for the end of the session:
+
+* Each time a prompt turn ends in v1 or foreground work ends in v2. The agent sends the `cursor_update` before the `session/prompt` response in v1, and before the `state_update` that reports `idle` in v2. The client then holds the cursor when the work has ended.
+* At the end of a replay, after the last replayed entity. A full replay rebuilds the session's cursors.
+
+That cursor is anchored `after` the last entity in the session. It names the end of the session at the time the agent announced it. A fork at it copies the history up to that point, also while later work runs and after later turns.
+
+An agent can't always name the end of the session with a cursor. It might hold no stored ID for the latest history, or the client might hold no entity to anchor the cursor to. The agent then announces none.
+
+To fork at the end of the session, a client sends the cursor anchored `after` the last entity it holds. A client that holds no such cursor omits `cursorId`.
+
+In v1, the cursor before a prompt the client sent on this connection is anchored `after` the entity that precedes the prompt. See [differences in v1](https://agentclientprotocol.com/rfds/session-cursors.md#differences-in-v1).
+
+Forking at a cursor adds nothing to the `session.fork` capability object. An agent that supports it announces cursors with the `fork` capability, and an agent that doesn't never announces one.
+
+### Forking without a cursor
+
+A client does not always hold a cursor for the position it wants:
+
+* The agent announced no cursor there.
+* The client has not loaded or resumed the source session, for example when it forks a session it found with `session/list`.
+* In v1, the client does not advertise `clientCapabilities.session.cursors`, so the agent sends it no cursors.
+
+The client then sends `session/fork` without a `cursorId`. The agent still forks, and it decides where:
+
+* The agent **MUST NOT** reject the request only because it has no `cursorId`.
+* The agent chooses the fork point. It **SHOULD** fork at the latest position it can. With no work running on the source session, that is the end of the history the agent holds for it.
+* While work is running on the source session, the agent **MAY** reject the request. When it accepts, the new session can contain all, part, or none of that work.
+* The response does not report the fork point.
+
+### What has shipped
+
+A survey of public repositories on 2026-12-07 found:
+
+* **Agents.** [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/fork-session.ts), [codex-acp](https://github.com/agentclientprotocol/codex-acp/blob/main/src/SessionFork.ts), [OpenCode](https://github.com/anomalyco/opencode/blob/dev/packages/cli/src/acp/service.ts), [Goose](https://github.com/aaif-goose/goose/blob/HEAD/crates/goose/src/acp/server/fork_session.rs), [Qwen Code](https://github.com/QwenLM/qwen-code/blob/HEAD/packages/harness/cli/src/acp/acpServer.ts), [Kimi Code](https://github.com/MoonshotAI/kimi-code/blob/HEAD/packages/acp-server/src/server.ts), [Mistral Vibe](https://github.com/mistralai/mistral-vibe/blob/HEAD/vibe/acp/agent.py), and [oh-my-pi](https://github.com/can1357/oh-my-pi/blob/HEAD/packages/coding-agent/src/modes/acp/acp-agent.ts) advertise `sessionCapabilities.fork` and handle `session/fork` without a `cursorId`.
+* **Clients.** [Goose Desktop](https://github.com/aaif-goose/goose/blob/HEAD/ui/desktop/src/acp/sessions.ts), [Berd](https://github.com/block/berd/blob/HEAD/src/shared/api/acpApi.ts), [T3 Code](https://github.com/pingdotgg/t3code/blob/HEAD/packages/provider-acp/src/server/adapter.ts), [DeepChat](https://github.com/ThinkInAIXYZ/deepchat/blob/HEAD/src/main/agent/acp/runtime/acpSessionController.ts), [Obsidian Agent Client](https://github.com/RAIT-09/obsidian-agent-client/blob/HEAD/src/acp/acp-client.ts), [codeg](https://github.com/spacering-net/codeg/blob/HEAD/src-tauri/src/acp/fork.rs), and [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires/blob/HEAD/src/acp/acp_client/connection/establish.rs) call `session/fork`, and [Tidewave](https://github.com/tidewave-ai/tidewave_app/blob/HEAD/tidewave-core/src/ws/acp.rs) forwards it. None of them sends a `cursorId`.
+* **Running turns.** Agents handle a fork without a cursor differently while a prompt turn is running. oh-my-pi rejects it. Codex copies the stored part of the turn and marks the turn as interrupted. OpenCode leaves out messages that are not complete.
+* **Positions.** Clients already fork at a position through `_meta` extensions that differ by agent: `jetbrains.air.fork` in claude-agent-acp and codex-acp, `conversationBefore` in Goose, and `lody.forkAtTurn`, which DeepChat sends.
+* **Cursors.** claude-agent-acp and codex-acp accept a `cursorId`. Each announces one kind of cursor, before a user message. Neither announces a cursor for the end of the session.
+
+Since the survey, both adapters announce a cursor for the end of the session: claude-agent-acp since 0.116.0 ([#1792](https://github.com/agentclientprotocol/claude-agent-acp/pull/1792)), and codex-acp since 2.13.1-preview\.9 ([#856](https://github.com/agentclientprotocol/codex-acp/pull/856)). Zed forks at that cursor behind its `acp-beta` feature flag ([zed#68078](https://github.com/zed-industries/zed/pull/68078)).
+
+### Schema and stabilization
+
+These rules change no schema type. `cursorId` is already optional on `ForkSessionRequest` in both versions.
+
+`session/fork` without `cursorId` is the form agents and clients have shipped, and it does not depend on [session cursors](https://agentclientprotocol.com/rfds/session-cursors.md). It can stabilize before them or together with them. `cursorId` and the cursor rules above stabilize with session cursors. Each version can stabilize cursors on its own schedule.
+
+## Frequently asked questions
+
+> What questions have arisen over the course of authoring this document or during subsequent discussions?
+
+**Q: Should a new method be introduced or should `session/new` be expanded?**
+
+A new method. A fork copies the history of an existing session up to a fork point, so it takes a source `sessionId` and a `cursorId`, which `session/new` has no use for. Agents advertise it with its own capability, so a client knows whether an agent can fork before it tries. Apart from that, it matches `session/new`: it takes the same setup options and returns the same response.
+
+**Q: Should fork only accept the `sessionId` or also other options, like `session/new`?**
+
+Initially, we proposed to only accept the `sessionId`. But the new session is active once the agent responds, so it needs the setup options of any running session, and an agent can't always copy them from the source session. Claude does not retain a session's MCP servers, so with only a `sessionId`, claude-agent-acp could fork only sessions that are active on the connection.
+
+Taking the options also lets a client fork a session with different ones, for example with another MCP server, when the agent supports it. An agent that doesn't can reject the request.
+
+**Q: Why does forking at a position take a cursor and not a message ID?**
+
+A message ID does not say whether the agent can fork at that message, and some positions are not at a message. A [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md) is announced only for positions the agent supports.
+[PR #629](https://github.com/agentclientprotocol/agent-client-protocol/pull/629) proposed a message ID first.
+
+**Q: Why should a client send a cursor when it holds one?**
+
+Without a cursor, the agent chooses the fork point, and the client can't know where that is:
+
+* While work is running on the source session, the agent's history grows between the client's request and the fork. The new session can contain part of a response or a tool call without its result.
+* The client's copy of the session can be behind the agent's even when the session is idle, for example when another client prompted it.
+
+A cursor names a position the client already knows, and the agent only announces a fork cursor where it can fork.
+
+**Q: Why is the cursor recommended and not required?**
+
+* **Agents and clients shipped `session/fork` before cursors existed.** A request without a cursor is the form they use, and requiring one would break them. See [What has shipped](#what-has-shipped).
+* **A client can't always hold a cursor.** See the cases in [Forking without a cursor](#forking-without-a-cursor). A client that forks a session it found with `session/list` would have to load it first, only to get a cursor.
+* **Both versions keep the same rule.** If only v2 required a cursor, `session/fork` would take different parameters in v1 and v2.
+
+For the same reasons, an agent can't refuse a request only for having no cursor. Every client that has shipped sends none.
+
+**Q: Why doesn't the response report the fork point of a fork without a cursor?**
+
+The protocol names a position with a cursor, and a cursor only helps a client that holds the source session's history. A client that holds it can usually send a cursor in the request. A client that doesn't could not place a cursor from the response.
+
+**Q: Why should an agent announce a cursor for the end of the session?**
+
+A client can only send a cursor that the agent announced. claude-agent-acp and codex-acp first announced cursors only before user messages, so the most common fork had no cursor to send. Both adapters can build a cursor for the end of the session from an ID they already store. Claude Code forks up to a transcript entry, and Codex forks up to and including a turn.
+
+Both adapters now announce one ([claude-agent-acp#1792](https://github.com/agentclientprotocol/claude-agent-acp/pull/1792), [codex-acp#856](https://github.com/agentclientprotocol/codex-acp/pull/856)). Building them confirmed this and found the cases with no cursor. Claude Code does not report the IDs of the entries a compaction stores, so the adapter has no cursor for the end until the next reply. In v1, a turn with no output gives the client no new entity to anchor to. The agent is therefore recommended, not required, to announce the cursor, and a client without one forks without a `cursorId`.
+
+**Q: Does a fork inherit the source session's cursors?**
+
+No. A fork is a new session with its own `sessionId`, and the protocol does not require a fork to keep the source session's message IDs.
+The client gets the new session's cursors from `cursor_update` notifications on that session, for example through `session/resume` with replay.
+A cheaper way to get the IDs and cursors of a new fork is an open question.
+
+### What alternative approaches did you consider, and why did you settle on this one?
+
+None for the method itself. The proposal started from the fork in the Claude Agent SDK, and agents built on other harnesses now implement it too. See [What has shipped](#what-has-shipped).
+
+The questions above cover the alternatives for the fork point.
+
+## Revision history
+
+* 2025-11-17: Mentioned capabilities format, updated FAQ.
+* 2025-11-20: Added request format and updated capabilities format.
+* 2025-12-10: Adjust fork options to align with `session/load`.
+* 2026-10-12: Clarify that a forked session is active once the agent responds, so the client does not need to resume it before prompting.
+* 2026-11-14: Added forking at a [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md), with an optional `cursorId` on `session/fork` and a `fork` cursor capability.
+* 2026-11-16: `cursorId` on `session/fork` and the `fork` cursor capability are in the v1 and v2 schemas, behind `unstable_session_fork` and `unstable_session_cursors`.
+* 2026-12-08: Recommended that clients send a `cursorId` and that agents announce a cursor for the end of the session, when work ends and at the end of a replay. Defined what an agent does with a fork that has no `cursorId`. The rules are the same in v1 and v2. Added a survey of what has shipped and a stabilization plan. The draft protocol pages and the `cursorId` schema description state the rules.
+* 2026-12-09: Stated that the `session/fork` response carries none of the copied history, and how a client replays it. Updated the survey: claude-agent-acp and codex-acp announce a cursor for the end of the session. The draft protocol pages describe `session/fork` on its own Session Fork page.
+* 2026-12-10: Recommended that a v1 agent that advertises `sessionCapabilities.fork` also advertises `loadSession`, so a client can replay a fork's history. Brought the method description and the FAQ up to date with the request and response in the schema, and linked the draft Session Fork pages.

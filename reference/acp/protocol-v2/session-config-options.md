@@ -1,0 +1,631 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# Session Config Options
+
+> Configuration selectors for Agent sessions
+
+Agents can provide an arbitrary list of configuration options for a session, which Clients show to users as selectors. Options can cover modes, models, model parameters, reasoning levels, and more.
+
+## Initial state
+
+An Agent whose session has configuration options **MUST** include them, with their current values, in `configOptions` in the `session/new` and `session/resume` responses, since a [setup response](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state) replaces the Client's list:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "sessionId": "sess_abc123def456",
+    "configOptions": [
+      {
+        "configId": "mode",
+        "name": "Session Mode",
+        "description": "Controls how the agent requests permission",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "ask",
+        "options": [
+          {
+            "value": "ask",
+            "name": "Ask",
+            "description": "Request permission before making any changes"
+          },
+          {
+            "value": "code",
+            "name": "Code",
+            "description": "Write and modify code with full tool access"
+          }
+        ]
+      },
+      {
+        "configId": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "model-1",
+        "options": [
+          {
+            "value": "model-1",
+            "name": "Model 1",
+            "description": "The fastest model"
+          },
+          {
+            "value": "model-2",
+            "name": "Model 2",
+            "description": "The most powerful model"
+          }
+        ]
+      },
+      {
+        "configId": "context_size",
+        "name": "Context Size",
+        "category": "model_config",
+        "type": "select",
+        "currentValue": "200k",
+        "options": [
+          {
+            "value": "200k",
+            "name": "200K"
+          },
+          {
+            "value": "1m",
+            "name": "1M"
+          }
+        ]
+      },
+      {
+        "configId": "brave_mode",
+        "name": "Brave Mode",
+        "description": "Skip confirmation prompts and act autonomously",
+        "type": "boolean",
+        "currentValue": false
+      }
+    ]
+  }
+}
+```
+
+**configOptions** `SessionConfigOption[]`
+
+The list of configuration options available for this session. The order of
+this array represents the Agent's preferred priority. Clients **SHOULD**
+respect this ordering when displaying options.
+
+### SessionConfigOption
+
+**configId** `string` *required*
+
+Identifier for this configuration option. **MUST** be unique within
+`configOptions`. Used when setting values.
+
+**name** `string` *required*
+
+Human-readable label the Client can display for the option, in plain text
+
+**description** `string`
+
+Optional description providing more details about what this option controls.
+It may contain Markdown.
+
+**category** `SessionConfigOptionCategory`
+
+Optional [semantic category](#option-categories) to help Clients provide
+consistent UX.
+
+**type** `string` *required*
+
+The type of input control. `select` and `boolean` are supported.
+
+**currentValue** `string | boolean` *required*
+
+The current value for this option. For `select` options this is a string value
+ID. For `boolean` options this is a boolean.
+
+**options** `SessionConfigSelectOption[] | SessionConfigSelectGroup[]`
+
+The available values for a `select` option. Required when `type` is `"select"`
+and omitted when `type` is `"boolean"`. This is either a flat array of values
+or an array of groups. Values and groups are not mixed in the same array. For
+a `select` option, Agents **MUST** offer at least one value, **MUST** keep
+each `value` unique within the option, including across groups, and
+`currentValue` **MUST** be one of them. Each group **MUST** contain at least
+one value.
+
+### SessionConfigSelectOption
+
+**value** `string` *required*
+
+The value identifier used when setting this option
+
+**name** `string` *required*
+
+Human-readable label the Client can display for this value, in plain text
+
+**description** `string`
+
+Optional description of what this value does. It may contain Markdown.
+
+### Grouped select options
+
+Select options can be grouped under labeled headers. Each
+`SessionConfigSelectGroup` requires `groupId`, a plain-text `name`, and an `options` array containing
+the same `SessionConfigSelectOption` objects used by flat selects. A group's `_meta` is
+optional. Value descriptions and `_meta` remain optional as described above. Each `groupId` **MUST** be unique within the option.
+
+```json theme={null}
+{
+  "options": [
+    {
+      "groupId": "recommended",
+      "name": "Recommended",
+      "options": [
+        {
+          "value": "model-1",
+          "name": "Model 1",
+          "description": "Fast for everyday tasks"
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Boolean config options
+
+Boolean config options use `type: "boolean"` for simple on/off toggles:
+
+```json theme={null}
+{
+  "configId": "brave_mode",
+  "name": "Brave Mode",
+  "description": "Skip confirmation prompts and act autonomously",
+  "type": "boolean",
+  "currentValue": true
+}
+```
+
+## Option categories
+
+Each config option **MAY** include a `category` field. Categories are semantic metadata intended to help Clients provide consistent UX, such as attaching keyboard shortcuts, choosing icons, or deciding placement.
+
+> [!WARNING]
+>
+> Categories are for UX purposes only and **MUST NOT** be required for
+> correctness. Clients **MUST** handle missing or unknown categories gracefully.
+
+Category names beginning with `_` are free for custom use (e.g., `_com.example/category`). Category names that do not begin with `_` are reserved for the ACP spec.
+
+| Category | Description |
+| - | - |
+| `mode` | Session mode selector |
+| `model` | Model selector |
+| `model_config` | Model-related parameter, such as context size |
+| `speed` | Response speed selector, such as a fast mode toggle |
+| `thought_level` | Thought/reasoning level selector |
+
+Clients **SHOULD** render `model_config` options near the `model` selector, such as in the same popover or panel. No capability negotiation is required for category values.
+
+Agents **SHOULD** list the values of a `select` `thought_level` option from lowest to highest.
+
+When multiple options share the same category, Clients **SHOULD** use the array ordering to resolve ties, preferring earlier options in the list for prominent placement or keyboard shortcuts.
+
+### Speed options
+
+Agents use the `speed` category for an option that changes how fast the model responds, such as a fast mode toggle or a speed selector. In a `boolean` `speed` option, `true` is the faster setting. See the [RFD](https://agentclientprotocol.com/rfds/speed-config-category.md).
+
+Agents **SHOULD** list the values of a `select` `speed` option from slowest to fastest.
+
+Agents **SHOULD NOT** use `speed` for an option that mainly selects a model, reasoning level, or session mode, even when its values differ in speed. Use `model`, `thought_level`, or `mode` for those.
+
+A `speed` option can depend on other options. For example, an Agent can offer it only for some models. The Agent reports such changes in the complete `configOptions` list, as for any other option.
+
+Clients **SHOULD** render `speed` options near the `model` selector, as with `model_config`. Clients **MAY** also show the current speed outside the option list, such as an icon while a `boolean` `speed` option is `true`.
+
+## Option ordering
+
+The order of the `configOptions` array is significant. Agents **SHOULD** place higher-priority options first in the list.
+
+Clients **SHOULD**:
+
+* Display options in the order provided by the Agent
+* Use ordering to resolve ties when multiple options share the same category
+* If displaying a limited number of options, prefer those at the beginning of the list
+
+## Default values and graceful degradation
+
+Every configuration option's `currentValue` is the value the Agent is using. It changes only through a setup response, a `session/set_config_option` response, or a `config_option_update` notification. Agents **MUST** be able to operate with it, even if:
+
+* The Client doesn't support configuration options
+* The Client chooses not to display certain options
+* The Client receives an option type it doesn't recognize
+
+Option `type` values can be custom or future variants. Custom option types **MUST** begin with `_`. Unknown non-underscore option types are reserved for future ACP variants. If a Client receives an option with an unrecognized `type`, it **SHOULD** preserve the raw option when storing, replaying, proxying, or forwarding session state, and otherwise ignore that option. The Agent keeps using its `currentValue`.
+
+## Setting a config option
+
+The current value of a config option can be changed at any point during a session.
+
+Agents that advertise config options for a session the Client created or resumed **MUST** support `session/set_config_option` for it. Clients **MUST NOT** call it otherwise and **MUST** only send an advertised `configId`. Agents **MUST** reject an unknown `configId` or invalid value, including an unsupported value `type` or a `type` that doesn't match the option, with `-32602` and leave the configuration unchanged.
+
+For a [child session](https://agentclientprotocol.com/protocol/v2/subagents.md#restricted-methods), the child's `capabilities` decide which requests the Client can send. No capability defined today permits `session/set_config_option`, so a child's options are read-only.
+
+Whether a change made while foreground work is active applies to that work or only to later work is up to the Agent. The response's `configOptions` is the complete list as of the response, and Clients replace their list with it. It may report a `currentValue` different from the one requested, for example when the Agent adjusted the value or another change applied concurrently. Clients apply responses and `config_option_update` notifications in the order received, each replacing the whole list.
+
+### From the Client
+
+Clients can change a config option value by calling the `session/set_config_option` method:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "session/set_config_option",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "configId": "mode",
+    "type": "id",
+    "value": "code"
+  }
+}
+```
+
+**sessionId** `SessionId` *required*
+
+The ID of the session
+
+**configId** `string` *required*
+
+The `configId` of the configuration option to change
+
+**type** `"id" | "boolean"` *required*
+
+The shape of the value. Use `id` for `select` and other id-based options. Use
+`boolean` for boolean options.
+
+**value** `string | boolean` *required*
+
+The new value to set. For `select` options, this **MUST** be one of the values
+listed in the option's `options` array. For `boolean` options, this **MUST**
+be a boolean.
+
+For boolean options, Clients send `type: "boolean"` with a boolean `value`:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "session/set_config_option",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "configId": "brave_mode",
+    "type": "boolean",
+    "value": true
+  }
+}
+```
+
+The Agent **MUST** respond with the complete list of all configuration options and their current values:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "result": {
+    "configOptions": [
+      {
+        "configId": "mode",
+        "name": "Session Mode",
+        "description": "Controls how the agent requests permission",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "code",
+        "options": [
+          {
+            "value": "ask",
+            "name": "Ask",
+            "description": "Request permission before making any changes"
+          },
+          {
+            "value": "code",
+            "name": "Code",
+            "description": "Write and modify code with full tool access"
+          }
+        ]
+      },
+      {
+        "configId": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "model-1",
+        "options": [
+          {
+            "value": "model-1",
+            "name": "Model 1",
+            "description": "The fastest model"
+          },
+          {
+            "value": "model-2",
+            "name": "Model 2",
+            "description": "The most powerful model"
+          }
+        ]
+      },
+      {
+        "configId": "context_size",
+        "name": "Context Size",
+        "category": "model_config",
+        "type": "select",
+        "currentValue": "200k",
+        "options": [
+          {
+            "value": "200k",
+            "name": "200K"
+          },
+          {
+            "value": "1m",
+            "name": "1M"
+          }
+        ]
+      },
+      {
+        "configId": "brave_mode",
+        "name": "Brave Mode",
+        "description": "Skip confirmation prompts and act autonomously",
+        "type": "boolean",
+        "currentValue": true
+      }
+    ]
+  }
+}
+```
+
+> [!NOTE]
+>
+> The response always contains the **complete** configuration state, so Agents
+> can report dependent changes. For example, changing the model may change the
+> available reasoning options.
+
+### From the Agent
+
+Agents **SHOULD** send a `config_option_update` session notification on each connection where the session is [active](https://agentclientprotocol.com/protocol/v2/session-setup.md#session-lifecycle) whenever configuration state changes, including changes requested through `session/set_config_option`.
+
+The response remains the source of truth for the requesting Client, which may
+also receive a duplicate notification. Agents **SHOULD** send that duplicate before
+the response and notifications for subsequent changes after it.
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "update": {
+      "sessionUpdate": "config_option_update",
+      "configOptions": [
+        {
+          "configId": "mode",
+          "name": "Session Mode",
+          "description": "Controls how the agent requests permission",
+          "category": "mode",
+          "type": "select",
+          "currentValue": "code",
+          "options": [
+            {
+              "value": "ask",
+              "name": "Ask",
+              "description": "Request permission before making any changes"
+            },
+            {
+              "value": "code",
+              "name": "Code",
+              "description": "Write and modify code with full tool access"
+            }
+          ]
+        },
+        {
+          "configId": "model",
+          "name": "Model",
+          "category": "model",
+          "type": "select",
+          "currentValue": "model-2",
+          "options": [
+            {
+              "value": "model-1",
+              "name": "Model 1",
+              "description": "The fastest model"
+            },
+            {
+              "value": "model-2",
+              "name": "Model 2",
+              "description": "The most powerful model"
+            }
+          ]
+        },
+        {
+          "configId": "context_size",
+          "name": "Context Size",
+          "category": "model_config",
+          "type": "select",
+          "currentValue": "200k",
+          "options": [
+            {
+              "value": "200k",
+              "name": "200K"
+            },
+            {
+              "value": "1m",
+              "name": "1M"
+            }
+          ]
+        },
+        {
+          "configId": "brave_mode",
+          "name": "Brave Mode",
+          "description": "Skip confirmation prompts and act autonomously",
+          "type": "boolean",
+          "currentValue": false
+        }
+      ]
+    }
+  }
+}
+```
+
+This notification also contains the complete configuration state. Common reasons an Agent might update configuration options include:
+
+* Switching modes after the user approves a completed plan, or as the user's policy allows
+* Falling back to a different model due to rate limits or errors
+* Adjusting available options based on context discovered during execution
+
+## Options before a session exists
+
+Clients call `session/options` to get the config options a session would start with, without creating or resuming it. A Client can use it to show a model selector and other options before the user sends the first prompt. It then sends the values the user picked in `configOptions` on the session setup request, and the session starts with them. With a `sessionId`, `session/options` returns the options an existing session would have, so a Client can show them before it resumes the session.
+
+See the [Session options RFD](https://agentclientprotocol.com/rfds/session-options.md) for the design.
+
+### Checking support
+
+Agents advertise support with `session.options` in their `initialize` response:
+
+```json highlight={7-9} theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 0,
+  "result": {
+    "protocolVersion": 2,
+    "capabilities": {
+      "session": {
+        "options": {}
+      }
+    },
+    "info": {
+      "name": "my-agent",
+      "title": "My Agent",
+      "version": "1.0.0"
+    }
+  }
+}
+```
+
+An Agent that advertises the capability **MUST** implement `session/options` and **MUST** accept `configOptions` on `session/new` and `session/resume`. If `session.options` is omitted or `null`, Clients **MUST NOT** call `session/options` or send `configOptions` on session setup requests.
+
+### Querying options
+
+Clients call `session/options` with the same workspace parameters as `session/new`:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "session/options",
+  "params": {
+    "cwd": "/home/user/project",
+    "additionalDirectories": ["/home/user/shared-lib"]
+  }
+}
+```
+
+**cwd** `string` *required*
+
+The working directory the session would use. Must be an absolute path.
+
+**additionalDirectories** `string[]`
+
+Additional workspace roots the session would use alongside `cwd`. If a Client
+includes this field, it **MUST** send an array of absolute paths. Omit the
+field or send `[]` to use `cwd` as the only workspace root.
+
+**sessionId** `SessionId`
+
+An existing session to get options for. Omitted and `null` are equivalent and
+mean a new session.
+
+The request has no `mcpServers` parameter. Agents **SHOULD NOT** connect to MCP servers to answer it.
+
+The response contains the options the session would start with:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "configOptions": [
+      {
+        "configId": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "model-1",
+        "options": [
+          { "value": "model-1", "name": "Model 1" },
+          { "value": "model-2", "name": "Model 2" }
+        ]
+      }
+    ],
+    "availableCommands": [
+      {
+        "type": "command",
+        "name": "review",
+        "description": "Review the current changes"
+      }
+    ]
+  }
+}
+```
+
+`configOptions` has the same type and follows the same rules as in the `session/new` response. See [Initial state](#initial-state).
+
+`availableCommands` lists the [slash commands](https://agentclientprotocol.com/protocol/v2/slash-commands.md) the Agent knows the session would have. It has the same type as in the `session/new` response. The list is advisory. Commands can depend on state the Agent only has once the session exists, such as MCP prompts, so Agents **MAY** return a partial list or omit it. Clients **MUST** use the commands from the setup response and later `available_commands_update` notifications for the session itself.
+
+When `sessionId` is present, the Agent returns what `session/resume` with the same `cwd` and `additionalDirectories` would return. `cwd` follows the same rules as on `session/resume`. See [Working directory](https://agentclientprotocol.com/protocol/v2/session-setup.md#working-directory). The session doesn't have to be active on the connection. If it does not exist, the Agent **MUST** respond with `-32002` (Resource not found).
+
+When it answers `session/options`, the Agent **MUST NOT** create or resume a session, send `session/update` notifications, add an entry to `session/list`, or change an existing session.
+
+Some Agents only learn their options from a process they start, such as a subprocess that reports its models. Such an Agent **MAY** start that process to answer `session/options`. The same rules apply to the process: it stores no session, writes nothing to the history of the session named by `sessionId`, and adds no entry to `session/list`. Clients **SHOULD NOT** call `session/options` on a timer, because such an Agent can start a process for each call.
+
+The response is a snapshot. The options a session actually starts with are the ones in the setup response.
+
+### Initial values
+
+Clients set initial option values in `configOptions` on a `session/new` or `session/resume` request. If a Client includes `configOptions`, it **MUST** send an array. Omit the field or send `[]` when there are no values to set.
+
+Each entry has the parameters of `session/set_config_option` without `sessionId`: a `configId`, a `type`, and a `value`. Clients **MUST** include `type` in each entry.
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "method": "session/new",
+  "params": {
+    "cwd": "/home/user/project",
+    "configOptions": [
+      { "configId": "model", "type": "id", "value": "model-2" },
+      { "configId": "reasoning", "type": "id", "value": "high" }
+    ]
+  }
+}
+```
+
+The Agent applies the entries in list order, as if the Client had called `session/set_config_option` for each entry after the session was set up. It checks each entry against the options as they are at that point, so an earlier entry, such as the model, can change which values a later entry, such as the reasoning level, allows.
+
+Clients **SHOULD** send entries in the order the Agent lists the options in `configOptions`, whether they read it from the `session/options` response or from an earlier setup response.
+
+On `session/resume`, the entries apply on top of the session's restored configuration. The Agent applies them before it replays history for `replayFrom` and before it responds.
+
+Options can change between `session/options` and session setup, so an entry can name an option or a value that is no longer available. The Agent **MUST** ignore an entry whose `configId` is unknown, whose `type` does not match the option's type, or whose value is not allowed when it is applied. This includes a value the option lists but the Agent cannot apply, such as a model that is no longer available. The option keeps its default value, or the value the Agent resolved from earlier entries.
+The Agent **MUST** return the values the session actually has in `configOptions` in the setup response. Clients compare them with what they sent to find entries the Agent ignored.
+
+The Agent **MUST** reject the request with `-32602` (Invalid params) if:
+
+* an entry does not match the schema, for example a missing `configId` or a `value` that does not match its `type`
+* an entry has a value `type` the Agent does not support
+* two entries have the same `configId`
+
+The setup response contains the resulting values, so the Agent limits the notifications it sends:
+
+* The Agent **SHOULD NOT** send `config_option_update` notifications for these entries on the requesting connection.
+* The Client learns the session ID from the `session/new` response. The Agent **SHOULD NOT** send other `session/update` notifications caused by applying the entries before that response, such as a message that the Agent used a different value. It sends them after the response. See [Initial session state](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state).
+* A `session/resume` can reach a session that is active on other connections. The entries change its configuration, so the Agent **SHOULD** send `config_option_update` on those connections, as for any other change. See [From the Agent](#from-the-agent).

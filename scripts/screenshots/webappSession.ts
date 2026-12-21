@@ -1,0 +1,102 @@
+// Shared real-server fixture for the web app screenshot generators
+// (webapp.shot.ts, mobile.shot.ts): a temp demo project, agent catalog,
+// state dir and an authorized browser context with the theme preset and a
+// frozen clock. Run through `npm run screenshots:*`.
+import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { startServerWith } from "../../test/browser/webapp/support/serverHarness";
+import { DEMO_AGENT, PROJECT_NAME, writeDemoProject, type Scheme, type Viewport } from "./shared";
+
+/** Shifts the server's wall clock to CLOCK_START (see fixedClock.mjs). */
+const FIXED_CLOCK = pathToFileURL(join(process.cwd(), "scripts/screenshots/fixedClock.mjs")).href;
+
+const THEME: Record<Scheme, string> = { dark: "mocha", light: "latte" };
+/** Frozen browser clock: relative labels ("6m ago") render the same every run. */
+const CLOCK_START = new Date("2026-12-01T12:00:00.000Z");
+/** The pause lands one minute later so `pauseAt` always moves forward. */
+const CLOCK_PAUSED = new Date("2026-12-01T12:01:00.000Z");
+const OPENED_AT = "2026-12-01T11:55:00.000Z";
+
+export type WebappGalleryOptions = {
+  scheme: Scheme;
+  viewport: Viewport;
+  deviceScaleFactor?: number;
+  isMobile?: boolean;
+  hasTouch?: boolean;
+  /** Extra env for the demo agent (the video generator sets pacing here). */
+  demoEnv?: Record<string, string>;
+  /** Screenshots freeze the clock; videos need timers and rAF to keep running. */
+  freezeClock?: boolean;
+  /** Replace the document viewport meta (mobile video records 1080x1920 at a 360x640 layout). */
+  viewportMeta?: string;
+};
+
+export type WebappGallerySession = {
+  context: BrowserContext;
+  page: Page;
+  root: string;
+  project: string;
+  url: string;
+  dispose(): Promise<void>;
+};
+
+/** Start the demo server and open an authorized, theme-preset page at `viewport`. */
+export async function openWebappGallery(browser: Browser, options: WebappGalleryOptions): Promise<WebappGallerySession> {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "schaltpult-shots-")));
+  const project = join(root, PROJECT_NAME);
+  await writeDemoProject(project);
+  const configPath = join(root, "agents.json");
+  await writeFile(configPath, JSON.stringify({
+    demo: { command: process.execPath, args: [DEMO_AGENT], displayName: "Demo Agent", env: { NODE_NO_WARNINGS: "1", ...options.demoEnv }, hiddenOptions: ["busy_prompt"] },
+    // Generic second agent so gallery captures show more than one entry.
+    "demo-agent": { command: "demo-agent", args: ["--acp"], displayName: "ACP Agent", hiddenOptions: ["busy_prompt"] },
+  }));
+  const stateDir = join(root, "state");
+  await mkdir(stateDir);
+  await writeFile(join(stateDir, "projects.json"), JSON.stringify({
+    version: 1,
+    projects: [{ id: PROJECT_NAME, displayName: PROJECT_NAME, chosenPath: project, canonicalDir: project, createdAt: OPENED_AT, lastOpenedAt: OPENED_AT }],
+  }));
+  const server = await startServerWith({
+    env: { SCHALTPULT_CONFIG: configPath, SCHALTPULT_SHOTS_CLOCK: CLOCK_START.toISOString(), NODE_OPTIONS: `--import=${FIXED_CLOCK}` },
+    stateDir,
+  });
+  let context: BrowserContext | undefined;
+  const dispose = async (): Promise<void> => {
+    await context?.close().catch(() => {});
+    await server.dispose();
+    await rm(root, { recursive: true, force: true });
+  };
+  try {
+    context = await browser.newContext({
+      viewport: options.viewport,
+      ...(options.deviceScaleFactor !== undefined ? { deviceScaleFactor: options.deviceScaleFactor } : {}),
+      ...(options.isMobile ? { isMobile: true } : {}),
+      ...(options.hasTouch ? { hasTouch: true } : {}),
+      colorScheme: options.scheme,
+      locale: "en-US",
+      timezoneId: "UTC",
+    });
+    await context.addInitScript(theme => {
+      try { localStorage.setItem("schaltpult.theme", theme); } catch { /* about:blank */ }
+    }, THEME[options.scheme]);
+    await context.clock.install({ time: CLOCK_START });
+    const page = await context.newPage();
+    await page.goto(server.url);
+    if (options.viewportMeta !== undefined) {
+      await page.evaluate(meta => document.querySelector('meta[name="viewport"]')?.setAttribute("content", meta), options.viewportMeta);
+    }
+    if (options.freezeClock !== false) await context.clock.pauseAt(CLOCK_PAUSED);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    await expect(page.locator("[data-role='chat-empty-recent']")).toHaveCount(1);
+    // No project yet, so the running-agents list never loads: drop its placeholder line.
+    await page.locator(".overview-empty").evaluateAll(nodes => nodes.forEach(node => { node.textContent = ""; }));
+    return { context, page, root, project, url: server.url, dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}

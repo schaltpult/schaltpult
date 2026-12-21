@@ -1,0 +1,6 @@
+{
+  "sessionUpdate": "notice",
+  "severity": "warning",
+  "title": "MCP server unavailable",
+  "description": "Continuing without it."
+}

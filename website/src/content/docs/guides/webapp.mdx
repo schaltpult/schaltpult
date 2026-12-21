@@ -1,0 +1,145 @@
+---
+title: Web app guide
+description: Projects, roots, tabs, files, history, themes and more in the standalone web app.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import HostBadge from '../../../components/HostBadge.astro';
+import Kbd from '../../../components/Kbd.astro';
+
+<HostBadge host="webapp" />
+
+The web app runs the same agent chats as the VS Code extension, served to a local browser. For setup see [Getting started](/getting-started/); for access control see [Security and sandboxing](/security/).
+
+<Aside type="caution">
+The server spawns real agent processes under its user account and credentials. It has no per-user accounts; an optional single-operator password gate can be enabled locally (see [password sign-in](/security/#web-app-access-control)). Run it sandboxed.
+</Aside>
+
+## The shell
+
+The app is a three-region shell: **Agents/history** above **Running agents** in the left rail, and **Chat** in the remaining width.
+
+- The rail and the Agents/Running split are resizable, by mouse or keyboard (arrow keys, <Kbd>Shift</Kbd> for larger steps, <Kbd>Home</Kbd>/<Kbd>End</Kbd> or <Kbd>Enter</Kbd>/<Kbd>Space</Kbd> to reset). Sizes are kept in `sessionStorage` only.
+- At widths of 600 px or less (phone portrait widths) the rail collapses to an icon strip (Agents/history, Running agents, Projects, Settings, Agent management, Diagnostics). An icon opens that region as a single dismissible drawer; <Kbd>Escape</Kbd> or the scrim closes it and restores focus. See the [mobile gallery](/gallery/mobile/).
+- A **command palette** opens with <Kbd>Ctrl+K</Kbd> or <Kbd>Cmd+K</Kbd>, or the search icon in the header. It reaches saved projects, open conversations, "New conversation with an agent", the Files, Projects, Settings, Agent management and Diagnostics panels, and every theme. Typing filters by subsequence match.
+
+## Projects
+
+A project is a saved directory. The project catalog lives in the application state root, never inside the repository (see [Configuration](/reference/configuration/)).
+
+- Any lexical or symlink alias that resolves to the same canonical directory reopens the same project.
+- A missing directory keeps its row, badged `missing`, until you forget it. A moved directory becomes a new project when you select its new path.
+- Different projects have independent runtimes, consent grants, agent processes, diagnostics and metadata. A live chat keeps the working directory captured when it started.
+- One browser tab hosts exactly one project, and several projects can run concurrently in separate tabs.
+
+## Roots: parallel conversations
+
+Starting another conversation does not replace the previous one. Each **root** keeps its own agent process, turn, pending interactions and transcript.
+
+- **Switching** between roots is presentation only. It sends no `session/new`, `session/load`, prompt or cancel, and it never pauses the previous turn. An unselected root keeps streaming.
+- **Rename** with the inline card input: Enter commits, Escape cancels.
+- **Search** conversations by title, agent display name or directory label.
+- **Next needing input** reveals the conversation that needs you. It never answers for you.
+- **New conversation** opens the launcher: choose an agent and a directory, then **Start conversation**. It prefills from the selected conversation.
+- **Stop and close** is per conversation. With a draft or running turn, the card asks for confirmation first.
+- The first send creates exactly one lazy ACP session.
+
+## Multiple tabs on one project
+
+Opening the same project in several tabs is supported. Tabs share server-owned live facts (root cards, titles, transcripts, permission and form requests, lifecycle, waiting-only queue counts) and each owns only its own presentation and unfinished input: selection, composer text, scroll position, partial form values and read state.
+
+- Another tab's actions never move your selection, replace your input or change your scroll position. Only a quiet notice appears for another tab's creation or rename.
+- A **Pending requests** strip lists permission and form requests held by roots this tab is not viewing, with an **Open** button. It never answers for you.
+- Exactly one answer to a request commits; every tab then shows the settled audit.
+- **Duplicate tab** copies the selection, scroll position, composer text and partial form values into a new tab through a one-use ticket valid for 60 seconds. It copies no session, process, credentials or unread state. Native browser tab duplication is best-effort; use Duplicate tab for the deterministic copy.
+
+## Reconnect and resume
+
+A tab is a recoverable context. Refreshing the page or a transient disconnect keeps your selection, drafts, scroll position, read state and pending form values, for as long as one server runtime serves the project.
+
+- A dropped WebSocket reconnects automatically with bounded backoff (250 ms up to 4 s). A `Reconnecting...` line appears only after 250 ms of continuous non-live state.
+- While not connected, command controls are inert. A resume installs a full server snapshot plus its live tail and never resends a prompt, answer, cancel or stop. A locally newer draft is never overwritten.
+- If a resync fails, the last transcript stays visible and read-only until you reload the page.
+- Page close is not a clean shutdown: live chats and agent processes keep running on the server. Stop the server with `Ctrl+C` or SIGTERM.
+
+## Files
+
+The **Files** control in the header opens a **read-only** browser for the selected project: one directory per request, with the chosen file shown as line-numbered text.
+
+- **Contained.** The root is the project's canonical directory. Every list and read re-checks containment, and refusals carry a reason (for example `outside-project`, `binary`, `too-large`) and never an outside path.
+- **Open from a tool call.** `Open file` links in the transcript open the stored location in the region and scroll to the line.
+- **Freshness.** Files are listed on open, on **Refresh files**, and once when the page becomes visible again with the region open. There is no watcher or polling.
+- **Toggles.** `Show hidden` and `Wrap lines`.
+- **Limits.** Files over 1 MiB or 20,000 lines are refused whole, never silently truncated. File contents are rendered as inert text only. There is no editor, diff view, syntax highlighting or search.
+
+## Tool calls and diffs
+
+Failed, empty and replaced tool output stays inspectable. A failed row opens once, and explicit choices survive streaming. Edit diffs are shown from the host's stored tool item, read-only.
+
+- Raw input and output are capped at 100 KB; a capped field shows `... truncated at 100 KB` and its Copy is disabled.
+- Copy uses the browser clipboard, which needs a secure context. Loopback qualifies. On a plain-HTTP network address the page falls back to the legacy copy command and reports `Copy failed` if that is refused too.
+- **Reasoning** and **Tool calls** display toggles cycle through modes. The last cycle is the starting mode for new chats and tabs, stored per browser.
+
+## Attachments and paste
+
+Attach and pasted images share one pipeline. Text files are embedded as resources; images and audio are only sent to agents that advertise the capability.
+
+- Caps: 2 MiB per file, 8 MiB per image, 20 MiB of held bytes and 20 attachments per chat.
+- Pasting a `file://` path list from a file manager attaches nothing and says so; choose the file again with **Attach files**.
+- If any attachment cannot be represented for the agent, the whole send is refused and your text and attachments stay in the composer.
+
+## Sending messages during a turn
+
+While a turn is running, a message you send waits in the chat's shared queue in the order you sent it. The strip above the composer shows queued messages; **Stop** keeps them and pauses the queue, offering **Send queued** and **Discard**. Stopping or closing the conversation clears them.
+
+On ACP v2 agents, a send-action button appears next to the main button while the chat is busy. With the default `busySendMode: "queue"`, <Kbd>Enter</Kbd> queues your message and the button reads **Send now**; with `busySendMode: "sendNow"`, <Kbd>Enter</Kbd> sends at once and the button reads **Queue**. Clicking the button (or pressing <Kbd>Alt+Enter</Kbd>) sends the current draft with the other mode through the same path as <Kbd>Enter</Kbd>; like Send, it does nothing with an empty draft. A send-now sends the message ahead of the queue immediately and the agent decides whether to insert it into the running turn or hold it until the turn settles. If another request is already in flight, the message waits as a `Sends next` row above the queued rows and is sent as soon as that request finishes. On ACP v1, and while the protocol is not yet known, the control is not shown, <Kbd>Enter</Kbd> behaves as before and messages always queue. The setting is explicit user choice and is never inferred from agent options.
+
+## Permissions, forms and sign-in
+
+- Permission requests are blocking cards you answer explicitly. The settled card is an immutable audit record. `allowAll` is available in Settings.
+- Optional agent interactions (forms and URL requests) settle explicitly and are shared by every tab viewing the conversation.
+- **Cancel** applies to the captured turn only. **Stop conversation** asks for confirmation, and an unsent draft stays recoverable and is never auto-submitted.
+- When an agent needs authentication, the chat shows a sign-in state.
+
+## Subagents
+
+When an agent announces child sessions, they appear as nested rows under their parent, in announcement order. Inactive children are grouped as `Inactive subagents (n)`, and the parent card shows a rollup of children needing input.
+
+- Selecting a child opens a restricted view with a `Subagent` strip and an ancestors breadcrumb. It has its own transcript, usage, cost and requests, never summed into the root.
+- A child has no composer, queue, rename or close controls. You can answer its permission, form and URL requests, and cancel its current work after a confirmation. A cancel never cascades to descendants.
+- Recovery of a child is always an explicit action from its root.
+
+## History
+
+The Agents/history tree lists saved sessions for the selected project folder and reopens one only when you ask. Expanding an agent row starts one listing for that tab only; nothing is listed at page load.
+
+- Rows come from exactly one source: the agent's own `session/list` (after you grant discovery access for its exact launch), or local metadata for agents that can load or resume.
+- Pagination is explicit through **Load more...**. Listing starts an agent process, so it needs the same exact consent as a launch.
+- A server restart restores metadata only. It never reopens, replays or restarts anything. History is browse and paginate only: no search, no delete.
+
+## Consent and agent management
+
+The **Agent management** drawer edits agent definitions and shows each one's scope. Activating an agent needs explicit, project-scoped consent for its exact `(name, command, args)`. The consent card shows the literal argv and warns that the agent runs under its user account and credentials. Grants are stored durably and survive a server restart. See [Configuration](/reference/configuration/).
+
+## Settings
+
+The **Settings** view groups `autoApprovePermissions`, `busySendMode` and `inactivityWarningSeconds` (the same keys as VS Code, without the prefix) across a global layer and per-project overrides, showing each key's effective value and defining scope. It also holds **Appearance**.
+
+## Appearance
+
+- **Themes.** Catppuccin Mocha (dark) is the default. Settings offer Catppuccin Mocha, Macchiato, Frappe and Latte, Tokyo Night and Tokyo Night Day, plus **System**, which follows `prefers-color-scheme` live with a chosen dark and light theme. The choice is stored per browser and applied before first paint.
+- **Density.** **Compact** (default) or **Comfortable**, stored per browser.
+- **Fonts.** Inter and JetBrains Mono ship with the app and fall back to system faces.
+- Interactive targets are at least 24 px, and the shell honours forced colors and reduced motion.
+
+## Diagnostics
+
+The **Diagnostics** drawer shows the project's launch, handshake, stderr and crash events, and the opt-in traffic toggle. Entries are sanitized: argv and env values and credentials never appear.
+
+## Limitations
+
+- **Browser.** Development and testing use Chromium. Firefox, Safari and other modern browsers are expected to work, but are not covered by the test suite.
+- **Phones.** Phone widths use the narrow shell and are covered by Chromium mobile emulation at 360 × 640 CSS pixels plus 390 × 844 visual captures; physical phones, virtual keyboards and iOS Safari are not in the test suite. The server remains on your computer: reach it from the phone over a VPN such as WireGuard, and do not open or port-forward the Schaltpult port — the server has no per-user accounts, and the optional single-operator password gate speaks plain HTTP.
+- **Platform.** Linux is the tested platform. macOS is expected to work but untested; on Windows, run the server inside WSL2.
+- No remote or multi-user access, no per-user accounts, no telemetry, and no project-tree uploads or editor actions.
+- Two servers sharing one state root are unsupported.

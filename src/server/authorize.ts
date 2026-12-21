@@ -1,0 +1,50 @@
+import type { IncomingMessage } from "node:http";
+import type { createRuntimeAuthorization } from "./auth.js";
+import { parseAllowedHost } from "./authFile.js";
+import { isLoopbackHost } from "./loopback.js";
+import { readSessionCookie } from "./sessionCookie.js";
+
+/** Canonical `host:port` for comparisons: lowercase DNS and compressed IPv6. */
+function canonicalHostPort(value: string): string | undefined {
+  const parsed = parseAllowedHost(value);
+  return parsed === undefined ? undefined : `${parsed.host}:${parsed.port}`;
+}
+
+export type Access = "public" | "bootstrap" | "session";
+export function authorize(req: IncomingMessage, port: number, access: Access, auth: ReturnType<typeof createRuntimeAuthorization>, networkExposed = false, allowedHosts?: readonly string[]): 200 | 401 | 403 {
+  const headers = new Map<string, string[]>();
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const key = req.rawHeaders[i].toLowerCase();
+    const values = headers.get(key) ?? [];
+    values.push(req.rawHeaders[i + 1]); headers.set(key, values);
+  }
+  for (const key of ["host", "origin", "sec-fetch-site", "cookie"]) if ((headers.get(key)?.length ?? 0) > 1) return 403;
+  const host = headers.get("host")?.[0];
+  if (!host) return 403;
+  const parsedHost = parseAllowedHost(host);
+  if (parsedHost === undefined) return 403;
+  const canonicalHost = `${parsedHost.host}:${parsedHost.port}`;
+  // Default bind is loopback-only, so the Host allowlist is exact. A
+  // non-loopback bind (--host) opts into network exposure: with an explicit
+  // allowedHosts list it matches those names plus loopback, otherwise only the port.
+  const loopback = parsedHost.port === port && isLoopbackHost(parsedHost.host, { stripBrackets: true });
+  const hostOk = !networkExposed
+    ? loopback
+    : allowedHosts !== undefined
+      ? loopback || allowedHosts.some(entry => canonicalHostPort(entry) === canonicalHost)
+      : parsedHost.port === port;
+  if (!hostOk) return 403;
+  const origin = headers.get("origin")?.[0];
+  if ((req.method !== "GET" && !origin) || (origin !== undefined && origin !== `http://${canonicalHost}`)) return 403;
+  const site = headers.get("sec-fetch-site")?.[0];
+  // Address-bar navigation is matched by pathname, never by query string.
+  const pathname = (req.url ?? "/").split("?")[0];
+  const navigation = site === "none" && access === "public" && req.method === "GET" && pathname === "/"
+    && headers.get("sec-fetch-mode")?.length === 1 && headers.get("sec-fetch-mode")?.[0] === "navigate"
+    && headers.get("sec-fetch-dest")?.length === 1 && headers.get("sec-fetch-dest")?.[0] === "document";
+  if (site !== undefined && site !== "same-origin" && !navigation) return 403;
+  const cookie = readSessionCookie(headers.get("cookie")?.[0]);
+  if (cookie.kind === "duplicate") return 403;
+  if (access === "session" && (cookie.kind !== "one" || !auth.valid(cookie.secret))) return 401;
+  return 200;
+}

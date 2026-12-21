@@ -1,0 +1,350 @@
+// Q-10: the stop and resume cluster out of attachView — applying a stop outcome,
+// rehydrating the tab surface after a resume, and the granted launch. The moved
+// bodies are the pre-extraction text; only closure access became the destructured
+// `ctx` below. The cluster reads only the shared `ConnectionState` (`ctx.conn`) and
+// the presentation callbacks; it owns no closure state. No module-scope mutable state.
+
+import type { ProjectRuntime, ActivationPorts } from "./projectTypes.js";
+import type { StandalonePorts } from "./standalonePorts.js";
+import type { StopCapture } from "../application/stopGuard.js";
+import type { CatalogEntry } from "../discovery/catalog.js";
+import type { HostMessage } from "../wire/protocol.js";
+import type { ConsentPending } from "./handlers/launchConsent.js";
+import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
+import type { TabContext } from "./tabContext.js";
+import type { ConnectionState } from "./connectionState.js";
+import type { ConnectionAccess } from "./connectionAccess.js";
+import type { ChatApplication } from "../application/chatApplication.js";
+import { noticeFrame } from "../messages/noticeFrames.js";
+import {
+  deliveryStatusKey,
+  raiseStopCloseFailed,
+  raiseStopStopped,
+  raiseStopSuccessor,
+  raiseStopSuccessorLauncher,
+  raiseTabStatus,
+  stopStatusKey,
+  tabStatusKey,
+} from "../messages/deliveryMessages.js";
+import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
+import { composeChildRecovery } from "../host/childRecoveryCopy.js";
+import { finishStop, stopNeedsConfirmation, stopOrderOf } from "./stopFlowState.js";
+
+import type { Log } from "../util/log.js";
+export type StopResumeCtx = {
+  /** The facts this connection shares with its handler modules (N-2). */
+  readonly conn: ConnectionState;
+  readonly deps: {
+    readonly ports: StandalonePorts;
+    catalogFor(projectId: string | undefined): CatalogEntry[];
+  };
+  readonly tabId: string;
+  send(message: unknown): void;
+  log: Log;
+  postWelcome(): void;
+  postStopped(chatId: string, clearedQueued?: number, clearedNext?: number): void;
+  postFailedWork(chatId: string): void;
+  publishRoots(): void;
+  consentPending(): ConsentPending | undefined;
+  sameLaunchTuple(entry: CatalogEntry | undefined, agentDefinition: ConsentLaunchTuple): boolean;
+  consentMessage(runtime: ProjectRuntime, pending: ConsentPending): HostMessage & { t: "view"; view: "consent" };
+  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string, startId?: string): void;
+  presentResumedChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
+  presentChild(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string, recovery?: "auto" | "defer", restored?: boolean): void;
+  presentSuccessor(endedChatId: string, order: readonly string[], runtime: ProjectRuntime, application: ChatApplication): string | undefined;
+  activationPorts(runtime: ProjectRuntime): ActivationPorts;
+  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
+  ensureAuthSubscribed(runtime: ProjectRuntime): void;
+  recordLaunchOutcome(
+    launch: NonNullable<TabContext["launch"]>,
+    outcome: NonNullable<NonNullable<TabContext["launch"]>["outcome"]>,
+  ): boolean;
+  stopConsequences(capture: StopCapture): string[];
+} & Pick<ConnectionAccess, "setSurface" | "pendingRuntime" | "statusSinkFor" | "actingSinkFor">;
+
+export function createStopResume(ctx: StopResumeCtx) {
+  const {
+    conn, deps, tabId, send, log, setSurface, postWelcome, postStopped, postFailedWork, publishRoots,
+    pendingRuntime, statusSinkFor, actingSinkFor, consentPending, sameLaunchTuple, consentMessage,
+    presentLiveChat, presentResumedChat, presentChild, presentSuccessor, activationPorts,
+    ensureFactsSubscribed, ensureAuthSubscribed, recordLaunchOutcome, stopConsequences,
+  } = ctx;
+
+  /** Rehydrate the tab's surface after a resume. A launch
+   * outcome is consumed first, then the recorded surface: an ended root is
+   * named and never replaced, a still-valid consent is re-posted, and a
+   * launcher stays a launcher. */
+  function resumeSurface(runtime: ProjectRuntime, application: ChatApplication | undefined, mountedChatId: string | undefined): void {
+    if (conn.context === undefined) return;
+    const launch = conn.context.launch;
+    if (launch !== undefined) {
+      // An unfinished attempt is reset without a presentation or cancel.
+      conn.context.launch = undefined;
+      const outcome = launch.outcome;
+      delete launch.outcome;
+      if (outcome?.kind === "started" && application !== undefined && application.registry.get(outcome.chatId) !== undefined) {
+        presentLiveChat(runtime, application, outcome.chatId, launch.startId);
+        return;
+      }
+      if (outcome?.kind === "failed") {
+        setSurface({ kind: "launcher" });
+        conn.view = "welcome";
+        postWelcome();
+        send(noticeFrame("launch.failed", { reason: outcome.reason }));
+        return;
+      }
+      // No outcome: the attempt never completed. A provisional chat it
+      // registered is not presented — the attempt resets.
+      if (launch.chatId !== undefined && conn.context.surface.kind === "chat" && conn.context.surface.chatId === launch.chatId) {
+        setSurface({ kind: "launcher" });
+        conn.view = "welcome";
+        conn.focusedChatId = "";
+        conn.viewContext.select({ kind: "launcher" });
+        postWelcome();
+        return;
+      }
+    }
+    const surface = conn.context.surface;
+    if (surface.kind === "consent") {
+      const pending = consentPending();
+      const current = pending === undefined
+        ? undefined
+        : deps.catalogFor(runtime.projectId).find(candidate => candidate.name === pending.agentName);
+      // Still valid and unresolved elsewhere → the same card again.
+      if (pending !== undefined && current !== undefined && sameLaunchTuple(current, pending.agentDefinition) && !runtime.consent.has(current.name, current.agentDefinition)) {
+        conn.view = "consent";
+        send(consentMessage(runtime, pending));
+        return;
+      }
+      setSurface({ kind: "launcher" });
+      conn.view = "welcome";
+      postWelcome();
+      return;
+    }
+    if (surface.kind === "chat" && application !== undefined && application.registry.get(surface.chatId) !== undefined) {
+      // In place when the client says it is mounted.
+      if (mountedChatId === surface.chatId) presentResumedChat(runtime, application, surface.chatId);
+      else presentLiveChat(runtime, application, surface.chatId);
+      // The child scope is restored from this tab's
+      // host surface, revalidated against the live/retained tree. A child that
+      // is gone keeps the root and says so; it is never a silent redirect.
+      const childId = surface.childId;
+      if (childId !== undefined) {
+        const entry = application.registry.get(surface.chatId)!;
+        const tree = entry.chat.subagentTree();
+        const row = tree === undefined ? undefined : flattenSubagentRows(tree).find(candidate => candidate.childId === childId);
+        const node = entry.chat.childNodes().find(candidate => candidate.childId === childId);
+        if (row !== undefined && node !== undefined) {
+          presentChild(runtime, application, surface.chatId, childId, "defer", true);
+        } else {
+          send(noticeFrame("child.recovery", { text: composeChildRecovery({ kind: "unreachable" }) }, { chatId: surface.chatId, tone: "warning" }));
+        }
+      }
+      return;
+    }
+    if (surface.kind === "stopped" && surface.seen === true) {
+      // This tab was present when the root ended (it may have initiated
+      // the stop). Restore the launcher with its retained-work controls — the
+      // "ended while this tab was away" claim would be false.
+      const title = surface.title ?? surface.chatId;
+      conn.view = "welcome";
+      conn.focusedChatId = "";
+      conn.viewContext.select({ kind: "stopped" });
+      setSurface({ kind: "stopped", chatId: surface.chatId, title, seen: true });
+      postStopped(surface.chatId);
+      // A resumed stopped surface rehydrates the chat's
+      // failed work after its stop frame.
+      postFailedWork(surface.chatId);
+      postWelcome();
+      return;
+    }
+    if (surface.kind === "chat" || surface.kind === "stopped") {
+      // The selected root ended while away. Name it, present its
+      // stopped surface, and never auto-select another root.
+      const title = surface.title ?? surface.chatId;
+      conn.view = "welcome";
+      conn.focusedChatId = "";
+      conn.viewContext.select({ kind: "stopped" });
+      // The tab has now been told, so a later resume must restore this
+      // quietly — an unseen surface would repeat the claim on every reload.
+      setSurface({ kind: "stopped", chatId: surface.chatId, title, seen: true });
+      send({ t: "tab/ended", chatId: surface.chatId, title });
+      // The selected root ended while this tab was away (4C): the short
+      // sentence once; the ended surface keeps the title.
+      const tabSink = statusSinkFor(conn.boundProjectId);
+      if (tabSink !== undefined) raiseTabStatus(tabSink, tabStatusKey(tabId), "tab.ended-while-away", tabId);
+      postStopped(surface.chatId);
+      postFailedWork(surface.chatId);
+      return;
+    }
+    // The launcher surface is restored verbatim.
+    conn.view = "welcome";
+    conn.focusedChatId = "";
+    conn.viewContext.select({ kind: "launcher" });
+    setSurface({ kind: "launcher" });
+    postWelcome();
+  }
+
+  async function startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void> {
+    // 47: one in-flight launch per agent in this project. A duplicate
+    // launch is a notice with zero additional spawns and no view change — the
+    // current selection stays exactly as it is.
+    if (!runtime.beginLaunch(entry.name)) {
+      log.warn(`channel: launch refused — ${entry.name} is already starting in this project`);
+      send(noticeFrame("launch.already-starting", { agent: entry.agentDefinition.displayName ?? entry.name }));
+      return;
+    }
+    conn.view = "transitioning";
+    // The launch attempt lives with the tab context, so a
+    // disconnected tab can learn its outcome on resume.
+    const launch: NonNullable<TabContext["launch"]> = {
+      agentName: entry.name,
+      ...(startId !== undefined ? { startId } : {}),
+    };
+    if (conn.context !== undefined) conn.context.launch = launch;
+    try {
+      const { application } = runtime.activate(activationPorts(runtime));
+      ensureFactsSubscribed(runtime, application);
+      ensureAuthSubscribed(runtime);
+      deps.ports.diagnostics.record(runtime.projectId, { kind: "lifecycle", outcome: "launching" });
+      const outcome = await application.service.startConversation(entry, { cwdDir: runtime.canonicalDir });
+      if (outcome.status === "started") {
+        if (conn.focusedChatId !== outcome.chatId) conn.focusedChatId = outcome.chatId;
+        deps.ports.diagnostics.record(runtime.projectId, { kind: "lifecycle", outcome: "started", chatId: outcome.chatId });
+        // view/snapshot were pushed by the registered facts event
+        recordLaunchOutcome(launch, { kind: "started", chatId: outcome.chatId });
+      } else {
+        const reason = outcome.status === "failed" ? String(outcome.error) : outcome.status;
+        deps.ports.diagnostics.record(runtime.projectId, {
+          kind: "error",
+          outcome: outcome.status,
+          detail: reason,
+        });
+        const recorded = recordLaunchOutcome(launch, { kind: "failed", reason });
+        conn.view = "welcome";
+        if (!recorded) send(noticeFrame("launch.failed", { reason }));
+        if (conn.lease === "active") {
+          setSurface({ kind: "launcher" });
+          postWelcome();
+        }
+      }
+    } catch (error) {
+      // A launch failure is a failure notice, never a stopped conversation.
+      deps.ports.diagnostics.record(runtime.projectId, { kind: "error", outcome: "launch-failed", detail: String(error) });
+      const reason = error instanceof Error ? error.message : String(error);
+      const recorded = recordLaunchOutcome(launch, { kind: "failed", reason });
+      conn.view = "welcome";
+      if (!recorded) send(noticeFrame("launch.failed", { reason }));
+      if (conn.lease === "active") {
+        setSurface({ kind: "launcher" });
+        postWelcome();
+      }
+    } finally {
+      runtime.endLaunch(entry.name);
+      conn.launchingChatId = undefined;
+    }
+  }
+
+  function applyStopOutcome(chatId: string, outcome: import("./projectTypes.js").StopOutcome): void {
+    // A late stop continuation of a displaced closure is a
+    // no-op; retained work was already captured by the stopping facts event.
+    if (conn.lease !== "active") return;
+    // A settled stop leaves the card's Stopping presentation.
+    if (outcome.kind !== "decision" && outcome.kind !== "closing") {
+      conn.rootsPresentation?.settleStopping(chatId);
+      publishRoots();
+    }
+    switch (outcome.kind) {
+      case "unknown-chat":
+        log.warn("channel: stop for an unknown or already retired chat");
+        conn.stopFlow = finishStop();
+        return;
+      case "stale":
+        // The confirmation the client just hid is no longer pending (another
+        // tab chose Keep, or the decision was consumed). Say so explicitly so
+        // the conversation's still-running state never goes unannounced.
+        conn.stopFlow = finishStop();
+        send({ t: "stop/decision-expired", chatId });
+        publishRoots();
+        return;
+      case "closing":
+        log.warn("channel: stop ignored — retirement is already pending");
+        return;
+      case "decision":
+        conn.stopFlow = stopNeedsConfirmation(conn.stopFlow, outcome.capture.chatId);
+        send({ t: "stop/decision", chatId, status: outcome.status, capture: outcome.capture, consequences: stopConsequences(outcome.capture) });
+        publishRoots();
+        return;
+      case "stopped": {
+        // Only the tab still showing this root moves; a
+        // newer selection (or another connection) is never overridden.
+        const order = stopOrderOf(conn.stopFlow) ?? [];
+        conn.stopFlow = finishStop();
+        if (conn.focusedChatId !== chatId) return;
+        const stoppedLabel = conn.rootsPresentation?.titleOf(chatId)
+          ?? (conn.context?.surface.kind === "chat" && conn.context.surface.chatId === chatId ? conn.context.surface.title : undefined);
+        const stoppedTitle = stoppedLabel ?? chatId;
+        conn.viewContext.select({ kind: "stopped" });
+        conn.viewContext.displayStore.setDraft(chatId, "");
+        setSurface({ kind: "stopped", chatId, title: stoppedTitle, seen: true });
+        postStopped(chatId, outcome.clearedQueued, outcome.clearedNext ?? 0);
+        const runtime = pendingRuntime();
+        const application = runtime?.application();
+        statusSinkFor(runtime?.projectId)?.clear(deliveryStatusKey(tabId, chatId));
+        const stopSink = statusSinkFor(runtime?.projectId);
+        const stopKey = stopStatusKey(tabId);
+        // Failed work keeps the stopping tab on its
+        // stopped surface instead of auto-presenting a successor.
+        if (runtime !== undefined && runtime.failedWorkRows(chatId).length > 0) {
+          postFailedWork(chatId);
+          conn.view = "welcome";
+          conn.focusedChatId = "";
+          postWelcome();
+          if (stopSink !== undefined) raiseStopStopped(stopSink, stopKey, outcome.clearedQueued, true, tabId, outcome.clearedNext ?? 0);
+          return;
+        }
+        const successor = runtime !== undefined && application !== undefined
+          ? presentSuccessor(chatId, order, runtime, application)
+          : undefined;
+        if (successor === undefined) {
+          conn.view = "welcome";
+          conn.focusedChatId = "";
+          // The stopped conversation is terminal; offer the launcher again so
+          // the browser session can start another one without a reload.
+          postWelcome();
+        }
+        // The old one-line status: a clearance names its count; otherwise the
+        // successor sentence names what the host showed in its place (4C).
+        if (stopSink !== undefined) {
+          if (outcome.clearedQueued > 0 || (outcome.clearedNext ?? 0) > 0) {
+            raiseStopStopped(stopSink, stopKey, outcome.clearedQueued, false, tabId, outcome.clearedNext ?? 0);
+          } else if (stoppedLabel !== undefined) {
+            if (successor !== undefined) {
+              raiseStopSuccessor(stopSink, stopKey, stoppedLabel, conn.rootsPresentation?.titleOf(successor) ?? "the conversation", tabId);
+            } else {
+              raiseStopSuccessorLauncher(stopSink, stopKey, stoppedLabel, tabId);
+            }
+          }
+        }
+        return;
+      }
+      case "unconfirmed": {
+        conn.stopFlow = finishStop();
+        // Truthful: the process may still be running; ownership stays tracked.
+        send({ t: "stop/unconfirmed", chatId, reason: outcome.reason });
+        // 4G: the same catalog sentence the VS Code panel raises on a failed
+        // teardown, so the web app gains the "may still be running" message.
+        const unconfirmedRuntime = pendingRuntime();
+        const closeTitle = conn.rootsPresentation?.titleOf(chatId)
+          ?? (conn.context?.surface.kind === "chat" && conn.context.surface.chatId === chatId ? conn.context.surface.title : undefined)
+          ?? chatId;
+        const closeSink = actingSinkFor(unconfirmedRuntime?.projectId);
+        if (closeSink !== undefined) raiseStopCloseFailed(closeSink, chatId, closeTitle);
+        publishRoots();
+        return;
+      }
+    }
+  }
+
+  return { resumeSurface, startGranted, applyStopOutcome };
+}

@@ -1,0 +1,52 @@
+[
+  {
+    "t": "view",
+    "view": "show-child",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "cwd": "/w",
+    "designation": "Subagent · Researcher",
+    "breadcrumb": [
+      {
+        "label": "demo-agent",
+        "chatId": "<chat>"
+      },
+      {
+        "label": "Researcher",
+        "chatId": "<chat>",
+        "childId": "<child>"
+      }
+    ],
+    "pinnedNotice": "This subagent's work is assigned by demo-agent.",
+    "cancelPermitted": false,
+    "cancelPending": false,
+    "historical": true,
+    "usage": null,
+    "usageHistorical": false,
+    "dirs": {
+      "cwd": "/w",
+      "additionalDirectories": []
+    },
+    "historicalBanner": "Agent-reported history — may be incomplete",
+    "draft": null,
+    "unavailable": true
+  },
+  {
+    "t": "snapshot",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "rev": 0,
+    "items": [],
+    "firstUnseenItemId": null
+  },
+  {
+    "t": "interactions",
+    "chatId": "<chat>",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 2,
+    "partialForms": {}
+  }
+]

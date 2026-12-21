@@ -1,0 +1,95 @@
+---
+title: FAQ
+description: Frequently asked questions about Schaltpult.
+---
+
+import Kbd from '../../components/Kbd.astro';
+
+## Does it work on VSCodium?
+
+Yes. VSCodium is what Schaltpult was developed against.
+
+## Does it work on Windows?
+
+It's never been tested. Using WSL is highly recommended in that case. Using WSL without desktop integration would also deliver sandboxing.
+
+## Do I need VS Code? Is there a phone or desktop app?
+
+No. The standalone web app runs the same chat experience in a browser, on desktop and phone. There is no separate native app for desktop, iOS or Android, and no PWA; on a phone the web app uses its responsive narrow layout.
+
+## Can I use it from my phone?
+
+Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). The server still runs on your computer, so connect the phone and server over a VPN — **WireGuard in particular** — and reach it through the tunnel. **Do not open or port-forward the Schaltpult port:** it has no per-user accounts and speaks plain HTTP (the optional single-operator password gate does not add TLS). See [Security and sandboxing](/security/). The phone layout is tested with Chromium mobile emulation, not on physical phones.
+
+## How about a desktop app (say, using Tauri or Electron)?
+
+Desktop GUI apps are challenging to sandbox properly so currently none is available.
+
+## Which agents does it work with?
+
+Any agent that speaks ACP over stdio. An agent definition is a literal `command` plus `args` array, with no shell interpretation. In VS Code, edit `schaltpult.agents` (or use the agent commands); in the web app, edit the global `agents.json` or add per-project overrides. A remote wrapper such as `ssh host agent --acp` is just another definition, and what it runs remotely is your responsibility. See [Configuration](/reference/configuration/).
+
+## Does it send my code anywhere or phone home?
+
+Schaltpult has no telemetry, and the server, agent child processes and stored state stay on your machine. The agents themselves are separate programs: if an agent talks to a remote model or service, it sends whatever its configuration dictates. See [Security and sandboxing](/security/).
+
+## Are chats or transcripts saved? What survives a restart?
+
+Transcripts are not stored as a durable archive.
+
+- In VS Code, only session metadata is persisted (title, agent, folder, timestamps, session ID); reopening a session re-establishes it with the agent through `session/resume` or `session/load` when the agent supports them.
+- In the web app, a refresh or reconnect resumes the tab's context while the server keeps running; the server stores session metadata for history. A server restart restores metadata only and never reopens, replays or restarts a conversation.
+
+## Can I access the web app from another computer or phone?
+
+Keep the server on loopback and reach it through a tunnel: a **VPN such as WireGuard** is the simplest choice for a phone, or use an SSH port forward (for example `ssh -L 41234:127.0.0.1:41234 <vm>`) or an authenticating reverse proxy that terminates TLS. **Never open or port-forward the Schaltpult port** — it has no per-user accounts and speaks plain HTTP; the optional single-operator password gate is safe only over loopback, a VPN or an SSH-forwarded port. See [Security and sandboxing](/security/).
+
+## What happens to running agents when I close the tab or stop the server?
+
+Closing the page drops only the connection: live chats, pending requests and agent processes keep running on the server. Use stop per conversation, or stop the server with <Kbd>Ctrl+C</Kbd> or SIGTERM, which retires its agent processes. There is no automatic restart, and a restart never reopens or replays conversations. See the [Web app guide](/guides/webapp/).
+
+## Why does it ask for consent again?
+
+Consent is bound to the exact `(name, command, args)` identity of the launch. Changing the command or any argument asks again, while updating the agent binary in place does not. Consent is also project-scoped in the web app. Permission requests during a turn are separate and controlled by the permission setting. See [Getting started](/getting-started/) and [Security and sandboxing](/security/).
+
+## Can permissions be auto-approved?
+
+Yes. Set `autoApprovePermissions` to `allowAll` (VS Code: `schaltpult.autoApprovePermissions`; the web app exposes it in Settings globally and per project). The default `ask` shows an explicit permission card; `allowAll` auto-answers with the agent's first allow option and still records an audit card. A per-chat toggle can override it for one chat. See [Configuration](/reference/configuration/) and the [VS Code reference](/reference/vscode/).
+
+## Where is my data and configuration stored?
+
+- **Web app:** saved projects, consent grants, settings, history and model favorites live under one application state root: `SCHALTPULT_STATE_DIR` if set, otherwise `$XDG_STATE_HOME/schaltpult`, otherwise `~/.local/state/schaltpult`. Global agent definitions live at `SCHALTPULT_CONFIG` (default `~/.config/schaltpult/agents.json`); per-project overrides stay in the state root. Nothing is written inside a project repository.
+- **VS Code:** extension settings live in VS Code settings; session metadata lives in workspace state.
+
+See [Configuration](/reference/configuration/).
+
+## Why does "Copy" fail in the web app?
+
+The browser clipboard API requires a secure context. Loopback (`http://127.0.0.1` or `localhost`) qualifies; a plain-HTTP network address does not. There the app falls back to the legacy copy command and reports `Copy failed` if the browser also refuses that. See the [Web app guide](/guides/webapp/).
+
+## Why does copy fail in the VS Code chat?
+
+VS Code 1.143.0 has a regression in webview copying: before Copy runs (<Kbd>Ctrl+C</Kbd> or right-click), it refocuses the composer textarea and clears the selected transcript text, so nothing reaches the clipboard. The fix is in VS Code 1.144.0; VSCodium gets it when it ships 1.144. Until then, tool detail Copy buttons and the standalone web app still copy.
+
+## Which browsers and platforms are supported?
+
+- **Web app:** Node 24 or newer and a modern browser. Development and tests use Chromium; Firefox, Safari and other modern browsers are expected to work but are not covered by the test suite.
+- **Platforms:** Linux is the tested platform. macOS is expected to work but untested. On Windows, run the server inside WSL2.
+- **VS Code extension:** targets VS Code `^1.125.0` and works in VSCodium.
+
+See [Getting started](/getting-started/) for setup.
+
+## Can I use multiple projects, conversations and tabs?
+
+- **Web app:** one browser tab hosts one project; open other projects in other tabs and run them concurrently. Each project supports parallel conversations, and several tabs on the same project share live state while keeping their own input and selection. **Duplicate tab** copies the current tab context deterministically.
+- **VS Code:** the workspace folder is the working directory; with a multi-root workspace Schaltpult prompts unless `schaltpult.defaultWorkingDirectory` is set.
+
+See the [Web app guide](/guides/webapp/) and the [VS Code reference](/reference/vscode/).
+
+## Can I run it in an air-gapped environment?
+
+The server, web app assets and fonts are local, and there is no telemetry. The agents you launch are separate programs: if they need network access to a model or service they will not work offline; point them at local models if you need fully offline operation. See [Security and sandboxing](/security/).
+
+## What license is it under?
+
+AGPL-3.0-or-later.

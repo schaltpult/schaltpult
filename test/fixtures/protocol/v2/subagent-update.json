@@ -1,0 +1,16 @@
+{
+  "sessionUpdate": "subagent_update",
+  "sessionId": "sess_child_1",
+  "title": "Explore the repository",
+  "description": "Find the protocol adapters.",
+  "capabilities": {
+    "cancel": {}
+  },
+  "state": {
+    "state": "running"
+  },
+  "cwd": "/workspace/project",
+  "additionalDirectories": [
+    "/workspace/project/src"
+  ]
+}

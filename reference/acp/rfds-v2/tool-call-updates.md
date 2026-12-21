@@ -1,0 +1,125 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# v2 Tool Call Updates
+
+Author(s): [@benbrandt](https://github.com/benbrandt)
+
+## Elevator pitch
+
+> What are you proposing to change?
+
+ACP v2 should use a single `sessionUpdate: "tool_call_update"` notification for both creating and updating tool calls. The payload is an upsert keyed by `toolCallId`: if the Client has not seen the ID before, it creates a new displayed tool call; otherwise, it patches the existing tool call.
+
+ACP v2 should also add `sessionUpdate: "tool_call_content_chunk"` for streaming discrete tool-call content items. Chunks are keyed by `toolCallId` and append one `ToolCallContent` item to the current content for that tool call. The separate [Terminal Output](https://agentclientprotocol.com/rfds/v2/terminal-output.md) RFD defines byte chunks for a referenced terminal.
+
+## Status quo
+
+> How do things work today and what problems does this cause? Why would we change things?
+
+ACP v1 has two related tool-call session updates:
+
+```json theme={null}
+{
+  "sessionUpdate": "tool_call",
+  "toolCallId": "call_001",
+  "title": "Reading configuration file",
+  "kind": "read",
+  "status": "pending"
+}
+```
+
+```json theme={null}
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_001",
+  "status": "completed"
+}
+```
+
+In practice, many agents end up sending just the updates anyway, because the notifications are functionally equivalent. So, many clients already support handling just `tool_call_update` notifications if that is all they receive. There also wasn't a way to handle unsetting values, which we established with `session_info_update`.
+
+## What we propose to do about it
+
+> What are you proposing to improve the situation?
+
+ACP v2 should remove `sessionUpdate: "tool_call"` and make `sessionUpdate: "tool_call_update"` the only tool-call session update.
+
+The v2 `ToolCallUpdate` payload has the following semantics:
+
+* `toolCallId` is required.
+* `name`, `title`, `kind`, `status`, `content`, `locations`, `rawInput`, and `rawOutput` are patch fields.
+* An omitted patch field leaves the previous value unchanged.
+* `null` explicitly clears or unsets the field.
+* Any concrete value replaces the previous value.
+* `content` and `locations` are replaced as whole arrays, not appended.
+* `[]` and `null` both clear a collection field.
+* `_meta` preserves omitted, `null`, and object values as distinct update signals. An object patches the stored metadata by top-level key, as defined by [Metadata Patches](https://agentclientprotocol.com/rfds/v2/meta-patches.md).
+* For a new `toolCallId`, omitted fields start at their protocol defaults.
+* Agents **SHOULD** include `title` the first time they report a `toolCallId`.
+
+The `session/request_permission` method should also carry this same `ToolCallUpdate` shape for tool-call permissions. In v2, [permission requests](https://agentclientprotocol.com/rfds/v2/permission-requests.md) use an optional `subject` tagged union; tool-call permissions set `subject.type: "tool_call"` and carry the update in the subject's `toolCall` field, so the permission UI receives the same patch/upsert payload shape as session updates while leaving room for future permission subjects.
+
+Permission-specific prompt text should be carried by the request's common required `title` and optional `description` fields instead of `ToolCallUpdate.title` or `ToolCallUpdate.content`. That keeps a permission prompt from accidentally replacing displayed tool-call state.
+
+ACP v2 should define a matching streaming update:
+
+* `tool_call_content_chunk`
+
+Each content chunk has the following semantics:
+
+* `toolCallId` is required.
+* `content` is required and contains one `ToolCallContent` item.
+* Clients append the chunk's `content` item to the current content for that `toolCallId`.
+* Clients apply `tool_call_update` and `tool_call_content_chunk` notifications in the order they are received for each `toolCallId`.
+* If a `tool_call_update` includes `content`, that array replaces all content currently stored for the tool call, including content accumulated from earlier chunks.
+* Later `tool_call_content_chunk` notifications append to the replacement content.
+* `content: []` or `content: null` on `tool_call_update` clears tool-call content.
+
+## Shiny future
+
+> How will things play out once this feature exists?
+
+There is a single way to update a tool call, removing lots of confusion from how v1 operated. Agents can stream discrete content items without repeatedly resending the whole content array, while still retaining a replacement update for replay, correction, and redaction. Terminal byte streams use their terminal-specific snapshot and chunk updates.
+
+## Implementation details and plan
+
+> Tell me more about your implementation. What is your detailed implementation plan?
+
+1. Remove the v2 `sessionUpdate: "tool_call"` variant from the schema.
+2. Represent patch fields with a three-state type so implementations can distinguish omitted, `null`, and concrete values.
+3. Add the v2 `sessionUpdate: "tool_call_content_chunk"` variant with required `toolCallId` and required single `content` item.
+4. Document ordering between full replacement content on `tool_call_update` and appended content chunks.
+
+### Compatibility
+
+This RFD doesn't define v1↔v2 conversions. Implementations that bridge versions follow the migration guide's advice on [adapters](https://agentclientprotocol.com/protocol/v2/migration.md#share-application-logic-not-wire-shapes).
+
+## Frequently asked questions
+
+> What questions have arisen over the course of authoring this document or during subsequent discussions?
+
+### Why keep the `tool_call_update` name instead of `tool_call`?
+
+Most of the other notification names end in "update", and this was by far the most used, so it should help with the migration hopefully.
+
+### Why make `null` different from omission?
+
+Tool-call updates need both operations. Omission means "I am not changing this field"; `null` means "clear the value." Without the distinction, Agents cannot unset a previously supplied field without resending a full replacement object.
+
+### Why add chunks instead of making `tool_call_update.content` append?
+
+`tool_call_update.content` needs replacement semantics for replay, correction, and redaction. A separate chunk variant gives streaming a distinct append operation without making replacement updates ambiguous.
+
+`tool_call_content_chunk` appends a complete `ToolCallContent` item. It is not the byte-streaming operation for terminal output; terminals use `terminal_output_chunk` so arbitrary byte boundaries do not create many content items.
+
+## Revision history
+
+* 2026-11-20: Moved to Preview with the other v2 RFDs.
+* 2026-10-29: Omitted fields on a new entity start at protocol defaults, not Client defaults.
+* 2026-10-13: A top-level `_meta` object now patches stored metadata by key, per [Metadata Patches](https://agentclientprotocol.com/rfds/v2/meta-patches.md).
+* 2026-07-14: Distinguished tool-call content item chunks from terminal byte-stream chunks.
+* 2026-07-02: Updated permission requests to carry tool-call updates through an optional `subject` tagged union and to use separate `title` and `description` fields for permission-specific prompt text.
+* 2026-06-09: Added `tool_call_content_chunk` for streaming tool-call content.
+* 2026-06-08: Initial draft

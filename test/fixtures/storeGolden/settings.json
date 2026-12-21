@@ -1,0 +1,8 @@
+{
+  "01-create": "{\n  \"version\": 1,\n  \"settings\": {\n    \"autoApprovePermissions\": \"ask\"\n  }\n}\n",
+  "02-update": "{\n  \"version\": 1,\n  \"settings\": {\n    \"autoApprovePermissions\": \"allowAll\"\n  }\n}\n",
+  "03-stale-revision": "{\n  \"version\": 1,\n  \"settings\": {\n    \"autoApprovePermissions\": \"allowAll\"\n  }\n}\n",
+  "04-stale-null-on-existing": "{\n  \"version\": 1,\n  \"settings\": {\n    \"autoApprovePermissions\": \"allowAll\"\n  }\n}\n",
+  "05-remove": "{\n  \"version\": 1,\n  \"settings\": {}\n}\n",
+  "06-seeded-with-unknowns": "{\n  \"version\": 1,\n  \"settings\": {\n    \"future\": {\n      \"policy\": [\n        \"a\",\n        1\n      ]\n    },\n    \"inactivityWarningSeconds\": \"soon\",\n    \"autoApprovePermissions\": \"ask\"\n  },\n  \"note\": \"x\"\n}\n"
+}

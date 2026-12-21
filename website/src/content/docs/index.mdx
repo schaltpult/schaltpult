@@ -1,0 +1,63 @@
+---
+title: Schaltpult
+description: An Agent Client Protocol client for VS Code and the browser.
+template: splash
+hero:
+  title: Run AI coding agents as chat sessions
+  tagline: Inside VS Code or in a local browser, on one shared core. Any ACP agent, explicit consent, real permission cards.
+  actions:
+    - text: Getting started
+      link: /getting-started/
+      icon: right-arrow
+    - text: Gallery
+      link: /gallery/
+      icon: open-book
+      variant: minimal
+---
+
+import { Aside, Card } from '@astrojs/starlight/components';
+import HostBadge from '../../components/HostBadge.astro';
+import Gallery from '../../components/Gallery.astro';
+
+## What it is
+
+Schaltpult is an [Agent Client Protocol](https://agentclientprotocol.com) (ACP) client. It launches an ACP agent as a local child process and gives you a chat session with it, either in a VS Code webview panel or in a standalone web app served to a local browser. Both surfaces share the chat, connection and history core; only the delivery differs.
+
+<div class="sp-features">
+  <Card title="VS Code and browser" icon="laptop">
+    Install the VSIX and chat from the Activity Bar, or run the standalone web app over loopback HTTP and WebSocket. Same agents, same chat core.
+  </Card>
+  <Card title="Any ACP agent" icon="rocket">
+    Agent definitions are a literal command plus argument array, with no shell. Add your own, including remote wrapper commands.
+  </Card>
+  <Card title="Explicit consent and permissions" icon="approve-check">
+    The first launch of each command and argument identity asks for consent. Agent permission requests render as cards you answer, or can be auto-approved by setting.
+  </Card>
+  <Card title="Session history" icon="open-book">
+    Past sessions are listed per agent and folder and reopened on demand through `session/resume` or `session/load`, when the agent supports them.
+  </Card>
+  <Card title="Subagents" icon="puzzle">
+    Child sessions announced by an agent appear as nested rows under their parent with their own transcripts and requests.
+  </Card>
+  <Card title="Projects, roots and tabs" icon="seti:folder">
+    The web app keeps saved projects with parallel roots (conversations) and multiple browser tabs per project, plus a read-only project files browser.
+
+    <HostBadge host="webapp" />
+  </Card>
+  <Card title="Stall warning" icon="warning">
+    A configurable inactivity warning offers Cancel turn and Restart. It only observes: it never cancels or restarts on its own.
+  </Card>
+  <Card title="Traffic and diagnostics" icon="information">
+    Opt-in logging of every JSON-RPC frame in VS Code, and a Diagnostics drawer in the web app.
+  </Card>
+</div>
+
+## A first look
+
+<Gallery surface="webapp" ids={['04-chat', '07-permission', '03-launcher']} />
+
+[See the full gallery](/gallery/), including the [mobile web app](/gallery/mobile/).
+
+<Aside type="caution" title="Run it sandboxed">
+Both surfaces spawn real agent processes that run locally under your user account and credentials. The web app has no per-user accounts; an optional single-operator password gate can be enabled locally. **Run Schaltpult and the agents it spawns inside a sandbox, ideally a dedicated virtual machine.** Keep backups. See [Security and sandboxing](/security/).
+</Aside>

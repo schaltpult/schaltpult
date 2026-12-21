@@ -1,0 +1,21 @@
+---
+// A key press, styled like the app's key caps (mono, 1px border, 2px bottom border).
+---
+
+<kbd class="sp-kbd"><slot /></kbd>
+
+<style>
+  .sp-kbd {
+    display: inline-block;
+    padding: 0 6px;
+    border: 1px solid var(--sp-border);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--sp-surface);
+    color: var(--sp-text);
+    font-family: var(--sl-font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+</style>

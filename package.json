@@ -1,0 +1,493 @@
+{
+  "name": "schaltpult",
+  "displayName": "Schaltpult",
+  "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
+  "version": "0.5.0",
+  "publisher": "schaltpult-dev",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "https://example.invalid/schaltpult"
+  },
+  "private": true,
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=24.0.0"
+    }
+  },
+  "engines": {
+    "vscode": "^1.125.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onWebviewPanel:schaltpult.chat.panel"
+  ],
+  "scripts": {
+    "build:vscode": "webpack --config-name extension --config-name webview --config-name overview --config-name agentsView",
+    "build:webapp": "webpack --config-name server --config-name webapp",
+    "start:web": "node dist/server/main.js",
+    "set-webapp-auth": "node dist/server/main.js --set-auth",
+    "website:shots": "node scripts/website/shots.mjs",
+    "build:website": "node scripts/screenshots/ensure.mjs && npm --prefix website run build",
+    "build:website-incl-assets": "npm run screenshots && npm run videos && npm run build:website",
+    "screenshots": "npm run build:vscode && npm run build:webapp && playwright test --config playwright.screenshots.config.ts",
+    "screenshots:webapp": "npm run build:webapp && playwright test --config playwright.screenshots.config.ts webapp.shot.ts",
+    "screenshots:mobile": "npm run build:webapp && playwright test --config playwright.screenshots.config.ts mobile.shot.ts",
+    "screenshots:vscode": "npm run build:vscode && playwright test --config playwright.screenshots.config.ts vscode.shot.ts",
+    "videos": "npm run build:vscode && npm run build:webapp && playwright test --config playwright.videos.config.ts",
+    "videos:webapp": "npm run build:webapp && playwright test --config playwright.videos.config.ts webapp.video.ts",
+    "videos:mobile": "npm run build:webapp && playwright test --config playwright.videos.config.ts mobile.video.ts",
+    "videos:vscode": "npm run build:vscode && playwright test --config playwright.videos.config.ts vscode.video.ts",
+    "tutorials": "npm run build:vscode && npm run build:webapp && playwright test --config playwright.tutorials.config.ts && node scripts/tutorials/generate.mjs",
+    "tutorials:webapp": "npm run build:webapp && playwright test --config playwright.tutorials.config.ts webapp.tutorial.ts && node scripts/tutorials/generate.mjs webapp",
+    "tutorials:vscode": "npm run build:vscode && playwright test --config playwright.tutorials.config.ts vscode.tutorial.ts && node scripts/tutorials/generate.mjs vscode",
+    "package": "npm run build:vscode && node scripts/package-vsix.mjs",
+    "test:soak": "node scripts/tsc-test.mjs && mocha --config .mocharc.soak.json",
+    "typecheck": "tsc --noEmit",
+    "test:unit:all": "node scripts/tsc-test.mjs && mocha",
+    "test:unit:priority": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P mocha --config .mocharc.tiers.cjs",
+    "test:unit:exhaustive": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P,E mocha --config .mocharc.tiers.cjs",
+    "test:unit:removable": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=R mocha --config .mocharc.tiers.cjs --reporter list",
+    "test:webapp": "playwright test --config playwright.webapp.config.ts --fail-on-flaky-tests",
+    "pretest:webapp": "node scripts/tsc-test.mjs && npm run build:webapp",
+    "pretest:vscode": "npm run build:vscode",
+    "test:vscode": "playwright test --config playwright.soakBudgets.config.ts --fail-on-flaky-tests && playwright test --config playwright.config.ts --fail-on-flaky-tests",
+    "test:exhaustive": "npm run test:unit:exhaustive && npm run test:webapp",
+    "test:full": "npm run build:vscode && npm run test:unit:all && npm run test:vscode && npm run test:webapp && npm run test:soak",
+    "test:manifest:check": "node scripts/tsc-test.mjs && node scripts/test-tiers.mjs manifest --check --no-build"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.15.0",
+    "marked": "^18.1.1",
+    "ws": "8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@playwright/test": "^1.63.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^24",
+    "@types/sinon": "^22",
+    "@types/vscode": "~1.125.0",
+    "@types/ws": "8.18.2",
+    "@vscode/test-electron": "^3",
+    "@vscode/vsce": "^4",
+    "mocha": "^12.0.3",
+    "sinon": "^22",
+    "ts-loader": "^10.0.0",
+    "typescript": "~7.1.2",
+    "webpack": "^5",
+    "webpack-cli": "^7"
+  },
+  "overrides": {
+    "minimatch": "^11.0.19",
+    "glob": "^15.0.9"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "schaltpult",
+          "title": "Schaltpult",
+          "icon": "media/schaltpult.svg"
+        }
+      ]
+    },
+    "views": {
+      "schaltpult": [
+        {
+          "type": "webview",
+          "id": "schaltpult-sessions",
+          "name": "Agents"
+        },
+        {
+          "type": "webview",
+          "id": "schaltpult.overview.view",
+          "name": "Running agents"
+        },
+        {
+          "type": "webview",
+          "id": "schaltpult.chat.view",
+          "name": "Chat",
+          "when": "!schaltpult.chatInEditor"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "schaltpult.showLog",
+        "title": "Schaltpult: Show Log"
+      },
+      {
+        "command": "schaltpult.showTraffic",
+        "title": "Schaltpult: Show Protocol Traffic"
+      },
+      {
+        "command": "schaltpult.resetAll",
+        "title": "Schaltpult: Reset Settings and State..."
+      },
+      {
+        "command": "schaltpult.about",
+        "title": "Schaltpult: About",
+        "icon": "$(info)"
+      },
+      {
+        "command": "schaltpult.openSettings",
+        "title": "Schaltpult: Settings",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "schaltpult.connectToAgent",
+        "title": "Schaltpult: Connect to Agent"
+      },
+      {
+        "command": "schaltpult.addAgent",
+        "title": "Schaltpult: Add Agent Configuration",
+        "icon": "$(add)"
+      },
+      {
+        "command": "schaltpult.removeAgent",
+        "title": "Schaltpult: Remove Agent"
+      },
+      {
+        "command": "schaltpult.editAgent",
+        "title": "Schaltpult: Edit Agent"
+      },
+      {
+        "command": "schaltpult.debugAgentsConfig",
+        "title": "Schaltpult: Debug Agents Config"
+      },
+      {
+        "command": "schaltpult.overview.newConversation",
+        "title": "Schaltpult: New Conversation from Overview",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "schaltpult.overview.findConversation",
+        "title": "Schaltpult: Find Conversation from Overview",
+        "icon": "$(search)"
+      },
+      {
+        "command": "schaltpult.overview.nextInput",
+        "when": "view == schaltpult.overview.view && schaltpult.overviewNextInput",
+        "title": "Schaltpult: Go to Next Conversation Needing Input"
+      },
+      {
+        "command": "schaltpult.newConversation",
+        "title": "Schaltpult: New Conversation",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "schaltpult.switchChat",
+        "title": "Schaltpult: Switch Chat"
+      },
+      {
+        "command": "schaltpult.cancelCurrentTurn",
+        "title": "Schaltpult: Cancel Current Turn"
+      },
+      {
+        "command": "schaltpult.stopChat",
+        "title": "Schaltpult: Stop Chat"
+      },
+      {
+        "command": "schaltpult.openChatPanel",
+        "title": "Schaltpult: Open Chat Panel"
+      },
+      {
+        "command": "schaltpult.openChatInEditor",
+        "title": "Schaltpult: Open Chat in Editor",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "schaltpult.moveChatToSidebar",
+        "title": "Schaltpult: Move Chat to Sidebar",
+        "icon": "$(layout-sidebar-left)"
+      },
+      {
+        "command": "schaltpult.setAgentMode",
+        "title": "Schaltpult: Set Agent Mode"
+      },
+      {
+        "command": "schaltpult.setAgentModel",
+        "title": "Schaltpult: Set Agent Model"
+      },
+      {
+        "command": "schaltpult.chooseHistoryFolder",
+        "title": "Schaltpult: Choose History Folder"
+      },
+      {
+        "command": "schaltpult.copySessionId",
+        "title": "Schaltpult: Copy Session ID"
+      },
+      {
+        "command": "schaltpult.forgetSession",
+        "title": "Schaltpult: Forget Session"
+      },
+      {
+        "command": "schaltpult.loadMoreSessions",
+        "title": "Schaltpult: Load More Sessions"
+      },
+      {
+        "command": "schaltpult.refreshSessions",
+        "title": "Schaltpult: Refresh Sessions",
+        "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "schaltpult.cancelCurrentTurn",
+        "key": "escape",
+        "when": "schaltpult.turnInProgress && schaltpult.chatFocused && !schaltpult.popupOpen && !schaltpult.loadOverlay && !schaltpult.overviewLocalUi"
+      }
+    ],
+    "configuration": {
+      "title": "Schaltpult",
+      "properties": {
+        "schaltpult.agents": {
+          "order": 1,
+          "type": "object",
+          "markdownDescription": "Agent definitions: name → `{ command, args?, env?, displayName?, protocol?, hiddenOptions? }`. Values are passed as literal argv (no shell interpretation). `protocol` selects the ACP version (`v1`, `v2`, or `auto`; default `v1`). `auto` tries ACP v2 first and reconnects once with v1 when the agent only speaks v1, then remembers the result. `hiddenOptions` lists session option ids hidden from the chat's options UI for this agent.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string",
+                "enum": [
+                  "v1",
+                  "v2",
+                  "auto"
+                ],
+                "description": "ACP protocol version for this agent. Missing means v1. auto tries ACP v2, falls back once to v1 when the agent only speaks v1, and caches the negotiated version per launch definition."
+              },
+              "hiddenOptions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Session option ids to hide from the chat's options UI for this agent (use \"mode\" for the mode selector). Display only: the agent keeps the option's current value."
+              }
+            },
+            "required": [
+              "command"
+            ]
+          }
+        },
+        "schaltpult.defaultWorkingDirectory": {
+          "order": 3,
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Default working directory for agent sessions. Empty: use the sole workspace folder, prompt on multi-root, or ask via a native dialog when no workspace is open."
+        },
+        "schaltpult.logTraffic": {
+          "order": 5,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Log every JSON-RPC frame in both directions to the 'Schaltpult Traffic' output channel. Frames can include sensitive content: full messages, including prompts and agent answers, are also written as plain text to VS Code's log files on disk, which causes continuous disk writes while agents stream. Turning this off does not delete files already written."
+        },
+        "schaltpult.autoApprovePermissions": {
+          "order": 2,
+          "type": "string",
+          "enum": [
+            "ask",
+            "allowAll"
+          ],
+          "default": "ask",
+          "markdownDescription": "Permission handling: `ask` shows a permission card per request; `allowAll` auto-answers with the agent's first allow option (rendered as an audit card). A per-chat toggle can override this for one chat."
+        },
+        "schaltpult.busySendMode": {
+          "order": 8,
+          "type": "string",
+          "enum": [
+            "queue",
+            "sendNow"
+          ],
+          "enumDescriptions": [
+            "Enter queues the message until the running turn ends; the send-action button offers Send now.",
+            "Enter sends at once and the agent decides whether to insert it into the current work or hold it; the send-action button offers Queue."
+          ],
+          "default": "queue",
+          "markdownDescription": "Busy-send mode when an agent connected with ACP v2 is working. `queue` holds the message in the queue until the turn ends; `sendNow` sends it at once and the agent decides whether to insert it into the current work or hold it. The composer's send-action button offers the other mode (`Send now` or `Queue`), and Alt+Enter sends with that other mode. Applies only where the control is shown: ACP v2 connections while busy. On ACP v1 messages always queue."
+        },
+        "schaltpult.inactivityWarningSeconds": {
+          "order": 4,
+          "type": "number",
+          "default": 300,
+          "minimum": 0,
+          "markdownDescription": "After this many seconds without meaningful agent activity in a running turn, the Chat shows an inactivity warning with Cancel/Restart actions. This is a tuning heuristic, not an ACP deadline: long silent computation can be healthy, and time waiting for your input or sign-in is not counted. `0` disables the warning; malformed values fall back to the default (300)."
+        },
+        "schaltpult.responseReasoningDisplay": {
+          "order": 6,
+          "type": "string",
+          "enum": [
+            "auto",
+            "collapsed",
+            "show",
+            "hide"
+          ],
+          "default": "auto",
+          "markdownDescription": "Starting display mode of the agent's reasoning in every conversation: `auto` keeps the default per block (running open, finished folded), `collapsed` folds every block, `show` opens every block, `hide` shows no reasoning. It is only the starting mode: the Reasoning toggle in the chat banner still wins for that conversation, and your last toggle is remembered as the starting mode of new conversations. Malformed values fall back to `auto`."
+        },
+        "schaltpult.responseToolCallDisplay": {
+          "order": 7,
+          "type": "string",
+          "enum": [
+            "auto",
+            "collapsed",
+            "show",
+            "hide"
+          ],
+          "default": "auto",
+          "markdownDescription": "Starting display mode of tool calls in every conversation: `auto` keeps the default per call (folded, a failure opens once), `collapsed` folds every call, `show` opens every call, `hide` shows no tool calls (a failure keeps its notice). It is only the starting mode: the Tool calls toggle in the chat banner still wins for that conversation, and your last toggle is remembered as the starting mode of new conversations. Malformed values fall back to `auto`."
+        },
+        "schaltpult.logLevel": {
+          "order": 9,
+          "type": "string",
+          "enum": ["error", "warn", "info", "debug"],
+          "enumDescriptions": [
+            "Only failures.",
+            "Failures, refused input and recoverable anomalies.",
+            "Failures, warnings and lifecycle lines.",
+            "Everything, including chat lifecycle traces (spawn, initialize, session, prompt, turn end, close), per-event traces and discovery agent stderr."
+          ],
+          "default": "info",
+          "scope": "window",
+          "markdownDescription": "Least severe level written to the 'Schaltpult' output channel. The 'Schaltpult Traffic' channel is controlled separately by `#schaltpult.logTraffic#`. VS Code also writes this log to disk; `debug` writes considerably more."
+        }
+      }
+    },
+    "menus": {
+      "view/item/context": [],
+      "view/title": [
+        {
+          "command": "schaltpult.addAgent",
+          "when": "view == schaltpult-sessions",
+          "group": "1_schaltpult"
+        },
+        {
+          "command": "schaltpult.newConversation",
+          "when": "view == schaltpult-sessions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "schaltpult.about",
+          "when": "view == schaltpult-sessions",
+          "group": "1_schaltpult"
+        },
+        {
+          "command": "schaltpult.openSettings",
+          "when": "view == schaltpult-sessions",
+          "group": "1_schaltpult"
+        },
+        {
+          "command": "schaltpult.debugAgentsConfig",
+          "when": "view == schaltpult-sessions",
+          "group": "1_schaltpult"
+        },
+        {
+          "command": "schaltpult.resetAll",
+          "when": "view == schaltpult-sessions",
+          "group": "z_reset@1"
+        },
+        {
+          "command": "schaltpult.overview.newConversation",
+          "when": "view == schaltpult.overview.view",
+          "group": "navigation"
+        },
+        {
+          "command": "schaltpult.overview.findConversation",
+          "when": "view == schaltpult.overview.view",
+          "group": "navigation"
+        },
+        {
+          "command": "schaltpult.overview.nextInput",
+          "when": "view == schaltpult.overview.view && schaltpult.overviewNextInput"
+        },
+        {
+          "command": "schaltpult.chooseHistoryFolder",
+          "when": "view == schaltpult-sessions",
+          "group": "1_schaltpult"
+        },
+        {
+          "command": "schaltpult.refreshSessions",
+          "when": "view == schaltpult-sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "schaltpult.openChatInEditor",
+          "when": "view == schaltpult.chat.view",
+          "group": "navigation"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "schaltpult.moveChatToSidebar",
+          "when": "activeWebviewPanelId == 'schaltpult.chat.panel'",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "schaltpult.openChatInEditor",
+          "when": "!schaltpult.chatInEditor"
+        },
+        {
+          "command": "schaltpult.moveChatToSidebar",
+          "when": "schaltpult.chatInEditor"
+        },
+        {
+          "command": "schaltpult.editAgent",
+          "when": "false"
+        },
+        {
+          "command": "schaltpult.copySessionId",
+          "when": "false"
+        },
+        {
+          "command": "schaltpult.forgetSession",
+          "when": "false"
+        },
+        {
+          "command": "schaltpult.loadMoreSessions",
+          "when": "false"
+        },
+        {
+          "command": "schaltpult.overview.newConversation",
+          "when": "false"
+        },
+        {
+          "command": "schaltpult.overview.findConversation",
+          "when": "false"
+        },
+        {
+          "command": "schaltpult.debugAgentsConfig",
+          "when": "false"
+        }
+      ]
+    }
+  }
+}

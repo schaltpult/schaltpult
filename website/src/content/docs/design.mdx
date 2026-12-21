@@ -1,0 +1,59 @@
+---
+title: Design, architecture & stack
+description: One shared client core behind a VS Code extension and a local browser app, connected to agents over ACP.
+---
+
+## One core, two hosts
+
+Schaltpult is one ACP client with two delivery hosts. The VS Code extension and
+standalone server compose the same host-neutral core for conversations, protocol
+handling, projections, validation and plain-DOM rendering. Each host supplies its
+own platform glue (VS Code APIs or loopback HTTP/WebSocket), state and process
+lifecycle. Host differences are explicit and named rather than second
+implementations.
+
+## Host-owned state
+
+The host owns all authoritative state: conversations, agent processes, timelines,
+queues, consent, history metadata and policy. Views are stateless renderers: they
+receive revisioned snapshots and operations, and send validated intents. They do
+not parse wire data, make policy decisions or compute user-facing facts; they
+render host-computed strings and inert text.
+
+## Conversations and agents
+
+Each root conversation runs one local ACP agent child process, spawned with a
+literal `command` + `args` array and no shell. Agents speak ACP over stdio through
+a pinned SDK behind one typed protocol adapter. `protocol: v1 | v2 | auto` selects
+the wire target, and optional capabilities are advertised only when their full
+support contract is implemented. Subagents are restricted child sessions owned by
+a root conversation's connection: they have no separate process, transcript store
+or direct prompting, and the host gates every action.
+
+## Standalone web app
+
+`npm run start:web` serves static assets, JSON commands and a WebSocket on
+loopback. A server runtime holds one project runtime per saved project, owning that
+project's chats, processes, consent, queues and shared facts. Browser tabs on the
+same project share those facts but own their selection, drafts, viewport and
+partial form values. The first navigation uses a one-time bootstrap token
+exchanged for an `HttpOnly` session cookie, with strict `Host` and `Origin` checks;
+an optional single-operator username/password gate can be enabled locally and is
+still transport access control with no per-user accounts. Saved projects, consent and
+metadata live outside project repositories, under the application state root.
+
+## Stack
+
+- **Language and runtime:** strict TypeScript, ES modules, Node ≥ 24.
+- **Hosts:** VS Code extension targeting `^1.125.0` (webviews) and a Node HTTP +
+  WebSocket server (`ws`, server-only).
+- **Protocol:** `@agentclientprotocol/sdk` over stdio, `zod` validation and
+  `marked` host-side Markdown rendering. Browser bundles contain no Node, VS Code
+  or ACP SDK code.
+- **UI:** plain DOM and CSS without a frontend framework; shared renderer
+  components in both hosts; native VS Code views follow theme variables.
+- **Build and package:** webpack targets for the extension, webviews, server and
+  web app with build-time boundary gates; `@vscode/vsce` for packaging.
+- **Verification:** Mocha unit suites and Playwright browser suites against the
+  real server and real Chromium; a shared fake-DOM harness for renderer tests.
+- **Website:** Astro with Starlight.

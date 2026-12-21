@@ -1,0 +1,475 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# v2 Prompt Lifecycle
+
+Author(s): [@benbrandt](https://github.com/benbrandt)
+
+## Elevator pitch
+
+> What are you proposing to change?
+
+For v2 of the protocol wire format, I am proposing a change in the lifecycle of the prompt request, allowing for more dynamic session updates from the agent, and unlocking new capabilities in the process.
+
+Once a session is created, the agent will be able to send session updates at any point in time, and prompt requests will last until the user message is inserted into the conversation, not until the end of the turn. As I'll go into later, this not only removes some current awkwardness around the prompt request lifecycle, but also provides a more flexible foundation to add features like queued messages and multi-client replay. This can even allow the agent to initiate an interaction in a session rather than requiring it to wait for a user prompt, which is becoming increasingly important for background tasks and agents which may send updates before or after a "turn" is over since its runtime might be different than the main conversation.
+
+This RFD returns an agent-generated `messageId` in the prompt response. For `session/prompt`, acceptance means insertion of the user message into the ACP conversation. The same ID identifies that message in live updates and, if retained, later replay, so clients that receive the response can correlate their submissions without introducing a second identifier. Insertion is distinct from processing completion and does not require persistent history.
+
+Because the response no longer spans the turn, it can no longer report failures that happen during it. A failure after insertion instead ends foreground work with an `error` stop reason on the idle `state_update`, carrying the same JSON-RPC error object a v1 prompt error response carries.
+
+## Status quo
+
+> How do things work today and what problems does this cause? Why would we change things?
+
+Currently, the protocol kind of assumes that all turns will be initiated by a client and ended by an agent, with a series of session update notifications in-between. While in many cases this is enough, it is becoming clear that this model is not flexible enough.
+
+It is not clear how to model queued messages for instance: would these create a new turn request lifecycle? Or fit into the existing one?
+
+What if the agent wants to submit some text at the start of a session *before* the user prompts? Or a status update? Also, if an agent finishes its turn, wants to wait for the next user action, but has a background subagent or task running, can it only submit updates about that status after the user prompts again? When replaying a session, the prompt request can be turned into a user message notification, but what about the end of turn response? If you call load during a currently running session, how do you know that the turn is done?
+
+Some clients handle these out-of-turn updates more gracefully than others. But it is a constant point of confusion in discussions and issues.
+
+Decoupling the prompt response from session updates also leaves a correlation gap: when the agent reports an accepted user message, how does the submitting client know which pending prompt it belongs to? Matching by content or arrival order is unreliable when users submit identical prompts, multiple clients share a session, or insertion is delayed. The same problem appears after reconnecting if the agent accepted a prompt but the client never received its response.
+
+In the spirit of allowing as much flexibility in the protocol for new paradigms and designs to emerge in the prompt lifecycle, I think imposing fewer restrictions in the protocol, whether explicitly described or just implicitly inferred because of vague wording, on when participants can make session updates will allow for more dynamic sessions, as well as make it easier to extend to new use cases in the future.
+
+## What we propose to do about it
+
+> What are you proposing to improve the situation?
+
+### Change the `session/prompt` response
+
+`session/prompt` is still a request, but its response lifecycle will change.
+
+For this method, **acceptance means insertion**: the agent has added the user message to its ACP conversation, with a `messageId` and a position relative to other messages. Receiving the request, assigning an ID, or holding the input for later insertion is not acceptance.
+
+The agent **MUST** respond successfully once the user message has been inserted, without waiting for foreground processing to finish. It **MUST NOT** send a successful response before insertion. The proposed successful response **MUST** include the inserted message's `messageId` as a non-null string; omission and explicit `null` are both invalid. A request rejected before insertion uses a JSON-RPC error response instead.
+
+Insertion is a logical conversation event, not a durable-storage guarantee or a claim that the model has consumed the input. Locally handled commands follow the same rule by inserting a live-only user message into the ACP conversation, without requiring a persisted transcript entry.
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": "req_12345",
+  "result": {
+    "messageId": "mess_456def"
+  }
+}
+```
+
+This extends the [Message ID RFD](https://agentclientprotocol.com/rfds/message-id.md) without changing ID ownership: the agent still generates opaque message IDs, but now returns the accepted user message's ID to the submitting client as well as including it in session updates. No client-generated `promptId` is added to the request or updates.
+
+The response confirms insertion and establishes the submitting client's association with the message. The corresponding message updates report its content and placement; `state_update` notifications report foreground work. These are reports of insertion and processing, not separate acceptance and insertion phases.
+
+### Correlate prompts with accepted user messages
+
+The JSON-RPC request ID links a response to the client's submission. The returned `messageId` then links that submission to session updates and replay:
+
+| Field | Identifies | Generated by |
+| - | - | - |
+| JSON-RPC `id` | One request/response exchange | The request sender |
+| `messageId` | The accepted logical user message | The agent |
+
+The working assumption is **one accepted submission, one logical ACP user message**. The agent **MUST** assign a distinct `messageId` to each accepted submission, even when its content is identical to another submission. IDs are unique among user messages within the session and **MUST NOT** be reused for a different submission. Agent messages and thoughts have their own ID spaces, so the same string may also identify one of those.
+
+The agent **MUST** use the returned ID for all updates and chunks for that user message. The response and the user-message update describe the same insertion, but clients **MUST** tolerate those updates arriving before or after the response. On receiving the response, the submitting client can associate its local pending input with `(sessionId, messageId)`, reconciling with an already-received message rather than creating a second canonical message.
+
+Only the submitting client has the request/response association. Other clients identify the message by `messageId` without needing the original request. Neither content equality nor notification arrival order should be used to infer which client submitted a message.
+
+An adapter can use an underlying agent's user-message echo or insertion event as evidence of insertion and respond with the message's ID while processing continues. It may use a private per-submission token to match that event to the outstanding request; this does not require a new field in ACP. An ID assigned in advance is not by itself evidence of insertion. The returned ID may be native to the underlying agent or adapter-owned, provided updates and replay preserve it consistently.
+
+### Additional Agent `session/update` notification types
+
+Because `session/update`s can more freely flow from the agent, and we lost the ability to pass end\_turn, errors, and other information from the prompt response, we need to provide the agent with the affordance for a few more notification types.
+
+#### User message reported to clients
+
+The prompt response acknowledges insertion. The agent **MUST** report each inserted user message through `user_message` or `user_message_chunk` updates, using the same `messageId`. These updates establish its content and placement in the client-visible conversation, not a guarantee that the agent stored it for later replay.
+
+Clients may send `session/prompt` while foreground work is active. Agents do not reject a prompt only because work is active: they insert it right away or hold it and insert held prompts in the order received, and a held prompt's response stays pending until insertion. See [Prompts During Active Work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#prompts-during-active-work). Capabilities for explicit queueing or steering are left to a later RFD.
+
+The question then turns to what makes up this notification. Which brings us to:
+
+**Who owns the user message id?**
+
+The [Message ID RFD](https://agentclientprotocol.com/rfds/message-id.md) defines that the agent owns message IDs. The client sends the prompt without a message ID, and the agent returns the ID when acknowledging insertion.
+
+The corresponding user-message update reports the agent-owned content and placement under that same ID. The response does not add content to the conversation a second time; it establishes the submitting client's association with the inserted message.
+
+My current proposal is that this would look like the client sending the following message:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": "req_12345",
+  "method": "session/prompt",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "prompt": [
+      {
+        "type": "text",
+        "text": "What's the capital of France?"
+      }
+    ]
+  }
+}
+```
+
+And the Agent responds with:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": "req_12345",
+  "result": {
+    "messageId": "mess_456def"
+  }
+}
+```
+
+And reports the user message with the notification:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "update": {
+      "sessionUpdate": "user_message",
+      "messageId": "mess_456def",
+      "content": [
+        {
+          "type": "text",
+          "text": "What's the capital of France?"
+        }
+      ]
+    }
+  }
+}
+```
+
+The submitting client uses the response's `messageId` to reconcile its optimistic message with the agent-reported message. If the notification arrives first, the response later establishes that association. Other clients simply render the message under the same ID. The response does not determine the message's position in the feed.
+
+This is a new message type as well. Not a `user_message_chunk` but just a `user_message` that allows for sending the entire message at once. The [Message Updates and Chunks](https://agentclientprotocol.com/rfds/v2/message-updates.md) RFD defines the corresponding whole-message update and streamed-chunk patterns for user messages, agent messages, and agent thoughts.
+
+##### Correlation and replay
+
+Live correlation and history retention are separate:
+
+* The response and all updates for the accepted user message **MUST** use the same `messageId`.
+* Agents are **NOT REQUIRED** to persist every accepted input or retain it for any minimum period. A message may be live-only, or later omitted under the agent's history-retention policy.
+* If an agent retains and replays that same message within the session, it **MUST** reuse the returned `messageId`, including after reconnecting or restarting. This is an identity guarantee for retained messages, not a requirement to retain them.
+
+Clients **MUST NOT** assume that every acknowledged message will appear after resuming a session. Adapters do not need a separate permanent transcript for messages their underlying runtime does not retain, or to reconstruct cleared or discarded messages solely for correlation. This does not change v1's replay rules.
+
+A client that received the response and retained its `(sessionId, messageId)` association can recognize the message if it is replayed. It requests retained history with `session/resume` and `replayFrom: { "type": "start" }`, as described in the [Session Resume Replay RFD](https://agentclientprotocol.com/rfds/v2/session-resume-replay.md). Omitting `replayFrom` resumes without replay.
+
+**A lost response remains an ambiguous outcome.** The agent may have accepted the input, but the client does not know its ID. Replay can restore retained conversation history, but cannot reliably associate a message with that uncertain submission. Clients must not guess from content or order, or assume retrying cannot create a second submission. A client-generated correlation token could address this limitation for retained messages separately.
+
+A successful response confirms that the message was inserted. Its absence from later replay does not contradict that acknowledgment: the message may have been live-only or may no longer be retained. Imported or non-ACP messages continue to use agent-generated message IDs without a corresponding prompt response.
+
+##### Streaming user messages
+
+The agent can stream a newly inserted user message using `user_message_chunk` updates with the returned `messageId`. No metadata-only `user_message` update is required just to establish correlation, and the chunk schema remains unchanged:
+
+```json theme={null}
+{
+  "sessionUpdate": "user_message_chunk",
+  "messageId": "mess_456def",
+  "content": {
+    "type": "text",
+    "text": "What's the capital of France?"
+  }
+}
+```
+
+When replay reconstructs a user message from its beginning using chunks, the agent **MUST** first send a `user_message` update with `content: []`. This clears any content the client already holds for that `messageId`, preventing the replayed chunks from being appended to an earlier copy:
+
+```json theme={null}
+{
+  "sessionUpdate": "user_message",
+  "messageId": "mess_456def",
+  "content": []
+}
+```
+
+The agent then sends the message's chunks. Alternatively, a full-content `user_message` update replaces the retained content directly. A metadata-only update does not clear content and is not sufficient for restarting the message's content from the beginning.
+
+These rules use the existing message-upsert semantics without an implicit client-side reset. When reconciling an optimistic message, clients should not append streamed content to their local copy of the submitted prompt; the agent's content stream is authoritative.
+
+#### `state_update` notification
+
+This would be a notification from the agent to indicate that it's current status has changed, such as the "turn" has ended, carrying information like `stopReason` and `usage` data for that turn.
+
+**Running**, to indicate that a turn has begun. Important now that turns aren't tied necessarily to prompts:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "update": {
+      "sessionUpdate": "state_update",
+      "state": "running"
+    }
+  }
+}
+```
+
+**Idle**, whenever the agent is done, with optional data on why:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "update": {
+      "sessionUpdate": "state_update",
+      "state": "idle",
+      "stopReason": "end_turn"
+    }
+  }
+}
+```
+
+**Requires Action**, for when the agent is trying to run, but needs to wait on user input to continue, it isn't just idle:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "update": {
+      "sessionUpdate": "state_update",
+      "state": "requires_action"
+    }
+  }
+}
+```
+
+#### Foreground state contract
+
+The v2 [Session States](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-states) guide
+defines the normative transition table and provides lifecycle examples. States are
+snapshots of aggregate foreground activity, not events for individual requests:
+
+* A new session defaults to idle until a state update reports otherwise.
+  Resume sends a current-state snapshot after any history replay and before
+  its response, even without replay.
+* Starting foreground work reports an active state, including `requires_action`
+  directly if it starts blocked. Reporting later user-action waits is recommended.
+  Once reported, resuming progress reports `running` and ending work reports
+  `idle`. Repeated snapshots are idempotent.
+* Permissions and elicitations for independent background activity do not
+  themselves change an idle foreground state. With concurrent requests, a
+  response changes state only if aggregate foreground activity changes.
+* Completed foreground intervals have an idle boundary. Completing an individual
+  prompt or command while other foreground activity continues needs no boundary.
+  Local commands handled from idle still report
+  an active state and `idle`, even without model work.
+* When `session/cancel` stops active foreground work, the Agent sends that work's
+  pending updates and `idle(cancelled)` before starting new foreground work in
+  the same session. Listed background items can still report updates afterward.
+  The Agent stops waiting for the cancelled work's pending permission requests and cancels
+  each of them with `$/cancel_request`. Permission requests for listed background
+  work stay open. Agents cancel individual elicitations that the affected
+  work no longer needs, not every elicitation scoped to the session.
+  Earlier prompts not yet inserted get `-32800`. A new prompt received after
+  the notification can be held or inserted and acknowledged during cleanup. Its
+  foreground work waits for `idle(cancelled)`. After cancellation completes,
+  agents should ignore late answers rather than resume cancelled work. Repeated
+  or resume snapshots do not cause new cancellations. Cancelling an idle
+  session needs no additional completion update.
+
+These rules use the existing wire types. Normal completion stop reasons remain
+recommended. The cancellation stop reason is required.
+
+### Report failures after insertion
+
+In v1, `session/prompt` lasts until the end of the turn, so its error response can report a failure at any point: an expired credential, a provider outage, an exhausted quota. Once the response arrives at insertion, that channel is gone, and a failure after insertion has to end foreground work through the same `state_update` that reports every other outcome.
+
+When foreground work ends because of a failure after the user message was inserted, the Agent **MUST** report `idle` and **SHOULD** include the `error` stop reason and failure details. An Agent that knows it is idle but cannot determine why the work stopped may omit the stop reason; Clients still recognize that foreground work ended without inferring success or failure:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_789xyz",
+    "update": {
+      "sessionUpdate": "state_update",
+      "state": "idle",
+      "stopReason": "error",
+      "error": {
+        "code": -32000,
+        "message": "Authentication required"
+      }
+    }
+  }
+}
+```
+
+* `stopReason: "error"` means foreground work ended because something failed, not because it finished, reached a limit, was refused, or was cancelled. It applies to any foreground work, including work no prompt started; the insertion rule below is specific to `session/prompt`.
+* `error` is a field of the `error` stop reason, sitting beside `stopReason` on the idle update. It is optional and nullable; omission and `null` are equivalent: the Agent supplied no error details. When present, it is a JSON-RPC error object, with required `code` and `message` and optional `data`. The Agent **SHOULD** include it, and Clients may show `message` to the user.
+* `error` exists only on the `error` stop reason, the same way `stopReason` exists only on the `idle` state. Beside any other stop reason it is an unknown field.
+
+To express this, stop reasons become a union tagged by `stopReason` and flattened into the idle `state_update`, so a stop reason can carry fields of its own. The existing stop reasons have none, and their wire format is unchanged.
+
+Once the user message is inserted, the Agent **MUST NOT** report a later failure as an error response to `session/prompt`, even if it has not sent the response yet. The request succeeds with the inserted `messageId`, and the failure ends foreground work as above. A JSON-RPC error on `session/prompt` therefore always means the message was not inserted. This includes request cancellation: a `$/cancel_request` or internal cancellation answers `session/prompt` with `-32800` only before insertion. Afterwards the request still succeeds with the `messageId`, and the work is stopped with `session/cancel`.
+
+`error` uses the same codes as JSON-RPC error responses, so Clients can handle them the same way. For example, `-32000` (authentication required) can prompt the user to authenticate before sending another prompt. More specific categories, such as rate limits, an exhausted context window, or an overloaded provider, can be added later as codes or as structured `data` without changing this shape.
+
+As with every stop reason, the idle update follows all updates for the work that ended. Before sending it, the Agent **SHOULD** give each tool call that the failed work left unfinished a terminal status, using `failed` for calls that did not complete. A failure does not undo the insertion or any side effects the work already had, such as tools that ran. Submitting the prompt as new input can repeat those side effects. See [Does returning `messageId` make retrying safe?](#does-returning-messageid-make-retrying-safe).
+
+The `error` stop reason is only for failures that end foreground work:
+
+| Situation | How it is reported |
+| - | - |
+| Rejected before the user message is inserted | JSON-RPC error response to `session/prompt` |
+| Request cancelled after the user message is inserted | Success response with the `messageId`; the work is stopped with `session/cancel` |
+| Fails after insertion, and foreground work stops | Idle `state_update` with `stopReason: "error"` and `error` |
+| Fails, and work continues (a retried request, a failed tool) | A [`notice`](https://agentclientprotocol.com/rfds/session-notices) or a tool call with status `failed`; the state does not change |
+| Work is cancelled, even if aborting raises errors | Idle `state_update` with `stopReason: "cancelled"`, as the cancellation rules already require |
+| Background activity fails while the Agent is `idle` | Not a stop reason, since no foreground work ended |
+| The Agent process exits or the connection is lost | Detected by the Client; no update can report it |
+
+A v2 Client that predates the `error` stop reason handles it like any unknown stop reason: foreground work has ended, and it shows a generic stopped state. It does not need `error` to know that the work ended. Because the error is part of the idle snapshot, anything that carries that snapshot carries the failure too, including an exposed subagent's `subagent_update.state` and the current-state snapshot sent on resume.
+
+v1's `session/prompt` is unchanged; it already reports these failures as an error response. The one v1 surface that carries this idle snapshot, the draft [subagent](https://agentclientprotocol.com/rfds/subagents.md#current-work-state) `subagent_update.state`, gains the same `error` stop reason, because a v1 child has no prompt response that could report its failure.
+
+## Shiny future
+
+> How will things play out once this feature exists?
+
+This isn't a huge schema change, but it is a fundamental behavior change in the protocol that I believe:
+
+* Provides agents with much more flexibility in how they want to update a client about a given session
+* Solves some concrete pain points in the current model (i.e. how to integrate prompts into session replay and multi-client replays, message IDs, etc)
+* Lets clients that received a prompt response reconcile optimistic submissions with live or replayed user messages without content matching or assuming a particular arrival order
+
+Ultimately, after months of using the current model, I am quite excited for what these small tweaks can unlock, and also how we can build on top of this in the future!
+
+## Implementation details and plan
+
+> Tell me more about your implementation. What is your detailed implementation plan?
+
+Overall, this isn't a huge lift on schema definition, but it is a large, **breaking** change in behavior which means we can only stabilize in protocol version 2.
+
+The v2 schema and guides define the insertion-receipt response. The implementation checklist is:
+
+1. Add a required non-null `messageId` to `PromptResponse`, reusing the existing `MessageId` type. Leave `PromptRequest`, `UserMessage`, `ContentChunk`, and v1 unchanged; do not introduce `PromptId`.
+2. Update the prompt lifecycle and session replay guides with insertion as the acknowledgment point, distinct from processing completion; response/update ordering; optional retention; stable IDs when retained messages are replayed; and the content reset when replaying chunks from the beginning.
+3. Add serialization and schema coverage for valid response IDs and rejection of missing, `null`, or non-string IDs.
+4. Exercise an ID assigned before insertion without an early successful response, notifications before and after the response, identical prompts with distinct IDs, submissions from multiple clients, retained associations across replay, imported messages without prompt responses, and both full-content and streamed updates. Include a locally handled command reported live but omitted from later replay, and a retained command replayed with the same ID without re-executing it. Cover the lost-response limitation rather than promising recovery, and verify that streamed replay does not duplicate retained content.
+5. Make `StopReason` a union tagged by `stopReason` and flattened into the idle `state_update`, keeping the existing values' wire format and accepting omitted, `null`, and unknown stop reasons. Add an `error` variant with an optional, nullable `error` field, reusing the existing `Error` type. Document the failure rules in the prompt lifecycle guide's stop reasons and cancellation sections.
+6. Add serialization and schema coverage for the idle update with an `error`, without one, and with `error: null`, and verify that an `error` beside another stop reason is treated as an unknown field. Exercise a failure after insertion but before the response is sent: the response still succeeds and the idle update reports the failure.
+7. Update examples and generated artifacts, then run `npm run generate` and `npm run check`.
+
+The schema and serialization tests establish the wire shape. Adapters implement and validate insertion timing, live reporting for local commands, replay identity for retained messages, and reporting failures after insertion. The [foreground state contract](#foreground-state-contract) defines current-state synchronization on resume and gives guidance for cancellation races. Adapters and conformance suites should exercise the guide's traces, including concurrent requests and late answers. Those rules are separate from the insertion receipt's identity and do not require another prompt ID. Explicit queueing and steering capabilities, sender identity, safe retries, and submission idempotency guarantees remain outside this change.
+
+Two ordering cases for the [cancellation tests](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#lifecycle-examples):
+
+* With foreground work blocked on permission, send a prompt the Agent holds, then `session/cancel`, then a distinct new prompt without waiting for idle. Only the earlier held prompt gets `-32800` from that cancellation. The cancelled work's final tool update precedes `idle(cancelled)`, and the new foreground work starts after it. Do not require the new prompt's insertion receipt to follow idle.
+* Keep a listed background tool running while cancelling the foreground. Confirm that `idle(cancelled)` arrives while the tool is still listed. Let the tool finish and check that the Client applies its final status before the snapshot removing it.
+
+Status on 2026-11-18:
+
+* **The schema, tests, and docs are done.** That is steps 1 to 3 and 5 to 7.
+* **Step 4 belongs to the adapters and conformance suites.** `claude-agent-acp` and `codex-acp` both implement this lifecycle on v2 connections.
+* **No v1 opt-in was needed.** An earlier version of this plan considered an opt-in capability on v1 for experiments. v2 is developed as its own protocol version behind the `unstable_protocol_v2` feature, so that option was dropped.
+
+## Frequently asked questions
+
+> What questions have arisen over the course of authoring this document or during subsequent discussions?
+
+I've hopefully addressed all of the questions and concerns for what motivated this above, but happy to engage with others on this.
+
+### Does `messageId` identify the client or user?
+
+No. It identifies a logical message. The submitting client recognizes its own message through the request/response association, not by parsing the message ID. Sender attribution and authorization remain separate concerns.
+
+### Does the returned ID identify a turn or the agent's response?
+
+No. It identifies the accepted user message. A prompt may contribute to work already in progress, and agents may produce output without a prompt. Agent messages and tool calls retain their own IDs; `state_update` remains session-scoped.
+
+### Does returning `messageId` make retrying safe?
+
+No. The ID is an acknowledgment, not a client-supplied idempotency key. The [Idempotency Keys RFD](https://agentclientprotocol.com/rfds/v2/idempotency-keys.md#how-long-a-key-lasts) adds an optional `idempotencyKey` to `session/prompt`. It prevents a second insertion while the Agent recognizes the key. It does not promise exactly-once processing.
+
+### Do locally handled commands need persistent history?
+
+No. Some local control commands complete without the runtime recording the submitted input. The adapter inserts a live-only user message for the command into the ACP conversation, assigns its `messageId`, and reports that insertion through the response and the user-message update. This is the command's insertion point; it does not require a runtime insertion event that will never arrive or a permanent transcript entry.
+
+The command may be absent from later history replay. If the agent does retain and replay it, it uses the same ID and reports the message without executing the command again. Returning a `messageId` promises live correlation, not archival storage.
+
+### What alternative approaches did you consider, and why did you settle on this one?
+
+#### Client-generated correlation token
+
+A client-generated `promptId` on the request, preserved with the accepted input and its replayed user message, could identify a submission even if the response is lost. It could also identify pending input before the agent assigns a history-message ID. This is separate from letting the client choose the canonical `messageId`.
+
+That alternative adds a second identifier, a uniqueness requirement across clients, and a mapping between submissions and history messages. It would still need to define that mapping if several submissions could become one ACP history message, and would not by itself define queue lifecycle or safe retries.
+
+The returned-ID approach is the simpler candidate when one submission remains one logical ACP message and its ID is returned on insertion. A client-generated correlation token remains an option if reliable lost-response recovery or a separate submission lifecycle becomes a requirement; it could be combined with a returned `messageId`.
+
+#### Require acknowledgment before insertion
+
+An earlier response would acknowledge receipt or reservation rather than insertion, and could require agents to reserve an ID before their runtime creates the message. This RFD instead keeps the prompt request pending until insertion or rejection. If a future queueing design needs an earlier receipt, that is a separate acknowledgment from the insertion response defined here.
+
+#### Reuse the JSON-RPC request ID
+
+JSON-RPC IDs already associate the response with the submitting request. They are not suitable as persisted message identities: different clients or connections can reuse the same ID, and proxies may rewrite it. Returning the agent-owned `messageId` keeps these responsibilities separate.
+
+#### Let the client choose the canonical message ID
+
+The Message ID RFD rejected client-generated IDs as canonical message identities because they introduce multiple sources of IDs and require shared collision-avoidance rules. Returning an agent-generated ID preserves agent ownership while still giving the submitting client a correlation handle.
+
+#### Prompt as a notification
+
+Early discussions revolved around having this be a bidirectional stream of notifications on the session. While this felt very symmetrical and appealing, it ran into several problems in practice:
+
+1. Clients only really had one type of notification that made sense to emit on the session: user messages
+2. The Agent would still need to replay that message to show where it got accepted within the message history
+3. We would then need a notification-based way of emitting errors for invalid prompts that would need to be tied to fire-and-forget notifications.
+
+Given that the agent is ultimately the owner of the session history, it makes sense that it is the sole notifier of the session, because it is the source of truth. By having all client interactions on the session remain requests, albeit much shorter-lived ones in theory, we still have a semantically meaningful way to communicate errors and when and how a given request was incorporated into the session.
+
+#### Report failures after insertion with a `failed` state
+
+`state` says whether the agent can accept a prompt now, and after a failure it can: it is idle. How the work ended belongs with the stop reason. A new state would also leave existing v2 clients unable to tell that foreground work ended: a client that doesn't know `failed` can only present it generically, which says nothing about whether the agent is still working. An unknown stop reason always arrives on an `idle` update, so the client still knows the work ended.
+
+#### Report failures after insertion with a separate error update
+
+An `error` update followed by `idle` gives clients two signals that must agree. The protocol would need rules for an error with no idle after it and for which idle an error belongs to, and the error would not be part of the state snapshot that `subagent_update.state` mirrors. Putting the error on the idle update avoids those rules.
+
+#### Report failures after insertion with an error-severity notice
+
+Notices are for user-facing information. Clients may ignore them, and they must not report fatal errors or change session state. That contract fits failures the agent recovers from, not one that ends the work.
+
+#### Put `error` beside the stop reason with a cross-field rule
+
+Keeping `stopReason` a plain string and adding `error` as a sibling field produces the same wire format, but the schema cannot say that `error` belongs to one stop reason. The protocol would need a prose rule that Agents send `error` only with `stopReason: "error"` and that Clients ignore it otherwise, and every implementation would have to enforce it by hand. Making `error` a field of the `error` stop reason states the rule in the schema, the same way `stopReason` belongs to the `idle` state.
+
+#### Define a new error type for failures after insertion
+
+Reusing the JSON-RPC error object keeps failures before and after insertion in one shape, lets clients reuse the code handling they already have, and lets v1 and v2 bridges convert in both directions without losing information. Finer categories can be added later as codes or in `data`.
+
+Codex's app-server makes the same split. A failed turn ends with `turn/completed` whose status is `failed` and whose details are in `turn.error`, while a separate `error` notification with `willRetry` reports transient errors that don't end the turn, which `notice` covers here.
+
+## Revision history
+
+* 2026-11-20: Moved to Preview with the other v2 RFDs.
+* 2026-11-20: Scoped the cancellation idle update to the foreground work that stopped. New foreground work waits for it, but prompt insertion and updates for surviving background work do not.
+* 2026-11-19: Matched the cancellation rule for permission requests to the spec page, pointed the retry question at the Idempotency Keys RFD, removed wording left from the proposal stage, and completed and sorted this history.
+* 2026-11-18: Recorded the status of the implementation plan.
+* 2026-10-29: Message IDs are unique per message type, not across the session. Prompts sent during active work are inserted or held in order rather than rejected, and held prompts get `-32800` on cancel.
+* 2026-10-16: Defined the foreground state transitions.
+* 2026-10-01: Report failures after insertion with an `error` stop reason that carries an optional JSON-RPC error.
+* 2026-09-18: Return the inserted user message's `messageId` from `session/prompt`.
+* 2026-04-22: Move from bidirectional notification approach to a change in the prompt request lifecycle.
+* 2026-04-13: Initial draft.

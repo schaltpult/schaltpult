@@ -1,0 +1,390 @@
+[
+  {
+    "t": "tab/resume",
+    "status": "fresh"
+  },
+  {
+    "t": "overview",
+    "snapshot": {
+      "selection": {
+        "t": "none"
+      },
+      "cards": [
+        {
+          "chatId": "a",
+          "title": "Conversation 1",
+          "agentDisplayName": "agent",
+          "agentKey": "agent",
+          "directoryLabel": "a",
+          "directoryFull": "/work/a",
+          "primary": "ready",
+          "detail": "Send the first message to create a session",
+          "unread": false,
+          "draft": false,
+          "queued": 0,
+          "permittedActions": [
+            "rename",
+            "stop-and-close",
+            "new-with-agent"
+          ],
+          "session": {
+            "state": "provisional"
+          }
+        },
+        {
+          "chatId": "b",
+          "title": "Conversation 2",
+          "agentDisplayName": "agent",
+          "agentKey": "agent",
+          "directoryLabel": "b",
+          "directoryFull": "/work/b",
+          "primary": "ready",
+          "detail": "Send the first message to create a session",
+          "unread": false,
+          "draft": false,
+          "queued": 0,
+          "permittedActions": [
+            "rename",
+            "stop-and-close",
+            "new-with-agent"
+          ],
+          "session": {
+            "state": "provisional"
+          }
+        }
+      ],
+      "counts": {
+        "open": 2
+      },
+      "emptyBody": "Open conversations appear here.",
+      "surface": "browser",
+      "overviewRev": 1
+    }
+  },
+  {
+    "t": "view",
+    "view": "show-chat",
+    "chatId": "a",
+    "cwd": "/work/a",
+    "showUnseenMarker": true,
+    "usage": null,
+    "bannerTitle": "Conversation 1",
+    "header": {
+      "title": "Conversation 1",
+      "agent": "agent",
+      "directoryLabel": "a",
+      "directory": "/work/a",
+      "stateWord": "Ready"
+    },
+    "autoApprove": false,
+    "availableCommands": null,
+    "sessionOptions": null,
+    "modelFavorites": {}
+  },
+  {
+    "t": "snapshot",
+    "chatId": "a",
+    "rev": 0,
+    "items": [],
+    "firstUnseenItemId": null
+  },
+  {
+    "t": "interactions",
+    "chatId": "a",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 1,
+    "partialForms": {}
+  },
+  {
+    "t": "auth",
+    "chatId": "a",
+    "state": "none",
+    "methods": []
+  },
+  {
+    "t": "session-meta",
+    "chatId": "a",
+    "bannerTitle": "Conversation 1",
+    "usage": null,
+    "availableCommands": null,
+    "sessionOptions": null,
+    "autoApprove": false,
+    "header": {
+      "title": "Conversation 1",
+      "agent": "agent",
+      "directoryLabel": "a",
+      "directory": "/work/a",
+      "stateWord": "Ready"
+    }
+  },
+  {
+    "t": "model-favorites",
+    "chatId": "a",
+    "favorites": {}
+  },
+  {
+    "t": "queued-prompts",
+    "chatId": "a",
+    "count": 0,
+    "items": [],
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "failed-work",
+    "chatId": "a",
+    "rows": []
+  },
+  {
+    "t": "recovery",
+    "chatId": "a",
+    "kind": "none",
+    "agentName": "agent",
+    "agentDisplayName": "agent",
+    "cwd": "/work/a"
+  },
+  {
+    "t": "restart",
+    "chatId": "a",
+    "agentName": "agent",
+    "agentDisplayName": "agent",
+    "cwd": "/work/a"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "a",
+    "supported": null,
+    "attachments": []
+  },
+  {
+    "t": "turn-health",
+    "chatId": "a",
+    "health": null,
+    "dismissed": false
+  },
+  {
+    "t": "overview",
+    "snapshot": {
+      "selection": {
+        "t": "conversation",
+        "chatId": "a"
+      },
+      "cards": [
+        {
+          "chatId": "a",
+          "title": "Conversation 1",
+          "agentDisplayName": "agent",
+          "agentKey": "agent",
+          "directoryLabel": "a",
+          "directoryFull": "/work/a",
+          "primary": "ready",
+          "detail": "Send the first message to create a session",
+          "unread": false,
+          "draft": false,
+          "queued": 0,
+          "permittedActions": [
+            "rename",
+            "stop-and-close",
+            "new-with-agent"
+          ],
+          "session": {
+            "state": "provisional"
+          }
+        },
+        {
+          "chatId": "b",
+          "title": "Conversation 2",
+          "agentDisplayName": "agent",
+          "agentKey": "agent",
+          "directoryLabel": "b",
+          "directoryFull": "/work/b",
+          "primary": "ready",
+          "detail": "Send the first message to create a session",
+          "unread": false,
+          "draft": false,
+          "queued": 0,
+          "permittedActions": [
+            "rename",
+            "stop-and-close",
+            "new-with-agent"
+          ],
+          "session": {
+            "state": "provisional"
+          }
+        }
+      ],
+      "counts": {
+        "open": 2
+      },
+      "emptyBody": "Open conversations appear here.",
+      "surface": "browser",
+      "overviewRev": 2
+    }
+  },
+  {
+    "t": "view",
+    "view": "show-chat",
+    "chatId": "b",
+    "cwd": "/work/b",
+    "showUnseenMarker": true,
+    "usage": null,
+    "bannerTitle": "Conversation 2",
+    "header": {
+      "title": "Conversation 2",
+      "agent": "agent",
+      "directoryLabel": "b",
+      "directory": "/work/b",
+      "stateWord": "Ready"
+    },
+    "autoApprove": false,
+    "availableCommands": null,
+    "sessionOptions": null,
+    "modelFavorites": {}
+  },
+  {
+    "t": "snapshot",
+    "chatId": "b",
+    "rev": 0,
+    "items": [],
+    "firstUnseenItemId": null
+  },
+  {
+    "t": "interactions",
+    "chatId": "b",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 1,
+    "partialForms": {}
+  },
+  {
+    "t": "auth",
+    "chatId": "b",
+    "state": "none",
+    "methods": []
+  },
+  {
+    "t": "session-meta",
+    "chatId": "b",
+    "bannerTitle": "Conversation 2",
+    "usage": null,
+    "availableCommands": null,
+    "sessionOptions": null,
+    "autoApprove": false,
+    "header": {
+      "title": "Conversation 2",
+      "agent": "agent",
+      "directoryLabel": "b",
+      "directory": "/work/b",
+      "stateWord": "Ready"
+    }
+  },
+  {
+    "t": "model-favorites",
+    "chatId": "b",
+    "favorites": {}
+  },
+  {
+    "t": "queued-prompts",
+    "chatId": "b",
+    "count": 0,
+    "items": [],
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "failed-work",
+    "chatId": "b",
+    "rows": []
+  },
+  {
+    "t": "recovery",
+    "chatId": "b",
+    "kind": "none",
+    "agentName": "agent",
+    "agentDisplayName": "agent",
+    "cwd": "/work/b"
+  },
+  {
+    "t": "restart",
+    "chatId": "b",
+    "agentName": "agent",
+    "agentDisplayName": "agent",
+    "cwd": "/work/b"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "b",
+    "supported": null,
+    "attachments": []
+  },
+  {
+    "t": "turn-health",
+    "chatId": "b",
+    "health": null,
+    "dismissed": false
+  },
+  {
+    "t": "overview",
+    "snapshot": {
+      "selection": {
+        "t": "conversation",
+        "chatId": "b"
+      },
+      "cards": [
+        {
+          "chatId": "a",
+          "title": "Conversation 1",
+          "agentDisplayName": "agent",
+          "agentKey": "agent",
+          "directoryLabel": "a",
+          "directoryFull": "/work/a",
+          "primary": "ready",
+          "detail": "Send the first message to create a session",
+          "unread": false,
+          "draft": false,
+          "queued": 0,
+          "permittedActions": [
+            "rename",
+            "stop-and-close",
+            "new-with-agent"
+          ],
+          "session": {
+            "state": "provisional"
+          }
+        },
+        {
+          "chatId": "b",
+          "title": "Conversation 2",
+          "agentDisplayName": "agent",
+          "agentKey": "agent",
+          "directoryLabel": "b",
+          "directoryFull": "/work/b",
+          "primary": "ready",
+          "detail": "Send the first message to create a session",
+          "unread": false,
+          "draft": false,
+          "queued": 0,
+          "permittedActions": [
+            "rename",
+            "stop-and-close",
+            "new-with-agent"
+          ],
+          "session": {
+            "state": "provisional"
+          }
+        }
+      ],
+      "counts": {
+        "open": 2
+      },
+      "emptyBody": "Open conversations appear here.",
+      "surface": "browser",
+      "overviewRev": 3
+    }
+  }
+]

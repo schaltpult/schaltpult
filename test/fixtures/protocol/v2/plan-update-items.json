@@ -1,0 +1,29 @@
+{
+  "sessionUpdate": "plan_update",
+  "plan": {
+    "type": "items",
+    "planId": "plan-1",
+    "entries": [
+      {
+        "content": "Check for syntax errors",
+        "priority": "high",
+        "status": "pending"
+      },
+      {
+        "content": "Identify potential type issues",
+        "priority": "medium",
+        "status": "pending"
+      },
+      {
+        "content": "Review error handling patterns",
+        "priority": "medium",
+        "status": "pending"
+      },
+      {
+        "content": "Suggest improvements",
+        "priority": "low",
+        "status": "pending"
+      }
+    ]
+  }
+}

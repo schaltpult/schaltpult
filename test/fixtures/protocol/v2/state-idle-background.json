@@ -1,0 +1,15 @@
+{
+  "sessionUpdate": "state_update",
+  "state": "idle",
+  "stopReason": "end_turn",
+  "background": [
+    {
+      "type": "terminal",
+      "terminalId": "term_003"
+    },
+    {
+      "type": "tool_call",
+      "toolCallId": "call_012"
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-refs","update":{"sessionUpdate":"session_message","messageId":"m1","senderSessionId":"root","recipientSessionId":"child","senderMessageId":"rm-9","recipientMessageId":"pm-2"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-refs","update":{"sessionUpdate":"session_message_chunk","messageId":"m2","content":{"type":"text","text":"ref reply"},"_meta":{"replyTo":"rm-9"}}}}

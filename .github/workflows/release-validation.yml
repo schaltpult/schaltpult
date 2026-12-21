@@ -1,0 +1,61 @@
+# Release validation (06.2-29 T04).
+#
+# Portability note: this repository's origin is NOT GitHub-hosted. The jobs
+# below only execute once a runner (GitHub-hosted via a GitHub mirror, or a
+# compatible self-hosted / act runner) is actually configured against this
+# repository — committing this file does not imply any CI result. Native
+# Windows acceptance stays PENDING until a real run reports results.
+name: Release Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  release-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:vscode
+      - run: npm run test:unit:all
+      - name: Soak gate (CROSS-05, mock-agent children)
+        run: npm run test:soak
+      - name: Package VSIX
+        run: npm run package
+      - name: Packaged-byte freshness gate
+        run: ACP_VERIFY_PACKAGE=1 npm run test:unit:all
+      - name: Installer preservation suite (B07)
+        run: npm run test:unit:all -- --grep "installer"
+      - name: Audited Chromium browser specs (local runner install)
+        run: |
+          npx playwright install chromium
+          npm run test:vscode
+
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:vscode
+      - run: npm run test:unit:all
+      - name: Soak gate (CROSS-05, mock-agent children)
+        run: npm run test:soak
+      - name: Package VSIX
+        run: npm run package
+      - name: Freshness gate + native process ownership suite (PowerShell env)
+        shell: powershell
+        run: |
+          $env:ACP_VERIFY_PACKAGE = '1'
+          npm run test:unit:all

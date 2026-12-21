@@ -1,0 +1,28 @@
+{
+  "sessionUpdate": "available_commands_update",
+  "availableCommands": [
+    {
+      "type": "command",
+      "name": "web",
+      "description": "Search the web for information",
+      "input": {
+        "type": "text",
+        "hint": "query to search for"
+      }
+    },
+    {
+      "type": "command",
+      "name": "test",
+      "description": "Run tests for the current project"
+    },
+    {
+      "type": "command",
+      "name": "plan",
+      "description": "Create a detailed implementation plan",
+      "input": {
+        "type": "text",
+        "hint": "description of what to plan"
+      }
+    }
+  ]
+}

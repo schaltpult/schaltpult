@@ -1,0 +1,13 @@
+{
+  "sessionUpdate": "plan_update",
+  "plan": {
+    "type": "_com.example/tree",
+    "planId": "plan-3",
+    "nodes": [
+      {
+        "label": "root",
+        "children": []
+      }
+    ]
+  }
+}

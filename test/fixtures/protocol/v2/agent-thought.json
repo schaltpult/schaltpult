@@ -1,0 +1,10 @@
+{
+  "sessionUpdate": "agent_thought",
+  "messageId": "msg_thought_1",
+  "content": [
+    {
+      "type": "text",
+      "text": "Reading the diff before answering."
+    }
+  ]
+}

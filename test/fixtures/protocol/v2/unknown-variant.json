@@ -1,0 +1,7 @@
+{
+  "sessionUpdate": "_com.example/widget",
+  "widgetId": "w1",
+  "payload": {
+    "nested": true
+  }
+}

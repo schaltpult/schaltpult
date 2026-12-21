@@ -1,0 +1,225 @@
+{
+  "welcome": {
+    "chatId": "",
+    "childIdsByChat": {},
+    "crashed": false,
+    "live": false,
+    "openChatIds": [],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "welcome"
+  },
+  "show-chat-live": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [
+      {
+        "interactionId": "interaction-1",
+        "kind": "permission",
+        "locationCount": 0,
+        "options": [
+          "allow",
+          "deny"
+        ]
+      }
+    ],
+    "sessionOptions": {
+      "source": "none"
+    },
+    "settledPermissions": [],
+    "toolItems": [
+      {
+        "diffs": [],
+        "hasRawInput": false,
+        "hasRawOutput": false,
+        "locations": [
+          {
+            "line": 3,
+            "path": "/ws/a.txt"
+          }
+        ],
+        "toolCallId": "call_root_1"
+      }
+    ],
+    "view": "show-chat"
+  },
+  "show-chat-crashed": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": []
+    },
+    "crashed": true,
+    "live": true,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": {
+      "source": "none"
+    },
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "show-chat-auth-flow": {
+    "authFlow": {
+      "chatId": "<chat>",
+      "methodIds": [
+        "agent-login",
+        "terminal"
+      ],
+      "state": "waiting-pick"
+    },
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "show-chat-restoring": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": [
+        "c1"
+      ]
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": {
+      "source": "none"
+    },
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "consent": {
+    "chatId": "<pending>",
+    "childIdsByChat": {},
+    "crashed": false,
+    "live": false,
+    "openChatIds": [],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "consent"
+  },
+  "launcher-welcome": {
+    "chatId": "",
+    "childIdsByChat": {},
+    "crashed": false,
+    "launcher": {
+      "cwdDir": null,
+      "returnChatId": null
+    },
+    "live": false,
+    "openChatIds": [],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "welcome"
+  },
+  "launcher-over-chat": {
+    "chatId": "",
+    "childIdsByChat": {
+      "<chat>": []
+    },
+    "crashed": false,
+    "launcher": {
+      "cwdDir": "/w",
+      "returnChatId": "<chat>"
+    },
+    "live": false,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "welcome"
+  },
+  "show-child-live": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": [
+        "<child>"
+      ]
+    },
+    "crashed": false,
+    "live": false,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [
+      {
+        "childId": "<child>",
+        "interactionId": "interaction-1",
+        "kind": "permission",
+        "locationCount": 0,
+        "options": [
+          "allow",
+          "deny"
+        ]
+      }
+    ],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [
+      {
+        "diffs": [],
+        "hasRawInput": false,
+        "hasRawOutput": false,
+        "locations": [
+          {
+            "line": 7,
+            "path": "/ws/b.txt"
+          }
+        ],
+        "toolCallId": "call_kid_1"
+      }
+    ],
+    "view": "show-child"
+  },
+  "show-child-historical": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": [
+        "<child>"
+      ]
+    },
+    "crashed": false,
+    "live": false,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-child"
+  }
+}

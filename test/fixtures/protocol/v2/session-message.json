@@ -1,0 +1,13 @@
+{
+  "sessionUpdate": "session_message",
+  "messageId": "msg_x1",
+  "senderSessionId": "sess_parent",
+  "recipientSessionId": "sess_child_1",
+  "senderMessageId": "msg_parent_1",
+  "content": [
+    {
+      "type": "text",
+      "text": "Please inspect src/protocol."
+    }
+  ]
+}

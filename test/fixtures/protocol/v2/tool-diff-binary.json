@@ -1,0 +1,19 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_logo",
+  "kind": "edit",
+  "status": "completed",
+  "content": [
+    {
+      "type": "diff",
+      "changes": [
+        {
+          "operation": "modify",
+          "path": "/home/user/project/assets/logo.png",
+          "fileType": "binary",
+          "mimeType": "image/png"
+        }
+      ]
+    }
+  ]
+}

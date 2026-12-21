@@ -1,0 +1,11 @@
+{
+  "sessionUpdate": "compaction_update",
+  "compactionId": "cmp_001",
+  "status": "completed",
+  "summary": [
+    {
+      "type": "text",
+      "text": "## Retained context\n\nThe user is updating the ACP schema."
+    }
+  ]
+}

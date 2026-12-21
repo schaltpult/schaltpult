@@ -1,0 +1,141 @@
+[
+  {
+    "t": "recovery",
+    "chatId": "<next>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<next>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<next>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<next>",
+    "phase": "idle",
+    "ready": false,
+    "stateWord": "Crashed",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "recovery",
+    "chatId": "<next>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<next>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<next>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<next>",
+    "phase": "idle",
+    "ready": false,
+    "stateWord": "Connecting",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "recovery",
+    "chatId": "<next>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<next>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<next>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<next>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Ready",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "recovery",
+    "chatId": "<next>",
+    "kind": "unsupported",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<next>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<next>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<next>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Session unavailable",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "op",
+    "chatId": "<next>",
+    "rev": 3,
+    "op": {
+      "kind": "append",
+      "item": {
+        "type": "notice",
+        "id": "notice-3",
+        "text": "session/load and session/resume are not advertised — the previous session cannot be restored; start a new chat to continue in a fresh session",
+        "createdAt": 0,
+        "createdAtLabel": "<time>"
+      }
+    }
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "01-session-and-capabilities/history.json": "{\n  \"version\": 1,\n  \"projects\": {\n    \"A\": {\n      \"version\": 1,\n      \"agents\": {\n        \"smoke\": [\n          {\n            \"cwd\": \"<root>/project-a\",\n            \"sessionId\": \"s1\",\n            \"firstPrompt\": \"first prompt\",\n            \"createdAt\": \"<ms>\",\n            \"lastActiveAt\": \"<ms>\"\n          }\n        ]\n      }\n    }\n  }\n}\n",
+  "01-session-and-capabilities/session-capabilities.json": "{\n  \"version\": 1,\n  \"projects\": {\n    \"A\": {\n      \"version\": 2,\n      \"agents\": {\n        \"smoke\": {\n          \"sessionList\": true,\n          \"loadSession\": false,\n          \"sessionResume\": true\n        }\n      }\n    }\n  }\n}\n",
+  "01-session-and-capabilities/session-options.json": "<absent>",
+  "01-session-and-capabilities/session-commands.json": "<absent>",
+  "02-second-session/history.json": "{\n  \"version\": 1,\n  \"projects\": {\n    \"A\": {\n      \"version\": 1,\n      \"agents\": {\n        \"smoke\": [\n          {\n            \"cwd\": \"<root>/project-a\",\n            \"sessionId\": \"s1\",\n            \"firstPrompt\": \"first prompt\",\n            \"createdAt\": \"<ms>\",\n            \"lastActiveAt\": \"<ms>\"\n          },\n          {\n            \"cwd\": \"<root>/project-a\",\n            \"sessionId\": \"s2\",\n            \"firstPrompt\": \"second prompt\",\n            \"createdAt\": \"<ms>\",\n            \"lastActiveAt\": \"<ms>\"\n          }\n        ]\n      }\n    }\n  }\n}\n",
+  "02-second-session/session-capabilities.json": "{\n  \"version\": 1,\n  \"projects\": {\n    \"A\": {\n      \"version\": 2,\n      \"agents\": {\n        \"smoke\": {\n          \"sessionList\": true,\n          \"loadSession\": true,\n          \"sessionResume\": true\n        }\n      }\n    }\n  }\n}\n",
+  "02-second-session/session-options.json": "<absent>",
+  "02-second-session/session-commands.json": "<absent>",
+  "03-drop-project/history.json": "{\n  \"version\": 1,\n  \"projects\": {}\n}\n",
+  "03-drop-project/session-capabilities.json": "{\n  \"version\": 1,\n  \"projects\": {}\n}\n",
+  "03-drop-project/session-options.json": "<absent>",
+  "03-drop-project/session-commands.json": "<absent>",
+  "04-flush-unchanged/history.json": "{\n  \"version\": 1,\n  \"projects\": {}\n}\n",
+  "04-flush-unchanged/session-capabilities.json": "{\n  \"version\": 1,\n  \"projects\": {}\n}\n",
+  "04-flush-unchanged/session-options.json": "<absent>",
+  "04-flush-unchanged/session-commands.json": "<absent>",
+  "05-seeded-with-unknowns/history.json": "{\n  \"version\": 1,\n  \"projects\": {\n    \"seed\": {\n      \"version\": 1,\n      \"agents\": {\n        \"smoke\": [\n          {\n            \"cwd\": \"/work/seed\",\n            \"sessionId\": \"s9\",\n            \"createdAt\": \"<ms>\",\n            \"lastActiveAt\": \"<ms>\",\n            \"title\": 123\n          },\n          \"hostile-string\"\n        ]\n      }\n    },\n    \"B\": {\n      \"version\": 1,\n      \"agents\": {\n        \"smoke\": [\n          {\n            \"cwd\": \"<root>/project-b\",\n            \"sessionId\": \"s3\",\n            \"firstPrompt\": \"third prompt\",\n            \"createdAt\": \"<ms>\",\n            \"lastActiveAt\": \"<ms>\"\n          }\n        ]\n      }\n    }\n  },\n  \"note\": {\n    \"keep\": true\n  }\n}\n",
+  "05-seeded-with-unknowns/session-capabilities.json": "{\n  \"version\": 1,\n  \"projects\": {}\n}\n",
+  "05-seeded-with-unknowns/session-options.json": "<absent>",
+  "05-seeded-with-unknowns/session-commands.json": "<absent>"
+}

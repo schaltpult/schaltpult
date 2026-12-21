@@ -1,0 +1,103 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# v2 Plan Variants
+
+Author(s): [@benbrandt](https://github.com/benbrandt)
+
+## Elevator pitch
+
+> What are you proposing to change?
+
+This RFD introduced the extensible `plan_update` notification in place of v1's `sessionUpdate: "plan"` in the v2 schema.
+
+The first baseline content variant was `items`:
+
+```json theme={null}
+{
+  "sessionUpdate": "plan_update",
+  "plan": {
+    "type": "items",
+    "planId": "plan-1",
+    "entries": [
+      { "content": "Step 1", "priority": "high", "status": "pending" }
+    ]
+  }
+}
+```
+
+[Plan Operations Support](https://agentclientprotocol.com/rfds/plan-operations.md) subsequently added Markdown plans and removal to the v2 baseline. Neither RFD requires a v2 `plan` capability.
+
+## Status quo
+
+> How do things work today and what problems does this cause? Why would we change things?
+
+The v1 plan update is a flattened session update:
+
+```json theme={null}
+{
+  "sessionUpdate": "plan",
+  "entries": [{ "content": "Step 1", "priority": "high", "status": "pending" }]
+}
+```
+
+This shape has no stable place for a plan ID or a content discriminator. Adding either field to the same `plan` variant would create a mixed old/new shape and make future plan formats harder to add cleanly.
+
+The Plan Operations RFD already introduced a more extensible tagged shape through `plan_update`, plus markdown and removal operations. Those pieces are still useful, but v2 does not need to wait on them to adopt the extensible baseline.
+
+## What we propose to do about it
+
+> What are you proposing to improve the situation?
+
+ACP v2 should:
+
+* Remove the old `sessionUpdate: "plan"` variant from the v2 schema.
+* Add `sessionUpdate: "plan_update"` to the default v2 schema.
+* Introduce `plan.type: "items"` as the first baseline content variant.
+* Keep unknown plan content variants parseable and preservable using the [v2 enum variant extension](https://agentclientprotocol.com/rfds/v2/enum-variant-extension.md) rules.
+* Require every plan content variant, including unknown future/custom variants, to carry a `planId`.
+* Remove `ClientCapabilities.plan` from v2.
+* Leave stabilization of `markdown` and `plan_removed` to the Plan Operations RFD.
+
+The v2 `plan_update` shape does not require a capability.
+
+### Compatibility
+
+This RFD doesn't define v1↔v2 conversions. Implementations that bridge versions follow the migration guide's advice on [adapters](https://agentclientprotocol.com/protocol/v2/migration.md#share-application-logic-not-wire-shapes).
+
+## Shiny future
+
+> How will things play out once this feature exists?
+
+The v2 schema has a single extensible place for plan content from the start. Adding Markdown did not require a new plan update shape.
+
+Clients that only understand item-based plans can still preserve or display unknown plan content generically, while extensions get the `_`-prefixed namespace defined by the enum variant extension RFD.
+
+## Implementation details and plan
+
+> Tell me more about your implementation. What is your detailed implementation plan?
+
+1. Make `PlanUpdate`, `PlanUpdateContent`, `PlanItems`, and `PlanId` part of the default v2 Rust schema source.
+2. Remove `PlanCapabilities` from the v2 Rust schema source.
+3. Introduce `PlanMarkdown` and `PlanRemoved` separately in the Plan Operations RFD.
+4. Remove `SessionUpdate::Plan` from the v2 schema and make `SessionUpdate::PlanUpdate` the default plan variant.
+5. Require `planId` on unknown `PlanUpdateContent` fallback payloads.
+6. Regenerate v2 schema docs to show the tagged plan shape.
+
+## Frequently asked questions
+
+> What questions have arisen over the course of authoring this document or during subsequent discussions?
+
+### Why not wait for the Plan Operations RFD to complete?
+
+The item-based tagged shape was enough to make v2 extensible and remove the old flattened plan variant. Markdown and removal could be tried separately without a `plan` capability in v2.
+
+## Revision history
+
+* 2026-11-20: Moved to Preview with the other v2 RFDs.
+* 2026-11-20: Plan Operations Support completed. `markdown` and `plan_removed` joined the v2 baseline without a Client capability.
+* 2026-11-13: Dropped `file` from the unstable plan operations. Plan Operations Support now puts an optional `path` on `markdown` plans and has no `file` plan type.
+* 2026-10-29: Removed the FAQ about a `main` plan ID for v1 conversion, since this RFD leaves conversion to adapters.
+* 2026-10-27: Dropped the step that kept `sessionUpdate: "plan"` rejected. Like other removed v1 variants, it is treated as an unknown v2 update.
+* 2026-06-02: Initial draft

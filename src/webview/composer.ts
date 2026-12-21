@@ -1,0 +1,992 @@
+// The mounted composer — textarea/Send/Stop, the
+// preferred height and the slash child. Owns its local elements and
+// listeners; chat-scoped typed intents keep a disposed composer inert.
+// Stable accessible name "Message" with persistent
+// aria-describedby keyboard help; disabled-send reasons stay available as text.
+
+import { createSlashController, type SlashCommandLite, type SlashController } from "./slashController.js";
+import {
+  createAttachmentChips,
+  type AttachmentChips,
+  type AttachmentNoticeView,
+  type AttachmentView,
+} from "./attachmentChips.js";
+import { composerReason, isAwaitingReady, type ComposerReason } from "./composerReason.js";
+import { icon } from "./icons.js";
+import { h } from "./dom.js";
+import { isImeComposing } from "./ime.js";
+import { createPasteHandler, fileSizeCap, isImageFile, toBase64 } from "./composerPaste.js";
+import type { SubmissionMode } from "../wire/protocol.js";
+import { createComposerQueue, EMPTY_QUEUED_VIEW, type QueuedPromptsView } from "./composerQueue.js";
+
+const DRAFT_CAP = 100_000; // Matches the host validator's bound
+export const COMPOSER_MIN_PX = 90;
+export const COMPOSER_MAX_PX = 400;
+const COMPOSER_KEY_STEP_PX = 8;
+export const COMPOSER_DEFAULT_PX = 120;
+/** The auto-grow floor. COMPOSER_MIN_PX
+ * (90) stays the floor once the user resizes explicitly. */
+const COMPOSER_AUTO_MIN_PX = 52;
+
+/** The one glyph and size per action state. */
+const ACTION_ICONS = {
+  Send: ["arrow-up", 16],
+  Stop: ["square", 14],
+  "Cancelling…": ["loader", 16],
+} as const;
+
+const COMPOSER_HELP_ESCAPE = "Esc stops the running agent turn.";
+const COMPOSER_HELP_TEXT = `Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands. ${COMPOSER_HELP_ESCAPE}`;
+const STOP_HINT = "Stop agent turn (Esc)";
+
+const SEND_NOW_LABEL = "Send now";
+const QUEUE_LABEL = "Queue";
+const ADD_TO_QUEUE_LABEL = "Add to queue";
+
+
+export type ComposerOwner = "active-chat" | "replacement-selection";
+
+export interface ComposerState {
+  turnPhase: string;
+  cancelling: boolean;
+  crashed: boolean;
+  sessionReady: boolean;
+  crashSeen: boolean;
+  loadOverlayUp: boolean;
+  recoveryBlocked: boolean;
+  /** The browser-only shared acceptance boundary and queue
+   * copy. The native VSIX mount passes nothing, so its output stays shipped. */
+  sharedQueue: boolean;
+  owner: ComposerOwner;
+  bannerText: string;
+  commands: SlashCommandLite[] | null;
+  optionsOpen: boolean;
+  /** Host-pushed chip DTOs — display-only, never renderer-local. */
+  attachments: readonly AttachmentView[];
+  /** Host-pushed fallback notices (out-of-cwd / not-inlined / oversize). */
+  attachmentNotices: readonly AttachmentNoticeView[];
+  /** null = capability not yet known (hidden, no note); false = degraded. */
+  attachSupported: boolean | null;
+  /** An image-kind draft sits in a promptImage=false chat. */
+  imageUnsupported: boolean;
+  /** Host fact: the Send now control is offered. */
+  sendNowOffered: boolean;
+  /** Host fact: Enter's busy-send mode is send-now (busy-send default). */
+  sendNowDefault: boolean;
+  /** The last pushed queued-prompt projection — display-only,
+   * never renderer-derived (the host owns every queue fact). */
+  queued: QueuedPromptsView;
+}
+
+/** Persistent sr-only copy — never a silent no-op. */
+const IMAGE_UNSUPPORTED_NOTE = "This agent does not support image attachments — remove the image to send your message.";
+
+export interface ComposerIntents {
+  /** Send rides with the current attachments' opaque ids and the explicit mode. */
+  send(text: string, attachmentIds?: string[], mode?: SubmissionMode): void;
+  draft(text: string): void;
+  /** Hand pasted clipboard image bytes to the host exactly once. */
+  pasteImage(payload: { bytesBase64: string; mime?: string; fileName?: string }): void;
+  /** Hand a pasted file:// URI to the host exactly once — the
+   * webview cannot read host files; the host reads and sniffs them. */
+  pasteImageUri(payload: { uri: string; fileName?: string }): void;
+  /** Hand locally-picked file bytes to the host exactly once. */
+  attachClientFile(payload: { bytesBase64: string; name: string; mimeType?: string }): void;
+  removeAttachment(id: string): void;
+  cancelTurn(): void;
+  cancelLoad(): void;
+  closeOptions(): void;
+  /** Explicit user resize only (px already clamped). */
+  heightChange(px: number): void;
+  /** The slash child opened/closed — sync the host schaltpult.popupOpen key. */
+  popupOpened(): void;
+  popupClosed(): void;
+  /** Per-item remove (host-minted id), clear-all/discard and resume. */
+  queueRemove(id: string): void;
+  queueClear(includeNext?: boolean): void;
+  queueResume(): void;
+  /** Request the host-only full text of one truncated row. */
+  queueShow(id: string): void;
+}
+
+/** The host's answer to the pending send. */
+export type SubmissionState = "accepted" | "refused" | "unconfirmed";
+
+/** What a rebuild of the same chat's view must not lose. */
+export interface ComposerCarryOver {
+  /** The user's own text; null when the field only mirrors the host (or a
+   * send is unanswered, whose outcome the host owns). */
+  edit: string | null;
+  focused: boolean;
+  selection: [number, number];
+}
+
+export interface Composer {
+  readonly chatId: string;
+  readonly root: HTMLElement;
+  readonly handle: HTMLElement;
+  /** The actions row the browser mounts the status bar in. */
+  readonly toolbar: HTMLElement;
+  /** The key hint below the card; null on the native mount. */
+  readonly keyHint: HTMLElement | null;
+  readonly input: HTMLTextAreaElement;
+  readonly button: HTMLButtonElement;
+  readonly slash: SlashController;
+  /** The attachment chip strip child. */
+  readonly chips: AttachmentChips;
+  update(state: ComposerState): void;
+  setDraft(text: string): void;
+  carryOver(): ComposerCarryOver;
+  /** Apply a predecessor's state; `hostDraft` is what the new view carried. */
+  restore(carried: ComposerCarryOver, hostDraft: string): void;
+  /** Host-mirrored height — applies without persisting. */
+  applyHeight(px: number): void;
+  refreshPlaceholder(): void;
+  onPromptError(draft: string): void;
+  /** The acceptance boundary's host answer (sharedQueue only). */
+  acceptance(state: SubmissionState): void;
+  /** The host answer to `chat/queue-show` for one row. */
+  queuedTextResult(id: string, result: { status: "present"; text: string } | { status: "absent" }): void;
+  /** Place host-committed recovered text, caret at the end. */
+  setRecoveredDraft(text: string, authoritative?: boolean): void;
+  /** Shell-supplied refusal copy for the existing polite note. */
+  showPasteRefusal(text: string): void;
+  focus(): void;
+  dispose(): void;
+}
+
+function clampHeight(px: number): number {
+  return Math.min(COMPOSER_MAX_PX, Math.max(COMPOSER_MIN_PX, px));
+}
+
+function clientY(e: Event): number {
+  return (e as { clientY?: number }).clientY ?? 0;
+}
+
+let composerInstance = 0;
+
+export function createComposer(opts: {
+  chatId: string;
+  /** Saved preferred height (already clamped by the caller). */
+  initialHeight: number;
+  intents: ComposerIntents;
+  /** The shared acceptance boundary and queue copy. */
+  sharedQueue?: boolean;
+  /** Browser-only composer card, icon actions and
+   * auto-grow. Omitted for the native VSIX mount, whose composer stays
+   * byte-identical. */
+  presentation?: "refreshed";
+  /** `initialHeight` is the user's saved
+   * preference. Without it the field starts at its content height and grows on
+   * input until the user resizes. */
+  heightSaved?: boolean;
+  /** The shell's live connection fact, read at activation. */
+  connectionLive?: () => boolean;
+}): Composer {
+  const { chatId, intents } = opts;
+  const instanceId = ++composerInstance;
+  let disposed = false;
+  const refreshed = opts.presentation === "refreshed";
+  let state: ComposerState = {
+    turnPhase: "idle",
+    cancelling: false,
+    crashed: false,
+    sessionReady: true,
+    crashSeen: false,
+    loadOverlayUp: false,
+    recoveryBlocked: false,
+    sharedQueue: opts.sharedQueue === true,
+    owner: "active-chat",
+    bannerText: "",
+    commands: null,
+    optionsOpen: false,
+    attachments: [],
+    attachmentNotices: [],
+    attachSupported: null,
+    imageUnsupported: false,
+    sendNowOffered: false,
+    sendNowDefault: false,
+    queued: EMPTY_QUEUED_VIEW,
+  };
+  /** Stage 4: the refreshed field follows its content until a user resize. */
+  let autoHeight = refreshed && opts.heightSaved !== true;
+  let height = autoHeight ? COMPOSER_AUTO_MIN_PX : clampHeight(opts.initialHeight);
+  /** An emitted send waiting for the host's answer. */
+  let submissionPending = false;
+
+  /** The one current-state admission predicate for input
+   * effects. A non-none recovery owns the chat's context, so immediate sends
+   * and deferred clipboard continuations are inert until the host clears it;
+   * drafting itself stays enabled. Busy turns are deliberately absent. */
+  function inputEligible(): boolean {
+    return !disposed && state.owner === "active-chat" && !state.crashed &&
+      state.sessionReady && !state.recoveryBlocked;
+  }
+
+  const root = h("div", "composer");
+  if (refreshed) root.dataset.presentation = "refreshed";
+  // The queue preview strip — FIRST child of .composer, bounded at 96px
+  // (raised only for an explicit expanded row) so it never displaces the
+  // composer; rebuilt from the pushed projection on every update.
+  const queueStrip = h("div");
+  queueStrip.dataset.role = "queue-preview";
+  queueStrip.setAttribute("hidden", "");
+  // Sr-only polite live region announcing membership
+  // changes from snapshot deltas (host-neutral plain text).
+  const queueLive = h("div", "sr-only");
+  queueLive.dataset.role = "queue-live";
+  queueLive.setAttribute("aria-live", "polite");
+  /** The field holds text the user wrote, not text mirrored from the host. */
+  let userEdited = false;
+  const input = h("textarea") as HTMLTextAreaElement;
+  input.dataset.role = "composer-input";
+  input.style.height = `${height}px`; // Restored height (clamped at load)
+  // The name is stable and independent of placeholder/title/chat.
+  input.setAttribute("aria-label", "Message");
+  input.setAttribute("aria-describedby", `composer-help-${instanceId}`);
+  const help = h("div", "sr-only");
+  help.id = `composer-help-${instanceId}`;
+  help.textContent = COMPOSER_HELP_TEXT;
+  const reason = h("div", "composer-reason");
+  reason.id = `composer-reason-${instanceId}`;
+  reason.setAttribute("aria-live", "polite");
+  reason.setAttribute("hidden", ""); // no reason yet → never an empty visible box
+  const reasonLink = h("button", "composer-reason-link") as HTMLButtonElement;
+  reasonLink.type = "button";
+  reasonLink.addEventListener("click", () => { activateOpenRequest(); });
+  let reasonMode: "empty" | "text" | "link" = "empty";
+  let reasonShown = "";
+
+  const tagOf = (el: Element): string => {
+    const tag = (el as { tagName?: string }).tagName ?? (el as unknown as { tag?: string }).tag;
+    return typeof tag === "string" ? tag.toLowerCase() : "";
+  };
+  const isControlDisabled = (el: Element): boolean =>
+    (el as HTMLButtonElement).disabled === true || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
+  const isHiddenNode = (el: Element): boolean =>
+    el.hasAttribute("hidden") || (el as HTMLElement).hidden === true;
+  const isPendingCard = (el: Element): el is HTMLElement =>
+    (el.classList.contains("permission-card") || el.classList.contains("elicitation-card"))
+    && !el.classList.contains("frozen") && !isHiddenNode(el)
+    && (el.hasAttribute("data-interaction-id") || (el as HTMLElement).dataset.interactionId !== undefined);
+  const findPendingCard = (parent: Element): HTMLElement | null => {
+    for (const child of Array.from(parent.children) as Element[]) {
+      if (isPendingCard(child)) return child;
+      const nested = findPendingCard(child);
+      if (nested !== null) return nested;
+    }
+    return null;
+  };
+  const firstControlOf = (card: Element): HTMLElement | null => {
+    for (const child of Array.from(card.children) as Element[]) {
+      const tag = tagOf(child);
+      if ((tag === "button" || tag === "input" || tag === "select" || tag === "textarea" || tag === "a")
+        && !isControlDisabled(child) && !isHiddenNode(child)) {
+        return child as HTMLElement;
+      }
+      const nested = firstControlOf(child);
+      if (nested !== null) return nested;
+    }
+    return null;
+  };
+  /** Scroll the open request card into view and focus its first control. */
+  function activateOpenRequest(): void {
+    if (disposed) return;
+    const doc = root.ownerDocument;
+    let scope: Element | null = (doc as Document & { getElementById?(id: string): HTMLElement | null }).getElementById?.("app") ?? null;
+    if (scope === null) {
+      scope = root;
+      while (scope.parentElement !== null && scope.parentElement !== undefined) scope = scope.parentElement;
+    }
+    const card = findPendingCard(scope);
+    if (card === null) return;
+    if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center" });
+    firstControlOf(card)?.focus();
+  }
+
+  function setReason(projected: ComposerReason | null): void {
+    const text = projected?.text ?? "";
+    reason.classList.toggle("warn", projected?.tone === "warn");
+    if (text === "") {
+      if (reasonShown !== "") {
+        reason.textContent = "";
+        reasonShown = "";
+        reasonMode = "empty";
+      }
+      reason.setAttribute("hidden", "");
+      return;
+    }
+    reason.removeAttribute("hidden");
+    if (projected?.action === "reveal-request") {
+      if (reasonMode !== "link") {
+        reason.textContent = "";
+        reason.appendChild(reasonLink);
+        reasonMode = "link";
+        reasonShown = "";
+      }
+      if (reasonShown !== text) {
+        reasonLink.textContent = text;
+        reasonShown = text;
+      }
+      return;
+    }
+    if (reasonMode === "link") {
+      reason.textContent = text;
+      reasonMode = "text";
+      reasonShown = text;
+      return;
+    }
+    if (reasonMode !== "text" || reasonShown !== text) {
+      reason.textContent = text;
+      reasonMode = "text";
+      reasonShown = text;
+    }
+  }
+  const btn = h("button", refreshed ? "acp-btn" : "btn-primary") as HTMLButtonElement;
+  btn.dataset.role = "composer-btn";
+  if (refreshed) btn.dataset.variant = "primary";
+  /** Stage 4: which action the label swap already rendered (no rebuild churn). */
+  let renderedAction: "Send" | "Stop" | "Cancelling…" | null = null;
+  function setActionLabel(label: "Send" | "Stop" | "Cancelling…"): void {
+    if (refreshed && label === renderedAction) return; // native rebuilds as shipped
+    renderedAction = label;
+    btn.textContent = "";
+    if (refreshed) {
+      const [name, size] = ACTION_ICONS[label];
+      btn.dataset.action = label === "Send" ? "send" : label === "Stop" ? "stop" : "cancelling";
+      btn.setAttribute("aria-label", label);
+      // The label stays in the DOM as sr-only text so text locators keep working.
+      const text = h("span", "sr-only");
+      text.textContent = label;
+      btn.append(icon(name, size), text);
+      return;
+    }
+    const glyph = h("span", "composer-action-icon");
+    glyph.setAttribute("aria-hidden", "true");
+    const shape = label === "Send"
+      ? '<path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+      : '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/>';
+    const viewBox = label === "Send" ? "5 0 14 24" : "6 0 12 24";
+    const width = label === "Send" ? 14 * 16 / 24 : 12 * 16 / 24;
+    glyph.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="16" viewBox="${viewBox}" focusable="false">${shape}</svg>`;
+    const text = h("span");
+    text.textContent = label;
+    btn.append(glyph, text);
+  }
+  setActionLabel("Send");
+  btn.setAttribute("aria-describedby", reason.id);
+  const attachBtn = h("button", refreshed ? "composer-attach acp-icon-btn" : "composer-attach btn-primary") as HTMLButtonElement;
+  attachBtn.dataset.role = "composer-attach";
+  attachBtn.type = "button";
+  if (refreshed) {
+    attachBtn.append(icon("paperclip", 16));
+    const attachLabel = h("span", "sr-only");
+    attachLabel.textContent = "Attach";
+    attachBtn.append(attachLabel);
+    attachBtn.setAttribute("aria-label", "Attach");
+  } else {
+    attachBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="6.667" height="16" viewBox="7 0 10 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6v11a4 4 0 0 1-8 0V5a3 3 0 0 1 6 0v11a2 2 0 0 1-4 0V6"/></svg>';
+    const attachLabel = h("span");
+    attachLabel.textContent = "Attach";
+    attachBtn.append(attachLabel);
+    attachBtn.setAttribute("aria-label", "Attach files");
+  }
+  attachBtn.title = "Attach files to your next message";
+  attachBtn.setAttribute("hidden", ""); // capability unknown until the host pushes support
+  const attachNote = h("div", "sr-only");
+  attachNote.dataset.role = "composer-attach-note";
+  // Renderer-side oversized-paste rejections are
+  // VISIBLE — same treatment as the file note (UI-SPEC rows 87/103/119).
+  const pasteNote = h("div", "composer-paste-note attachment-notice-error");
+  pasteNote.dataset.role = "composer-paste-note";
+  pasteNote.setAttribute("aria-live", "polite");
+  const imageNote = h("div", "sr-only");
+  imageNote.dataset.role = "composer-image-note";
+  // The Attach button drives a hidden <input type=file
+  // multiple> — the webview renders locally even for remote workspaces, so
+  // this opens the LOCAL OS picker with identical local/remote behavior.
+  const fileInput = h("input") as HTMLInputElement;
+  fileInput.dataset.role = "composer-file-input";
+  fileInput.setAttribute("type", "file");
+  fileInput.setAttribute("multiple", "");
+  fileInput.setAttribute("aria-hidden", "true");
+  fileInput.setAttribute("tabindex", "-1");
+  fileInput.style.display = "none";
+  // A VISIBLE error notice — the sr-only
+  // treatment clipped it to 1px, so a sighted user saw nothing (rows 119/137/183).
+  const fileNote = h("div", "composer-file-note attachment-notice-error");
+  fileNote.dataset.role = "composer-file-note";
+  fileNote.setAttribute("aria-live", "polite");
+  const actions = h("div", "composer-actions");
+  // Non-interactive pending-count chip immediately LEFT
+  // of Send/Stop, styled after .card-draft; hidden (never "0 queued") at 0.
+  const queueChip = h("span", "composer-pending-chip");
+  queueChip.setAttribute("hidden", "");
+  const queue = createComposerQueue({
+    queueStrip,
+    queueLive,
+    queueChip,
+    input,
+    intents,
+    getState: () => state,
+    isDisposed: () => disposed,
+    ...(opts.connectionLive !== undefined ? { connectionLive: opts.connectionLive } : {}),
+  });
+  // The alternate-mode send action is mounted only while the host offers it
+  // (hidden leaves the composer layout unchanged).
+  const sendNowBtn = h("button", refreshed ? "acp-btn composer-send-now" : "composer-send-now btn-primary") as HTMLButtonElement;
+  // Same accent as the Send button: it is the visible send action while busy.
+  if (refreshed) sendNowBtn.dataset.variant = "primary";
+  sendNowBtn.type = "button";
+  sendNowBtn.dataset.role = "composer-send-now";
+  sendNowBtn.textContent = SEND_NOW_LABEL;
+  sendNowBtn.addEventListener("click", () => {
+    if (disposed) return;
+    send(alternateMode());
+  });
+  actions.append(attachBtn, queueChip, btn);
+  root.append(queueStrip, input, actions, help, reason, attachNote, pasteNote, imageNote, fileInput, fileNote, queueLive);
+
+  /** Stage 4: the key hint lives below the card, so the mount owns its place. */
+  let keyHint: HTMLElement | null = null;
+  let altKeyHint: HTMLElement[] | null = null;
+  let altKeyHintText: HTMLElement | null = null;
+  if (refreshed) {
+    keyHint = h("div", "composer-key-hint");
+    keyHint.setAttribute("aria-hidden", "true");
+    const enter = h("kbd", "acp-kbd");
+    enter.textContent = "Enter";
+    const toSend = h("span");
+    toSend.textContent = "to send ·";
+    const shiftEnter = h("kbd", "acp-kbd");
+    shiftEnter.textContent = "Shift+Enter";
+    const forNewline = h("span");
+    forNewline.textContent = "for newline";
+    keyHint.append(enter, toSend, shiftEnter, forNewline);
+    const altEnter = h("kbd", "acp-kbd");
+    altEnter.textContent = "Alt+Enter";
+    const forAlternate = h("span");
+    altKeyHint = [altEnter, forAlternate];
+    altKeyHintText = forAlternate;
+  }
+  const chips = createAttachmentChips({
+    chatId,
+    // UI-SPEC: the chip strip is a subordinate band directly above the textarea.
+    getAnchor: () => {
+      const parent = input.parentElement;
+      return parent ? { parent, ref: input } : null;
+    },
+    getAttachButton: () => (disposed || state.attachSupported !== true ? undefined : attachBtn),
+    onRemove: (id) => { if (!disposed) intents.removeAttachment(id); },
+  });
+
+  const slash = createSlashController({
+    chatId,
+    getInput: () => (disposed ? undefined : input),
+    getCommands: () => (disposed ? null : state.commands),
+    getAnchor: () => {
+      const parent = handle.parentElement;
+      return parent ? { parent, ref: handle } : null;
+    },
+    intents: {
+      draft: (text) => { if (!disposed) { userEdited = true; intents.draft(text); } },
+      // A slash completion is a send; the pending round trip
+      // must not gain a second submission from that channel either.
+      send: (text) => {
+        if (!disposed && !submissionPending) emitSubmission(text, undefined, enterMode());
+      },
+      popupOpened: () => { if (!disposed) intents.popupOpened(); },
+      popupClosed: () => { if (!disposed) intents.popupClosed(); },
+    },
+    // An input-less command completion is a send; refuse it before the
+    // controller clears the textarea or the host draft.
+    canDirectSend: () => inputEligible() && !submissionPending,
+    refreshPlaceholder: () => refreshPlaceholder(),
+  });
+
+  function applyHeight(px: number): void {
+    if (autoHeight) return; // the saved path owns the field once a user resized
+    height = clampHeight(px);
+    if (input.style) input.style.height = `${height}px`;
+  }
+
+  /** Stage 4: refreshed auto-grow — the field follows its content up to the cap.
+   *  The 0px probe is what makes `scrollHeight` report the content: with a bare
+   *  `height: auto` the textarea's intrinsic rows mask a short value. */
+  function syncAutoHeight(): void {
+    if (!autoHeight || disposed) return;
+    if (input.style) input.style.height = "0px";
+    const content = input.scrollHeight;
+    height = Math.min(COMPOSER_MAX_PX, Math.max(COMPOSER_AUTO_MIN_PX, content));
+    if (input.style) input.style.height = `${height}px`;
+  }
+
+  function persistHeight(): void {
+    if (!disposed) intents.heightChange(height);
+  }
+
+  /** Drag + keyboard resize handle on the composer's top edge (ns-resize). */
+  const handle = h("div", "resize-handle");
+  handle.dataset.role = "composer-resize";
+  handle.setAttribute("aria-label", "Resize composer");
+  handle.setAttribute("tabindex", "0");
+  handle.title = "Resize composer";
+  let drag: { startY: number; startH: number } | null = null;
+  const onPointerDown = (e: Event): void => {
+    e.preventDefault();
+    // Capture the pointer so fast drags keep delivering moves.
+    const pe = e as PointerEvent;
+    (pe.target as { setPointerCapture?: (id: number) => void } | null)?.setPointerCapture?.(pe.pointerId);
+    drag = { startY: clientY(e), startH: height };
+  };
+  const onPointerMove = (e: Event): void => {
+    if (drag === null) return;
+    e.preventDefault();
+    // Top-edge handle: dragging up grows the composer (matches ArrowUp).
+    autoHeight = false; // an explicit resize ends auto-grow for good
+    applyHeight(drag.startH + (drag.startY - clientY(e)));
+  };
+  const onPointerEnd = (): void => {
+    if (drag === null) return;
+    drag = null;
+    if (!autoHeight) persistHeight();
+  };
+  const onHandleKey = (e: KeyboardEvent): void => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    autoHeight = false;
+    applyHeight(height + (e.key === "ArrowUp" ? COMPOSER_KEY_STEP_PX : -COMPOSER_KEY_STEP_PX));
+    persistHeight();
+  };
+  handle.addEventListener("pointerdown", onPointerDown);
+  handle.addEventListener("pointermove", onPointerMove);
+  handle.addEventListener("pointerup", onPointerEnd);
+  handle.addEventListener("pointercancel", onPointerEnd);
+  handle.addEventListener("keydown", onHandleKey);
+
+  /** The shipped accepted-send clear sequence (gate off clears at emit; the
+   * shared boundary clears on the host's `accepted`, never before). */
+  function clearCapturedSubmission(): void {
+    userEdited = false;
+    input.value = ""; // cleared only on accepted send — draft survives blur otherwise
+    pasteNote.textContent = ""; // A send retires the paste rejection note
+    fileNote.textContent = ""; // …and the file rejection note
+    chips.clear(); // Parity: chips clear at the same accepted-send boundary
+    state = { ...state, attachments: [] }; // host repushes the list on failure
+    slash.close();
+    slash.clearHint();
+    slash.setEmptyHint(false); // programmatic clear fires no input event
+    refreshPlaceholder();
+    syncAutoHeight();
+    intents.draft("");
+    updateSendAction();
+  }
+
+  /** The round trip owns the controls. */
+  function applyPendingSubmission(): void {
+    root.dataset.submission = "pending";
+    input.readOnly = true;
+    input.setAttribute("readonly", "");
+    input.setAttribute("aria-readonly", "true");
+    btn.disabled = false; // never the native disabled property while focused
+    btn.setAttribute("aria-busy", "true");
+    btn.setAttribute("aria-disabled", "true");
+    setActionLabel("Send");
+  }
+
+  function clearPendingSubmission(): void {
+    delete root.dataset.submission;
+    input.readOnly = false;
+    input.removeAttribute("readonly");
+    input.removeAttribute("aria-readonly");
+    btn.removeAttribute("aria-busy");
+    btn.removeAttribute("aria-disabled");
+  }
+
+  /** Enter's mode: the busy-send default while offered, queue otherwise. */
+  function enterMode(): SubmissionMode {
+    if (!state.sendNowOffered) return "queue";
+    return state.sendNowDefault ? "send-now" : "queue";
+  }
+
+  /** The send-action button's / Alt+Enter's mode: the other mode while offered. */
+  function alternateMode(): SubmissionMode {
+    if (!state.sendNowOffered) return "queue";
+    return state.sendNowDefault ? "queue" : "send-now";
+  }
+
+  function updateSendAction(): void {
+    const label = state.sendNowDefault ? QUEUE_LABEL : SEND_NOW_LABEL;
+    if (sendNowBtn.textContent !== label) sendNowBtn.textContent = label;
+    sendNowBtn.setAttribute("aria-label", state.sendNowDefault ? ADD_TO_QUEUE_LABEL : SEND_NOW_LABEL);
+    if (altKeyHintText !== null) {
+      const hint = state.sendNowDefault ? "to queue" : "to send now";
+      if (altKeyHintText.textContent !== hint) altKeyHintText.textContent = hint;
+    }
+    if (refreshed && keyHint !== null && altKeyHint !== null) {
+      if (state.sendNowOffered) keyHint.append(...altKeyHint);
+      else for (const node of altKeyHint) node.remove();
+    }
+  }
+
+  /** Emit one submission with the explicit selected mode. */
+  function emitSubmission(text: string, attachmentIds: string[] | undefined, mode: SubmissionMode): void {
+    intents.send(text, attachmentIds, mode);
+  }
+
+  function sendShared(mode: SubmissionMode): void {
+    if (submissionPending) return; // one in-flight submission
+    const ids = chips.ids();
+    const text = input.value;
+    if (text.length === 0 && ids.length === 0) return;
+    const capped = text.length > DRAFT_CAP ? text.slice(0, DRAFT_CAP) : text;
+    submissionPending = true;
+    applyPendingSubmission();
+    emitSubmission(capped, ids, mode);
+  }
+
+  function send(mode: SubmissionMode = enterMode()): void {
+    if (!inputEligible()) return; // Not ready, crashed, replaced or recovery-owned
+    // The busy-turn gate is GONE — Enter during a running/
+    // waiting/cancelling turn still emits chat/send at the accepted-send
+    // boundary; the HOST decides queue-vs-send (panel chat/send routing).
+    if (state.sharedQueue) {
+      sendShared(mode);
+      return;
+    }
+    const ids = chips.ids();
+    const text = input.value;
+    if (text.length === 0 && ids.length === 0) return;
+    // Same cap as the draft validator — truncate so a huge paste still sends.
+    const capped = text.length > DRAFT_CAP ? text.slice(0, DRAFT_CAP) : text;
+    clearCapturedSubmission();
+    emitSubmission(capped, ids, mode);
+  }
+
+  /** The host answered the pending send. `accepted` runs the
+   * shipped clear sequence here and only here; `refused` keeps the draft;
+   * `unconfirmed` keeps it and marks the round trip as unsettled. */
+  function acceptance(next: SubmissionState): void {
+    if (disposed || !state.sharedQueue) return;
+    if (!submissionPending) {
+      // A resumed answer still owns an unconfirmed round trip —
+      // the accepted text clears exactly once, a refusal keeps it.
+      if (root.dataset.submission !== "unconfirmed") return;
+      if (next === "unconfirmed") return;
+      clearPendingSubmission();
+      if (next === "accepted") clearCapturedSubmission();
+      update(state);
+      return;
+    }
+    submissionPending = false;
+    clearPendingSubmission();
+    if (next === "accepted") clearCapturedSubmission();
+    else if (next === "unconfirmed") root.dataset.submission = "unconfirmed";
+    update(state); // re-derive the controls from the last host-pushed state
+  }
+
+  function stop(): void {
+    if (disposed || state.owner !== "active-chat") return;
+    if (state.cancelling) return; // no repeat cancellation
+    intents.cancelTurn();
+    update({ ...state, cancelling: true });
+  }
+
+  const onKeydown = (e: KeyboardEvent): void => {
+    if (disposed) return;
+    if (isImeComposing(e)) return;
+    if (slash.handleKeydown(e)) return;
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault(); // Enter sends, Shift+Enter inserts a newline
+      send(e.altKey && state.sendNowOffered ? alternateMode() : enterMode());
+    } else if (e.key === "Escape" && state.loadOverlayUp) {
+      // The overlay owns Escape — cancel the load, never the turn.
+      e.preventDefault();
+      e.stopPropagation();
+      intents.cancelLoad();
+    } else if (e.key === "Escape" && state.optionsOpen) {
+      // Popup-wins: Escape closes the panel before the ladder floor.
+      e.preventDefault();
+      e.stopPropagation();
+      intents.closeOptions();
+    } else if (e.key === "Escape" && (state.turnPhase === "running" || state.turnPhase === "waiting")) {
+      // Ladder floor: no popup or card holds focus — Escape cancels.
+      e.preventDefault();
+      e.stopPropagation();
+      stop();
+    }
+  };
+  const onInput = (): void => {
+    if (disposed) return;
+    userEdited = true;
+    // The host validator rejects >100k — truncate so the draft stays
+    // keepable instead of being dropped by the wire.
+    if (input.value.length > DRAFT_CAP) input.value = input.value.slice(0, DRAFT_CAP);
+    slash.refreshFromInput();
+    syncAutoHeight();
+    updateSendAction();
+    intents.draft(input.value);
+  };
+  const onClick = (): void => {
+    if (disposed || state.owner !== "active-chat") return;
+    if (submissionPending) return; // The acceptance round trip is inert
+    if (state.crashed) return;
+    if (state.cancelling || state.turnPhase === "cancelRequested") return;
+    if (state.turnPhase === "running" || state.turnPhase === "waiting") stop();
+    else send();
+  };
+  const onPaste = createPasteHandler({ input, pasteNote, intents, inputEligible, loadOverlayUp: () => state.loadOverlayUp });
+  const onAttachClick = (): void => {
+    if (!inputEligible()) return;
+    // No busy-turn gate — Attach stays usable during a turn.
+    if (state.loadOverlayUp) return;
+    fileInput.click();
+  };
+  const onFilesChosen = (e: Event): void => {
+    // Same gate as Attach: no divergent input channel while a
+    // replacement overlay owns the composer, the chat crashed, or the session
+    // is not ready. Busy-turn gate removed.
+    // Recovery joins the same predicate.
+    if (!inputEligible() || state.loadOverlayUp) return;
+    // Snapshot BEFORE clearing: value="" empties the live FileList (real DOM).
+    const list = (e.target as HTMLInputElement).files ?? [];
+    const files: { name: string; size: number; type?: string; arrayBuffer(): Promise<ArrayBuffer> }[] = [];
+    for (let i = 0; i < list.length; i++) files.push(list[i]!);
+    fileInput.value = ""; // re-picking the same file re-fires change
+    const oversize: string[] = [];
+    for (const file of files) {
+      // Client-side per-kind size gate: reject on file.size
+      // BEFORE reading/encoding — the host cap stays authoritative, this only
+      // avoids the ~4/3 base64 memory spike in the webview. Browsers
+      // often hand back an empty File.type; key on the same signals the host
+      // uses to resolve the kind (sniffable extension, then sniffable mime,
+      // then extension-less image/*) so the pre-gate never blocks a file the
+      // host would accept under the 8 MiB image cap.
+      const isImage = isImageFile(file);
+      const cap = fileSizeCap(file);
+      if (typeof file.size === "number" && file.size > cap) {
+        oversize.push(`${file.name} is larger than ${isImage ? "8" : "2"} MB and was not added.`);
+        continue;
+      }
+      void file.arrayBuffer().then((buffer) => {
+        // The gate may have closed while arrayBuffer was pending
+        // (busy-turn excluded).
+        // Recovery is re-checked here too.
+        if (!inputEligible() || state.loadOverlayUp) return;
+        intents.attachClientFile({
+          bytesBase64: toBase64(new Uint8Array(buffer)),
+          name: file.name,
+          ...(file.type !== undefined && file.type !== "" ? { mimeType: file.type } : {}),
+        });
+      });
+    }
+    // Set once after the loop so an accepted file cannot erase an oversize
+    // rejection from the same pick batch.
+    fileNote.textContent = oversize.join(" ");
+  };
+  input.addEventListener("keydown", onKeydown);
+  input.addEventListener("input", onInput);
+  input.addEventListener("paste", onPaste);
+  btn.addEventListener("click", onClick);
+  attachBtn.addEventListener("click", onAttachClick);
+  fileInput.addEventListener("change", onFilesChosen);
+
+  function refreshPlaceholder(): void {
+    if (disposed) return;
+    const hint = slash.placeholderHint();
+    if (hint !== null) {
+      input.placeholder = hint;
+      return;
+    }
+    const commands = state.commands ?? [];
+    input.placeholder = commands.length > 0
+      ? `${state.bannerText.length > 0 ? state.bannerText : "Message the agent"} — / for commands`
+      : "Message the agent…";
+  }
+
+  function update(next: ComposerState): void {
+    if (disposed) return;
+    state = next;
+    if (state.sendNowOffered) {
+      if (sendNowBtn.parentElement !== actions) actions.insertBefore(sendNowBtn, btn);
+    } else if (sendNowBtn.parentElement === actions) {
+      sendNowBtn.remove();
+    }
+    updateSendAction();
+    const busy = state.turnPhase === "running" || state.turnPhase === "waiting" || state.turnPhase === "cancelRequested";
+    // Becoming-ready: no session yet → composer disabled with a reason;
+    // once a crash item lands, the crash row owns the explanation.
+    const waiting = isAwaitingReady(state);
+    let actionLabel: "Send" | "Stop" | "Cancelling…";
+    if (state.cancelling || state.turnPhase === "cancelRequested") {
+      actionLabel = "Cancelling…";
+      btn.disabled = true;
+    } else if (busy) {
+      actionLabel = "Stop";
+      btn.disabled = false;
+    } else {
+      actionLabel = "Send";
+      btn.disabled = state.crashed || waiting || state.recoveryBlocked;
+    }
+    setActionLabel(actionLabel);
+    // The visible state line is the pure host-fact projection.
+    // Reveal BEFORE mutating text (and clear before hiding) so the polite live
+    // region announces from the accessibility tree. Write only when
+    // the projected line changes — unrelated pushes must not re-announce it.
+    setReason(composerReason(state));
+    // One mutually exclusive writer for the action button's
+    // hint attributes — recovery keeps its title precedence.
+    if (state.recoveryBlocked) {
+      btn.setAttribute("title", "Context unavailable");
+      btn.removeAttribute("aria-keyshortcuts");
+    } else if (actionLabel === "Stop") {
+      btn.setAttribute("title", STOP_HINT);
+      btn.setAttribute("aria-keyshortcuts", "Escape");
+    } else {
+      btn.removeAttribute("title");
+      btn.removeAttribute("aria-keyshortcuts");
+    }
+    input.disabled = state.loadOverlayUp || waiting;
+    if (waiting) input.setAttribute("title", "Waiting for the agent to become ready…");
+    else input.removeAttribute?.("title");
+    if (state.owner !== "active-chat") btn.disabled = true;
+    if (state.loadOverlayUp) btn.disabled = true;
+    // Attach mirrors Send's hard gates but is HIDDEN — not
+    // merely disabled — without usable attachment support. The busy-turn
+    // disablement is GONE — Attach stays usable
+    // while a turn runs/cancels (chips ride the next queued item).
+    attachBtn.disabled =
+      state.crashed || waiting || state.recoveryBlocked ||
+      state.owner !== "active-chat" || state.loadOverlayUp;
+    if (state.attachSupported === true) attachBtn.removeAttribute?.("hidden");
+    else attachBtn.setAttribute("hidden", ""); // hidden, not disabled
+    attachNote.textContent =
+      state.attachSupported === false && state.sessionReady
+        ? "This agent does not support file attachments."
+        : "";
+    // Persists across re-pushes while any image draft exists on a
+    // promptImage=false chat — clears only when the chip goes or a send lands.
+    imageNote.textContent = state.imageUnsupported ? IMAGE_UNSUPPORTED_NOTE : "";
+    chips.update(state.attachments);
+    chips.notices(state.attachmentNotices);
+    updateSendAction();
+    queue.update(state.queued);
+    refreshPlaceholder();
+    // A host push never ends the pending round trip on its own.
+    if (submissionPending) applyPendingSubmission();
+  }
+
+
+
+  function onPromptError(draft: string): void {
+    if (disposed) return;
+    if (input.value.length === 0) {
+      input.value = draft; // recover the dropped text
+      userEdited = false;
+    }
+    syncAutoHeight();
+    slash.onPromptError();
+  }
+
+  function setDraft(text: string): void {
+    if (disposed) return;
+    input.value = text; // Verbatim restore, before user interaction
+    userEdited = false;
+    syncAutoHeight();
+  }
+
+  function carryOver(): ComposerCarryOver {
+    const unanswered = submissionPending || root.dataset.submission !== undefined;
+    return {
+      edit: userEdited && !unanswered ? input.value : null,
+      focused: document.activeElement === input,
+      selection: [input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length],
+    };
+  }
+
+  function restore(carried: ComposerCarryOver, hostDraft: string): void {
+    if (disposed) return;
+    if (carried.edit !== null) {
+      input.value = carried.edit;
+      userEdited = true;
+      refreshPlaceholder();
+      syncAutoHeight();
+      // The view was built before (or without) this edit: tell the host again.
+      if (carried.edit !== hostDraft) intents.draft(carried.edit);
+    }
+    if (!carried.focused) return;
+    input.focus();
+    input.setSelectionRange(...carried.selection);
+  }
+
+  /** The host already wrote this tab's draft,
+   * so this never emits `chat/draft`; it only mirrors the committed text. */
+  function setRecoveredDraft(text: string, authoritative = false): void {
+    if (disposed) return;
+    // The composer's own text is newer than the host copy a restore tail
+    // carries; mirroring it would discard an edit made during the restore.
+    if (!authoritative && input.value.length > 0) return;
+    input.value = text;
+    userEdited = false;
+    refreshPlaceholder();
+    syncAutoHeight();
+    // A restore must not pull focus out of the control the user moved to.
+    if (document.activeElement === input) input.setSelectionRange(text.length, text.length);
+  }
+
+  function focus(): void {
+    if (!disposed) input.focus();
+  }
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    slash.dispose();
+    input.removeEventListener("keydown", onKeydown);
+    input.removeEventListener("input", onInput);
+    input.removeEventListener("paste", onPaste);
+    btn.removeEventListener("click", onClick);
+    attachBtn.removeEventListener("click", onAttachClick);
+    fileInput.removeEventListener("change", onFilesChosen);
+    chips.dispose();
+    handle.removeEventListener("pointerdown", onPointerDown);
+    handle.removeEventListener("pointermove", onPointerMove);
+    handle.removeEventListener("pointerup", onPointerEnd);
+    handle.removeEventListener("pointercancel", onPointerEnd);
+    handle.removeEventListener("keydown", onHandleKey);
+    queue.dispose();
+  }
+
+  update(state);
+  syncAutoHeight(); // Stage 4: the refreshed field starts at its content height
+
+  return {
+    chatId,
+    root,
+    handle,
+    toolbar: actions,
+    keyHint,
+    get input() { return input; },
+    get button() { return btn; },
+    slash,
+    chips,
+    update,
+    setDraft,
+    carryOver,
+    restore,
+    applyHeight,
+    refreshPlaceholder,
+    onPromptError,
+    acceptance,
+    queuedTextResult: queue.queuedTextResult,
+    setRecoveredDraft,
+    /** Host-owned refusal copy; the renderer only writes it
+     * to the existing polite note and never derives authority or a path. */
+    showPasteRefusal(text: string) {
+      if (disposed) return;
+      pasteNote.textContent = text;
+    },
+    focus,
+    dispose,
+  };
+}

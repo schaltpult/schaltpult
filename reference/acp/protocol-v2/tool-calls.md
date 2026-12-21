@@ -1,0 +1,813 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# Tool Calls
+
+> How Agents report tool call execution
+
+Tool calls are actions the language model asks the Agent to perform during a [session](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md), such as reading a file or running a command. The Agent executes them on the model's behalf.
+
+Agents report tool calls through [`session/update`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#3-agent-reports-output) notifications, which Clients use to show progress and results to users.
+
+Tool call updates may arrive while the Agent reports `idle`. They do not change the state.
+
+Agents **MAY** ask the user for approval before running a tool call. See
+[Requesting Permission](#requesting-permission).
+
+## Reporting
+
+When the language model requests a tool invocation, the Agent **SHOULD** report it to the Client with a `tool_call_update`:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_001",
+      "title": "Reading configuration file",
+      "name": "read_file",
+      "kind": "read",
+      "status": "pending"
+    }
+  }
+}
+```
+
+**toolCallId** `ToolCallId` *required*
+
+A unique identifier for this tool call within the session
+
+**title** `string`
+
+A human-readable title describing what the tool is doing, as [plain
+text](https://agentclientprotocol.com/protocol/v2/content.md#plain-text-and-markdown). Agents **SHOULD** include
+the title the first time they report a `toolCallId`.
+
+**name** `string`
+
+The programmatic name of the invoked tool, such as `read_file`. This
+identifies which tool is being used. `title` describes this invocation for
+users, while `kind` provides a coarse presentation category. Agents **SHOULD**
+include the name the first time they report a `toolCallId` when it is
+available and **SHOULD NOT** change it later except to correct metadata. Names
+are opaque, informational metadata and do not advertise a capability or grant
+authorization.
+
+**kind** `ToolKind`
+
+The category of tool being invoked.
+
+**kinds**
+
+* `read` - Reading files or data
+* `edit` - Modifying files or content
+* `delete` - Removing files or data
+* `move` - Moving or renaming files
+* `search` - Searching for information
+* `execute` - Running commands or code
+* `think` - Internal reasoning or planning
+* `fetch` - Retrieving external data
+* `switch_mode` - Changing the session's mode, a [config option](https://agentclientprotocol.com/protocol/v2/session-config-options.md) with the `mode` category
+* `other` - Other tool types (default)
+
+Tool kinds help Clients choose appropriate icons and optimize how they display tool execution progress.
+
+Custom or future tool kinds can be used when Clients can fall back to generic tool display behavior. Custom tool kinds **MUST** begin with `_`. Unknown non-underscore tool kinds are reserved for future ACP variants. Clients display a tool kind they don't recognize as `other`.
+
+**status** `ToolCallStatus`
+
+The current [execution status](#status) (defaults to `pending`)
+
+**content** `ToolCallContent[]`
+
+[Content produced](#content) by the tool call
+
+**locations** `ToolCallLocation[]`
+
+[File locations](#following-the-agent) affected by this tool call
+
+**rawInput** `unknown`
+
+The raw input sent to the tool. It may be any JSON value, including an object,
+array, scalar, or `null`.
+
+**rawOutput** `unknown`
+
+The raw output returned by the tool. It may be any JSON value, including an
+object, array, scalar, or `null`.
+
+The `tool_call_update` notification is an upsert keyed by `toolCallId`. For
+existing tool calls, fields other than `_meta` leave the previous value
+unchanged when omitted, reset the field to its default when `null`, and
+replace the previous value when concrete values are sent. A new `toolCallId`
+starts with every field at its default: `status` is `pending`, `kind` is
+`other`, `content` and `locations` are empty, and `title`, `name`, `rawInput`,
+`rawOutput`, and `capabilities` are unset. Clients can show a generic title when `title` is
+unset. `content` and `locations` are
+replaced as whole arrays. Send `[]` or `null` to clear them. For `_meta`, omit
+the field to leave it unchanged or set it to `null` to clear it. An object
+patches the stored metadata by top-level key: a key set to `null` is removed,
+any other value replaces that key whole, and keys the object omits are
+unchanged. See [Metadata Patches](https://agentclientprotocol.com/protocol/v2/extensibility.md#metadata-patches).
+Use `tool_call_content_chunk` when a tool produces content incrementally and the
+Client should append each item instead of replacing the whole `content`
+collection. Display-only terminal bytes use `terminal_output_chunk` instead.
+
+`rawInput` and `rawOutput` follow the same patch rule, even though `null` is
+also a valid arbitrary JSON value: omission leaves the stored value unchanged,
+`null` clears it, and any non-null JSON value replaces it. Consequently this
+patch representation cannot distinguish storing a literal JSON `null` from
+clearing the field.
+
+The Agent **MAY** also report a tool call that the model did not request, for [background work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#background-work) that has no other tool call.
+
+## Updating
+
+As tools execute, Agents send updates to report progress and results.
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "update": {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call_001",
+      "status": "in_progress",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Found 3 configuration files..."
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+All fields except `toolCallId` are optional in updates. Only the fields being changed need to be included.
+
+## Streaming content
+
+As tools execute, Agents **MAY** stream individual content items with
+`tool_call_content_chunk`:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "update": {
+      "sessionUpdate": "tool_call_content_chunk",
+      "toolCallId": "call_001",
+      "content": {
+        "type": "content",
+        "content": {
+          "type": "text",
+          "text": "Found 3 configuration files..."
+        }
+      }
+    }
+  }
+}
+```
+
+**toolCallId** `ToolCallId` *required*
+
+The ID of the tool call this content belongs to
+
+**content** `ToolCallContent` *required*
+
+A single [content item](#content) produced by the tool call
+
+Clients apply `tool_call_update` and `tool_call_content_chunk` notifications in
+the order they are received for each `toolCallId`. A
+`tool_call_content_chunk` appends its `content` item to the current tool-call
+content. A later `tool_call_update` with `content` replaces all content
+currently stored for that tool call, including content accumulated from earlier
+chunks. Later chunks append to that replacement content. A `tool_call_update`
+with `content: []` or `content: null` clears the tool-call content. A
+`tool_call_content_chunk`'s `_meta`, when present, is chunk-scoped. A chunk for
+a `toolCallId` the Client hasn't seen creates the tool call with its
+[defaults](#reporting), then appends to its content.
+
+An Agent can stream a tool's text output the way it streams message text, by
+sending each piece as a text content item in its own
+`tool_call_content_chunk`. As in a message,
+[adjacent text items](https://agentclientprotocol.com/protocol/v2/content.md#text-content) form one continuous
+text.
+
+## Requesting permission
+
+Permission requests do not by themselves change the session's foreground state. While foreground work is blocked on a permission response, the Agent **SHOULD** report `requires_action`. Once reported, it **MUST** report `running` when foreground progress resumes, or `idle` if the work ends without resuming. Requests for independent background activity may arrive while the session remains `idle`. See [Waiting for User Action](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#waiting-for-user-action) for concurrent requests and late answers.
+
+The Agent **MAY** request permission from the user before proceeding with an operation, such as executing a tool call, by calling the `session/request_permission` method:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "method": "session/request_permission",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "title": "Approve file edit?",
+    "description": "Allow the Agent to edit `/home/user/project/src/main.rs`?",
+    "subject": {
+      "type": "tool_call",
+      "toolCall": {
+        "toolCallId": "call_001"
+      }
+    },
+    "options": [
+      {
+        "optionId": "allow-once",
+        "name": "Allow once",
+        "kind": "allow_once"
+      },
+      {
+        "optionId": "reject-once",
+        "name": "Reject",
+        "kind": "reject_once"
+      }
+    ]
+  }
+}
+```
+
+**sessionId** `SessionId` *required*
+
+The session ID for this request
+
+**title** `string` *required*
+
+Human-readable title shown with the permission prompt, in plain text. This
+text is separate from any `toolCall` update and does not replace the tool-call
+title.
+
+**description** `string`
+
+Optional explanation shown with the permission prompt. It may contain
+Markdown. This text is separate from any `toolCall` update and does not
+replace tool-call content. Omitted or `null` means no separate permission
+description was provided.
+
+**subject** `RequestPermissionSubject`
+
+Optional structured context about the operation requiring permission. For tool
+calls, use `type: "tool_call"` with a `toolCall` update containing details
+about the operation. Omitted or `null` means no structured subject was
+provided. Custom or future subject types may appear. Clients that do not
+understand a subject **SHOULD** preserve it when proxying and use the common
+prompt fields or decline according to policy with the `cancelled` outcome.
+
+A permission request for listed [background work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#background-work) **SHOULD** reference the listed item in `subject`, by `toolCallId` or `terminalId`. The Agent **MUST** list that work before sending the request. `session/cancel` does not cover listed work, so these requests stay open. See [Cancellation](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#cancellation).
+
+Clients apply a `tool_call` subject's `toolCall` to their stored tool call
+exactly like a [`tool_call_update`](#reporting) notification, in the order it was
+received relative to `session/update` notifications and before showing the
+prompt. A first-seen `toolCallId` creates the tool call.
+
+**options** `PermissionOption[]` *required*
+
+Available [permission options](#permission-options) for the user to choose
+from. Must contain at least one option.
+
+For a proposed command, the subject can describe the command directly:
+
+```json theme={null}
+{
+  "title": "Run the test suite?",
+  "subject": {
+    "type": "command",
+    "command": "cargo test",
+    "cwd": "/home/user/project",
+    "toolCallId": "call_001",
+    "terminalId": "term_001"
+  },
+  "options": [
+    {
+      "optionId": "allow-once",
+      "name": "Allow once",
+      "kind": "allow_once"
+    }
+  ]
+}
+```
+
+For `type: "command"`, `command` and `cwd` are required, and `cwd` **MUST** be
+an absolute path. `toolCallId`, `terminalId`, and `_meta` are optional and
+nullable. Omission and `null` are equivalent and mean the value was not
+provided. The IDs only associate the permission with displayed state and may be
+unavailable before execution starts. Selecting an allow option authorizes the
+Agent to execute the command. It does not ask the Client to execute anything.
+
+The Client returns `selected` when the user chooses an offered option, including a rejection. For example, if the user chooses "Reject" for the file edit above, the Client responds:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "result": {
+    "outcome": {
+      "outcome": "selected",
+      "optionId": "reject-once"
+    }
+  }
+}
+```
+
+Clients **MAY** automatically allow or reject permission requests according to the user settings.
+
+When the Agent cancels a pending permission request with [`$/cancel_request`](https://agentclientprotocol.com/protocol/v2/cancellation), for example after [`session/cancel`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#cancellation), the Client **SHOULD** dismiss the prompt and answer with the `"cancelled"` outcome:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "result": {
+    "outcome": {
+      "outcome": "cancelled"
+    }
+  }
+}
+```
+
+Clients also send `cancelled` when the user dismisses the prompt or the Client declines it by policy, including when no `reject_*` option is offered. After a `cancelled` outcome, the Agent **MUST NOT** proceed with the operation.
+
+The Agent **MUST NOT** treat an error response as approval. The same holds when the connection ends before the Client answers. The Agent can then [reestablish the request](https://agentclientprotocol.com/protocol/v2/session-setup.md#current-state-synchronization) once the Client resumes the session.
+
+**outcome** `RequestPermissionOutcome` *required*
+
+`selected` identifies a choice. It is not approval by itself. The Agent
+**MUST** match `optionId` against the options it offered in this request. If
+the selected option's `kind` is `reject_once` or `reject_always`, the Agent
+**MUST NOT** perform the requested operation. If no option matches, or the
+Agent does not understand the selected kind or the outcome, it **MUST NOT**
+treat the response as approval. `cancelled` means no option was selected.
+
+### Permission options
+
+Each permission option provided to the Client contains:
+
+**optionId** `string` *required*
+
+Identifier for this option. **MUST** be unique within the request.
+
+**name** `string` *required*
+
+Human-readable label for this choice, shown to the user as plain text
+
+**kind** `PermissionOptionKind` *required*
+
+What selecting this option means. Clients can also use it to choose an icon or other UI treatment.
+
+* `allow_once` - Allow this operation only this time
+* `allow_always` - Allow this operation and remember the choice
+* `reject_once` - Reject this operation only this time
+* `reject_always` - Reject this operation and remember the choice
+
+Custom kinds **MUST** begin with `_`. Unknown non-underscore kinds are reserved for future ACP variants. Clients that do not understand a kind **SHOULD** preserve the value and use a generic permission option treatment. A Client can return the selected ID without interpreting the kind. A custom or future kind grants permission only if the Agent understands it to authorize the operation.
+
+Both reject kinds deny the current operation. Remembering the choice affects later requests.
+The Agent owns remembered decisions. When the user selects an `allow_always` or
+`reject_always` option, the Agent stores the decision, decides its scope (for
+example a tool, a command, or a directory) and how long it lasts, and applies
+it by not asking again. Clients **SHOULD NOT** infer the scope from `kind`. The
+option `name` describes it.
+
+### Security
+
+* Clients **SHOULD** describe the operation from `subject`, present `title` as Agent-authored text, and show commands and paths in full.
+* Agents **SHOULD NOT** give an option a `name` that contradicts its `kind`. Neither the display name nor the spelling of `optionId` overrides a rejection.
+* Automatic approval **SHOULD NOT** rely only on `title`, `description`, or option `name`. Unless the user's policy allows all requests, it **SHOULD NOT** allow a request with an absent or unknown subject.
+* Agents **SHOULD** perform only the operation the approved request described, and **SHOULD** request again if the command or resolved target changes.
+* Agents **SHOULD** state the scope of a remembered decision (`allow_always`, `reject_always`) in the option `name` and **SHOULD NOT** apply it beyond that scope.
+* Agents **SHOULD NOT** switch to a configuration that reduces user oversight without user action.
+
+## Status
+
+Tool calls progress through different statuses during their lifecycle:
+
+**pending**
+
+The tool call hasn't started running yet, for example because its input is
+streaming, it is awaiting approval, or it is scheduled to run later
+
+**in\_progress**
+
+The tool call is currently running
+
+**paused**
+
+The tool call has started, is not running now, and will not continue until
+something resumes it
+
+**completed**
+
+The tool call completed successfully
+
+**failed**
+
+The tool call failed with an error
+
+**cancelled**
+
+The tool call was cancelled before it completed
+
+Custom or future status values can be used when Clients can display a generic progress state. Custom status values **MUST** begin with `_`. Unknown non-underscore statuses are reserved for future ACP variants. Clients treat a tool call with an unrecognized status as still in progress.
+
+Clients **SHOULD** show `in_progress` as active, `pending` as waiting or scheduled, and `paused` as paused. An Agent does not move a tool call back to `pending`. This includes `"status": null`, which resets the status to `pending`. A scheduled wakeup goes from `pending` to `completed` when it fires, and the work it triggers is new foreground work. `in_progress` and `paused` may alternate any number of times. How work is paused and resumed is up to the Agent.
+
+`completed`, `failed`, and `cancelled` are final: the work has ended, and the Agent does not change the status again. If work goes on after its tool call is final, the Agent reports it on a new tool call. A Client applies each `tool_call_update` as the upsert that [Reporting](#reporting) describes, so the status it shows is the latest one it received. When foreground work ends, whether it finished, was [cancelled](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#cancellation), or failed, the Agent **SHOULD** give each of that work's unfinished tool calls a final status. Tool calls in the session's [`background`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#background-work) list are not part of that work. If a tool call's [permission request](#requesting-permission) is rejected or answered with `cancelled`, the Agent reports the tool call as `cancelled` or `failed` rather than leaving it `pending`.
+
+### Cancelling tool calls
+
+A tool call can advertise that the Client can cancel it on its own, without cancelling the rest of the session's work. `tool_call_update` carries an optional `capabilities` field:
+
+```json theme={null}
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call_012",
+  "status": "in_progress",
+  "capabilities": {
+    "cancel": {}
+  }
+}
+```
+
+`capabilities` is a nullable patch: omitted leaves it unchanged, `null` clears it, and an object replaces the whole previous value. Within it, an omitted or `null` `cancel` means unsupported, and `{}` advertises support. A `pending` or `paused` tool call may advertise it too, for example to delete a scheduled job. The Agent **SHOULD** stop advertising `cancel` once the tool call reaches a final status.
+
+The Client cancels the tool call with a `tool_call/cancel` request:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "tool_call/cancel",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "toolCallId": "call_012"
+  }
+}
+```
+
+* The Client **MUST NOT** send it unless the tool call currently advertises `capabilities.cancel`.
+* `sessionId` is the session that reports the tool call. For a [subagent](https://agentclientprotocol.com/protocol/v2/subagents.md#restricted-methods)'s tool call, that is the child session: the tool call's own `cancel` enables the request even when the child doesn't advertise `cancel`.
+* The Agent responds with an empty result once it has accepted the cancellation. The response does not mean the work has stopped. The Agent confirms that with a `tool_call_update` to a final status, normally `cancelled`, and **MAY** send `completed` or `failed` if the work finished first.
+* The Agent responds with `-32602` if the tool call is unknown, already final, or not cancellable. This includes a request that the Client sends again after the first one was accepted and the tool call has since reached a final status. The `tool_call_update` with that status reports the outcome.
+* Cancelling a tool call does not change the foreground state by itself. This works for foreground tool calls too, so a user can stop one long-running step without cancelling the rest of the work.
+
+## Content
+
+Tool calls can produce different types of content:
+
+Tool call content `type` values can also be custom or future variants. Implementations **SHOULD** preserve unknown content payloads when storing, replaying, proxying, or forwarding tool calls, and otherwise render a generic content item or ignore the item if no safe display is available.
+
+### Regular content
+
+Standard [content blocks](https://agentclientprotocol.com/protocol/v2/content.md) like text, images, or resources:
+
+```json theme={null}
+{
+  "type": "content",
+  "content": {
+    "type": "text",
+    "text": "Analysis complete. Found 3 issues."
+  }
+}
+```
+
+### Display-only terminals
+
+A terminal content item references an Agent-owned terminal by ID:
+
+```json theme={null}
+{
+  "type": "terminal",
+  "terminalId": "term_001"
+}
+```
+
+The item is only a display anchor. `terminalId` is required. Optional nullable
+`_meta` is scoped to this content item. Omission and `null` both mean that no
+item metadata was provided. `terminalId` is unique within the session, remains
+stable for the terminal's lifetime, and **MUST NOT** be reused for a different
+terminal. It is independent of `toolCallId`, even when an Agent uses the same
+string for both. The reference and the terminal's session updates may arrive in
+either order, so Clients retain state for a first-seen `terminalId`.
+
+Agents create and update stored terminal state with `terminal_update`:
+
+```json theme={null}
+{
+  "sessionUpdate": "terminal_update",
+  "terminalId": "term_001",
+  "command": "cargo test",
+  "cwd": "/home/user/project",
+  "size": {
+    "cols": 120,
+    "rows": 40
+  },
+  "output": {
+    "data": "cnVubmluZyB0ZXN0cw0K"
+  },
+  "exitStatus": {
+    "exitCode": 0,
+    "signal": null
+  }
+}
+```
+
+`terminal_update` is an upsert keyed by required `terminalId`. Other fields are
+patches: omission leaves the previous value unchanged, `null` clears it, and a
+concrete value replaces it. On a first-seen ID, omitted fields start unknown or
+empty.
+
+* `command` describes the command being run. Agents **SHOULD** provide it on the
+  first update when applicable.
+* `cwd` is the command's working directory and **MUST** be absolute when
+  supplied.
+* `size` is the terminal size the command runs with, in character cells, with
+  required `cols` and `rows`, each at least 1. It is optional. When present, Clients can render output at this size so that column layouts, progress bars, and
+  cursor-positioned output display as the program wrote them. Without it,
+  Clients choose a size.
+* `output` is an authoritative replacement snapshot. Its required `data` is
+  RFC 4648 base64-encoded bytes with JSON Schema `contentEncoding: "base64"`. A concrete
+  snapshot is the complete byte sequence the Agent wants the Client to retain
+  for the terminal at that point. It replaces all previously stored bytes.
+  Clients **MUST NOT** merge or splice bytes from the previous snapshot into it.
+  Optional nullable `output._meta` is scoped to that snapshot. Omission and
+  `null` both mean no snapshot metadata was provided.
+* A concrete `exitStatus` marks the terminal as exited. Its optional nullable
+  `exitCode` and `signal` report known exit information. Its optional nullable
+  `_meta` is scoped to that exit information. For all three fields, omission
+  and `null` both mean the value was not provided. Agents **SHOULD** use the
+  conventional platform signal name. POSIX examples include `SIGTERM`, `SIGKILL`, and `SIGINT`. Other platforms may use
+  platform-specific names. Terminal exit and tool call status are independent.
+* The top-level `_meta` is terminal-scoped and follows the same patch semantics,
+  except that an object patches the stored metadata by top-level key. See
+  [Metadata Patches](https://agentclientprotocol.com/protocol/v2/extensibility.md#metadata-patches).
+
+For example, a process terminated by a POSIX termination signal can report
+`"exitStatus": { "signal": "SIGTERM" }`.
+
+For live output, Agents send `terminal_output_chunk`:
+
+```json theme={null}
+{
+  "sessionUpdate": "terminal_output_chunk",
+  "terminalId": "term_001",
+  "data": "cGFzc2VkDQo="
+}
+```
+
+`terminalId` and `data` are required. Each `data` value is an independently RFC
+4648 base64-encoded byte chunk with JSON Schema `contentEncoding: "base64"`. Clients
+decode each chunk separately and append the decoded bytes in received order for
+that `terminalId`. They **MUST NOT** concatenate encoded strings before
+decoding. Chunk boundaries may split UTF-8 code points or terminal escape
+sequences, so decoders retain parser state across chunks. Optional nullable
+`_meta` is chunk-scoped. Omission and `null` both mean no chunk metadata was
+provided. A chunk for a `terminalId` the Client hasn't seen creates the terminal
+with unknown fields and empty output, then appends to it.
+
+Agents **SHOULD** send all output before a concrete `exitStatus`, but Clients
+still append output that arrives after it.
+Clients **MAY** bound how much output they keep, for example by dropping the
+oldest bytes. A later `output` snapshot replaces whatever they kept.
+
+Terminal output is Agent content. Clients **SHOULD** render it so that it cannot write the clipboard, send input or query responses, or open links without user action, and sanitizers **SHOULD** keep state across chunks.
+
+#### Cancelling terminals
+
+A terminal may keep running after its tool call returns control to the model, as [background work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#background-work). The tool call that started it keeps referencing the terminal, so the Client can show its output in place. Terminals are display-only except for one opt-in control: `terminal_update` carries an optional `capabilities` field with the same shape and patch rules as on tool calls.
+
+```json theme={null}
+{
+  "sessionUpdate": "terminal_update",
+  "terminalId": "term_003",
+  "command": "npm run dev",
+  "capabilities": {
+    "cancel": {}
+  }
+}
+```
+
+The Agent **SHOULD** stop advertising `cancel` once the terminal reports `exitStatus`. The Client stops the process with a `terminal/cancel` request:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "terminal/cancel",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "terminalId": "term_003"
+  }
+}
+```
+
+* The Client **MUST NOT** send it unless the terminal currently advertises `capabilities.cancel`.
+* `sessionId` is the session that reports the terminal. For a [subagent](https://agentclientprotocol.com/protocol/v2/subagents.md#restricted-methods)'s terminal, that is the child session: the terminal's own `cancel` enables the request even when the child doesn't advertise `cancel`.
+* The Agent responds with an empty result once it has accepted the cancellation. The response does not mean the process has stopped. The Agent confirms that with a `terminal_update` that sets `exitStatus`.
+* The Agent responds with `-32602` if the terminal is unknown, has already exited, or is not cancellable. This includes a request that the Client sends again after the first one was accepted and the process has since exited. The `terminal_update` that sets `exitStatus` reports the outcome.
+* Cancelling stops the process but does not release the terminal: its output remains available for display and replay. It does not change the foreground state or the status of any tool call that references the terminal. If foreground work is waiting on the process, the Agent reports the tool call's outcome as it would for any other process exit.
+
+Input, resize, and other interactive control remain out of scope.
+
+### Diffs
+
+File modifications shown as diffs. A diff always includes structured file
+changes and can optionally include renderable patch text.
+
+`changes` is authoritative for affected absolute paths and operations. Agents **MUST** include at least one entry in `changes`. `patch`,
+when present, provides renderable text for some or all of those changes and **MUST**
+be consistent with `changes`: it describes only those paths and operations. Agents
+**SHOULD** provide `patch` whenever feasible. Clients **MUST** handle diffs where
+`patch` is omitted or `null`, and **SHOULD** follow `changes` when `patch`
+disagrees with it.
+
+A diff describes each file's change from its state before the change. Each `path` value appears in at most one entry of `changes`. A move or copy's `oldPath` may also appear as another entry's `path`, for example a file copied and then edited, or a file moved and replaced by a new one. A move or copy that also edits the
+file is a single `move` or `copy` entry, with the edits in `patch`.
+
+```json theme={null}
+{
+  "type": "diff",
+  "changes": [
+    {
+      "operation": "modify",
+      "path": "/home/user/project/src/config.json",
+      "fileType": "text",
+      "mimeType": "application/json"
+    }
+  ],
+  "patch": {
+    "format": "git_patch",
+    "text": "diff --git /home/user/project/src/config.json /home/user/project/src/config.json\n--- /home/user/project/src/config.json\n+++ /home/user/project/src/config.json\n@@ -1,3 +1,3 @@\n {\n-  \"debug\": false\n+  \"debug\": true\n }\n"
+  }
+}
+```
+
+**changes** `DiffChange[]` *required*
+
+Structured file changes described by this diff.
+
+**patch** `DiffPatch`
+
+Optional renderable patch text. Agents **SHOULD** provide this whenever
+feasible. Omitted or `null` means no patch text was provided.
+
+**patch.format** `string` *required*
+
+Patch format. `git_patch`, the only ACP-defined value, is one or more `diff   --git` sections in Git's `--patch` (`-p`) text format. Unlike Git, which
+writes paths relative to the repository root, every path **MUST** be absolute,
+including in `rename from`, `rename to`, `copy from`, and `copy to` lines, and
+**MUST NOT** have a prefix such as Git's default `a/` and `b/`. Otherwise paths
+follow Git: `/dev/null` names the missing side of an added or deleted file in
+the `---` and `+++` lines, and paths with unusual characters are [quoted as Git
+quotes them](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corequotePath). Each path, once unquoted, is the same native absolute path string as the matching `changes` entry, for example `C:\repo\src\a.rs` on Windows.
+Surrounding commit metadata and email envelopes **MUST NOT** be included.
+Custom formats **MUST** begin with `_`. Clients treat a `patch` with a format they don't recognize as if `patch` were omitted, and render from `changes`.
+
+Git can produce most of this. With `$ROOT` set to the repository root,
+`git diff --src-prefix="$ROOT/" --dst-prefix="$ROOT/"` writes absolute
+`diff --git`, `---`, and `+++` lines. Git never prefixes `rename from`,
+`rename to`, `copy from`, or `copy to` paths, so those still need the
+repository root prepended, with Git's quoting applied to the full path. On Windows, Git still writes `/` after the root (`C:\repo/src/a.rs`), so Agents convert those paths to native separators before quoting.
+
+Many diff parsers strip one leading path component by default to remove Git's
+`a/` and `b/` prefixes. Don't strip anything from an absolute path, which has no
+such prefix. Take paths from `changes`, or from the `---`, `+++`, rename, and
+copy lines, rather than by splitting the `diff --git`
+header, which is ambiguous when paths contain spaces.
+
+**patch.text** `string` *required*
+
+Renderable patch text in the format named by `patch.format`.
+
+**changes\[].operation** `string` *required*
+
+File operation: `add`, `delete`, `modify`, `move`, or `copy`. Custom
+operations **MUST** begin with `_`. Clients show an operation they don't
+recognize generically, using `path` and `oldPath` when present.
+
+**changes\[].path** `string` *required*
+
+The absolute path after the operation. For deletes, this is the deleted path.
+
+**changes\[].oldPath** `string`
+
+The absolute path before the operation. Required for `move` and `copy`.
+
+**changes\[].fileType** `string`
+
+Optional file kind after the operation (for `delete`, of the deleted file):
+`text`, `binary`, `directory`, or `symlink`. Custom file types **MUST** begin
+with `_`, and Clients treat a file type they don't recognize as unknown.
+
+**changes\[].mimeType** `string`
+
+Optional MIME type of the file contents after the operation (for `delete`, of
+the deleted file).
+
+A `move` or `copy` entry carries the path before the operation in `oldPath`:
+
+```json theme={null}
+{
+  "type": "diff",
+  "changes": [
+    {
+      "operation": "move",
+      "oldPath": "/home/user/project/src/config.json",
+      "path": "/home/user/project/src/settings.json",
+      "fileType": "text",
+      "mimeType": "application/json"
+    }
+  ],
+  "patch": {
+    "format": "git_patch",
+    "text": "diff --git /home/user/project/src/config.json /home/user/project/src/settings.json\nsimilarity index 100%\nrename from /home/user/project/src/config.json\nrename to /home/user/project/src/settings.json\n"
+  }
+}
+```
+
+Omit `patch` when there is no useful text patch, such as a same-path binary
+update or symlink target change:
+
+```json theme={null}
+{
+  "type": "diff",
+  "changes": [
+    {
+      "operation": "modify",
+      "path": "/home/user/project/assets/logo.png",
+      "fileType": "binary",
+      "mimeType": "image/png"
+    }
+  ]
+}
+```
+
+Clients **SHOULD** show affected paths from `changes`, not from `patch` headers.
+
+### Sessions
+
+A session content item links the tool call to another session
+it operates on, such as a [subagent](https://agentclientprotocol.com/protocol/v2/subagents.md) it spawned or waits on:
+
+```json theme={null}
+{
+  "type": "session",
+  "sessionId": "sess_child_1"
+}
+```
+
+**sessionId** `string` *required*
+
+The referenced session. It **MUST** already be known through ordinary session
+setup or a `subagent_update` announcement.
+
+Optional nullable `_meta` is scoped to this content item. Omission and `null`
+both mean that no item metadata was provided. A tool call can reference several
+sessions. The reference is display-only. It does not establish ownership,
+enable Client-initiated controls on the referenced session, or report that
+session's work state. The reference does not
+report a message a parent sends a child. The Agent reports that message as a
+[session-directed message](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-directed-messages).
+
+`content` on `tool_call_update` replaces the whole array, so an Agent that
+sends new content includes the session references again. When a tool addresses
+a session by a name or another handle, the Agent adds a reference only if it
+can resolve the handle to a known session.
+
+## Following the Agent
+
+Tool calls can report the file locations they're working with. Clients can use this to show which files the Agent is reading or modifying as it works.
+
+```json theme={null}
+{
+  "path": "/home/user/project/src/main.py",
+  "line": 42
+}
+```
+
+**path** `string` *required*
+
+The absolute file path being accessed or modified
+
+**line** `integer | null`
+
+Optional 1-based line number within the file, represented as an unsigned
+32-bit integer. `0` is invalid. Omission and `null` are equivalent and mean no
+specific line was provided.
+
+Locations are display metadata and do not grant file access. Clients **SHOULD NOT** automatically open locations outside the session's [root set](https://agentclientprotocol.com/protocol/v2/session-setup.md#workspace-root-security).

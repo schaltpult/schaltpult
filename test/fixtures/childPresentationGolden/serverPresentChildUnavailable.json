@@ -1,0 +1,87 @@
+[
+  {
+    "t": "view",
+    "view": "show-child",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "cwd": "<project>",
+    "designation": "Subagent · Silent",
+    "breadcrumb": [
+      {
+        "label": "Conversation 1",
+        "chatId": "<chat>"
+      },
+      {
+        "label": "Silent",
+        "chatId": "<chat>",
+        "childId": "<child>"
+      }
+    ],
+    "pinnedNotice": "This subagent's work is assigned by Conversation 1.",
+    "cancelPermitted": false,
+    "cancelPending": false,
+    "historical": true,
+    "usage": null,
+    "usageHistorical": false,
+    "dirs": {
+      "cwd": "<project>",
+      "additionalDirectories": []
+    },
+    "historicalBanner": "Agent-reported history — may be incomplete",
+    "cancelConfirmation": {
+      "prompt": "Stop this subagent's current work?",
+      "confirm": "Cancel work",
+      "keep": "Keep waiting"
+    },
+    "currentCrumb": true,
+    "draft": null,
+    "unavailable": true
+  },
+  {
+    "t": "snapshot",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "rev": 0,
+    "items": [],
+    "firstUnseenItemId": null
+  },
+  {
+    "t": "interactions",
+    "chatId": "<chat>",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 1,
+    "partialForms": {}
+  },
+  {
+    "t": "message/set",
+    "message": {
+      "key": "card:child-recovery:<conn>:<chat>:<child>",
+      "code": "child.recovery",
+      "scope": {
+        "kind": "chat",
+        "chatId": "<chat>",
+        "childId": "<child>"
+      },
+      "severity": "info",
+      "lifetime": "sticky",
+      "text": "This subagent's transcript is unavailable.",
+      "dismissible": false,
+      "createdAt": 0,
+      "anchor": {
+        "kind": "card",
+        "cardId": "child-recovery-banner"
+      },
+      "owner": "host"
+    }
+  },
+  {
+    "t": "child-recovery",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "kind": "unavailable",
+    "text": "This subagent's transcript is unavailable."
+  }
+]

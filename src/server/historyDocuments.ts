@@ -1,0 +1,553 @@
+// The durable, versioned, project-keyed documents the standalone server
+// keeps under the application state root: history.json,
+// session-capabilities.json, session-options.json and session-commands.json.
+// Each document holds one envelope (`{version:1, projects:{<projectId>: <project slice>}}`)
+// and is written through one FIFO mutation tail with same-directory temp +
+// fsync + atomic rename. The shipped historyStore/capabilityCache/
+// optionsCache/commandsCache are reused byte-for-byte over a project-scoped
+// WorkspaceStateLike view; no transcript, message, env, token or operation id
+// has a path into any document. Reads are defensive: ENOENT is an empty ready
+// document, a content defect is an explicit error state with no write path, and
+// a read fault keeps the last good projection answerable. No DOM, vscode or
+// webview imports.
+
+import { join } from "node:path";
+import {
+  CAPABILITY_CACHE_STORAGE_KEY,
+  createCapabilityCache,
+  type CapabilityCache,
+} from "../discovery/capabilityCache.js";
+import { COMMANDS_CACHE_STORAGE_KEY, createCommandsCache, type CommandsCache } from "../discovery/commandsCache.js";
+import type { WorkspaceStateLike } from "../discovery/consent.js";
+import {
+  createHistoryRecorder,
+  createHistoryStore,
+  HISTORY_STORAGE_KEY,
+  type HistoryEntry,
+  type HistoryRecorder,
+  type HistoryStore,
+  type HistoryTimer,
+  type ReconcileInput,
+} from "../chat/historyStore.js";
+import { OPTIONS_CACHE_STORAGE_KEY, createOptionsCache, type OptionsCache } from "../chat/optionsCache.js";
+import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
+import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
+import type { StateDirInput } from "./agentDefinitionStoreSupport.js";
+import * as storeSupport from "./agentDefinitionStoreSupport.js";
+import { errorMessage } from "../util/errorMessage.js";
+import { noopLog, type Log } from "../util/log.js";
+import { isPlainObject } from "../util/guards.js";
+import { createEmitter } from "../util/emitter.js";
+
+const HISTORY_FILE = "history.json";
+const SESSION_CAPABILITIES_FILE = "session-capabilities.json";
+const SESSION_OPTIONS_FILE = "session-options.json";
+const SESSION_COMMANDS_FILE = "session-commands.json";
+
+/** Top-level document envelope version (inner stores version their own payloads). */
+const HISTORY_DOCUMENT_VERSION = 1;
+/** Retention decision: one trailing 1 s debounce for history writes. */
+const DEFAULT_HISTORY_FLUSH_MS = 1000;
+
+export type ProjectHistoryStores = {
+  readonly projectId: string;
+  readonly history: HistoryStore;
+  readonly capabilities: CapabilityCache;
+  readonly options: OptionsCache;
+  readonly commands: CommandsCache;
+  /** The per-project recorder always provides `forget`: the Agents session's
+   * forget goes through it (the notifying seam), so a wiring that omitted it
+   * must fail to compile instead of silently doing nothing. */
+  readonly recorder: HistoryRecorder & Required<Pick<HistoryRecorder, "forget">>;
+  /** Prune local entries absent from a complete sweep. Unlike the raw
+   * `history.reconcile`, a prune notifies the change listeners so every bound
+   * tab re-projects; a sweep that prunes nothing stays silent. */
+  reconcile(input: ReconcileInput): number;
+  /** Fires synchronously after every recorder, capability, options or commands update. */
+  onChange(listener: () => void): () => void;
+  /** Flush the debounced history write and every document queue; never rejects. */
+  flush(): Promise<void>;
+};
+
+type DocumentState = { kind: "ready" } | { kind: "error"; fault: "content" | "path" | "state-dir"; detail: string };
+
+export type HistoryDocumentsState = {
+  history: DocumentState;
+  capabilities: DocumentState;
+  options: DocumentState;
+  commands: DocumentState;
+};
+
+/** `failed` lists the document files whose drop write was rejected. */
+export type DropProjectResult = { ok: boolean; failed: string[] };
+
+export type HistoryDocuments = {
+  /** Reads the documents once; resolves even for an error state. */
+  load(): Promise<void>;
+  /** One memoized project-scoped store set. */
+  forProject(projectId: string): ProjectHistoryStores;
+  /** Drops a project's slice from every document (persisted atomically).
+   * Never rejects; a write that did not land is reported by file name so the
+   * caller can say the namespace may still be on disk. */
+  dropProject(projectId: string): Promise<DropProjectResult>;
+  /** Await every queued document write; never rejects. */
+  flush(): Promise<void>;
+  state(): HistoryDocumentsState;
+};
+
+export type HistoryDocumentsOptions = {
+  stateDir: StateDirInput;
+  log: Log;
+  /** History debounce window; defaults to the shipped 1000 ms. */
+  flushMs?: number;
+  /** The history store's injectable timer seam (tests). */
+  timerFactory?(): HistoryTimer;
+  /** The agent definition fingerprint per project and agent; gates the options
+   * cache like the capability cache. Absent = no gating (tests). */
+  fingerprintFor?(projectId: string, agentName: string): string | undefined;
+};
+
+type ReadResult =
+  | { kind: "ready"; projects: Record<string, unknown>; extras: Record<string, unknown> }
+  | { kind: "error"; fault: "content" | "path"; detail: string };
+
+type Document = {
+  readonly fileName: string;
+  readProject(projectId: string): unknown;
+  hasProject(projectId: string): boolean;
+  writeProject(projectId: string, slice: unknown): Promise<void> | undefined;
+  removeProject(projectId: string): Promise<void> | undefined;
+  state(): DocumentState;
+  load(): Promise<void>;
+  flush(): Promise<void>;
+};
+
+function serialize(projects: Record<string, unknown>, extras: Record<string, unknown>): string {
+  return serializeKnownFirst([["version", HISTORY_DOCUMENT_VERSION], ["projects", projects]], extras);
+}
+
+function createDocument(options: {
+  fileName: string;
+  resolved: storeSupport.ResolvedStateDir;
+  log: Log;
+}): Document {
+  const enqueue = storeSupport.createMutationQueue();
+  let loading: Promise<void> | undefined;
+  let projects: Record<string, unknown> = {};
+  let extras: Record<string, unknown> = {};
+  let publicState: DocumentState = { kind: "ready" };
+  let tail: Promise<unknown> = Promise.resolve();
+
+  function reportWarn(detail: string): void {
+    options.log.warn(`historyDocuments: ${options.fileName}: ${detail}`);
+  }
+
+  function reportError(detail: string): void {
+    options.log.error(`historyDocuments: ${options.fileName}: ${detail}`);
+  }
+
+  async function readState(): Promise<ReadResult> {
+    if (!options.resolved.ok) {
+      return { kind: "error", fault: "path", detail: options.resolved.detail };
+    }
+    const path = join(options.resolved.stateDir, options.fileName);
+    const read = await readJsonDocument(path, {
+      versions: [HISTORY_DOCUMENT_VERSION],
+      includeParserMessage: false,
+    });
+    if (read.status === "empty") {
+      return { kind: "ready", projects: {}, extras: {} };
+    }
+    if (read.status === "error") {
+      return { kind: "error", fault: read.kind === "unreadable" ? "path" : "content", detail: read.detail };
+    }
+    if (!isPlainObject(read.document.projects)) {
+      return { kind: "error", fault: "content", detail: `${path} must carry a projects object` };
+    }
+    const nextProjects: Record<string, unknown> = {};
+    for (const key of Object.keys(read.document.projects)) {
+      setOwnValue(nextProjects, key, getOwnValue(read.document.projects, key));
+    }
+    return { kind: "ready", projects: nextProjects, extras: omitKeys(read.document, ["version", "projects"]) };
+  }
+
+  function load(): Promise<void> {
+    if (loading === undefined) {
+      loading = readState().then((read) => {
+        if (read.kind === "ready") {
+          projects = read.projects;
+          extras = read.extras;
+          publicState = { kind: "ready" };
+          return;
+        }
+        publicState = { kind: "error", fault: read.fault, detail: read.detail };
+        reportWarn(read.detail);
+        // A path fault says nothing about the document itself, so the last known
+        // projection stays answerable; a content defect cannot be trusted at all.
+        if (read.fault !== "path") projects = {};
+      });
+    }
+    return loading;
+  }
+
+  function enqueueWrite(): Promise<void> | undefined {
+    if (publicState.kind !== "ready" || !options.resolved.ok) return undefined;
+    // Capture the whole document at the update's instant — never at write time.
+    const payload = serialize(projects, extras);
+    const stateDir = options.resolved.stateDir;
+    const fileName = options.fileName;
+    const run = enqueue(() => storeSupport.writeAtomicFile(stateDir, fileName, payload)).catch((error: unknown) => {
+      reportError(`write failed: ${errorMessage(error)}`);
+      throw error;
+    });
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  return {
+    fileName: options.fileName,
+    readProject(projectId) {
+      return getOwnValue(projects, projectId);
+    },
+    hasProject(projectId) {
+      return Object.hasOwn(projects, projectId);
+    },
+    writeProject(projectId, slice) {
+      if (publicState.kind !== "ready" || !options.resolved.ok) return undefined;
+      setOwnValue(projects, projectId, slice);
+      return enqueueWrite();
+    },
+    removeProject(projectId) {
+      if (publicState.kind !== "ready" || !options.resolved.ok) return undefined;
+      if (!Object.hasOwn(projects, projectId)) return undefined;
+      delete projects[projectId];
+      return enqueueWrite();
+    },
+    state: () => publicState,
+    load,
+    async flush() {
+      await tail;
+    },
+  };
+}
+
+// --- history slice conversion (projectId -> agentName -> entry list) --------
+
+type EntryWithoutAgent = Omit<HistoryEntry, "agentName">;
+
+/** Flatten the persisted `agents` dictionary back into the shipped entries array. */
+function flattenHistory(slice: unknown): { version: 1; entries: HistoryEntry[] } {
+  const entries: HistoryEntry[] = [];
+  if (
+    isPlainObject(slice)
+    && slice.version === 1
+    && isPlainObject(slice.agents)
+  ) {
+    for (const agentName of Object.keys(slice.agents)) {
+      const list = getOwnValue(slice.agents, agentName);
+      if (!Array.isArray(list)) continue;
+      for (const raw of list) {
+        if (!isPlainObject(raw)) continue;
+        entries.push({ ...(raw as EntryWithoutAgent), agentName });
+      }
+    }
+  }
+  return { version: 1, entries };
+}
+
+/** Regroup the shipped entries array by agentName (agentName is the key). */
+function regroupHistory(value: unknown): { version: 1; agents: Record<string, EntryWithoutAgent[]> } {
+  const agents: Record<string, EntryWithoutAgent[]> = {};
+  const entries = isPlainObject(value) && Array.isArray(value.entries) ? value.entries : [];
+  for (const raw of entries) {
+    if (!isPlainObject(raw)) continue;
+    const agentName = raw.agentName;
+    if (typeof agentName !== "string") continue;
+    if (typeof raw.cwd !== "string" || typeof raw.sessionId !== "string") continue;
+    if (typeof raw.createdAt !== "number" || typeof raw.lastActiveAt !== "number") continue;
+    const entry: EntryWithoutAgent = {
+      cwd: raw.cwd,
+      sessionId: raw.sessionId,
+      ...(typeof raw.title === "string" ? { title: raw.title } : {}),
+      ...(typeof raw.firstPrompt === "string" ? { firstPrompt: raw.firstPrompt } : {}),
+      createdAt: raw.createdAt,
+      lastActiveAt: raw.lastActiveAt,
+    };
+    const list = getOwnValue(agents, agentName) ?? [];
+    list.push(entry);
+    setOwnValue(agents, agentName, list);
+  }
+  return { version: 1, agents };
+}
+
+function identityView(store: Map<string, unknown>, key: string): WorkspaceStateLike {
+  return {
+    get(requested) {
+      return requested === key ? store.get(key) : undefined;
+    },
+    update(requested, value) {
+      if (requested === key) store.set(key, value);
+    },
+  };
+}
+
+function documentView(document: Document, projectId: string, key: string, convert: {
+  read(slice: unknown): unknown;
+  write(value: unknown): unknown;
+}, current: () => boolean, onStale: () => void): WorkspaceStateLike {
+  return {
+    get(requested) {
+      if (requested !== key) return undefined;
+      if (!current()) { onStale(); return undefined; }
+      return convert.read(document.readProject(projectId));
+    },
+    update(requested, value) {
+      if (requested !== key) return undefined;
+      if (!current()) { onStale(); return undefined; }
+      return document.writeProject(projectId, convert.write(value));
+    },
+  };
+}
+
+function buildStores(
+  projectId: string,
+  views: {
+    history: WorkspaceStateLike;
+    capabilities: WorkspaceStateLike;
+    options: WorkspaceStateLike;
+    commands: WorkspaceStateLike;
+  },
+  log: Log,
+  options: {
+    flushMs?: number;
+    timerFactory?(): HistoryTimer;
+    fingerprintOf?(agentName: string): string | undefined;
+    flushDocuments(): Promise<void>;
+  },
+): ProjectHistoryStores {
+  const listeners = createEmitter({ isolateErrors: true });
+  function notify(): void {
+    // A listener never throws into the writer.
+    listeners.emit();
+  }
+
+  const history = createHistoryStore(views.history, {
+    flushMs: options.flushMs ?? DEFAULT_HISTORY_FLUSH_MS,
+    ...(options.timerFactory === undefined ? {} : { timerFactory: options.timerFactory }),
+    log,
+  });
+  const rawCapabilities = createCapabilityCache(views.capabilities, { log });
+  const rawOptions = createOptionsCache(views.options, {
+    log,
+    ...(options.fingerprintOf === undefined ? {} : { fingerprintOf: options.fingerprintOf }),
+  });
+  const rawCommands = createCommandsCache(views.commands, { log });
+
+  const capabilities: CapabilityCache = {
+    update(agentName, record) {
+      rawCapabilities.update(agentName, record);
+      notify();
+    },
+    get: (agentName) => rawCapabilities.get(agentName),
+    snapshot: () => rawCapabilities.snapshot(),
+    negotiatedVersion: (agentName, fingerprint) => rawCapabilities.negotiatedVersion(agentName, fingerprint),
+    recordNegotiatedVersion(agentName, fingerprint, record) {
+      rawCapabilities.recordNegotiatedVersion(agentName, fingerprint, record);
+      notify();
+    },
+    flush: () => rawCapabilities.flush(),
+  };
+  const optionsCache: OptionsCache = {
+    update(agentName, view, spawnedFingerprint) {
+      rawOptions.update(agentName, view, spawnedFingerprint);
+      notify();
+    },
+    get: (agentName) => rawOptions.get(agentName),
+    flush: () => rawOptions.flush(),
+  };
+  const commandsCache: CommandsCache = {
+    update(agentName, view) {
+      rawCommands.update(agentName, view);
+      notify();
+    },
+    get: (agentName) => rawCommands.get(agentName),
+    flush: () => rawCommands.flush(),
+  };
+
+  const base = createHistoryRecorder(history);
+  const recorder: ProjectHistoryStores["recorder"] = {
+    onSessionNew(agentName, cwd, sessionId, firstPrompt) {
+      base.onSessionNew(agentName, cwd, sessionId, firstPrompt);
+      notify();
+    },
+    onTitle(agentName, cwd, sessionId, title) {
+      base.onTitle(agentName, cwd, sessionId, title);
+      notify();
+    },
+    onActivity(agentName, cwd, sessionId) {
+      base.onActivity(agentName, cwd, sessionId);
+      notify();
+    },
+    forget(agentName, cwd, sessionId) {
+      history.forget(agentName, cwd, sessionId);
+      notify();
+    },
+    titleOf(agentName, cwd, sessionId) {
+      return history.entryFor(agentName, cwd, sessionId)?.title;
+    },
+  };
+
+  async function flush(): Promise<void> {
+    const results = await Promise.allSettled([history.dispose(), rawCapabilities.flush(), rawOptions.flush(), rawCommands.flush()]);
+    for (const result of results) {
+      if (result.status === "rejected") log.error(`historyDocuments: flush failed: ${errorMessage(result.reason)}`);
+    }
+    await options.flushDocuments();
+  }
+
+  return {
+    projectId,
+    history,
+    capabilities,
+    options: optionsCache,
+    commands: commandsCache,
+    recorder,
+    onChange(listener) {
+      return listeners.on(listener);
+    },
+    reconcile(input) {
+      const pruned = history.reconcile(input);
+      if (pruned > 0) notify();
+      return pruned;
+    },
+    flush,
+  };
+}
+
+/** In-memory store set for hand-built runtimes and tests (no disk). */
+export function createMemoryHistoryStores(projectId: string): ProjectHistoryStores {
+  const map = new Map<string, unknown>();
+  return buildStores(
+    projectId,
+    {
+      history: identityView(map, HISTORY_STORAGE_KEY),
+      capabilities: identityView(map, CAPABILITY_CACHE_STORAGE_KEY),
+      options: identityView(map, OPTIONS_CACHE_STORAGE_KEY),
+      commands: identityView(map, COMMANDS_CACHE_STORAGE_KEY),
+    },
+    noopLog,
+    { flushDocuments: async () => {} },
+  );
+}
+
+export function createHistoryDocuments(options: HistoryDocumentsOptions): HistoryDocuments {
+  const resolved = storeSupport.normalizeStateDir(options.stateDir);
+  const historyDoc = createDocument({ fileName: HISTORY_FILE, resolved, log: options.log });
+  const capabilitiesDoc = createDocument({ fileName: SESSION_CAPABILITIES_FILE, resolved, log: options.log });
+  const optionsDoc = createDocument({ fileName: SESSION_OPTIONS_FILE, resolved, log: options.log });
+  const commandsDoc = createDocument({ fileName: SESSION_COMMANDS_FILE, resolved, log: options.log });
+  const documents = [historyDoc, capabilitiesDoc, optionsDoc, commandsDoc];
+  const stores = new Map<string, ProjectHistoryStores>();
+  // A dropped project's slice must not be resurrected by a stale store's
+  // pending debounced write: each store set is bound to the epoch it was minted
+  // in, and dropProject invalidates it.
+  const epochs = new Map<string, number>();
+  // A dropped project's store set may still try to write; the first refused
+  // write is reported once (the rest are the same stale store).
+  const staleLogged = new Set<string>();
+  let loading: Promise<void> | undefined;
+
+  function currentEpoch(projectId: string): number {
+    return epochs.get(projectId) ?? 0;
+  }
+
+  async function flushDocuments(): Promise<void> {
+    await Promise.all(documents.map((document) => document.flush()));
+  }
+
+  function forProject(projectId: string): ProjectHistoryStores {
+    const existing = stores.get(projectId);
+    if (existing !== undefined) return existing;
+    const epoch = currentEpoch(projectId);
+    const current = (): boolean => currentEpoch(projectId) === epoch;
+    const fingerprintFor = options.fingerprintFor;
+    const fingerprintOption = fingerprintFor === undefined
+      ? {}
+      : { fingerprintOf: (agentName: string) => fingerprintFor(projectId, agentName) };
+    const onStale = (): void => {
+      if (staleLogged.has(projectId)) return;
+      staleLogged.add(projectId);
+      options.log.warn(`historyDocuments: ignored a write from a dropped project ${projectId}`);
+    };
+    const built = buildStores(
+      projectId,
+      {
+        history: documentView(historyDoc, projectId, HISTORY_STORAGE_KEY, {
+          read: flattenHistory,
+          write: regroupHistory,
+        }, current, onStale),
+        capabilities: documentView(capabilitiesDoc, projectId, CAPABILITY_CACHE_STORAGE_KEY, {
+          read: (slice) => slice,
+          write: (value) => value,
+        }, current, onStale),
+        options: documentView(optionsDoc, projectId, OPTIONS_CACHE_STORAGE_KEY, {
+          read: (slice) => slice,
+          write: (value) => value,
+        }, current, onStale),
+        commands: documentView(commandsDoc, projectId, COMMANDS_CACHE_STORAGE_KEY, {
+          read: (slice) => slice,
+          write: (value) => value,
+        }, current, onStale),
+      },
+      options.log,
+      {
+        ...(options.flushMs === undefined ? {} : { flushMs: options.flushMs }),
+        ...(options.timerFactory === undefined ? {} : { timerFactory: options.timerFactory }),
+        ...fingerprintOption,
+        flushDocuments,
+      },
+    );
+    stores.set(projectId, built);
+    return built;
+  }
+
+  return {
+    load() {
+      if (loading === undefined) {
+        loading = Promise.all(documents.map((document) => document.load())).then(() => undefined);
+      }
+      return loading;
+    },
+    forProject,
+    async dropProject(projectId) {
+      epochs.set(projectId, currentEpoch(projectId) + 1);
+      const writes: Array<{ fileName: string; write: Promise<void> }> = [];
+      for (const document of documents) {
+        if (!document.hasProject(projectId)) continue;
+        const write = document.removeProject(projectId);
+        if (write !== undefined) writes.push({ fileName: document.fileName, write });
+      }
+      stores.delete(projectId);
+      const results = await Promise.allSettled(writes.map(entry => entry.write));
+      const failed: string[] = [];
+      results.forEach((result, index) => {
+        if (result.status !== "rejected") return;
+        failed.push(writes[index]!.fileName);
+        options.log.error(`historyDocuments: drop failed: ${errorMessage(result.reason)}`);
+      });
+      return { ok: failed.length === 0, failed };
+    },
+    async flush() {
+      await flushDocuments();
+    },
+    state() {
+      return {
+        history: historyDoc.state(),
+        capabilities: capabilitiesDoc.state(),
+        options: optionsDoc.state(),
+        commands: commandsDoc.state(),
+      };
+    },
+  };
+}
+

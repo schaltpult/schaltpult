@@ -1,0 +1,63 @@
+[
+  {
+    "t": "view",
+    "view": "show-child",
+    "chatId": "<chat>",
+    "childId": "c-vanished-child",
+    "cwd": "<project>",
+    "designation": "Subagent",
+    "breadcrumb": [
+      {
+        "label": "Conversation 1",
+        "chatId": "<chat>"
+      }
+    ],
+    "pinnedNotice": "",
+    "cancelPermitted": false,
+    "cancelPending": false,
+    "historical": true,
+    "usage": null,
+    "usageHistorical": false,
+    "dirs": {},
+    "draft": null,
+    "unavailable": true
+  },
+  {
+    "t": "interactions",
+    "chatId": "<chat>",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 1
+  },
+  {
+    "t": "message/set",
+    "message": {
+      "key": "card:child-recovery:<conn>:<chat>:c-vanished-child",
+      "code": "child.recovery",
+      "scope": {
+        "kind": "chat",
+        "chatId": "<chat>",
+        "childId": "c-vanished-child"
+      },
+      "severity": "info",
+      "lifetime": "sticky",
+      "text": "This subagent view cannot be shown. Open an ancestor to continue.",
+      "dismissible": false,
+      "createdAt": 0,
+      "anchor": {
+        "kind": "card",
+        "cardId": "child-recovery-banner"
+      },
+      "owner": "host"
+    }
+  },
+  {
+    "t": "child-recovery",
+    "chatId": "<chat>",
+    "childId": "c-vanished-child",
+    "kind": "unreachable",
+    "text": "This subagent view cannot be shown. Open an ancestor to continue."
+  }
+]

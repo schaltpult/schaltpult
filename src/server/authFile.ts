@@ -1,0 +1,248 @@
+// Shared webapp login credential file (`auth.json`): scrypt password hash,
+// strict parse/validation, owner+mode checks via fstat, atomic 0600 writer.
+// Errors never include file contents, the hash or a password.
+
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { mkdir, open, readFile, rename, unlink, type FileHandle } from "node:fs/promises";
+import { isIPv6 } from "node:net";
+import { basename, dirname, join } from "node:path";
+import { defaultConfigPath } from "./config.js";
+import { isPlainObject } from "../util/guards.js";
+
+export type AuthCredential = { username: string; passwordHash: string; allowedHosts?: string[] };
+
+/** Shared username bound for setup and login; longer values are refused. */
+export const USERNAME_MAX_LENGTH = 256;
+/** Shared password bounds for setup and login, measured on the NFC form. */
+export const PASSWORD_MIN_LENGTH = 16;
+export const PASSWORD_MAX_LENGTH = 1024;
+
+/** One canonical username form for setup and comparison: trim + NFC. */
+export function normalizeUsername(username: string): string {
+  return username.trim().normalize("NFC");
+}
+
+const SCRYPT_KEYLEN = 32;
+const SCRYPT_SALT_LEN = 16;
+// Fixed Node scrypt defaults (N=16384, r=8, p=1) — no tunable crypto knobs.
+const SCRYPT_OPTIONS = { N: 16384, r: 8, p: 1 } as const;
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+// Valid scrypt shape (16-byte salt, 32-byte hash) used for username-mismatch timing parity.
+const DUMMY_PASSWORD_HASH = "scrypt$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+export function defaultAuthPath(): string {
+  return join(dirname(defaultConfigPath()), "auth.json");
+}
+
+function scryptAsync(password: string, salt: Buffer, keylen: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, keylen, SCRYPT_OPTIONS, (error, key) => {
+      if (error) reject(error);
+      else resolve(key);
+    });
+  });
+}
+
+/** Parses `scrypt$<base64url salt>$<base64url hash>`; undefined when malformed. */
+export function parsePasswordHash(passwordHash: string): { salt: Buffer; hash: Buffer } | undefined {
+  const parts = passwordHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return undefined;
+  const [, saltText, hashText] = parts;
+  if (!BASE64URL.test(saltText) || !BASE64URL.test(hashText)) return undefined;
+  const salt = Buffer.from(saltText, "base64url");
+  const hash = Buffer.from(hashText, "base64url");
+  if (salt.length !== SCRYPT_SALT_LEN || hash.length !== SCRYPT_KEYLEN) return undefined;
+  if (salt.toString("base64url") !== saltText || hash.toString("base64url") !== hashText) return undefined;
+  return { salt, hash };
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(SCRYPT_SALT_LEN);
+  const hash = await scryptAsync(password.normalize("NFC"), salt, SCRYPT_KEYLEN);
+  return `scrypt$${salt.toString("base64url")}$${hash.toString("base64url")}`;
+}
+
+export async function verifyPassword(password: string, passwordHash: string): Promise<boolean> {
+  const decoded = parsePasswordHash(passwordHash);
+  const salt = decoded?.salt ?? Buffer.alloc(SCRYPT_SALT_LEN);
+  const keylen = decoded?.hash.length ?? SCRYPT_KEYLEN;
+  const actual = await scryptAsync(password.normalize("NFC"), salt, keylen);
+  if (decoded === undefined) return false;
+  return actual.length === decoded.hash.length && timingSafeEqual(actual, decoded.hash);
+}
+
+/** Always runs one scrypt so timing does not reveal whether the username matched. */
+export async function verifyCredential(credential: AuthCredential, username: string, password: string): Promise<boolean> {
+  const usernameMatches = normalizeUsername(username) === normalizeUsername(credential.username);
+  const passwordMatches = await verifyPassword(password, usernameMatches ? credential.passwordHash : DUMMY_PASSWORD_HASH);
+  return usernameMatches && passwordMatches;
+}
+
+/** Lowercase DNS name / compressed IPv6; undefined when URL parsing rejects it
+ * (e.g. an all-digit name that is not a valid IPv4 number). */
+function canonicalHost(host: string): string | undefined {
+  try {
+    return new URL(`http://${host}`).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Parses `host:port` (bracketed IPv6 allowed); undefined when malformed. */
+export function parseAllowedHost(entry: string): { host: string; port: number } | undefined {
+  if (entry.length === 0 || /\s/.test(entry)) return undefined;
+  let host: string;
+  let portText: string;
+  if (entry.startsWith("[")) {
+    const match = /^(\[[0-9A-Fa-f:.]+\]):([0-9]+)$/.exec(entry);
+    if (match === null) return undefined;
+    host = match[1]!;
+    if (!isIPv6(host.slice(1, -1))) return undefined;
+    portText = match[2]!;
+  } else {
+    const match = /^([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?):([0-9]+)$/.exec(entry);
+    if (match === null) return undefined;
+    host = match[1]!;
+    portText = match[2]!;
+  }
+  if (!/^(0|[1-9][0-9]*)$/.test(portText)) return undefined;
+  const port = Number(portText);
+  if (port < 1 || port > 65535) return undefined;
+  const canonical = canonicalHost(host);
+  if (canonical === undefined) return undefined;
+  return { host: canonical, port };
+}
+
+function canonicalizeAllowedHosts(
+  entries: readonly unknown[],
+  invalidEntry: (entry: unknown, index: number) => string,
+): string[] {
+  const validated: string[] = [];
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    const parsed = typeof entry === "string" ? parseAllowedHost(entry) : undefined;
+    if (parsed === undefined) throw new Error(invalidEntry(entry, index));
+    validated.push(`${parsed.host}:${parsed.port}`);
+  }
+  return validated;
+}
+
+export function validateAllowedHosts(entries: readonly string[]): string[] {
+  if (entries.length === 0) throw new Error("allowedHosts must be a non-empty array of host:port entries");
+  return canonicalizeAllowedHosts(
+    entries,
+    entry => `allowedHosts entry is not a valid host:port: ${String(entry)}`,
+  );
+}
+
+/** Sync pure parse/validate of `auth.json`; `path` only labels errors. */
+export function parseAuthFile(text: string, path?: string): AuthCredential {
+  const label = path === undefined ? "auth file" : `auth file ${path}`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(`${label}: malformed JSON`);
+  }
+  if (!isPlainObject(parsed)) throw new Error(`${label}: must be a JSON object`);
+  const allowedKeys = new Set(["version", "username", "passwordHash", "allowedHosts"]);
+  for (const key of Object.keys(parsed)) {
+    if (!allowedKeys.has(key)) throw new Error(`${label}: unknown key ${key}`);
+  }
+  if (parsed.version !== 1) throw new Error(`${label}: unsupported version (expected 1)`);
+  if (typeof parsed.username !== "string" || parsed.username.length === 0) {
+    throw new Error(`${label}: username must be a non-empty string`);
+  }
+  if (typeof parsed.passwordHash !== "string") throw new Error(`${label}: passwordHash must be a string`);
+  if (parsePasswordHash(parsed.passwordHash) === undefined) {
+    throw new Error(`${label}: passwordHash must be scrypt$<salt>$<hash> with a 16-byte salt and 32-byte hash`);
+  }
+  let allowedHosts: string[] | undefined;
+  if ("allowedHosts" in parsed) {
+    const raw = parsed.allowedHosts;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      throw new Error(`${label}: allowedHosts must be a non-empty array of host:port entries`);
+    }
+    allowedHosts = canonicalizeAllowedHosts(raw, (_entry, index) => `${label}: allowedHosts[${index}] is not a valid host:port`);
+  }
+  return {
+    username: parsed.username,
+    passwordHash: parsed.passwordHash,
+    ...(allowedHosts === undefined ? {} : { allowedHosts }),
+  };
+}
+
+async function readValidated(path: string, optional: boolean): Promise<AuthCredential | undefined> {
+  let handle: FileHandle;
+  try {
+    handle = await open(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (optional) return undefined;
+      throw new Error(`auth file not found: ${path}`);
+    }
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (process.platform !== "win32") {
+      if (!stat.isFile()) throw new Error(`auth file is not a regular file: ${path}`);
+      if ((stat.mode & 0o777) !== 0o600) {
+        throw new Error(`auth file ${path} must have mode 0600 (found ${(stat.mode & 0o777).toString(8).padStart(4, "0")})`);
+      }
+      const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+      if (uid !== undefined && stat.uid !== uid) {
+        throw new Error(`auth file ${path} must be owned by the current user`);
+      }
+    }
+    const text = await readFile(handle, "utf8");
+    return parseAuthFile(text, path);
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function readAuthFile(path: string): Promise<AuthCredential> {
+  const credential = await readValidated(path, false);
+  // optional=false rejects ENOENT with the explicit not-found error.
+  return credential as AuthCredential;
+}
+
+export async function readOptionalAuthFile(path: string): Promise<AuthCredential | undefined> {
+  return readValidated(path, true);
+}
+
+function serializeAuthFile(credential: AuthCredential): string {
+  return `${JSON.stringify({
+    version: 1,
+    username: credential.username,
+    passwordHash: credential.passwordHash,
+    ...(credential.allowedHosts !== undefined && credential.allowedHosts.length > 0
+      ? { allowedHosts: credential.allowedHosts }
+      : {}),
+  }, null, 2)}\n`;
+}
+
+export async function writeAuthFile(path: string, credential: AuthCredential): Promise<void> {
+  const dir = dirname(path);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const temp = join(dir, `.${basename(path)}.${randomBytes(8).toString("hex")}.tmp`);
+  const handle = await open(temp, "wx", 0o600);
+  try {
+    await handle.writeFile(serializeAuthFile(credential), "utf8");
+    await handle.chmod(0o600);
+    await handle.sync();
+  } catch (error) {
+    await handle.close();
+    await unlink(temp).catch(() => { /* best-effort temp cleanup; original error rethrown */ });
+    throw error;
+  }
+  await handle.close();
+  try {
+    await rename(temp, path);
+  } catch (error) {
+    await unlink(temp).catch(() => { /* best-effort temp cleanup; original error rethrown */ });
+    throw error;
+  }
+}
+

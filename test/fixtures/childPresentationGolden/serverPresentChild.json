@@ -1,0 +1,72 @@
+[
+  {
+    "t": "view",
+    "view": "show-child",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "cwd": "<project>",
+    "designation": "Subagent · Reader",
+    "breadcrumb": [
+      {
+        "label": "Conversation 1",
+        "chatId": "<chat>"
+      },
+      {
+        "label": "Reader",
+        "chatId": "<chat>",
+        "childId": "<child>"
+      }
+    ],
+    "pinnedNotice": "This subagent's work is assigned by Conversation 1.",
+    "cancelPermitted": true,
+    "cancelPending": false,
+    "historical": false,
+    "usage": null,
+    "usageHistorical": false,
+    "dirs": {
+      "cwd": "<project>",
+      "additionalDirectories": []
+    },
+    "cancelConfirmation": {
+      "prompt": "Stop this subagent's current work?",
+      "confirm": "Cancel work",
+      "keep": "Keep waiting"
+    },
+    "currentCrumb": true,
+    "draft": null
+  },
+  {
+    "t": "snapshot",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "rev": 1,
+    "items": [
+      {
+        "type": "agent",
+        "id": "agent-1",
+        "text": "reader work",
+        "html": "<p>reader work</p>\n",
+        "createdAt": 0,
+        "createdAtLabel": "<time>"
+      }
+    ],
+    "firstUnseenItemId": "agent-1"
+  },
+  {
+    "t": "interactions",
+    "chatId": "<chat>",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 1,
+    "partialForms": {}
+  },
+  {
+    "t": "child-recovery",
+    "chatId": "<chat>",
+    "childId": "<child>",
+    "kind": "none",
+    "text": ""
+  }
+]

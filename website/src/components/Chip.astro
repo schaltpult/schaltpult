@@ -1,0 +1,38 @@
+---
+// Status pill, matching the app's chips: ready and done are green, failed red,
+// running blue, needs-input amber with a dot, anything else neutral.
+interface Props {
+  status?: 'ready' | 'done' | 'failed' | 'running' | 'needs-input' | 'neutral';
+}
+const { status = 'neutral' } = Astro.props;
+const tone = { ready: 'ok', done: 'ok', failed: 'bad', running: 'info', 'needs-input': 'warn', neutral: 'neutral' }[status];
+---
+
+<span class="sp-chip" data-tone={tone}>
+  {status === 'needs-input' && <span class="dot" aria-hidden="true" />}
+  <slot />
+</span>
+
+<style>
+  .sp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1px 8px;
+    border-radius: var(--sp-radius-pill);
+    font-size: 12px;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .sp-chip[data-tone='ok'] { background: var(--sp-ok-soft); color: var(--sp-ok); }
+  .sp-chip[data-tone='bad'] { background: var(--sp-bad-soft); color: var(--sp-bad); }
+  .sp-chip[data-tone='info'] { background: var(--sp-info-soft); color: var(--sp-info); }
+  .sp-chip[data-tone='warn'] { background: var(--sp-warn-soft); color: var(--sp-warn-text); }
+  .sp-chip[data-tone='neutral'] { border: 1px solid var(--sp-border); background: var(--sp-surface-2); color: var(--sp-text-2); }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--sp-warn);
+  }
+</style>

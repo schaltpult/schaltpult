@@ -1,0 +1,17 @@
+{
+  "sessionUpdate": "terminal_update",
+  "terminalId": "term_001",
+  "command": "cargo test",
+  "cwd": "/workspace/project",
+  "size": {
+    "cols": 120,
+    "rows": 40
+  },
+  "output": {
+    "data": "cnVubmluZyAxMjMgdGVzdHMNCg=="
+  },
+  "exitStatus": {
+    "exitCode": 0,
+    "signal": null
+  }
+}

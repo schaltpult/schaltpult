@@ -1,0 +1,61 @@
+---
+title: Security and sandboxing
+description: What Schaltpult does and does not protect, and how to run it safely.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+<Aside type="caution" title="Run it in a sandbox">
+Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated virtual machine**. Both surfaces spawn real agent processes that run locally under your user account and credentials. Keep backups. This is good practice for any agent, and it matters most with untrusted repositories or untrusted agents.
+</Aside>
+
+## Local execution
+
+- An agent definition spawns a **local child process** on your machine (the VS Code host, or the web app server). There is no remote-execution mode. Pointing an agent definition at a remote wrapper command is your responsibility.
+- Agent definitions pass `command` and `args` as a **literal argument array**, with no shell. Empty arguments, quotes and whitespace are preserved exactly.
+- **Consent.** The first launch of each `(name, command, args)` identity asks for explicit consent. Changing the command or arguments asks again. Updates to the agent itself do not.
+- **Permissions.** With `schaltpult.autoApprovePermissions` set to `ask` (the default), agent permission requests render as cards you answer explicitly. `allowAll` auto-answers with the agent's first allow option and records an audit card.
+
+## Web app access control
+
+- **Loopback by default.** The server binds loopback only and is not reachable from other hosts. The loopback default is a convenience, not a security boundary.
+- **One-time token.** The first navigation carries a 256-bit one-time fragment token: the server prints the URL containing it on stdout at startup (`http://<host>:<port>/#<token>`, one line per bound address when binding a wildcard host). The page exchanges it for a host-only, `HttpOnly`, `SameSite=Strict` session cookie. The token is single use, and a server restart rotates the cookie.
+- **Optional password sign-in.** Off unless a credential file is configured. `npm run set-webapp-auth` writes `~/.config/schaltpult/auth.json` (mode `0600`) with a username and scrypt hash, enforcing at least 16 characters (or generating a 128-bit password). When enabled, a browser without a valid session sees a sign-in form; the token URL still works once per runtime. Sessions are a bounded in-memory set (up to 16), and logout is global.
+- **Request checks.** Session access requires an exact `Host` and `Origin` match and a non-cross-site fetch. There is no CORS or preflight surface.
+- **Access is not launch authority.** A valid cookie alone spawns nothing: launching an agent still needs project-scoped consent for the exact command and arguments.
+
+## No per-user accounts
+
+The token, cookie and optional password gate are **transport access control, not a multi-user account system**. There are no per-user accounts, identity, projects or consent isolation: one shared operator credential gates the same shared surface. Anyone who can reach the server — on your machine or on the network you bind it to — and holds a valid session can drive your agents under its user account and credentials.
+
+- Keep the server bound to loopback. Do not bind it directly to public or shared-network addresses.
+- **Plain HTTP.** The server speaks plain HTTP. Password sign-in is safe over loopback, inside a VPN such as WireGuard, or over an SSH-forwarded port; on any other network path the password is visible. There is no automatic TLS, and a non-loopback bind prints a stderr warning.
+- **DNS rebinding on network binds.** Binding a non-loopback `--host` relaxes the `Host` check from the exact loopback allowlist to a port match. Set `allowedHosts` in `auth.json` (canonical `host:port` entries via `--allowed-host`, requiring an explicit `--port`) to apply an exact `Host` list to every route and reject any other `Host` with 403 before credentials; loopback names for the bound port stay accepted. Without it, startup warns and the residual risk is bounded by the enforced ≥16-character password plus a per-client capped exponential sign-in delay keyed by the remote socket address (0, 1, 2, 4, 8, then 30 s per failed attempt; one verification in flight per client; bounded idle-expiring map; no persistent lockout; a restart resets it). One client's failures make only that client wait up to 30 s on 429; they cannot lock out another client, and already signed-in devices are unaffected.
+- **Cookie scope.** Browsers ignore ports for cookies, so two Schaltpult servers on one host share `schaltpult_session`; run one server per host or use distinct hostnames.
+- **Non-goals.** No multiple accounts, per-user project/consent isolation, password reset flows, session TTL UI, TLS termination or logout button UI. Passwords, hashes and request bodies are never logged.
+
+## Remote access
+
+<Aside type="danger" title="Do not open the port">
+Never expose or port-forward the Schaltpult web app port directly. It has no per-user accounts, speaks plain HTTP, and anyone who reaches it and holds a session can drive your agents under its user account and credentials.
+</Aside>
+
+For remote access — including from a phone — put the phone and the server on a **VPN, WireGuard in particular**, and reach the server through the tunnel. Only the VPN port belongs on the network, never the Schaltpult port.
+
+Keep the server on loopback or on the WireGuard interface address (`--host`), or use one of:
+
+- an **authenticating reverse proxy** in front of it. The proxy must terminate TLS and present the loopback `Host` and `Origin` the checks expect. There is no `X-Forwarded-*` support.
+- a **single forwarded port over SSH**, for example `ssh -L 41234:127.0.0.1:41234 <vm>`.
+
+A phone browser on the same LAN without a VPN only reaches the server with a non-loopback `--host` bind, which exposes the server to every host on that network (the optional password gate still speaks plain HTTP). Avoid it and use a VPN such as WireGuard instead.
+
+## Project files and containment
+
+The web app's project files region is read-only and re-checks containment on every list and read: traversal, absolute paths, escaping symlinks and swapped links are refused. This is path containment, **not an OS sandbox**. A hardlink inside the project to an outside file is indistinguishable from a project file.
+
+## Privacy
+
+- State is written under the application state root, never inside a project repository. See [Configuration](/reference/configuration/).
+- In VS Code, `schaltpult.logTraffic` is off by default. When enabled it logs every JSON-RPC frame, including message content, to the **Schaltpult Traffic** output channel.
+- Web app diagnostics are sanitized: argv and env values, credentials and raw settings do not appear. Environment values are shown only in the authorized agent management surface.
+- A page close is not a clean shutdown signal. Use `Ctrl+C` or SIGTERM on the server to retire the agent processes.

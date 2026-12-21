@@ -1,0 +1,62 @@
+[
+  {
+    "t": "view",
+    "view": "show-child",
+    "chatId": "root-1",
+    "childId": "c1",
+    "cwd": "/ws",
+    "designation": "Subagent · Researcher",
+    "breadcrumb": [{ "label": "Root talk", "chatId": "root-1" }],
+    "pinnedNotice": "This subagent's work is assigned by Root talk.",
+    "cancelPermitted": true,
+    "cancelPending": false,
+    "historical": false,
+    "usage": { "used": 7, "size": 9, "cost": { "amount": 0.3, "currency": "USD" } },
+    "usageHistorical": false,
+    "costLine": "Cost: $0.3",
+    "dirs": { "cwd": "/ws", "additionalDirectories": ["/extra"] },
+    "draft": null
+  },
+  {
+    "t": "child-facts",
+    "chatId": "root-1",
+    "childId": "c1",
+    "designation": "Subagent · Reader",
+    "breadcrumb": [
+      { "label": "Root talk", "chatId": "root-1" },
+      { "label": "Researcher", "chatId": "root-1", "childId": "k-researcher" },
+      { "label": "Reader", "chatId": "root-1", "childId": "c1" }
+    ],
+    "pinnedNotice": "This subagent's work is assigned by Researcher.",
+    "cancelPermitted": false,
+    "cancelPending": false,
+    "historical": false,
+    "usage": { "used": 9, "size": 12 },
+    "usageHistorical": true,
+    "dirs": { "cwd": "/ws" }
+  },
+  {
+    "t": "snapshot",
+    "chatId": "root-1",
+    "childId": "c1",
+    "rev": 1,
+    "items": [
+      { "type": "agent", "id": "i1", "text": "hello" },
+      { "type": "notice", "id": "i2", "text": "a notice" }
+    ]
+  },
+  {
+    "t": "op",
+    "chatId": "root-1",
+    "childId": "c1",
+    "rev": 2,
+    "op": { "kind": "append", "item": { "type": "notice", "id": "i3", "text": "op i3" } }
+  },
+  {
+    "t": "op",
+    "chatId": "root-1",
+    "childId": "c1",
+    "rev": 3,
+    "op": { "kind": "append", "item": { "type": "agent", "id": "i4", "text": "op i4" } }
+  }
+]

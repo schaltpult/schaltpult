@@ -1,0 +1,11 @@
+{
+  "sessionUpdate": "tool_call_content_chunk",
+  "toolCallId": "call_001",
+  "content": {
+    "type": "content",
+    "content": {
+      "type": "text",
+      "text": "Checked syntax..."
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "01-create": "{\n  \"version\": 1,\n  \"records\": [\n    {\n      \"projectId\": \"p1\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": [\n            \"m2\"\n          ]\n        }\n      }\n    }\n  ]\n}\n",
+  "02-add": "{\n  \"version\": 1,\n  \"records\": [\n    {\n      \"projectId\": \"p1\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": [\n            \"m2\",\n            \"m3\"\n          ]\n        }\n      }\n    }\n  ]\n}\n",
+  "03-noop-add": "{\n  \"version\": 1,\n  \"records\": [\n    {\n      \"projectId\": \"p1\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": [\n            \"m2\",\n            \"m3\"\n          ]\n        }\n      }\n    }\n  ]\n}\n",
+  "04-noop-remove-absent": "{\n  \"version\": 1,\n  \"records\": [\n    {\n      \"projectId\": \"p1\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": [\n            \"m2\",\n            \"m3\"\n          ]\n        }\n      }\n    }\n  ]\n}\n",
+  "05-remove-one": "{\n  \"version\": 1,\n  \"records\": [\n    {\n      \"projectId\": \"p1\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": [\n            \"m2\"\n          ]\n        }\n      }\n    }\n  ]\n}\n",
+  "06-remove-last": "{\n  \"version\": 1,\n  \"records\": []\n}\n",
+  "07-seeded-with-unknowns": "{\n  \"version\": 1,\n  \"records\": [\n    {\n      \"projectId\": \"p9\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": \"not-a-string-array\"\n        }\n      }\n    },\n    {\n      \"nope\": true\n    },\n    {\n      \"projectId\": \"p4\",\n      \"agents\": {\n        \"smoke\": {\n          \"model\": [\n            \"m1\"\n          ]\n        }\n      }\n    }\n  ],\n  \"note\": {\n    \"keep\": [\n      \"a\",\n      1\n    ]\n  },\n  \"future\": 7\n}\n"
+}

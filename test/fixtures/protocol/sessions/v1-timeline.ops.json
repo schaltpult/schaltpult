@@ -1,0 +1,1016 @@
+{
+ "now": 1760000000000,
+ "envelopes": [
+  {
+   "chatId": "golden-v1",
+   "rev": 1,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "agent",
+     "id": "agent-1",
+     "text": "fixture",
+     "html": "<p>fixture</p>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 2,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "tool",
+     "id": "tool-2",
+     "toolCallId": "tc-1",
+     "title": "Fixture tool",
+     "kind": "execute",
+     "status": "done",
+     "content": "",
+     "html": "",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 3,
+   "op": {
+    "kind": "patch",
+    "id": "tool-2",
+    "patch": {
+     "type": "tool",
+     "id": "tool-2",
+     "toolCallId": "tc-1",
+     "title": "Fixture tool",
+     "kind": "execute",
+     "status": "done",
+     "content": "",
+     "html": "",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 4,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "plan",
+     "id": "plan-3",
+     "entries": [
+      {
+       "content": "fixture step",
+       "status": "completed",
+       "priority": "high",
+       "glyph": "✓",
+       "statusLabel": "completed",
+       "priorityLabel": "Priority: high"
+      }
+     ],
+     "emptyLabel": "No plan items",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 5,
+   "op": {
+    "kind": "usage",
+    "used": {
+     "kind": "set",
+     "value": 10
+    },
+    "size": {
+     "kind": "set",
+     "value": 200
+    },
+    "cost": {
+     "kind": "clear"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 6,
+   "op": {
+    "kind": "meta",
+    "title": "fixture title"
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 7,
+   "op": {
+    "kind": "options",
+    "configOptions": []
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 8,
+   "op": {
+    "kind": "commands",
+    "commands": [
+     {
+      "name": "/fixture",
+      "description": "a fixture command"
+     }
+    ]
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 9,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "user",
+     "id": "user-4",
+     "text": "hello",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 10,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "thought",
+     "id": "thought-5",
+     "text": "thinking...",
+     "html": "<p>thinking...</p>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "endedAt": 1760000000000
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 12,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "agent",
+     "id": "agent-6",
+     "text": "```js\nfoobar\n``` done",
+     "html": "<pre><code class=\"language-js\">foobar\n``` done\n</code></pre>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 13,
+   "op": {
+    "kind": "patch",
+    "id": "agent-6",
+    "patch": {
+     "type": "agent",
+     "id": "agent-6",
+     "text": "```js\nfoobar\n``` done",
+     "html": "<pre><code class=\"language-js\">foobar\n``` done\n</code></pre>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 14,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "tool",
+     "id": "tool-7",
+     "toolCallId": "tc-2",
+     "title": "Read config",
+     "kind": "read",
+     "status": "done",
+     "content": "ok",
+     "html": "<p>ok</p>\n",
+     "locations": [
+      {
+       "path": "/p/config.json",
+       "line": 3
+      }
+     ],
+     "rawInput": "{\"path\":\"/p/config.json\"}",
+     "rawInputHtml": "{&quot;path&quot;:&quot;/p/config.json&quot;}",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "blocks": [
+      {
+       "kind": "diff",
+       "index": 0
+      }
+     ],
+     "diffs": [
+      {
+       "path": "/p/config.json",
+       "oldText": "{\"debug\":false}",
+       "newText": "{\"debug\":true}",
+       "oldTruncated": false,
+       "newTruncated": false,
+       "oldHtml": "{&quot;debug&quot;:false}",
+       "newHtml": "{&quot;debug&quot;:true}",
+       "previewHtml": "{&quot;debug&quot;:true}"
+      }
+     ],
+     "rawOutput": "{\"ok\":true}",
+     "rawOutputHtml": "{&quot;ok&quot;:true}"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 15,
+   "op": {
+    "kind": "patch",
+    "id": "tool-7",
+    "patch": {
+     "type": "tool",
+     "id": "tool-7",
+     "toolCallId": "tc-2",
+     "title": "Read config",
+     "kind": "read",
+     "status": "running",
+     "content": "",
+     "html": "",
+     "locations": [
+      {
+       "path": "/p/config.json",
+       "line": 3
+      }
+     ],
+     "rawInput": "{\"path\":\"/p/config.json\"}",
+     "rawInputHtml": "{&quot;path&quot;:&quot;/p/config.json&quot;}",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 16,
+   "op": {
+    "kind": "patch",
+    "id": "tool-7",
+    "patch": {
+     "type": "tool",
+     "id": "tool-7",
+     "toolCallId": "tc-2",
+     "title": "Read config",
+     "kind": "read",
+     "status": "done",
+     "content": "ok",
+     "html": "<p>ok</p>\n",
+     "locations": [
+      {
+       "path": "/p/config.json",
+       "line": 3
+      }
+     ],
+     "rawInput": "{\"path\":\"/p/config.json\"}",
+     "rawInputHtml": "{&quot;path&quot;:&quot;/p/config.json&quot;}",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "blocks": [
+      {
+       "kind": "diff",
+       "index": 0
+      }
+     ],
+     "diffs": [
+      {
+       "path": "/p/config.json",
+       "oldText": "{\"debug\":false}",
+       "newText": "{\"debug\":true}",
+       "oldTruncated": false,
+       "newTruncated": false,
+       "oldHtml": "{&quot;debug&quot;:false}",
+       "newHtml": "{&quot;debug&quot;:true}",
+       "previewHtml": "{&quot;debug&quot;:true}"
+      }
+     ],
+     "rawOutput": "{\"ok\":true}",
+     "rawOutputHtml": "{&quot;ok&quot;:true}"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 17,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "plan",
+     "id": "plan-8",
+     "entries": [
+      {
+       "content": "inspect",
+       "status": "completed",
+       "priority": "high",
+       "glyph": "✓",
+       "statusLabel": "completed",
+       "priorityLabel": "Priority: high"
+      },
+      {
+       "content": "report",
+       "status": "in_progress",
+       "priority": "medium",
+       "glyph": "◐",
+       "statusLabel": "in progress",
+       "priorityLabel": "Priority: medium"
+      }
+     ],
+     "emptyLabel": "No plan items",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 18,
+   "op": {
+    "kind": "patch",
+    "id": "plan-8",
+    "patch": {
+     "type": "plan",
+     "id": "plan-8",
+     "entries": [
+      {
+       "content": "inspect",
+       "status": "completed",
+       "priority": "high",
+       "glyph": "✓",
+       "statusLabel": "completed",
+       "priorityLabel": "Priority: high"
+      },
+      {
+       "content": "report",
+       "status": "in_progress",
+       "priority": "medium",
+       "glyph": "◐",
+       "statusLabel": "in progress",
+       "priorityLabel": "Priority: medium"
+      }
+     ],
+     "emptyLabel": "No plan items",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 19,
+   "op": {
+    "kind": "usage",
+    "used": {
+     "kind": "set",
+     "value": 120
+    },
+    "size": {
+     "kind": "set",
+     "value": 200
+    },
+    "cost": {
+     "kind": "set",
+     "value": {
+      "amount": 0.02,
+      "currency": "USD"
+     }
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 20,
+   "op": {
+    "kind": "meta",
+    "title": "Fixture chat",
+    "updatedAt": 1795946400000
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 21,
+   "op": {
+    "kind": "options",
+    "configOptions": [
+     {
+      "id": "mode",
+      "name": "Mode",
+      "currentValue": "code",
+      "values": [
+       {
+        "value": "ask",
+        "label": "Ask"
+       },
+       {
+        "value": "code",
+        "label": "Code"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 22,
+   "op": {
+    "kind": "commands",
+    "commands": [
+     {
+      "name": "/search",
+      "description": "Search",
+      "inputHint": "query"
+     }
+    ]
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 23,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "user",
+     "id": "user-9",
+     "text": "next",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 24,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "image",
+     "id": "img-10",
+     "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+     "width": 1,
+     "height": 1,
+     "size": 68,
+     "hash": "864510bfd35fb21ecc5d423ccc9fc22277c47d3170d3fa37046807419a33dfaf",
+     "alt": "Image 1×1",
+     "title": "Image 1×1 · 68 B",
+     "animated": false,
+     "playLabel": "Animated image 1×1 — select to play",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 25,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "placeholder",
+     "id": "ph-11",
+     "label": "[audio]",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 26,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "agent",
+     "id": "agent-12",
+     "text": " after audio",
+     "html": "<p> after audio</p>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 27,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "tool",
+     "id": "tool-13",
+     "toolCallId": "tc-3",
+     "title": "Write file",
+     "kind": "edit",
+     "status": "failed",
+     "content": "",
+     "html": "",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "blocks": [],
+     "diffs": []
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 28,
+   "op": {
+    "kind": "patch",
+    "id": "tool-13",
+    "patch": {
+     "type": "tool",
+     "id": "tool-13",
+     "toolCallId": "tc-3",
+     "title": "Write file",
+     "kind": "edit",
+     "status": "failed",
+     "content": "",
+     "html": "",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "blocks": [],
+     "diffs": []
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 29,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "plan",
+     "id": "plan-14",
+     "entries": [
+      {
+       "content": "write",
+       "status": "completed",
+       "priority": "low",
+       "glyph": "✓",
+       "statusLabel": "completed",
+       "priorityLabel": "Priority: low"
+      }
+     ],
+     "emptyLabel": "No plan items",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  null,
+  null,
+  {
+   "chatId": "golden-v1",
+   "rev": 30,
+   "op": {
+    "kind": "options",
+    "currentModeId": "code"
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 31,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "notice",
+     "id": "unsupported-15",
+     "text": "Unsupported update: mystery_variant (×2)",
+     "tone": "warning",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 32,
+   "op": {
+    "kind": "patch",
+    "id": "unsupported-15",
+    "patch": {
+     "type": "notice",
+     "id": "unsupported-15",
+     "text": "Unsupported update: mystery_variant (×2)",
+     "tone": "warning",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 33,
+   "op": {
+    "kind": "usage",
+    "used": {
+     "kind": "set",
+     "value": 130
+    },
+    "size": {
+     "kind": "set",
+     "value": 200
+    },
+    "cost": {
+     "kind": "clear"
+    }
+   }
+  },
+  null,
+  null,
+  {
+   "chatId": "golden-v1",
+   "rev": 34,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "agent",
+     "id": "agent-16",
+     "text": "late duplicate id",
+     "html": "<p>late duplicate id</p>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 35,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "user",
+     "id": "user-17",
+     "text": "anonymous",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 36,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "tool",
+     "id": "tool-18",
+     "toolCallId": "tc-4",
+     "title": "Anonymous tool",
+     "kind": "execute",
+     "status": "done",
+     "content": "",
+     "html": "",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "rawInput": "raw-text",
+     "rawInputHtml": "raw-text",
+     "rawOutput": "{\"x\":1}",
+     "rawOutputHtml": "{&quot;x&quot;:1}"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 37,
+   "op": {
+    "kind": "patch",
+    "id": "tool-18",
+    "patch": {
+     "type": "tool",
+     "id": "tool-18",
+     "toolCallId": "tc-4",
+     "title": "Anonymous tool",
+     "kind": "execute",
+     "status": "done",
+     "content": "",
+     "html": "",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>",
+     "rawInput": "raw-text",
+     "rawInputHtml": "raw-text",
+     "rawOutput": "{\"x\":1}",
+     "rawOutputHtml": "{&quot;x&quot;:1}"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 38,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "plan",
+     "id": "plan-19",
+     "entries": [
+      {
+       "content": "anon",
+       "status": "pending",
+       "priority": "low",
+       "glyph": "○",
+       "statusLabel": "pending",
+       "priorityLabel": "Priority: low"
+      }
+     ],
+     "emptyLabel": "No plan items",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  },
+  {
+   "chatId": "golden-v1",
+   "rev": 39,
+   "op": {
+    "kind": "append",
+    "item": {
+     "type": "thought",
+     "id": "thought-20",
+     "text": "anon thought",
+     "html": "<p>anon thought</p>\n",
+     "createdAt": 1760000000000,
+     "createdAtLabel": "<local>"
+    }
+   }
+  }
+ ],
+ "snapshot": [
+  {
+   "type": "agent",
+   "id": "agent-1",
+   "text": "fixture",
+   "html": "<p>fixture</p>\n",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "tool",
+   "id": "tool-2",
+   "toolCallId": "tc-1",
+   "title": "Fixture tool",
+   "kind": "execute",
+   "status": "done",
+   "content": "",
+   "html": "",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "plan",
+   "id": "plan-3",
+   "entries": [
+    {
+     "content": "fixture step",
+     "status": "completed",
+     "priority": "high",
+     "glyph": "✓",
+     "statusLabel": "completed",
+     "priorityLabel": "Priority: high"
+    }
+   ],
+   "emptyLabel": "No plan items",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "user",
+   "id": "user-4",
+   "text": "hello",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "thought",
+   "id": "thought-5",
+   "text": "thinking...",
+   "html": "<p>thinking...</p>\n",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>",
+   "endedAt": 1760000000000
+  },
+  {
+   "type": "agent",
+   "id": "agent-6",
+   "text": "```js\nfoobar\n``` done",
+   "html": "<pre><code class=\"language-js\">foobar\n``` done\n</code></pre>\n",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "tool",
+   "id": "tool-7",
+   "toolCallId": "tc-2",
+   "title": "Read config",
+   "kind": "read",
+   "status": "done",
+   "content": "ok",
+   "html": "<p>ok</p>\n",
+   "locations": [
+    {
+     "path": "/p/config.json",
+     "line": 3
+    }
+   ],
+   "rawInput": "{\"path\":\"/p/config.json\"}",
+   "rawInputHtml": "{&quot;path&quot;:&quot;/p/config.json&quot;}",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>",
+   "blocks": [
+    {
+     "kind": "diff",
+     "index": 0
+    }
+   ],
+   "diffs": [
+    {
+     "path": "/p/config.json",
+     "oldText": "{\"debug\":false}",
+     "newText": "{\"debug\":true}",
+     "oldTruncated": false,
+     "newTruncated": false,
+     "oldHtml": "{&quot;debug&quot;:false}",
+     "newHtml": "{&quot;debug&quot;:true}",
+     "previewHtml": "{&quot;debug&quot;:true}"
+    }
+   ],
+   "rawOutput": "{\"ok\":true}",
+   "rawOutputHtml": "{&quot;ok&quot;:true}"
+  },
+  {
+   "type": "plan",
+   "id": "plan-8",
+   "entries": [
+    {
+     "content": "inspect",
+     "status": "completed",
+     "priority": "high",
+     "glyph": "✓",
+     "statusLabel": "completed",
+     "priorityLabel": "Priority: high"
+    },
+    {
+     "content": "report",
+     "status": "in_progress",
+     "priority": "medium",
+     "glyph": "◐",
+     "statusLabel": "in progress",
+     "priorityLabel": "Priority: medium"
+    }
+   ],
+   "emptyLabel": "No plan items",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "user",
+   "id": "user-9",
+   "text": "next",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "image",
+   "id": "img-10",
+   "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+   "width": 1,
+   "height": 1,
+   "size": 68,
+   "hash": "864510bfd35fb21ecc5d423ccc9fc22277c47d3170d3fa37046807419a33dfaf",
+   "alt": "Image 1×1",
+   "title": "Image 1×1 · 68 B",
+   "animated": false,
+   "playLabel": "Animated image 1×1 — select to play",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "placeholder",
+   "id": "ph-11",
+   "label": "[audio]",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "agent",
+   "id": "agent-12",
+   "text": " after audio",
+   "html": "<p> after audio</p>\n",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "tool",
+   "id": "tool-13",
+   "toolCallId": "tc-3",
+   "title": "Write file",
+   "kind": "edit",
+   "status": "failed",
+   "content": "",
+   "html": "",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>",
+   "blocks": [],
+   "diffs": []
+  },
+  {
+   "type": "plan",
+   "id": "plan-14",
+   "entries": [
+    {
+     "content": "write",
+     "status": "completed",
+     "priority": "low",
+     "glyph": "✓",
+     "statusLabel": "completed",
+     "priorityLabel": "Priority: low"
+    }
+   ],
+   "emptyLabel": "No plan items",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "notice",
+   "id": "unsupported-15",
+   "text": "Unsupported update: mystery_variant (×2)",
+   "tone": "warning",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "agent",
+   "id": "agent-16",
+   "text": "late duplicate id",
+   "html": "<p>late duplicate id</p>\n",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "user",
+   "id": "user-17",
+   "text": "anonymous",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "tool",
+   "id": "tool-18",
+   "toolCallId": "tc-4",
+   "title": "Anonymous tool",
+   "kind": "execute",
+   "status": "done",
+   "content": "",
+   "html": "",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>",
+   "rawInput": "raw-text",
+   "rawInputHtml": "raw-text",
+   "rawOutput": "{\"x\":1}",
+   "rawOutputHtml": "{&quot;x&quot;:1}"
+  },
+  {
+   "type": "plan",
+   "id": "plan-19",
+   "entries": [
+    {
+     "content": "anon",
+     "status": "pending",
+     "priority": "low",
+     "glyph": "○",
+     "statusLabel": "pending",
+     "priorityLabel": "Priority: low"
+    }
+   ],
+   "emptyLabel": "No plan items",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  },
+  {
+   "type": "thought",
+   "id": "thought-20",
+   "text": "anon thought",
+   "html": "<p>anon thought</p>\n",
+   "createdAt": 1760000000000,
+   "createdAtLabel": "<local>"
+  }
+ ]
+}

@@ -1,0 +1,76 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# Transports
+
+> Mechanisms for Agents and Clients to communicate with each other
+
+ACP uses JSON-RPC to encode messages. JSON-RPC messages **MUST** be UTF-8 encoded.
+
+The protocol currently defines one transport mechanism for communication between Agents and Clients: [stdio](#stdio), communication over standard in and standard out. A remote transport based on Streamable HTTP is being specified in the [transport RFD](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport.md).
+
+Agents and Clients **SHOULD** support stdio whenever possible.
+
+It is also possible for Agents and Clients to implement [custom transports](#custom-transports).
+
+## stdio
+
+In the **stdio** transport:
+
+* The Client launches the Agent as a subprocess.
+* The Agent reads JSON-RPC messages from its standard input (`stdin`) and sends messages to its standard output (`stdout`).
+* Each message is a single JSON-RPC request, notification, or response object.
+* Messages are delimited by newlines (`\n`), and **MUST NOT** contain embedded newlines.
+* The Agent **MAY** write UTF-8 strings to its standard error (`stderr`) for logging purposes. Clients **MAY** capture, forward, or ignore this logging.
+* The Agent **MUST NOT** write anything to its `stdout` that is not a valid ACP message.
+* The Client **MUST NOT** write anything to the Agent's `stdin` that is not a valid ACP message.
+
+```mermaid theme={null}
+sequenceDiagram
+    participant Client
+    participant Agent Process
+
+    Client->>+Agent Process: Launch subprocess
+    loop Message Exchange
+        Client->>Agent Process: Write to stdin
+        Agent Process->>Client: Write to stdout
+        Agent Process--)Client: Optional logs on stderr
+    end
+    Client->>Agent Process: Close stdin, terminate subprocess
+    deactivate Agent Process
+```
+
+### Shutdown
+
+To end the connection, the Client closes the Agent's `stdin`. The Agent treats end of input as the end of the connection: its sessions stop being [active](https://agentclientprotocol.com/protocol/v2/session-setup.md#session-lifecycle), and it **SHOULD** exit once it has finished or stopped its work. If the Agent does not exit within a reasonable time, the Client **MAY** terminate the process, for example with `SIGTERM` and then `SIGKILL`.
+
+When the connection ends, either side treats requests it sent that have no response as failed. A failed request may still have taken effect. [Retrying requests](https://agentclientprotocol.com/protocol/v2/overview.md#retrying-requests) lists which requests can be sent again. For `session/prompt`, reconnecting does not guarantee that a retry with the same `idempotencyKey` will avoid a second insertion. See [Retrying a prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#retrying-a-prompt).
+
+## Message timing
+
+After the `initialize` exchange completes successfully, Agents **MAY** send
+requests and notifications at any time: between Client requests, before a
+pending response, or after a response. Clients **MUST** be
+prepared to handle these messages independently of the responses they are
+awaiting, including when no Client request is pending.
+
+This permission does not override capability requirements or method-specific
+lifecycle and ordering rules. For example, session-scoped messages still
+require a valid session.
+
+## Message order
+
+Transports **MUST** deliver messages in the order they were sent. Receivers
+**MUST** apply a session's `session/update` notifications in the order they are
+received.
+
+## No batches
+
+ACP does not use JSON-RPC 2.0 batches. Senders **MUST NOT** send a JSON array of messages, and receivers reject one with a single `-32600` (Invalid request) response with `id: null`.
+
+## Custom transports
+
+Agents and Clients **MAY** implement additional custom transport mechanisms to suit their specific needs. The protocol is transport-agnostic and can be implemented over any communication channel that supports bidirectional message exchange.
+
+Implementers who choose to support custom transports **MUST** ensure they preserve the JSON-RPC message format, message order, and lifecycle requirements defined by ACP. Custom transports **SHOULD** document their specific connection establishment and message exchange patterns to aid interoperability. A transport **MAY** add its own requirements, such as reconnection, keepalive, or stream resumption, provided it doesn't change the messages ACP defines.

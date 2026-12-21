@@ -1,0 +1,245 @@
+# Schaltpult
+
+Agent Client Protocol client — run AI coding agents as Schaltpult chat
+sessions, either inside VS Code (webview views or a chat editor tab) or in a
+local browser (standalone web app). Both surfaces share the chat, connection
+and history core; only the delivery differs.
+
+**Run Schaltpult and the agents it spawns inside a sandbox — ideally a
+dedicated virtual machine.** Both surfaces spawn real agent processes that
+run locally under your user account and credentials. Also, keep backups. This is 
+good practice for any agents. You've been warned.
+
+## Install and use
+
+1. Install the VSIX (`Extensions: Install from VSIX`).
+2. Open the **Schaltpult** view in the Activity Bar.
+3. Define at least one agent: run **Schaltpult: Add Agent Configuration** from the
+   Command Palette, or set `schaltpult.agents` in your settings. For example:
+
+   ```json
+   "schaltpult.agents": {
+     "my-agent": { "command": "my-agent", "args": ["--acp"] }
+   }
+   ```
+
+   The agent must speak ACP over stdio.
+4. Pick an agent card, accept the consent prompt, choose a working directory,
+   and chat.
+5. Optional: **Schaltpult: Open Chat in Editor** (or the button in the Chat view title)
+   moves the chat into an editor tab; **Schaltpult: Move Chat to Sidebar** (or closing
+   the tab) moves it back. It is the same chat either way: conversations, running turns
+   and drafts carry over, and the location is remembered per workspace.
+
+Full specification: `docs/VSCODE.md`.
+
+## Standalone web app
+
+The same agent chats in a browser instead of a webview panel: a local server
+serves the app over loopback HTTP + WebSocket and spawns the same agent child
+processes. Full specification: `docs/WEBAPP.md`.
+
+> **Run it sandboxed.** The server spawns real agent processes under its user
+> account and credentials. There are no per-user accounts; an optional
+> single-operator password gate can be enabled locally. Run the web app and its
+> agents inside a sandbox — ideally a dedicated virtual machine — especially
+> when working on untrusted repositories or with untrusted agents.
+
+```bash
+npm run build:webapp
+npm run set-webapp-auth # optional: prompts for a username/password, writes auth.json
+npm run start:web    # prints http://127.0.0.1:<port>/#<one-time-token>
+```
+
+- **Loopback by default.** The server prints a URL carrying a one-time fragment
+  token on stdout at startup (one line per bound address for a wildcard bind);
+  the page exchanges it for a session cookie on first load. `--port`/`--host` override the bind;
+  binding a non-loopback address is explicit network exposure.
+- **Phone layout.** At widths of 600 px or less the web app collapses the rail
+  to an icon strip and opens each region in a drawer. To use it from a phone,
+  connect the phone and server over a VPN — **WireGuard in particular** — and
+  reach the server through the tunnel. **Do not open or port-forward the
+  Schaltpult port:** it has no per-user accounts and speaks plain HTTP.
+- **No per-user accounts.** The token and cookie gate transport access only,
+  and there are no per-user accounts or identity. An optional single-operator
+  username/password gate can be enabled locally with `npm run set-webapp-auth`
+  (writes `~/.config/schaltpult/auth.json`; one shared credential, still no
+  per-user accounts). The server speaks plain HTTP: password sign-in is safe
+  only over loopback, inside a VPN such as WireGuard, or over an SSH-forwarded
+  port — the password is visible on any other network path. Anyone who can
+  reach the server can drive your agents under its user account and credentials,
+  so keep it bound to loopback and off public or shared-network IPs. For remote
+  access, use a VPN such as WireGuard; otherwise put an authenticating reverse
+  proxy in front (presenting the loopback `Host`/`Origin` the server expects —
+  see **Authorization** in `docs/WEBAPP.md`) instead of exposing the server.
+- **Platforms.** Developed and tested on Linux. macOS will probably work but
+  is untested. On Windows, use **WSL2**: run the server and its agents inside
+  WSL2 (which doubles as the recommended sandbox) and open the printed
+  `127.0.0.1` URL in the Windows browser. A native Windows server is not
+  recommended.
+- **Agent definitions and state.** Definitions come from `SCHALTPULT_CONFIG`
+  (default `~/.config/schaltpult/agents.json`) plus per-project overrides;
+  saved projects, consent grants, settings and history live under the
+  application state root (`SCHALTPULT_STATE_DIR`, else
+  `$XDG_STATE_HOME/schaltpult`, else `~/.local/state/schaltpult`). Nothing is
+  written inside a project repository.
+- **Browser-only surfaces.** Multiple tabs per project (shared facts, per-tab
+  input), a read-only project files region, reconnect with full-snapshot
+  resume, submission receipts, a queue shared across tabs, duplicate tab, and
+  retained failed/stopped work. Local execution, consent and permission
+  semantics are identical to the extension.
+
+## How execution works
+
+- **Local execution by default.** An agent definition spawns a local child process on
+  your machine (the VS Code host, or the web app server). There is no remote-execution mode;
+  pointing an agent definition at a remote wrapper command is your responsibility,
+  not the extension's.
+- **Literal argv, no shell.** Agent definitions pass `command` + `args` as a
+  literal argument array (`shell: false`) — `schaltpult.agents` in VS Code
+  settings, the global/per-project `agents.json` layer in the web app.
+  Example — a remote wrapper agent definition:
+
+  ```json
+  "schaltpult.agents": {
+    "my-agent": { "command": "ssh", "args": ["host.example", "agent", "--acp"] }
+  }
+  ```
+
+  Empty arguments (`""`), quotes, and whitespace are preserved exactly; the editor's
+  argument-list editor shows each argument on its own line.
+- **Consent.** The first launch of each `(name, command, args)` identity asks for
+  explicit consent: the agent runs under your user account and credentials in the
+  chosen working directory. Changing the command or arguments re-asks. Updates to the 
+  agent do NOT trigger re-asks.
+- **Permissions.** With `schaltpult.autoApprovePermissions: "ask"` (default) the agent's
+  permission requests render as cards you answer explicitly. `allowAll`
+  auto-answers with the agent's first allow option and records an audit card.
+  In the web app the same knobs (permission handling, inactivity warning, log
+  level) live in the Settings view.
+- **Display modes.** In VS Code `schaltpult.responseReasoningDisplay` and
+  `schaltpult.responseToolCallDisplay` (default `auto`, user-level) set the starting
+  mode of the Reasoning / Tool calls toggle in every new conversation; malformed values fall
+  back to `auto`. A toggle you click sets that conversation's mode for the session, and your last click is
+  remembered (user-level) as the starting mode of new conversations, across restarts.
+- **Traffic privacy.** In VS Code `schaltpult.logTraffic` (default `false`, opt-in) logs every
+  JSON-RPC frame — including message content — to the **Schaltpult Traffic** output
+  channel. `Schaltpult: Show Log` / `Schaltpult: Show Protocol Traffic` open the log/traffic
+  channels. In the web app, the opt-in traffic toggle and its views live in the
+  Diagnostics drawer.
+- **Log level.** In VS Code `schaltpult.logLevel` (`error` | `warn` | `info` | `debug`,
+  default `info`, window scope) sets the least severe level written to the **Schaltpult**
+  output channel; **Schaltpult Traffic** is controlled separately by `schaltpult.logTraffic`.
+  In the web app the global `logLevel` setting (default `info`) filters the server's stderr
+  log; it applies immediately after save or removal and on restart after a hand edit, and
+  is not synchronized with VS Code. Error lines and level-change lines are always written
+  in both hosts, as is the VS Code version banner. At the default `info`, each chat logs a
+  few milestones under a `[chat=<id> generation=<n>]` prefix: one startup line per host
+  (version, runtime, log level), `agent ready` (agent name and version, ACP version, duration), one `session ready`
+  line per new, loaded, resumed or restored session (mode, session ID, duration),
+  `reconnect started`, `authentication required`, `chat closed` with its duration, and a
+  notice when closing waits for leftover child processes of the agent. A crashed agent is an
+  `error` line with its exit code or signal, a chat that fails to start or reopen is one
+  `error` line, and a failed turn is a `warn` line; none of them carries the agent's
+  stderr or any message text. At `debug`, each chat also logs its
+  lifecycle: process spawn, initialize and protocol negotiation, agent capabilities, session
+  requests, applied session options, prompt submitted/sent (block counts and types only),
+  time to the first response, tool calls (ID, kind, status, duration), turn ended (outcome,
+  duration, counts), permission requests, and chat open/close with the close reason. It also
+  logs one line per protocol message (method, ID, size, duration; streamed chunks are
+  summarised), UI command, VS Code command or HTTP request, raised message, discovery step
+  and settings change. Prompts, responses, tool titles and arguments are never logged; the
+  agent's own stderr is, at `debug` only, with launch secrets removed.
+
+## History and recovery
+
+- Session **metadata only** (title, agent, cwd, timestamps, session ID) is
+  persisted via VS Code workspace state. **Transcripts are not persisted** — there
+  is no restart transcript store; after a VS Code restart, reopening a session
+  re-establishes it through `session/resume` (or `session/load`) on the agent.
+- The history tree lists sessions per agent **and history folder**. Use
+  `Schaltpult: Choose History Folder` (also in the tree's context menu) to switch
+  folders; changing `schaltpult.defaultWorkingDirectory` re-scopes the tree, and rows
+  always belong to the folder they were listed from.
+- **Load vs resume:** reopening a past session restores the agent-side session
+  (`session/resume` keeps the existing transcript when the agent supports it;
+  otherwise `session/load` replays the stored history into a fresh session view).
+  Rows marked *session gone* mean the agent no longer knows that session.
+- If authentication is required mid-workflow, the chat shows a sign-in state; the
+  sign-in terminal is revealed and focused, and the card's **Return to chat**
+  action returns you to the owning conversation when sign-in completes, fails, or
+  is cancelled. Failed reopens/restores offer
+  explicit **retry**, **reconnect-and-restore**, or **start a new session**
+  choices; an unsent draft is preserved where recovery is safe.
+- In the standalone web app, the history tree is per selected project folder with
+  explicit reopening after a server restart; see `docs/WEBAPP.md` (**History**).
+
+## Inactivity warning
+
+- After `schaltpult.inactivityWarningSeconds` (default **300**) without meaningful
+  agent activity in a running turn, the Chat shows a **possibly stalled**
+  warning with **Cancel turn** and **Restart…** actions. This is a tuning
+  heuristic, **not an ACP deadline and not evidence of failure** — long silent
+  computation can be perfectly healthy.
+- **What counts as progress:** accepted agent messages, tool calls/updates,
+  plan changes and usage changes for the live session of the owning turn.
+  Duplicate no-op status/usage frames, titles, options/commands, stderr
+  output, traffic logs and your typing are not progress.
+- **What is not counted:** time waiting for your input (permission or
+  elicitation cards), sign-in, setup, session loading, or an idle chat. A
+  requested cancellation with nothing pending for you stays observable.
+- **The warning is observe-only.** Expiry alone never cancels, kills,
+  restarts, replays a prompt, selects a chat or settles anything — only your
+  explicit Cancel (the existing idempotent cancel) or confirmed Restart
+  (which names the conversation) act.
+- **What Restart does:** it stops the running turn, starts a fresh agent
+  process for the same conversation, and restores the saved session when the
+  agent supports it. Your prompt is never resent. **Dismiss** hides the card
+  for the current stalled turn; a later stall shows it again.
+- Set the value to `0` to disable the warning. Negative or non-numeric values
+  fall back to the default with a diagnostic in the Schaltpult log. Changes apply
+  live, without a reload (the web app's watchdog re-derives the threshold on
+  its next evaluation, keeping elapsed progress). In the web app the field is
+  pre-validated to a whole number of seconds between `0` and `86400` — `0` is
+  a stored value meaning *disabled*, distinct from an absent key — and a
+  corrupt stored value falls back to the default with a diagnostic.
+- **Where to change it:** **VS Code:** `Schaltpult: Settings` in the Agents
+  view's `...` menu opens the stock Settings editor filtered to this
+  extension, or use **Warning settings** on the warning card itself. **Web
+  app:** the Settings view — reachable from the welcome screen, a live chat,
+  or the warning card's **Warning settings** — edits the same key (minus the
+  `schaltpult.` prefix) across a global layer and per-project overrides,
+  showing each key's effective value and defining scope; a project override
+  shields that project's chats from a later global change.
+
+## Development
+
+- **Node ≥ 24** is the development tooling baseline (separate from the runtime
+  `engines.vscode: ^1.125`).
+- `npm install` · `npm run typecheck` · `npm run build:vscode` · `npm run test:unit:all` ·
+  `npm run package` (VSIX) · `npm run test:vscode`
+  (renderer/webview suite, run `npm run build:vscode` first).
+- Standalone web app: `npm run build:webapp` · `npm run start:web` ·
+  `npm run set-webapp-auth` (optional password sign-in) · `npm run test:webapp`
+  (Playwright suite; its pre-step typechecks and
+  builds the server + webapp).
+- Website tutorials: `npm run tutorials` (or `tutorials:vscode` /
+  `tutorials:webapp`) captures the step screenshots for VS Code and the web app
+  and regenerates `website/src/content/docs/tutorials/*.mdx` from
+  `scripts/tutorials/content.mjs`.
+- Website: `npm run build:website` builds `website/dist` (generating missing
+  screenshots/videos once), `npm run build:website-incl-assets` regenerates every
+  screenshot and video surface first, and `npm run website:shots` saves visual
+  checks of the built site to `temp/website-shots/`.
+- Contributor rules live in `AGENTS.md`: renderer unit tests must use the shared
+  `test/support/fakeDom.ts` harness (never private `Element` stubs), and any
+  fixture that spawns a real child must kill it when later setup throws. The unit
+  suite runs without forced exit — a hung summary means a leaked handle, never
+  `exit: true`.
+
+## Documentation
+
+- Troubleshooting: `docs/TROUBLESHOOTING.md`
+- VS Code extension specification: `docs/VSCODE.md`
+- Standalone web app specification: `docs/WEBAPP.md`
+- Release/packaging guide: `docs/RELEASE.md`

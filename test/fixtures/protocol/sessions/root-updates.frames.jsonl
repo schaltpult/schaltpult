@@ -1,0 +1,14 @@
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"auth":{"terminal":true},"elicitation":{"form":{},"url":{}},"subagents":{}},"clientInfo":{"name":"vscode-schaltpult","version":"0.0.0-test"}}}
+{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/buz/proj","mcpServers":[]}}
+{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"mock","version":"0"},"authMethods":[]}}
+{"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Fixture tool","kind":"execute","status":"in_progress","content":[]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":[{"content":"fixture step","priority":"high","status":"completed"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"usage_update","used":10,"size":200}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"session_info_update","title":"fixture title"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"boolean","id":"opt-1","name":"Fixture option","currentValue":true}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"/fixture","description":"a fixture command"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"subagent_update","sessionId":"c-clear","state":null}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"subagent_update","sessionId":"c-spawn","state":{"state":"spawning","progress":0.5}}}}

@@ -1,0 +1,168 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://agentclientprotocol.com/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+# Slash Commands
+
+> Advertise available slash commands to clients
+
+Agents can advertise a set of slash commands that users can invoke. Commands are run as part of regular [prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md) requests where the Client includes the command text in the prompt.
+
+## Advertising commands
+
+### Initial commands
+
+An Agent with commands **MUST** include them in `availableCommands` in the `session/new` and `session/resume` responses, alongside `configOptions` when supported, since a setup response replaces the Client's command list. This lets the Client display commands as soon as [session setup](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state) completes, without requiring an `available_commands_update` notification before the `session/new` response.
+
+For example, a `session/new` response can advertise a command with text input:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "sessionId": "sess_abc123def456",
+    "availableCommands": [
+      {
+        "type": "command",
+        "name": "web",
+        "description": "Search the web for information",
+        "input": {
+          "type": "text",
+          "hint": "query to search for"
+        }
+      }
+    ]
+  }
+}
+```
+
+**availableCommands** `AvailableCommand[]`
+
+Optional complete list of commands available in this session. Omission or `[]`
+means none, and Clients replace any list they hold with it.
+
+Agents **MUST NOT** send `null` for this field.
+
+Agents that advertise `session.options` can also return advisory `availableCommands` from `session/options`, before a session exists. That list is a preview. The setup response replaces it. See [Options before a session exists](https://agentclientprotocol.com/protocol/v2/session-config-options.md#options-before-a-session-exists).
+
+### Notifications
+
+After session setup, the Agent **MAY** announce commands that were not included in the response, or update the list, via the `available_commands_update` session notification:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "update": {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+        {
+          "type": "command",
+          "name": "web",
+          "description": "Search the web for information",
+          "input": {
+            "type": "text",
+            "hint": "query to search for"
+          }
+        },
+        {
+          "type": "command",
+          "name": "test",
+          "description": "Run tests for the current project"
+        },
+        {
+          "type": "command",
+          "name": "plan",
+          "description": "Create a detailed implementation plan",
+          "input": {
+            "type": "text",
+            "hint": "description of what to plan"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+The notification's `availableCommands` array is the complete replacement list, not a delta. An empty array clears all advertised commands.
+
+### AvailableCommand
+
+Each command carries a required `type` discriminator. Currently the only type is `command`, a slash command the user invokes by including it in a prompt.
+
+**type** `string` *required*
+
+The kind of command. Currently always `"command"`.
+
+**name** `string` *required*
+
+The plain-text command name without the leading `/`, such as `web`, `test`, or
+`plan`. **MUST NOT** contain whitespace and **MUST** be unique within the
+list.
+
+**description** `string` *required*
+
+Human-readable description of what the command does. It may contain Markdown.
+
+**input** `AvailableCommandInput`
+
+Optional input specification for the command
+
+Command entries can add custom or future `type` values. Custom command types **MUST** begin with `_`. Unknown non-underscore command types are reserved for future ACP variants. Every command type carries `name` and `description`, and each type defines how its entries are invoked. Clients that don't understand a command type **SHOULD** preserve it when storing, replaying, proxying, or forwarding command metadata, and otherwise ignore it. They **MUST NOT** display it as a slash command. Entries without a `type`, or with a known `type` that doesn't match its schema, are invalid.
+
+### AvailableCommandInput
+
+Currently supports text input with `type: "text"`:
+
+**hint** `string` *required*
+
+Plain-text hint about the input the command expects. The Client can display it
+when the user hasn't provided input yet.
+
+Command input specifications can add custom or future `type` values. Custom input types **MUST** begin with `_`. Unknown non-underscore input types are reserved for future ACP variants. Clients that cannot render an input specification **SHOULD** preserve it when storing, replaying, proxying, or forwarding command metadata, and otherwise display the command without structured input.
+
+## Dynamic updates
+
+The Agent can update the list of available commands at any time during a session by sending another `available_commands_update` notification. Each notification replaces the list previously advertised in a setup response or notification, including `[]` to clear it. Agents can use this to add commands as context changes, remove commands that no longer apply, or update descriptions.
+
+## Running commands
+
+Commands are included as regular user messages in prompt requests:
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 3,
+  "method": "session/prompt",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "prompt": [
+      {
+        "type": "text",
+        "text": "/web agent client protocol"
+      }
+    ]
+  }
+}
+```
+
+A prompt invokes a `command` entry when its first text block starts with `/` followed by the command `name`. The Agent decides how to interpret the prompt. Clients recognizing a command for highlighting or completion **SHOULD** require the name to be followed by whitespace or the end of the text block, so `/web foo` matches `web`, `/webfoo` does not, and `/web-search foo` matches `web-search`, not `web`. The rest of that text block, after the name and the whitespace following it, is the command's input. Text naming a command the Agent did not advertise is an ordinary prompt. Commands can be accompanied by any other user message content types (images, audio, etc.) in the same prompt array.
+
+The same [prompt insertion contract](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#2-prompt-accepted) applies to commands: the successful response returns the inserted user message's `messageId`, and the Agent reports that message through a `user_message` update or `user_message_chunk` updates with the same ID.
+
+If a command is handled locally and the runtime does not record it, the adapter inserts a live-only user message into the ACP conversation. It need not wait for a runtime insertion event or keep a permanent transcript entry. If the command is retained and replayed later, it uses the same message ID and is not executed again.
+
+For example, an adapter can report a locally handled `/compact` as a live-only user message containing `/compact`, even if the runtime records only a summary. The ACP user message represents the command invocation. It need not match the runtime's transcript or expanded instructions.
+
+Local handling still uses the
+[foreground lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#work-boundaries-and-local-commands).
+From idle, the Agent **MUST** report an active state for command handling and
+`idle` when no foreground work remains, even if no model call or tool invocation
+occurs. A command with no user-action wait uses `running` → `idle`, and
+**SHOULD** include `stopReason: "end_turn"` for successful completion.
+Completing an individual command while other foreground activity continues
+does not require an idle boundary.

@@ -1,0 +1,8 @@
+{
+  "sessionUpdate": "plan_update",
+  "plan": {
+    "type": "markdown",
+    "planId": "plan-2",
+    "content": "# Plan\n\n1. Read the code\n2. Answer the question\n"
+  }
+}

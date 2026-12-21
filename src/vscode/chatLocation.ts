@@ -1,0 +1,224 @@
+// Where the one chat surface lives: the sidebar Chat view or an editor tab. This is
+// the location state machine; it owns the tab's lifecycle, the remembered location
+// (workspaceState) and the `schaltpult.chatInEditor` context key, and talks to the
+// panel controller through three ports (attach / detach / current), so everything
+// per-surface stays in panel.ts. vscode-free: tests drive it with fakes.
+//
+// Invariant: the user can always reach the chat. The key hides the sidebar view
+// only while a tab is attached (or, briefly after activation, while a restored tab
+// is awaited); every failure path shows the sidebar instead.
+
+import type { Log } from "../util/log.js";
+import type { ChatSurface } from "./chatSurface.js";
+
+export type ChatLocation = "sidebar" | "editor";
+
+export const CHAT_LOCATION_STATE_KEY = "schaltpult.chatLocation";
+export const CHAT_IN_EDITOR_CONTEXT_KEY = "schaltpult.chatInEditor";
+export const CHAT_PANEL_VIEW_TYPE = "schaltpult.chat.panel";
+/** How long a remembered editor location waits for VS Code to hand back the restored
+ * tab before the sidebar view is shown instead. */
+const CHAT_RESTORE_GRACE_MS = 4000;
+
+/** Storage seam over `context.workspaceState`. */
+export type LocationMemento = {
+  get(key: string): unknown;
+  update(key: string, value: unknown): Thenable<void> | void;
+};
+
+export type ChatLocationDeps = {
+  state: LocationMemento;
+  setContext(key: string, on: boolean): Thenable<unknown> | void;
+  /** Show and focus the sidebar Chat view. */
+  focusSidebar(): Thenable<unknown> | void;
+  /** True while the attached surface is the visible sidebar view. */
+  sidebarVisible(): boolean;
+  /** Create the editor tab in the active group, focused. Throws on failure. */
+  createTab(): ChatSurface;
+  /** Make `surface` THE chat surface (replaying the current view into it). */
+  attach(surface: ChatSurface, state: unknown): void;
+  /** Retire `surface` if it is the attached one. */
+  detach(surface: ChatSurface): void;
+  log: Log;
+  graceMs?: number;
+};
+
+export type ChatLocationController = {
+  /** The remembered location. */
+  location(): ChatLocation;
+  /** True while an editor tab is the chat surface. */
+  hasTab(): boolean;
+  /** Set the context key from the remembered location; call once at activation. */
+  start(): void;
+  openInEditor(): Promise<void>;
+  /** Close the tab and show the sidebar view; `focus` false = leave focus alone. */
+  moveToSidebar(options?: { focus?: boolean }): Promise<void>;
+  /** `revealPanel`: the tab when the chat lives there, otherwise the sidebar view. */
+  reveal(): Promise<void>;
+  /** A restored tab (window reload) re-attaches as the one surface. */
+  adoptRestored(tab: ChatSurface, state: unknown): void;
+  /** Reset-all: later location writes are dropped (one-way). */
+  latch(): void;
+  /** Extension/window shutdown: a tab disposed from now on is not the user closing it. */
+  dispose(): void;
+};
+
+function readLocation(raw: unknown): ChatLocation {
+  return raw === "editor" ? "editor" : "sidebar";
+}
+
+export function createChatLocation(deps: ChatLocationDeps): ChatLocationController {
+  const { log } = deps;
+  let remembered = readLocation(deps.state.get(CHAT_LOCATION_STATE_KEY));
+  let tab: ChatSurface | undefined;
+  let tabListener: { dispose(): void } | undefined;
+  let latched = false;
+  let shuttingDown = false;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function setKey(on: boolean): Promise<void> {
+    const failed = (error: unknown): void => log.warn(`chat location: setContext failed: ${String(error)}`);
+    try {
+      return Promise.resolve(deps.setContext(CHAT_IN_EDITOR_CONTEXT_KEY, on)).then(() => undefined, failed);
+    } catch (error) {
+      failed(error);
+      return Promise.resolve();
+    }
+  }
+
+  function persist(next: ChatLocation): void {
+    remembered = next;
+    if (latched) return;
+    Promise.resolve(deps.state.update(CHAT_LOCATION_STATE_KEY, next)).catch((error) =>
+      log.warn(`chat location: could not remember location: ${String(error)}`));
+  }
+
+  function clearGrace(): void {
+    if (graceTimer !== undefined) clearTimeout(graceTimer);
+    graceTimer = undefined;
+  }
+
+  /** Forget the tab without disposing it (identity guard: later events are inert). */
+  function forgetTab(): ChatSurface | undefined {
+    const old = tab;
+    tab = undefined;
+    tabListener?.dispose();
+    tabListener = undefined;
+    return old;
+  }
+
+  function adopt(next: ChatSurface, state: unknown): void {
+    clearGrace();
+    tab = next;
+    tabListener = next.onDidDispose(() => onTabDisposed(next));
+    deps.attach(next, state);
+    persist("editor");
+    void setKey(true);
+    log.info("chat location: sidebar -> editor");
+  }
+
+  function onTabDisposed(disposed: ChatSurface): void {
+    if (tab !== disposed) return; // a tab we already retired, or a duplicate
+    forgetTab();
+    deps.detach(disposed);
+    // Window/extension shutdown disposes tabs too; that is not the user closing it.
+    if (shuttingDown) return;
+    log.info("chat location: tab closed, editor -> sidebar");
+    persist("sidebar");
+    void setKey(false); // the sidebar view returns without taking focus
+  }
+
+  async function fallbackToSidebar(): Promise<void> {
+    await setKey(false);
+    await deps.focusSidebar();
+  }
+
+  async function openInEditor(): Promise<void> {
+    if (tab !== undefined) {
+      tab.reveal(false);
+      return;
+    }
+    let created: ChatSurface;
+    try {
+      created = deps.createTab();
+    } catch (error) {
+      log.error(`chat location: cannot create the editor tab, staying in the sidebar: ${String(error)}`);
+      await fallbackToSidebar();
+      return;
+    }
+    adopt(created, undefined);
+  }
+
+  async function moveToSidebar(options?: { focus?: boolean }): Promise<void> {
+    clearGrace();
+    if (tab !== undefined) log.info("chat location: editor -> sidebar");
+    persist("sidebar");
+    // The tab is retired before the key flips: the flip can resolve the sidebar view
+    // before setContext settles, and that resolve must find no tab.
+    const old = forgetTab();
+    if (old !== undefined) {
+      deps.detach(old);
+      old.dispose();
+    }
+    // The key flips before the focus command, or the view would still be hidden.
+    await setKey(false);
+    if (options?.focus !== false) await deps.focusSidebar();
+  }
+
+  return {
+    location: () => remembered,
+    hasTab: () => tab !== undefined,
+    start() {
+      if (remembered !== "editor") {
+        void setKey(false);
+        return;
+      }
+      // The tab comes back through the serializer, shortly after activation. Until it
+      // does, keep the sidebar hidden only for a grace period: a tab that never
+      // arrives must not leave the chat unreachable.
+      void setKey(true);
+      graceTimer = setTimeout(() => {
+        graceTimer = undefined;
+        if (tab !== undefined) return;
+        log.info("chat location: no editor tab was restored, showing the sidebar view");
+        void setKey(false);
+      }, deps.graceMs ?? CHAT_RESTORE_GRACE_MS);
+      graceTimer.unref?.();
+    },
+    openInEditor,
+    moveToSidebar,
+    reveal() {
+      if (tab !== undefined) {
+        tab.reveal(false);
+        return Promise.resolve();
+      }
+      if (remembered === "editor") {
+        // The grace period ended with the sidebar showing and no restored
+        // tab: keep the chat where the user can see it.
+        if (graceTimer === undefined && deps.sidebarVisible()) {
+          return Promise.resolve(deps.focusSidebar()).then(() => undefined);
+        }
+        return openInEditor();
+      }
+      return Promise.resolve(deps.focusSidebar()).then(() => undefined);
+    },
+    adoptRestored(restored, state) {
+      if (tab !== undefined) {
+        log.info("chat location: duplicate restored tab disposed");
+        restored.dispose();
+        return;
+      }
+      adopt(restored, state);
+    },
+    latch() {
+      latched = true;
+      clearGrace();
+    },
+    dispose() {
+      shuttingDown = true;
+      clearGrace();
+      tabListener?.dispose();
+      tabListener = undefined;
+    },
+  };
+}

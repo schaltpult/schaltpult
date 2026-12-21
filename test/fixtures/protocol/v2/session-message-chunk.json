@@ -1,0 +1,8 @@
+{
+  "sessionUpdate": "session_message_chunk",
+  "messageId": "msg_x1",
+  "content": {
+    "type": "text",
+    "text": "Please inspect "
+  }
+}

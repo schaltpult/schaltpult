@@ -1,0 +1,94 @@
+[
+  {
+    "t": "view",
+    "view": "show-chat",
+    "chatId": "<first>",
+    "cwd": "/w",
+    "draft": null,
+    "anchorItemId": null,
+    "pinned": false,
+    "usage": null,
+    "bannerTitle": "demo-agent",
+    "header": {
+      "title": "Conversation 1",
+      "agent": "demo-agent",
+      "directoryLabel": "w",
+      "directory": "/w",
+      "stateWord": "Ready"
+    },
+    "autoApprove": false,
+    "availableCommands": null,
+    "sessionOptions": null,
+    "loadInProgress": false,
+    "loadLabel": null,
+    "composerHeight": 120
+  },
+  {
+    "t": "snapshot",
+    "chatId": "<first>",
+    "rev": 0,
+    "items": [],
+    "firstUnseenItemId": null
+  },
+  {
+    "t": "turn",
+    "chatId": "<first>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Ready",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "auth",
+    "chatId": "<first>",
+    "state": "none",
+    "methods": []
+  },
+  {
+    "t": "interactions",
+    "chatId": "<first>",
+    "interactions": [],
+    "settled": [],
+    "settledElicitations": [],
+    "autoApprove": false,
+    "generation": 1,
+    "partialForms": {}
+  },
+  {
+    "t": "queued-prompts",
+    "chatId": "<first>",
+    "count": 0,
+    "items": [],
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<first>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "recovery",
+    "chatId": "<first>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<first>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "turn-health",
+    "chatId": "<first>",
+    "health": null,
+    "dismissed": false
+  }
+]

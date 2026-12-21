@@ -1,0 +1,42 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Fixture tool","kind":"execute","status":"in_progress","content":[]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":[{"content":"fixture step","priority":"high","status":"completed"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"usage_update","used":10,"size":200}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"session_info_update","title":"fixture title"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"boolean","id":"opt-1","name":"Fixture option","currentValue":true}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"/fixture","description":"a fixture command"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"hello"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_thought_chunk","messageId":"th1","content":{"type":"text","text":"thinking..."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"```js\nfoo"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"bar\n``` done"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call","toolCallId":"tc-2","title":"Read config","kind":"read","status":"pending","rawInput":{"path":"/p/config.json"},"locations":[{"path":"/p/config.json","line":3}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","status":"in_progress"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}},{"type":"diff","path":"/p/config.json","oldText":"{\"debug\":false}","newText":"{\"debug\":true}"}],"rawOutput":{"ok":true}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":[{"content":"inspect","priority":"high","status":"in_progress"},{"content":"report","priority":"medium","status":"pending"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":[{"content":"inspect","priority":"high","status":"completed"},{"content":"report","priority":"medium","status":"in_progress"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"usage_update","used":120,"size":200,"cost":{"amount":0.02,"currency":"USD"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"session_info_update","title":"Fixture chat","updatedAt":"2026-11-29T10:00:00.000Z"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"config_option_update","configOptions":[{"type":"select","id":"mode","name":"Mode","currentValue":"code","options":[{"value":"ask","name":"Ask"},{"value":"code","name":"Code"}]}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"/search","description":"Search","input":{"hint":"query"}}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"user_message_chunk","messageId":"u2","content":{"type":"text","text":"next"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"image","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","mimeType":"image/png"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"audio","data":"AAAA","mimeType":"audio/wav"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","messageId":"a2","content":{"type":"text","text":" after audio"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call","toolCallId":"tc-3","title":"Write file","kind":"edit","status":"in_progress","content":[]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-3","status":"failed","content":[]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":[{"content":"write","priority":"low","status":"completed"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"missing","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Duplicate","kind":"other","status":"pending"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"current_mode_update","currentModeId":"code"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"mystery_variant","foo":"bar"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"mystery_variant","foo":"baz"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"usage_update","used":130,"size":200}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"session_info_update","updatedAt":"not-a-date"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":"not-an-array"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"late duplicate id"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"anonymous"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call","toolCallId":"tc-4","title":"Anonymous tool","kind":"execute","status":"pending"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-4","status":"completed","rawInput":"raw-text","rawOutput":{"x":1}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"plan","entries":[{"content":"anon","priority":"low","status":"pending"}]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-root","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"anon thought"}}}}

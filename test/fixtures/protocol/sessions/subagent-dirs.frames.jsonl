@@ -1,0 +1,9 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d1"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d2","cwd":null}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d3","cwd":"/home/u/proj"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d4","cwd":"C:\\work\\agent"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d5","cwd":"\\\\srv\\share\\agent"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d6","additionalDirectories":null}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d7","additionalDirectories":[]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d8","additionalDirectories":["/a","/b"]}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dirs","update":{"sessionUpdate":"subagent_update","sessionId":"d9","additionalDirectories":["/only"]}}}

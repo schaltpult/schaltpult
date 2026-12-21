@@ -1,0 +1,10 @@
+{
+  "sessionUpdate": "user_message",
+  "messageId": "msg_user_8f7a1",
+  "content": [
+    {
+      "type": "text",
+      "text": "Can you analyze this code for potential issues?"
+    }
+  ]
+}

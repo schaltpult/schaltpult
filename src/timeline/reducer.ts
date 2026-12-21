@@ -1,0 +1,1036 @@
+import { renderMarkdown } from "./markdown";
+import { formatCreatedAt } from "./createdAt";
+import { validateImageBlock } from "./imageIngress.js";
+import { parseAvailableCommands, parseConfigOptions } from "../domain/acpProjection.js";
+import {
+  isNormalizedUpdate,
+  type NormalizedContentBlock,
+  type NormalizedMessage,
+  type NormalizedMessageChunk,
+  type NormalizedOptions,
+  type NormalizedPlan,
+  type NormalizedRole,
+  type NormalizedSessionInfo,
+  type NormalizedTerminalFields,
+  type NormalizedTool,
+  type NormalizedToolContentChunk,
+  type NormalizedToolFields,
+  type NormalizedUpdate,
+  type Patch,
+} from "../protocol/normalized.js";
+import { normalizeV1Update } from "../protocol/v1/normalize.js";
+import type { PresentationScheduler } from "./presentationScheduler.js";
+import { noopLog, type Log } from "../util/log.js";
+import { createTerminalTranscript, type TerminalTranscript } from "./terminalTranscript.js";
+import { normalizePlanEntries } from "./planEntries.js";
+import {
+  accumulateToolContent,
+  capToolText,
+  parseLocations,
+  parseRawDetail,
+  toolContent,
+  toolStatus,
+  type ToolContentAccumulator,
+} from "./toolContent.js";
+import { usageOp } from "./usage.js";
+import type {
+  AgentItem,
+  Envelope,
+  NoticeItem,
+  PlanItem,
+  SessionMetaOp,
+  ThoughtItem,
+  TimelineBudget,
+  TimelineItem,
+  TimelineOp,
+  TimelineReducer,
+  ToolItem,
+  ToolTerminalView,
+  UserEchoAttachment,
+  UserItem,
+} from "./types.js";
+
+/** `[image]`-style labels for non-text content blocks. */
+function placeholderLabel(blockType: string): string {
+  return `[${blockType}]`;
+}
+
+/** A line-initial ``` opens/closes a fence; an odd count means one is in flight. */
+function closeUnclosedFences(text: string): string {
+  let fences = 0;
+  for (const line of text.split("\n")) {
+    if (/^\s*```/.test(line)) fences++;
+  }
+  return fences % 2 === 1 ? `${text}\n\`\`\`` : text;
+}
+
+export function createTimelineReducer(
+  chatId: string,
+  opts?: {
+    render?: (text: string) => string;
+    log?: Log;
+    /** Coalesce streamed presentation before Markdown/emission. */
+    scheduler?: PresentationScheduler;
+    /** Flushed presentation envelopes (scheduler mode only). */
+    onPresent?: (envelope: Envelope) => void;
+    /** Shared budget — when present all image-budget reads
+     * and writes go through it; when absent the closure-private counter
+     * behaves exactly as before (root-only users unchanged). */
+    budget?: TimelineBudget;
+    /** Host clock — injected for deterministic tests. */
+    now?: () => number;
+  },
+): TimelineReducer {
+  const render = opts?.render ?? renderMarkdown;
+  const log = opts?.log ?? noopLog;
+  const scheduler = opts?.scheduler;
+  const onPresent = opts?.onPresent;
+  const budget = opts?.budget;
+  const now = opts?.now ?? Date.now;
+  const items: TimelineItem[] = [];
+  type Identity = { type: "anonymous" } | { type: "explicit"; value: string };
+  type ActiveText = { type: "closed" } | { type: "text"; identity: Identity; item: AgentItem | UserItem | ThoughtItem };
+  let active: ActiveText = { type: "closed" };
+  const byToolCallId = new Map<string, ToolItem>();
+  /** Keyed message entities (v2 entity rule: unique per role + messageId).
+   * v1 chunk merging stays gated by `active` so interleaved same-id chunks
+   * keep producing the rows they produced before the normalized model; the
+   * index is what whole-message upserts (V5) address. */
+  const messages = new Map<string, AgentItem | UserItem | ThoughtItem>();
+  /** Keyed plan entities; v1's per-user-turn id makes the old reset natural. */
+  const plans = new Map<string, PlanItem>();
+  /** v2 display terminal state (not a timeline row). */
+  type TerminalEntry = {
+    command?: string;
+    cwd?: string;
+    transcript: TerminalTranscript;
+    /** The advertised `capabilities.cancel` marker (not yet effective). */
+    cancelAdvertised: boolean;
+  };
+  /** Keyed by the agent-owned id. A terminal gets a row only through a tool
+   *  content reference, and state is kept regardless so a late reference (or
+   *  replay) renders the output that already arrived. */
+  const terminals = new Map<string, TerminalEntry>();
+  let seq = 0;
+  let rev = 0;
+  /** Cumulative accepted image bytes, recounted in restore(). */
+  let imageBudgetUsed = 0;
+  /** The v1 user-turn number behind `v1:<turn>` plan ids. */
+  let v1PlanSeq = 0;
+  /** The explicit messageId of this turn's user message; undefined for
+   * echo/anonymous turns (indistinguishable continuations). */
+  let turnUserIdentity: string | undefined;
+  /** One diagnostic row per distinct variant per user turn. */
+  const unsupported = new Map<string, { item: NoticeItem; count: number }>();
+  /** Single read/write seam — shared when injected, private otherwise. */
+  const budgetUsed = (): number => (budget !== undefined ? budget.current() : imageBudgetUsed);
+  const budgetAdd = (delta: number): void => {
+    if (budget !== undefined) budget.add(delta);
+    else imageBudgetUsed += delta;
+  };
+
+  const nextId = (prefix: string) => `${prefix}-${++seq}`;
+  const envelope = (op: TimelineOp | SessionMetaOp): Envelope => ({ chatId, rev: ++rev, op });
+  const messageKey = (role: NormalizedRole, messageId: string): string => `${role}:${messageId}`;
+
+  /** The single user-turn reset seam (echo, echo claim, replayed
+   * user chunk, restore). Never called from settleEcho/closeOpenRuns. */
+  function beginUserTurn(): void {
+    v1PlanSeq += 1;
+    unsupported.clear();
+  }
+
+  /** The single accept point — stamps identity once, never
+   * overwrites an existing value (patches/restores keep the original). */
+  const accept = <T extends TimelineItem>(item: T): T => {
+    if (typeof item.createdAt !== "number") {
+      const at = now();
+      item.createdAt = at;
+      item.createdAtLabel = formatCreatedAt(at);
+    }
+    return item;
+  };
+
+  let collecting: Envelope[] | undefined;
+  function presentItem(item: AgentItem | UserItem | ThoughtItem): void {
+    if (item.type === "agent" || item.type === "thought") item.html = render(closeUnclosedFences(item.text));
+    const env = envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    collecting?.push(env);
+    onPresent?.(env);
+  }
+  function flushPresentation(): Envelope[] {
+    if (scheduler === undefined) return [];
+    const out: Envelope[] = [];
+    collecting = out;
+    try { scheduler.flush(); } finally { collecting = undefined; }
+    return out;
+  }
+
+  /** Settle the open thought once; mutate before the caller emits the patch.
+   * `endedAt` is the only done signal. */
+  function finalizeThoughtRun(): Envelope | null {
+    if (active.type !== "text" || active.item.type !== "thought" || active.item.endedAt !== undefined) return null;
+    active.item.endedAt = now();
+    return envelope({ kind: "patch", id: active.item.id, patch: { ...active.item } });
+  }
+
+  const append = (item: TimelineItem) => {
+    accept(item);
+    items.push(item);
+    return envelope({ kind: "append", item });
+  };
+
+  const boundary = () => {
+    // Pending streamed patches first, so the last text patch precedes finalization.
+    flushPresentation();
+    const finalized = finalizeThoughtRun();
+    if (finalized !== null) onPresent?.(finalized);
+    active = { type: "closed" };
+  };
+  /** Metadata updates cut only an anonymous text run; an
+   * explicit messageId keeps its identity (and its open run) across them. */
+  const boundaryAnonymous = (): void => {
+    if (active.type === "text" && active.identity.type === "anonymous") boundary();
+  };
+  /** The unclaimed local echo of the current prompt, if any. */
+  let echoItem: UserItem | null = null;
+  /** v2: the echo's agent-owned identity once known (whichever arrives first,
+   * a user message update or the prompt response). */
+  let echoIdentity: string | null = null;
+  /** v2: whether content has already been applied for `echoIdentity`, so the
+   * first chunk replaces the local text and later chunks append. */
+  let echoChunkSeen = false;
+  /** v2-only binding: v1's echo claim window and row behavior stay untouched. */
+  let echoBindsById = false;
+  const hostAppend = (item: TimelineItem): TimelineOp | null => {
+    boundary();
+    accept(item);
+    items.push(item);
+    return { kind: "append", item };
+  };
+  const hostAppendEnvelope = (item: TimelineItem): Envelope => envelope(hostAppend(item) as TimelineOp);
+
+  function createMessageItem(role: NormalizedRole, text: string, messageId?: string): AgentItem | UserItem | ThoughtItem {
+    const id = nextId(role === "agent" ? "agent" : role === "user" ? "user" : "thought");
+    const identity = messageId !== undefined ? { messageId } : {};
+    if (role === "agent") {
+      return { type: "agent", id, text, html: render(closeUnclosedFences(text)), ...identity };
+    }
+    if (role === "user") return { type: "user", id, text, ...identity };
+    return { type: "thought", id, text, html: render(closeUnclosedFences(text)), ...identity };
+  }
+
+  /** v2 whole-message text: text blocks concatenate, other blocks stay visible
+   * as their own labels instead of being silently dropped. */
+  function messageTextOf(blocks: readonly NormalizedContentBlock[]): string {
+    let text = "";
+    for (const block of blocks) {
+      if (block.type === "text" && typeof block.text === "string") text += block.text;
+      else if (typeof block.type === "string" && block.type.length > 0) text += placeholderLabel(block.type);
+    }
+    return text;
+  }
+
+  /** Absent IDs cannot distinguish adjacent same-kind messages; use content/turn boundaries, not text or timing guesses.
+   *  v2 (`v2Semantics`) keys every chunk by (role, messageId) instead, so
+   *  interleaved entities keep their first-seen position and merge in place. */
+  function applyMessageChunk(chunk: NormalizedMessageChunk, v2Semantics: boolean): Envelope | null {
+    const kind = chunk.role;
+    const block = chunk.append;
+    if (block.type !== "text") {
+      if (!["image", "audio", "resource_link", "resource"].includes(block.type)) return null;
+      boundary();
+      if (block.type === "image") {
+        // Agent image blocks cross the trust boundary —
+        // validate host-side; rejects become labeled rows, never silent drops.
+        const verdict = validateImageBlock(block, { usedBytes: budgetUsed() });
+        if ("accept" in verdict) {
+          budgetAdd(verdict.accept.size);
+          return append({ type: "image", id: nextId("img"), ...verdict.accept });
+        }
+        return append({ type: "placeholder", id: nextId("ph"), reason: verdict.reject.reason, label: verdict.reject.label });
+      }
+      // Non-text content blocks become labeled placeholder rows — never dropped.
+      return append({ type: "placeholder", id: nextId("ph"), label: placeholderLabel(block.type) });
+    }
+    if (typeof block.text !== "string") return null;
+    const chunkText = block.text;
+    const identity: Identity = chunk.messageId !== undefined
+      ? { type: "explicit", value: chunk.messageId } : { type: "anonymous" };
+    if (kind === "user" && echoItem !== null) {
+      // The agent re-streams the sent prompt — claim the local echo row
+      // (first chunk replaces, continuation chunks merge via `active`).
+      const item = echoItem;
+      echoItem = null;
+      beginUserTurn();
+      turnUserIdentity = identity.type === "explicit" ? identity.value : undefined;
+      boundary();
+      item.text = chunkText;
+      echoChunkSeen = true;
+      if (identity.type === "explicit") {
+        if (echoBindsById) echoIdentity = messageKey(kind, identity.value);
+        messages.set(messageKey(kind, identity.value), item);
+      }
+      active = { type: "text", identity, item };
+      return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    }
+    if (echoBindsById && kind === "user" && identity.type === "explicit" && echoIdentity === messageKey(kind, identity.value)) {
+      // A chunk for the echo after its claim window/run changed (v2 keeps the
+      // identity for the whole message, not only while it is the active run).
+      const item = messages.get(echoIdentity);
+      if (item !== undefined && item.type === "user") {
+        if (echoChunkSeen) item.text += chunkText;
+        else { item.text = chunkText; echoChunkSeen = true; }
+        active = { type: "text", identity, item };
+        return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+      }
+    }
+    if (v2Semantics && identity.type === "explicit") {
+      const key = messageKey(kind, identity.value);
+      const existing = messages.get(key);
+      if (existing !== undefined && existing.type === kind) {
+        existing.text += chunkText;
+        if (existing.type === "agent" || existing.type === "thought") {
+          existing.html = render(closeUnclosedFences(existing.text));
+        }
+        return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+      }
+      // A chunk for an unseen id creates the entity with its defaults and
+      // fixes its timeline position here (protocol: never drop it).
+      if (kind === "user" && turnUserIdentity !== identity.value) {
+        beginUserTurn();
+        turnUserIdentity = identity.value;
+      }
+      // A new row ends the open run (thought `endedAt`), as on v1. Patching an
+      // earlier entity leaves the open run alone.
+      boundary();
+      const item = createMessageItem(kind, chunkText, identity.value);
+      messages.set(key, item);
+      if (item.type === "thought") active = { type: "text", identity, item };
+      return append(item);
+    }
+    const sameIdentity = active.type === "text" && active.identity.type === identity.type &&
+      (active.identity.type === "anonymous" || (identity.type === "explicit" && active.identity.value === identity.value));
+    if (active.type === "text" && active.item.type === kind && sameIdentity) {
+      const existing = active.item;
+      existing.text += chunkText;
+      // Authoritative text mutates now; presentation coalesces before
+      // the Markdown computation and patch emission.
+      if (scheduler !== undefined) {
+        scheduler.markDirty(existing.id, () => presentItem(existing));
+        return null;
+      }
+      if (existing.type === "agent" || existing.type === "thought") existing.html = render(closeUnclosedFences(existing.text));
+      return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+    }
+    // A new run starts: flush queued text first, then settle the previous
+    // run so its last text patch precedes the finalization patch.
+    flushPresentation();
+    const finalized = finalizeThoughtRun();
+    if (finalized !== null) onPresent?.(finalized);
+    if (kind === "user") {
+      // Only an actual turn start resets the plan identity. A continuation
+      // of the same explicit message keeps the turn across a plan/tool boundary;
+      // anonymous chunks remain indistinguishable, so every new run resets.
+      if (identity.type === "anonymous") {
+        beginUserTurn();
+        turnUserIdentity = undefined;
+      } else if (turnUserIdentity !== identity.value) {
+        beginUserTurn();
+        turnUserIdentity = identity.value;
+      }
+    }
+    const item =
+      kind === "agent"
+        ? { type: "agent" as const, id: nextId("agent"), text: chunkText, html: render(closeUnclosedFences(chunkText)) }
+        : kind === "user"
+          ? { type: "user" as const, id: nextId("user"), text: chunkText }
+          : { type: "thought" as const, id: nextId("thought"), text: chunkText, html: render(closeUnclosedFences(chunkText)) };
+    active = { type: "text", identity, item };
+    if (identity.type === "explicit") messages.set(messageKey(kind, identity.value), item);
+    return append(item);
+  }
+
+  /** Text a v2 whole-message upsert carries, for the echo row. */
+  function echoTextOf(blocks: readonly NormalizedContentBlock[]): string {
+    let text = "";
+    for (const block of blocks) {
+      if (block.type === "text" && typeof block.text === "string") text += block.text;
+    }
+    return text;
+  }
+
+  /** v2 whole-message upsert: V4 only reconciles the submitted prompt's echo
+   * (V5 owns every other message row). The update may precede or follow the
+   * prompt response; the identity decides, never the content. */
+  function applyMessageEcho(update: NormalizedMessage): Envelope | null {
+    if (!echoBindsById || update.role !== "user" || update.messageId === undefined) return null;
+    const key = messageKey("user", update.messageId);
+    let item: UserItem | undefined;
+    if (echoItem !== null && echoIdentity === null) {
+      // Arrived before the response: this user message is the insertion.
+      item = echoItem;
+      echoItem = null;
+      echoIdentity = key;
+      echoChunkSeen = false;
+      item.messageId = update.messageId;
+      messages.set(key, item);
+    } else if (echoIdentity === key) {
+      const existing = messages.get(key);
+      item = existing !== undefined && existing.type === "user" ? existing : undefined;
+    }
+    if (item === undefined) return null;
+    if (update.content.kind === "set") {
+      item.text = echoTextOf(update.content.value);
+      echoChunkSeen = true;
+    } else if (update.content.kind === "clear") {
+      item.text = "";
+      echoChunkSeen = true;
+    } else {
+      return null;
+    }
+    flushPresentation();
+    active = { type: "closed" };
+    return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+  }
+
+  /** v2 whole-message upsert (V5): replaces or clears the keyed entity. An
+   *  empty-content primer for an unseen id creates the row at this position so
+   *  later chunks append to it. `keep` changes no row content. */
+  function applyMessageUpsert(update: NormalizedMessage, v2Semantics: boolean): Envelope | null {
+    const echo = applyMessageEcho(update);
+    if (echo !== null) return echo;
+    if (!v2Semantics || update.messageId === undefined) return null;
+    const key = messageKey(update.role, update.messageId);
+    const existing = messages.get(key);
+    if (update.content.kind === "keep") return null;
+    const text = update.content.kind === "set" ? messageTextOf(update.content.value) : "";
+    if (existing === undefined) {
+      boundary();
+      const item = createMessageItem(update.role, text, update.messageId);
+      if (update.role === "user" && turnUserIdentity !== update.messageId) {
+        beginUserTurn();
+        turnUserIdentity = update.messageId;
+      }
+      messages.set(key, item);
+      if (item.type === "thought") {
+        active = { type: "text", identity: { type: "explicit", value: update.messageId }, item };
+      }
+      return append(item);
+    }
+    if (existing.type !== update.role) return null;
+    existing.text = text;
+    if (existing.type === "agent" || existing.type === "thought") {
+      existing.html = render(closeUnclosedFences(existing.text));
+    }
+    return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+  }
+
+  /** Tri-state raw detail: `clear` removes the field (v2 null); on creation a
+   * non-truncated value omits the flag key exactly as the old spread did. */
+  function applyRawDetail(
+    item: ToolItem,
+    patch: Patch<unknown>,
+    keys: { text: "rawInput" | "rawOutput"; html: "rawInputHtml" | "rawOutputHtml"; truncated: "rawInputTruncated" | "rawOutputTruncated" },
+    creating: boolean,
+  ): void {
+    if (patch.kind === "clear") {
+      delete item[keys.text];
+      delete item[keys.html];
+      delete item[keys.truncated];
+      return;
+    }
+    if (patch.kind !== "set") return;
+    const parsed = parseRawDetail(patch.value);
+    if (parsed === undefined) return;
+    item[keys.text] = parsed.text;
+    item[keys.html] = parsed.html;
+    if (!creating || parsed.truncated) item[keys.truncated] = parsed.truncated || undefined;
+  }
+
+  function terminalEntry(terminalId: string): TerminalEntry {
+    let entry = terminals.get(terminalId);
+    if (entry === undefined) {
+      entry = {
+        transcript: createTerminalTranscript(log),
+        cancelAdvertised: false,
+      };
+      terminals.set(terminalId, entry);
+    }
+    return entry;
+  }
+
+  /** Host-computed terminal block for one held entity. */
+  function terminalView(entry: TerminalEntry, terminalId: string): ToolTerminalView {
+    const exit = entry.transcript.exitStatus();
+    const code = exit?.exitCode ?? null;
+    const signal = exit?.signal ?? null;
+    const statusLabel = exit === undefined
+      ? "Running"
+      : signal !== null
+        ? `Exited with signal ${signal}`
+        : code !== null
+          ? `Exited with code ${code}`
+          : "Exited";
+    return {
+      terminalId,
+      ...(entry.command !== undefined ? { command: entry.command } : {}),
+      ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
+      text: entry.transcript.text(),
+      truncated: entry.transcript.truncated(),
+      status: exit === undefined ? "running" : "exited",
+      statusLabel,
+      ...(code !== null ? { exitCode: code } : {}),
+      ...(signal !== null ? { signal } : {}),
+      // The protocol says to stop advertising once exited; an exited terminal
+      // is never cancellable anyway (the agent answers -32602).
+      canCancel: entry.cancelAdvertised && exit === undefined,
+    };
+  }
+
+  /** Rebuild the row's terminal views from the held entities and recompute the
+   *  tool-call control from its own advertised marker + current status. */
+  function syncTerminals(item: ToolItem): void {
+    const views: ToolTerminalView[] = [];
+    for (const terminalId of item.terminalRefs ?? []) {
+      const entry = terminals.get(terminalId);
+      if (entry !== undefined) views.push(terminalView(entry, terminalId));
+    }
+    if (views.length > 0) item.terminals = views;
+    else delete item.terminals;
+    const effective = item.cancelAdvertised === true && item.status === "running";
+    if (effective) item.canCancel = true;
+    else delete item.canCancel;
+  }
+
+  /** Patch every row that references this terminal; the first envelope is
+   *  returned and the rest go through the presentation seam like other
+   *  out-of-band patches. */
+  function refreshTerminalRows(terminalId: string): Envelope | null {
+    const out: Envelope[] = [];
+    for (const item of items) {
+      if (item.type !== "tool") continue;
+      if (!(item.terminalRefs ?? []).includes(terminalId)) continue;
+      syncTerminals(item);
+      out.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+    }
+    if (out.length === 0) return null;
+    for (const extra of out.slice(1)) onPresent?.(extra);
+    return out[0]!;
+  }
+
+  /** Apply a normalized tool upsert to an existing or fresh row. Cleared
+   * fields fall back to the creation vocabulary (v2 only; v1 never clears). */
+  function applyToolFields(item: ToolItem, fields: NormalizedToolFields, creating: boolean, v2Semantics: boolean): void {
+    if (fields.status.kind === "set") item.status = toolStatus(fields.status.value);
+    else if (fields.status.kind === "clear") item.status = "running";
+    if (fields.title.kind === "set") item.title = fields.title.value;
+    else if (fields.title.kind === "clear") item.title = "";
+    if (fields.kind.kind === "set") item.kind = fields.kind.value;
+    else if (fields.kind.kind === "clear") item.kind = "other";
+    if (fields.content.kind === "set") {
+      // Concrete value (single block or array, including []) replaces the content snapshot.
+      const parsed = toolContent(fields.content.value, v2Semantics);
+      item.content = parsed.text;
+      item.html = render(closeUnclosedFences(item.content));
+      // v1 byte identity: a created row lists diffs before blocks and omits
+      // empty ones; a patch assigns blocks first.
+      if (creating) {
+        if (parsed.diffs.length > 0) item.diffs = parsed.diffs;
+        if (parsed.blocks.length > 0) item.blocks = parsed.blocks;
+      } else {
+        item.blocks = parsed.blocks;
+        item.diffs = parsed.diffs;
+      }
+      if (v2Semantics) {
+        if (parsed.terminalRefs.length > 0) item.terminalRefs = parsed.terminalRefs;
+        else delete item.terminalRefs;
+      }
+    } else if (fields.content.kind === "clear") {
+      item.content = "";
+      item.html = render("");
+      item.blocks = [];
+      item.diffs = [];
+      delete item.terminalRefs;
+    }
+    if (fields.locations.kind === "set") {
+      const locations = parseLocations(fields.locations.value);
+      if (locations !== undefined) item.locations = locations;
+      // Creation kept the old `parseLocations(...) ?? []` fallback.
+      else if (creating) item.locations = [];
+    } else if (fields.locations.kind === "clear") {
+      delete item.locations;
+    }
+    applyRawDetail(item, fields.rawInput, { text: "rawInput", html: "rawInputHtml", truncated: "rawInputTruncated" }, creating);
+    applyRawDetail(item, fields.rawOutput, { text: "rawOutput", html: "rawOutputHtml", truncated: "rawOutputTruncated" }, creating);
+    if (fields.capabilities !== undefined) {
+      if (fields.capabilities.kind === "set" && fields.capabilities.value.cancel) item.cancelAdvertised = true;
+      else delete item.cancelAdvertised;
+    }
+    if (v2Semantics) syncTerminals(item);
+  }
+
+  function applyTool(update: NormalizedTool): Envelope | null {
+    // Remaining event-model differences, not wire shapes: terminal content,
+    // refs and sync, keyed chunks, message upserts and tool
+    // upserts still branch on this flag.
+    const v2Semantics = update.upsert === true;
+    const existing = byToolCallId.get(update.toolCallId);
+    if (existing !== undefined) {
+      // v1's duplicate `tool_call` stays a no-op. A v2 upsert always
+      // patches an existing id.
+      if (update.create && update.upsert !== true) return null;
+      applyToolFields(existing, update.fields, false, v2Semantics);
+      return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+    }
+    // v1: only tool_call creates; a stray update never produced a row.
+    if (!update.create) return null;
+    const item: ToolItem = {
+      type: "tool", id: nextId("tool"), toolCallId: update.toolCallId,
+      title: "", kind: "other", status: "running", content: "", html: "",
+    };
+    applyToolFields(item, update.fields, true, v2Semantics);
+    // A row created without content still renders its empty snapshot.
+    if (update.fields.content.kind !== "set") item.html = render(closeUnclosedFences(item.content));
+    byToolCallId.set(update.toolCallId, item);
+    return append(item);
+  }
+
+  /** v2 `tool_call_content_chunk`: append one item to the tool's content.
+   *  A later upsert carrying `content` still replaces everything. */
+  function applyToolContentChunk(update: NormalizedToolContentChunk): Envelope | null {
+    boundary();
+    const existing = byToolCallId.get(update.toolCallId);
+    if (existing === undefined) {
+      // The protocol creates an unseen tool call with its defaults first.
+      const item: ToolItem = {
+        type: "tool", id: nextId("tool"), toolCallId: update.toolCallId,
+        title: "", kind: "other", status: "running", content: "", html: "",
+      };
+      const out: ToolContentAccumulator = { text: "", blocks: [], diffs: [], terminalRefs: [] };
+      accumulateToolContent(out, update.append, true);
+      item.content = capToolText(out.text);
+      item.html = render(closeUnclosedFences(item.content));
+      if (out.blocks.length > 0) item.blocks = out.blocks;
+      if (out.diffs.length > 0) item.diffs = out.diffs;
+      if (out.terminalRefs.length > 0) item.terminalRefs = out.terminalRefs;
+      syncTerminals(item);
+      byToolCallId.set(update.toolCallId, item);
+      return append(item);
+    }
+    const out: ToolContentAccumulator = {
+      text: existing.content,
+      blocks: [...(existing.blocks ?? [])],
+      diffs: [...(existing.diffs ?? [])],
+      terminalRefs: [...(existing.terminalRefs ?? [])],
+    };
+    accumulateToolContent(out, update.append, true);
+    existing.content = capToolText(out.text);
+    existing.html = render(closeUnclosedFences(existing.content));
+    existing.blocks = out.blocks;
+    existing.diffs = out.diffs;
+    if (out.terminalRefs.length > 0) existing.terminalRefs = out.terminalRefs;
+    syncTerminals(existing);
+    return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+  }
+
+  /** v2 `terminal_update`: an upsert keyed by `terminalId` with the same
+   *  tri-state fields as a tool call; `output` is a byte snapshot. The
+   *  terminal itself is not a row — rows that reference it are patched. */
+  function applyTerminal(update: { terminalId: string; fields: NormalizedTerminalFields }): Envelope | null {
+    // No boundary(): terminal output is out of band and must not end the
+    // agent's open message or thought run.
+    flushPresentation();
+    const entry = terminalEntry(update.terminalId);
+    const { fields } = update;
+    if (fields.command.kind === "set") entry.command = fields.command.value;
+    else if (fields.command.kind === "clear") delete entry.command;
+    if (fields.cwd.kind === "set") entry.cwd = fields.cwd.value;
+    else if (fields.cwd.kind === "clear") delete entry.cwd;
+    if (fields.output.kind === "set") entry.transcript.replaceBase64(fields.output.value);
+    else if (fields.output.kind === "clear") entry.transcript.replaceBase64("");
+    if (fields.exitStatus.kind === "set") entry.transcript.setExitStatus(fields.exitStatus.value);
+    else if (fields.exitStatus.kind === "clear") entry.transcript.setExitStatus(undefined);
+    if (fields.capabilities !== undefined) {
+      entry.cancelAdvertised = fields.capabilities.kind === "set" && fields.capabilities.value.cancel;
+    }
+    return refreshTerminalRows(update.terminalId);
+  }
+
+  /** v2 `terminal_output_chunk`: each chunk is decoded separately and appended
+   *  in received order (the transcript owns the streaming decoder). */
+  function applyTerminalChunk(update: { terminalId: string; data: string }): Envelope | null {
+    terminalEntry(update.terminalId).transcript.appendBase64(update.data);
+    if (scheduler === undefined) return refreshTerminalRows(update.terminalId);
+    // A chatty command coalesces into one row patch per flush.
+    scheduler.markDirty(`terminal:${update.terminalId}`, () => {
+      const env = refreshTerminalRows(update.terminalId);
+      if (env === null) return;
+      collecting?.push(env);
+      onPresent?.(env);
+    });
+    return null;
+  }
+
+  /** A plan entity per planId; v1's `v1:<turn>` id reproduces
+   * the per-user-turn reset. Each update replaces that plan (items or
+   * markdown); an empty item list renders the existing empty label. */
+  function applyPlan(plan: NormalizedPlan): Envelope | null {
+    const entriesValue = plan.entries.kind === "set" && Array.isArray(plan.entries.value)
+      ? plan.entries.value : undefined;
+    const markdownValue = plan.markdown.kind === "set" && typeof plan.markdown.value === "string"
+      ? plan.markdown.value : undefined;
+    // A malformed known payload is a no-op without cutting the open run. A
+    // custom/future type still replaces its plan (it just has no rows here).
+    if (entriesValue === undefined && markdownValue === undefined && plan.raw === undefined) return null;
+    boundary();
+    const entries = entriesValue !== undefined ? normalizePlanEntries(entriesValue, log) : [];
+    const markdownHtml = markdownValue !== undefined ? render(closeUnclosedFences(markdownValue)) : undefined;
+    const existing = plans.get(plan.planId);
+    if (existing !== undefined) {
+      existing.entries = entries;
+      if (markdownHtml !== undefined) existing.markdownHtml = markdownHtml;
+      else delete existing.markdownHtml;
+      return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+    }
+    const item: PlanItem = {
+      type: "plan",
+      id: nextId("plan"),
+      entries,
+      emptyLabel: "No plan items",
+      ...(plan.agentOwned === true ? { planId: plan.planId } : {}),
+      ...(markdownHtml !== undefined ? { markdownHtml } : {}),
+    };
+    plans.set(plan.planId, accept(item));
+    items.push(item);
+    return envelope({ kind: "append", item });
+  }
+
+  /** v2 `plan_removed`: withdraw one keyed plan row (the existing remove op). */
+  function applyPlanRemoved(planId: string): Envelope | null {
+    const existing = plans.get(planId);
+    if (existing === undefined) return null;
+    plans.delete(planId);
+    const index = items.indexOf(existing);
+    if (index >= 0) items.splice(index, 1);
+    return envelope({ kind: "remove", id: existing.id });
+  }
+
+  /** Unknown variants are logged and never settle anything — only the prompt
+   * response settles a turn (prohibition). The full boundary closes ANY open
+   * run so visual order equals arrival order. */
+  function applyUnknown(variant: string): Envelope {
+    log.warn(`[timeline] unhandled sessionUpdate variant: ${variant}`);
+    boundary();
+    const seen = unsupported.get(variant);
+    if (seen !== undefined) {
+      seen.count += 1;
+      seen.item.text = `Unsupported update: ${variant} (×${seen.count})`;
+      return envelope({ kind: "patch", id: seen.item.id, patch: { ...seen.item } });
+    }
+    const item: NoticeItem = {
+      type: "notice",
+      id: nextId("unsupported"),
+      text: `Unsupported update: ${variant}`,
+      tone: "warning",
+    };
+    accept(item);
+    items.push(item);
+    unsupported.set(variant, { item, count: 1 });
+    return envelope({ kind: "append", item });
+  }
+
+  function applyNormalized(update: NormalizedUpdate, v2Semantics: boolean): Envelope | null {
+    switch (update.kind) {
+      case "messageChunk":
+        return applyMessageChunk(update, v2Semantics);
+      case "message":
+        return applyMessageUpsert(update, v2Semantics);
+      case "tool":
+        boundary();
+        return applyTool(update);
+      case "toolContentChunk":
+        return applyToolContentChunk(update);
+      case "terminal":
+        return applyTerminal(update);
+      case "terminalChunk":
+        return applyTerminalChunk(update);
+      case "plan":
+        return applyPlan(update.plan);
+      case "planRemoved":
+        return applyPlanRemoved(update.planId);
+      // Usage is per-chat metadata on the aggregate — the
+      // envelope shares the single rev space but never becomes a snapshot row.
+      // Options/commands are per-chat aggregate metadata —
+      // meta-op envelopes intercepted at the aggregate
+      // boundary, never snapshot rows.
+      case "commands":
+        boundaryAnonymous();
+        if (update.commands.kind !== "set") return null;
+        {
+          const commands = parseAvailableCommands(update.commands.value);
+          return commands !== undefined ? envelope({ kind: "commands", commands }) : null;
+        }
+      case "options":
+        return applyOptions(update);
+      case "usage":
+        boundaryAnonymous();
+        {
+          const usage = usageOp(update);
+          return usage !== null ? envelope(usage) : null;
+        }
+      case "sessionInfo":
+        return applySessionInfo(update);
+      case "unknown":
+        return applyUnknown(update.variant);
+      // v1 never produces the variants below; each stage that does adds its
+      // row semantics (V6 terminals, V7 subagents). Everything here is not a
+      // timeline row today.
+      case "notice":
+      case "compaction":
+      case "foregroundState":
+      case "replayComplete":
+      case "subagent":
+      case "sessionMessage":
+        return null;
+    }
+  }
+
+  function applyOptions(update: NormalizedOptions): Envelope | null {
+    boundaryAnonymous();
+    if (update.configOptions.kind === "set") {
+      const options = parseConfigOptions(update.configOptions.value);
+      return options !== undefined ? envelope({ kind: "options", configOptions: options }) : null;
+    }
+    if (update.currentModeId.kind === "set") {
+      return envelope({ kind: "options", currentModeId: update.currentModeId.value });
+    }
+    return null;
+  }
+
+  function applySessionInfo(update: NormalizedSessionInfo): Envelope | null {
+    boundaryAnonymous();
+    // All fields optional. A concrete non-empty title is renderable;
+    // a valid ISO `updatedAt` is the agent's own session
+    // activity stamp. Unparseable values are ignored, never guessed.
+    // A `clear` (v2 null) needs a meta-op clear form that does not exist yet.
+    const title = update.title.kind === "set" && update.title.value.trim().length > 0
+      ? update.title.value
+      : undefined;
+    const updatedAt = update.updatedAt.kind === "set" ? Date.parse(update.updatedAt.value) : Number.NaN;
+    const validUpdatedAt = Number.isFinite(updatedAt) ? updatedAt : undefined;
+    if (title === undefined && validUpdatedAt === undefined) return null;
+    return envelope({
+      kind: "meta",
+      ...(title !== undefined ? { title } : {}),
+      ...(validUpdatedAt !== undefined ? { updatedAt: validUpdatedAt } : {}),
+    });
+  }
+
+  return {
+    apply(input: unknown): Envelope | null {
+      // v2 seam: the remaining flag selects the event-model branches.
+      if (isNormalizedUpdate(input)) return applyNormalized(input, true);
+      // v1 wire: adapt before reducing. The plan identity is the
+      // reducer's current user turn, so per-turn plan resets stay identical.
+      let last: Envelope | null = null;
+      for (const update of normalizeV1Update(input, { planId: `v1:${v1PlanSeq}` })) {
+        // v1 seam: same event-model branches; plan vocabulary is pre-resolved.
+        last = applyNormalized(update, false) ?? last;
+      }
+      return last;
+    },
+    boundary,
+    flushPresentation,
+    invalidatePresentation: () => { scheduler?.invalidate(); },
+    restore(source) {
+      // Queued presentations reference detached item objects —
+      // a rollback drops them instead of flushing stale patches.
+      scheduler?.invalidate();
+      // Computed BEFORE items is cleared — the old items ARE the
+      // prior contribution being refunded.
+      const priorContribution = budget !== undefined
+        ? items.reduce((sum, item) => sum + (item.type === "image" ? item.size : 0)
+            + (item.type === "user" && Array.isArray(item.attachments)
+              ? item.attachments.reduce((s, e) => s + (e.preview?.size ?? 0), 0)
+              : 0), 0)
+        : 0;
+      items.length = 0;
+      byToolCallId.clear();
+      messages.clear();
+      plans.clear();
+      terminals.clear();
+      // Recount the budget from the restored items so
+      // rollback and snapshot replay land on the same counter by construction.
+      // Under a shared budget this is DELTA-corrected — one
+      // add(new − old) of THIS reducer's own contribution against the shared
+      // total, never a zero (other root-tree reducers' contributions are not
+      // this reducer's to reset).
+      let recount = 0;
+      boundary();
+      echoItem = null;
+      echoIdentity = null;
+      echoChunkSeen = false;
+      echoBindsById = false;
+      beginUserTurn();
+      turnUserIdentity = undefined;
+      for (const raw of source) {
+        const item = { ...raw };
+        items.push(item);
+        if (item.type === "tool") byToolCallId.set(item.toolCallId, item);
+        // v2 keyed entities rebind so a snapshot replay patches the same rows
+        // instead of duplicating them (v1 rows carry neither field).
+        if (item.type === "plan" && typeof item.planId === "string") plans.set(item.planId, item);
+        if ((item.type === "agent" || item.type === "user" || item.type === "thought")
+          && typeof item.messageId === "string") {
+          messages.set(messageKey(item.type, item.messageId), item);
+        }
+        if (item.type === "image") recount += item.size;
+        // User-echo previews count identically to agent
+        // images — a restored heavy timeline rejects the same echo a live
+        // one would.
+        if (item.type === "user" && Array.isArray(item.attachments)) {
+          for (const entry of item.attachments) recount += entry.preview?.size ?? 0;
+        }
+      }
+      if (budget !== undefined) budget.add(recount - priorContribution);
+      else imageBudgetUsed = recount;
+    },
+    closeOpenRuns() {
+      // Same ordering invariant as boundary(): drain queued text first so the
+      // last streamed text patch precedes the finalization patch.
+      flushPresentation();
+      const patches: Envelope[] = [];
+      for (const item of byToolCallId.values()) {
+        if (item.status !== "running") continue;
+        item.status = "done";
+        syncTerminals(item);
+        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+      }
+      // Non-emitting variant: the returned array carries finalization exactly once.
+      const finalized = finalizeThoughtRun();
+      if (finalized !== null) patches.push(finalized);
+      // A settled run must not absorb later chunks into a finalized item.
+      active = { type: "closed" };
+      return patches;
+    },
+    finalizeThought() {
+      // Thought-only settle for child idle/historical/dispose paths.
+      flushPresentation();
+      const finalized = finalizeThoughtRun();
+      if (finalized !== null) active = { type: "closed" };
+      return finalized;
+    },
+    hostAppend,
+    hostAppendEnvelope,
+    echoUser(text, attachments, options) {
+      echoBindsById = options?.bindByMessageId === true;
+      // A new submission starts unbound: v2 keeps the previous echo's identity
+      // past its prompt response, so it must never capture this row.
+      echoIdentity = null;
+      echoChunkSeen = false;
+      beginUserTurn();
+      turnUserIdentity = undefined;
+      boundary();
+      // Image-bearing echo attachments cross the same
+      // trust boundary as agent images — validate host-side through the
+      // single authority; rejects keep the existing label-only entry.
+      const entries = attachments?.map((a): UserEchoAttachment => {
+        if (a.image === undefined) return { name: a.name, kind: a.kind };
+        const verdict = validateImageBlock(
+          { data: a.image.data, mimeType: a.image.mimeType },
+          { usedBytes: budgetUsed() },
+        );
+        if (!("accept" in verdict)) return { name: a.name, kind: a.kind };
+        budgetAdd(verdict.accept.size);
+        const { src, width, height, size, hash, title } = verdict.accept;
+        return { name: a.name, kind: a.kind, preview: { src, width, height, size, hash, alt: a.name, title } };
+      });
+      const item: UserItem = {
+        type: "user",
+        id: nextId("user"),
+        text,
+        ...(entries !== undefined && entries.length > 0 ? { attachments: entries } : {}),
+      };
+      accept(item);
+      echoItem = item;
+      items.push(item);
+      return { kind: "append", item };
+    },
+    bindEcho(messageId) {
+      if (!echoBindsById) return;
+      if (echoItem === null) return;
+      if (echoIdentity !== null && echoIdentity !== messageKey("user", messageId)) return;
+      echoIdentity = messageKey("user", messageId);
+      echoItem.messageId = messageId;
+      messages.set(echoIdentity, echoItem);
+      echoItem = null;
+      echoChunkSeen = false;
+    },
+    dropEcho() {
+      const bound = echoIdentity !== null ? messages.get(echoIdentity) : undefined;
+      const target = echoItem ?? (bound !== undefined && bound.type === "user" ? bound : null);
+      const identity = echoIdentity;
+      echoItem = null;
+      echoIdentity = null;
+      echoChunkSeen = false;
+      echoBindsById = false;
+      if (target === null) return null;
+      if (identity !== null && messages.get(identity) === target) messages.delete(identity);
+      // Refund the preview bytes echoUser charged so a failed
+      // prompt does not permanently consume live chat image budget.
+      for (const entry of target.attachments ?? []) budgetAdd(-(entry.preview?.size ?? 0));
+      const idx = items.indexOf(target);
+      if (idx >= 0) items.splice(idx, 1);
+      return { kind: "remove", id: target.id };
+    },
+    settleEcho() {
+      echoItem = null;
+      echoIdentity = null;
+      echoChunkSeen = false;
+      echoBindsById = false;
+    },
+    applyDirectedMessage(item) {
+      const index = items.findIndex((existing) => existing.type === "sessionMessage" && existing.messageId === item.messageId);
+      if (index === -1) {
+        accept(item);
+        items.push(item);
+        return envelope({ kind: "append", item });
+      }
+      const previous = items[index];
+      // A whole-item replacement never erases the accept stamp.
+      if (item.createdAt === undefined && previous?.createdAt !== undefined) {
+        item.createdAt = previous.createdAt;
+        item.createdAtLabel = previous.createdAtLabel;
+      }
+      items[index] = item;
+      return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    },
+    markToolsCancelRequested(): Envelope[] {
+      const patches: Envelope[] = [];
+      for (const item of byToolCallId.values()) {
+        if (item.status !== "running") continue;
+        item.status = "cancel-requested";
+        syncTerminals(item);
+        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+      }
+      return patches;
+    },
+    cancelTargetOf(toolRowId) {
+      const item = items.find((candidate): candidate is ToolItem =>
+        candidate.type === "tool" && candidate.id === toolRowId);
+      if (item === undefined) return undefined;
+      const terminal = item.terminals?.find((view) => view.canCancel);
+      if (terminal !== undefined) return { terminalId: terminal.terminalId };
+      return item.canCancel === true && item.status === "running"
+        ? { toolCallId: item.toolCallId }
+        : undefined;
+    },
+    snapshot(): TimelineItem[] {
+      // A snapshot always reads current authoritative text with the
+      // final host-rendered html — flush queued presentation first.
+      flushPresentation();
+      return items.map((item) => ({ ...item }));
+    },
+  };
+}

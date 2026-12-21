@@ -1,0 +1,71 @@
+---
+// Starlight Head override: the single place where the app's design tokens
+// (src/webview/standalone/tokens.ts, the same module the web app compiles into
+// its stylesheet) become the site's colours. Dark is MOCHA, light is LATTE.
+// Emits `--sp-*` (the app tokens) and maps them onto Starlight's variables;
+// all site CSS then refers to these variables and never repeats a palette value.
+import Default from '@astrojs/starlight/components/Head.astro';
+import { LATTE, MOCHA, SCALE } from '../../../src/webview/standalone/tokens';
+
+const declarations = (tokens: Readonly<Record<string, string | number>>, prefix: string) =>
+  Object.entries(tokens)
+    .map(([name, value]) => `--${prefix}-${name}: ${value};`)
+    .join('');
+
+// Starlight's gray scale is "white to black" in dark mode and inverted in
+// light mode; here every step names an app token directly, so both schemes use
+// the same mapping.
+const starlight = `
+  --sl-color-white: var(--sp-text);
+  --sl-color-gray-1: var(--sp-text);
+  --sl-color-gray-2: var(--sp-text-2);
+  --sl-color-gray-3: var(--sp-text-3);
+  --sl-color-gray-4: var(--sp-border-strong);
+  --sl-color-gray-5: var(--sp-border);
+  --sl-color-gray-6: var(--sp-surface-2);
+  --sl-color-gray-7: var(--sp-surface-2);
+  --sl-color-black: var(--sp-surface);
+  --sl-color-accent-low: var(--sp-accent-soft);
+  --sl-color-accent: var(--sp-accent);
+  --sl-color-accent-high: var(--sp-accent-text);
+  --sl-color-text: var(--sp-text);
+  --sl-color-text-accent: var(--sp-accent-text);
+  --sl-color-text-invert: var(--sp-on-accent);
+  --sl-color-bg: var(--sp-surface);
+  --sl-color-bg-nav: var(--sp-bg);
+  --sl-color-bg-sidebar: var(--sp-bg);
+  --sl-color-bg-inline-code: var(--sp-surface-2);
+  --sl-color-bg-accent: var(--sp-accent);
+  --sl-color-hairline: var(--sp-border);
+  --sl-color-hairline-light: var(--sp-border);
+  --sl-color-hairline-shade: var(--sp-border);
+  --sl-color-backdrop-overlay: var(--sp-scrim);
+  --sl-color-blue-low: var(--sp-info-soft);
+  --sl-color-blue: var(--sp-info);
+  --sl-color-blue-high: var(--sp-info);
+  --sl-color-orange-low: var(--sp-warn-soft);
+  --sl-color-orange: var(--sp-warn);
+  --sl-color-orange-high: var(--sp-warn-text);
+  --sl-color-green-low: var(--sp-ok-soft);
+  --sl-color-green: var(--sp-ok);
+  --sl-color-green-high: var(--sp-ok);
+  --sl-color-red-low: var(--sp-bad-soft);
+  --sl-color-red: var(--sp-bad);
+  --sl-color-red-high: var(--sp-bad);
+  --sl-color-purple-low: var(--sp-accent-soft);
+  --sl-color-purple: var(--sp-accent);
+  --sl-color-purple-high: var(--sp-accent-text);
+  --sl-shadow-sm: var(--sp-shadow-1);
+  --sl-shadow-md: var(--sp-shadow-2);
+  --sl-shadow-lg: var(--sp-shadow-3);
+`;
+
+const css = `
+:root { color-scheme: dark; ${declarations(MOCHA, 'sp')} ${declarations(SCALE, 'sp')} }
+:root[data-theme='light'] { color-scheme: light; ${declarations(LATTE, 'sp')} }
+:root, :root[data-theme='light'] { ${starlight} }
+`;
+---
+
+<Default><slot /></Default>
+<style is:inline set:html={css}></style>

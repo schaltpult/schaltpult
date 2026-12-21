@@ -1,0 +1,105 @@
+[
+  {
+    "t": "message/clear",
+    "key": "delivery:panel:<chat>"
+  },
+  {
+    "t": "op",
+    "chatId": "<chat>",
+    "rev": 2,
+    "op": {
+      "kind": "append",
+      "item": {
+        "type": "notice",
+        "id": "notice-2",
+        "text": "Queued messages cleared: this chat was closed.",
+        "createdAt": 0,
+        "createdAtLabel": "<time>"
+      }
+    }
+  },
+  {
+    "t": "queued-prompts",
+    "chatId": "<chat>",
+    "count": 0,
+    "items": [],
+    "lastDelta": "cleared",
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "message/set",
+    "message": {
+      "key": "delivery:panel:<chat>",
+      "code": "delivery.accepted",
+      "scope": {
+        "kind": "chat",
+        "chatId": "<chat>"
+      },
+      "severity": "success",
+      "lifetime": "transient",
+      "text": "The message was accepted.",
+      "dismissible": true,
+      "createdAt": 0,
+      "owner": "host"
+    }
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "recovery",
+    "chatId": "<chat>",
+    "kind": "none",
+    "agentName": "",
+    "agentDisplayName": "",
+    "cwd": ""
+  },
+  {
+    "t": "restart",
+    "chatId": "<chat>",
+    "agentName": "",
+    "agentDisplayName": "",
+    "cwd": ""
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "message/clear",
+    "key": "delivery:panel:<chat>"
+  },
+  {
+    "t": "view",
+    "view": "welcome",
+    "catalog": [
+      {
+        "name": "demo-agent",
+        "displayName": "demo-agent"
+      }
+    ],
+    "recentAgent": null
+  },
+  {
+    "t": "message/set",
+    "message": {
+      "key": "stop:panel",
+      "code": "stop.conversation-stopped",
+      "scope": {
+        "kind": "app"
+      },
+      "severity": "info",
+      "lifetime": "transient",
+      "text": "Conversation stopped. Cleared 1 queued message.",
+      "dismissible": true,
+      "createdAt": 0,
+      "owner": "host"
+    }
+  }
+]

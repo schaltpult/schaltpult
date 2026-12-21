@@ -1,0 +1,122 @@
+---
+title: Getting started
+description: Install the VS Code extension or start the standalone web app.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+import HostBadge from '../../components/HostBadge.astro';
+
+Schaltpult has two surfaces. Pick either, or use both.
+
+<Aside type="caution">
+Both surfaces spawn real agent processes under your user account and credentials. Read [Security and sandboxing](/security/) before you start.
+</Aside>
+
+
+## VS Code extension
+
+<HostBadge host="vscode" />
+
+The extension targets VS Code `^1.125.0`.
+
+<Steps>
+
+1. Install the VSIX with **Extensions: Install from VSIX**.
+
+   Some hosts require the VSIX version to differ from the installed one, otherwise the install can silently do nothing. If that happens, rebuild with a bumped `version`.
+
+2. Open the **Schaltpult** view in the Activity Bar. It contains the **Agents**, **Running agents** and **Chat** views.
+
+3. Define at least one agent: run **Schaltpult: Add Agent Configuration** from the Command Palette, or set `schaltpult.agents` in your settings. For example:
+
+   ```json
+   "schaltpult.agents": {
+     "my-agent": { "command": "my-agent", "args": ["--acp"] }
+   }
+   ```
+
+   The agent must speak ACP over stdio.
+
+4. Pick an agent card.
+
+5. Accept the **consent** prompt. The agent runs under your user account and credentials in the chosen working directory. Consent is asked for the first launch of each `(name, command, args)` identity; changing the command or arguments asks again.
+
+6. Choose a **working directory** and chat. If you do not set `schaltpult.defaultWorkingDirectory`, Schaltpult uses the sole workspace folder, prompts on a multi-root workspace, or asks via a native dialog when no workspace is open.
+
+</Steps>
+
+Agents are configured as a literal command plus arguments and must speak ACP over stdio. See [Configuration](/reference/configuration/) to add agents and [VS Code settings and commands](/reference/vscode/) for the full list.
+
+
+## Standalone web app
+
+<HostBadge host="webapp" />
+
+The same agent chats in a browser: a local server serves the app over loopback HTTP and WebSocket and spawns the same agent child processes.
+
+**Requirements:** Node 24 or newer, and a modern browser.
+
+<Steps>
+
+1. Build from a checkout:
+
+   ```bash
+   npm ci
+   npm run build:webapp
+   ```
+
+2. Optional: enable password sign-in before starting.
+
+   ```bash
+   npm run set-webapp-auth
+   ```
+
+   This prompts for a username and a hidden password (at least 16 characters, or leave it empty to generate a 128-bit one) and writes `~/.config/schaltpult/auth.json` (mode `0600`). `--allowed-host <host:port>` (repeatable) restricts the accepted `Host` header for network binds; `--auth-file <path>` changes the path. Skip this to keep token-only access.
+
+3. Start the server:
+
+   ```bash
+   npm run start:web
+   ```
+
+4. The server prints one line with a loopback URL, for example `http://127.0.0.1:41234/#<one-time-token>`. Open it in a browser on the same machine. The URL is the only place the token appears, and it still works once per runtime when password sign-in is configured.
+
+5. The page exchanges the one-time fragment token for a session cookie and clears it from the address bar. Additional tabs and refreshes reuse the cookie. When password sign-in is configured, a browser without a valid session shows a **Sign in** form (username and password) instead; signing in enters the same authorized flow.
+
+6. Define at least one agent: open **Agent management** from the header menu, or write `~/.config/schaltpult/agents.json` (or the file named by `SCHALTPULT_CONFIG`). The server reads this file at startup, so restart it after editing the file by hand. For example:
+
+   ```json
+   { "my-agent": { "command": "my-agent", "args": ["--acp"] } }
+   ```
+
+   The agent must speak ACP over stdio.
+
+</Steps>
+
+### Port and host
+
+- `--port <n>` chooses the port. `--port 0` picks an ephemeral one.
+- `--host <address>` binds a specific address instead of loopback, for example `--host 0.0.0.0` for a VM whose browser runs on the host, or the WireGuard interface address for a phone over a VPN tunnel. A wildcard bind prints one URL per non-internal IPv4 address.
+
+<Aside type="danger">
+Binding a non-loopback address is explicit network exposure; the app has no per-user accounts, and the optional single-operator password gate still speaks plain HTTP. Never open or port-forward the Schaltpult port to the internet; for phone access use a VPN such as WireGuard. See [Security and sandboxing](/security/).
+</Aside>
+
+### Platforms
+
+- **Linux** is the developed and tested platform.
+- **macOS** will probably work but is untested.
+- **Windows:** use **WSL2**. Run the server and its agents inside WSL2, which doubles as the recommended sandbox, and open the printed `127.0.0.1` URL in the Windows browser. A native Windows server is not recommended.
+
+### Browsers
+
+Development and the automated tests use **Chromium**. **Firefox**, **Safari** and other modern browsers are expected to work, but they are not covered by the test suite.
+
+### On a phone
+
+At widths of 600 px or less the web app switches to its phone layout: the rail collapses to an icon strip and each region opens in a drawer. See the [mobile gallery](/gallery/mobile/) for captures at 360 × 640 CSS pixels rendered at 3× (1080 × 1920).
+
+The server still runs on your computer. To use it from a phone, connect the phone and the server over a VPN — **WireGuard in particular** — and reach the server through the tunnel, bound to loopback or its WireGuard address. **Do not simply open or port-forward the Schaltpult port:** it has no per-user accounts (the optional single-operator password gate is plain HTTP) and speaks plain HTTP. See [Security and sandboxing](/security/).
+
+Continue with the [Web app guide](/guides/webapp/).
+

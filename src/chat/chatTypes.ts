@@ -1,0 +1,422 @@
+import type { ChildProcess } from "node:child_process";
+import type { AgentRequestScope } from "../connection/agentRequestTypes.js";
+import type { NormalizedUpdate } from "../protocol/normalized.js";
+import type { AcpPeer } from "../protocol/peer.js";
+import type { ProtocolVersion } from "../domain/agentProtocol.js";
+import type { ProtocolVersionCache } from "../protocol/negotiate.js";
+import type { NegotiatedProtocol } from "../domain/agentProtocol.js";
+import type { AgentDefinition, SpawnedAgent } from "../connection/spawnTypes.js";
+import type { AuthMethodView, InitializeResult } from "../connection/initializeTypes.js";
+import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
+import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
+import type { TimelineItem, TimelineOp, UsageInfo, UserEchoAttachment } from "../timeline/types.js";
+import type { PresentationPorts } from "../timeline/presentationScheduler.js";
+import type { TitleLocal, TitleStored } from "./sessionTitle.js";
+import type { RequestTracker, TrackOptions, TrackedRequest } from "./requestTracker.js";
+import type { AuthLifecycleEvent, LifecycleState } from "../connection/lifecycle.js";
+import type { RetirementReason } from "../host/ownedRetirement.js";
+import type { TurnHealth, TurnWatchdog } from "../host/turnWatchdog.js";
+import type { SessionBinding } from "../connection/sessionBinding.js";
+import type { Telemetry } from "../util/telemetry.js";
+import type { AttachmentNotice } from "../attachments/blockBuilder.js";
+import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
+import type { PeerCapabilities } from "../connection/initializeTypes.js";
+import type { QueuedPromptProjection, QueuedPromptSettlement } from "./promptQueue.js";
+import type { SessionRouter } from "../subagents/router.js";
+import type { ChildNode } from "../subagents/childNode.js";
+import type { DiagnosticEntry, DiagnosticKind } from "../subagents/associations.js";
+import {
+  type DurableAutoApproveSetting,
+  type RequestOwnerScope,
+} from "../subagents/interactions.js";
+import type { CancelActivation } from "../subagents/cancellation.js";
+import type { SubagentTreeView } from "../agentOverview/treeProjection.js";
+import type { ChatMessagePort } from "../messages/chatPort.js";
+import type { RegisterPendingInteraction } from "../connection/agentRequestTypes.js";
+import type { TurnIdentity, TurnState } from "../domain/turn.js";
+import type { AnsweredElicitation, AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
+import type { Log } from "../util/log.js";
+
+export type OutEnvelope = { chatId: string; rev: number; op: TimelineOp };
+export type UpdateParams = { sessionId?: unknown; update?: unknown };
+export type ChatConnection = { peer: AcpPeer; close(error?: Error): void };
+export type ChatHooks = {
+  /** Resolves root-or-announced-child from the request's
+   * incoming session id at the registerAgentRequestHandlers choke point. */
+  requestScope(incomingSessionId?: unknown): AgentRequestScope;
+  onUpdate(params: unknown): void;
+  /** Child scope keys the tracker entry by the composite owner key. */
+  trackAgentRequest<R>(requestId: string | number, options: TrackOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;
+  /** Register a host-owned pending interaction card (permission/elicitation). */
+  registerInteraction(card: RegisterPendingInteraction): void;
+  /** Clear the card for a settled/cancelled request ($/cancel_request dismissal). */
+  dismissInteraction(requestId: string | number, scope?: RequestOwnerScope): void;
+  /** Elicitation/complete notification (URL cards, opaque id). */
+  completeElicitation?(elicitationId: string): void;
+};
+
+export type ChatAggregateDeps = {
+  spawnAgent(agentDefinition: AgentDefinition, cwd: string): SpawnedAgent;
+  /** Resolve the CURRENT effective agent definition for this chat's
+   * agent. Consulted inside establish() only — the captured cwd stays fixed —
+   * so a reconnect after an edit/removal never relaunches a stale agent definition.
+   * Absent = the agent definition captured at construction. */
+  resolveLaunchAgentDefinition?(): LaunchAgentDefinitionResolution;
+  createConnection(
+    child: ChildProcess,
+    hooks: ChatHooks,
+    identity: ConnectionIdentity,
+    agentDefinition: AgentDefinition,
+  ): ChatConnection;
+  initialize(peer: AcpPeer, negotiated?: NegotiatedProtocol): Promise<InitializeResult>;
+  isAuthIntent(error: unknown): boolean;
+  /** Explicit auth-required code only (-32000) — the sole auth signal a failed prompt turn may act on. */
+  isAuthRequired(error: unknown): boolean;
+  onRpcError?(error: unknown): void;
+  onGenerationRetire?(identity: ConnectionIdentity): void;
+  /** Lifecycle events (connect/disconnect/error/spawn mechanism). */
+  telemetry?: Telemetry;
+  /** Per-chat session metadata crossed the reducer boundary
+   * (usage_update / session_info_update) — stored on the aggregate, never a row. */
+  onSessionInfo?(info: { usage?: UsageInfo; title?: string; updatedAt?: number; meta?: boolean }): void;
+  /** A load/resume failed with isSessionGone — the caller
+   * prunes the local history entry for this session id. */
+  onSessionGone?(sessionId: string): void;
+  /** A fresh options capture on session create/load/resume
+   * — the caller refreshes the per-agent options cache. */
+  onSessionOptions?(view: SessionOptionsView, spawnedFingerprint: string): void;
+  /** The agent advertised its slash commands — the caller
+   * refreshes the per-agent commands cache. */
+  onCommands?(commands: SlashCommandView[]): void;
+  /** Send-time failure of a pre-session option pick
+    * (applied between session/new and session/prompt) — reports the reason
+    * without aborting the turn. */
+  onOptionError?(configId: string, reason: string): void;
+  /** The pending-interaction card set changed (host state, not a row). */
+  onInteractionsChange?(interactions: PendingInteraction[], answered: AnsweredPermission[]): void;
+  /** Effective durable auto-approve policy, read at request
+   * time; the layer names where an allow-all value came from. */
+  autoApproveSetting?(): DurableAutoApproveSetting;
+  /** Host fact: the Send now control starts pressed (busy-send default is sendNow). */
+  sendNowDefault?(): boolean;
+  /** V8: this chat's agent name and the persisted negotiated-version cache.
+   * Both absent = no negotiation cache (tests, hand-built hosts). */
+  agentName?: string;
+  protocolVersions?: ProtocolVersionCache;
+  /** This connection's launch-secret redactor (built from the launched agent
+   * definition). Every agent-authored text the aggregate puts into a row (stderr,
+   * crash output, prompt-failure detail) passes through it. Absent = identity. */
+  redact?(text: string): string;
+  /** Clock for debug durations (ms). Absent = `Date.now`. */
+  now?(): number;
+  /** Snapshot of the redactor for the process spawned most recently (called right after
+   * `spawnAgent`), so a retired generation keeps redacting with ITS secrets after a
+   * replacement process re-arms `redact`. Absent = `redact` is used live. */
+  launchRedactor?(): (text: string) => string;
+  /** The host's message port (messages refactor 4A): record rows raise a bar entry with
+   * "Jump to", a crash raises the sticky recovery message, an agent `notice` update raises a
+   * transient one. Absent = timeline rows only, exactly as before. */
+  messages?: ChatMessagePort;
+  log: Log;
+  emit(envelope: OutEnvelope): void;
+  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work count; 0 = none/not reported. */ background?: number; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean }): void;
+  /** Per-chat inactivity watchdog factory — the composition root
+   * injects clock/timer/policy; absent = no watchdog (pure observation is
+   * optional and never operational). */
+  createWatchdog?(inputs: { onHealthChange(health: TurnHealth): void }): TurnWatchdog;
+  /** Health publication seam (the panel posts the current Chat's
+   * health; read-only mirror available via the aggregate getter). */
+  onTurnHealth?(health: TurnHealth): void;
+  /** The user dismissed the current stall (true) or it ended (false). */
+  onHealthDismissal?(dismissed: boolean): void;
+  /** Presentation timing; absent = the event-loop port (setImmediate).
+   * Tests inject a manual port so a queued presentation survives the SDK's
+   * one-frame-per-task dispatch. */
+  presentationPorts?: PresentationPorts;
+  /** The queued-prompt projection changed (full-state push). */
+  onQueuedChange?(projection: QueuedPromptProjection): void;
+  /** A queued item was DELIVERED — the service
+   * records the first-prompt history/title effects aggregate-internal
+   * delivery would otherwise miss. */
+  onQueuedDelivery?(delivery: { text: string; firstPrompt: boolean; sessionId: string }): void;
+  /** A queued item was rejected whole (e.g. the frame budget) — hand
+   * it back so presentation restores the consumed draft and chips. */
+  onQueuedDeliveryFailure?(failure: { text: string; attachments: readonly AttachmentDraft[]; reason: string }): void;
+  /** A queued delivery settled under its acceptance action id.
+   * Ownerless items never call this (no acceptance record exists). */
+  onQueuedDeliverySettled?(settled: {
+    actionId: string;
+    outcome: "sent" | "failed" | "uncertain";
+    reason?: string;
+    failureKind?: string;
+  }): void;
+  /** 51 gap: an owner-carrying queued item was explicitly dropped (remove,
+   * clear, stop) before delivery. Unlike a delivery settlement it creates no
+   * failed-work row; the service releases the acceptance capture. */
+  onQueuedItemDropped?(actionId: string): void;
+  /** Child state changed (association patch or child
+   * session/update application). Payload is host identifiers only — never
+   * wire ops, never timeline items; the consumer re-reads node state.
+   * `bulk` marks the explicit re-present transitions
+   * (restore rollback, staging commit) — everything else is a facts diff. */
+  onSubagentsChange?(change: { rootChatId: string; childId: string; bulk?: true }): void;
+  /** A child timeline op — the child reducer's own rev,
+   * never the root's rev space. Host identifiers only. */
+  onChildOp?(env: { rootChatId: string; childId: string; rev: number; op: TimelineOp }): void;
+  /** Send-time attachment read seam — injected tests need no real
+   * files; the default reads bytes under the draft's absolute fsPath. */
+  readAttachmentBytes?(fsPath: string): Promise<Uint8Array>;
+  /** Resolved-path seam (symlink targets compared). */
+  resolveAttachmentPath?(fsPath: string): Promise<string>;
+  /** Serialized prompt-frame limit seam (tests inject a small limit). */
+  maxPromptFrameBytes?: number;
+};
+/** Input deps: the two auth predicates default inside the aggregate. */
+export type ChatAggregateDepsInput = Omit<ChatAggregateDeps, "isAuthIntent" | "isAuthRequired"> & {
+  isAuthIntent?(error: unknown): boolean;
+  isAuthRequired?(error: unknown): boolean;
+};
+
+export type ChatAggregateArgs = { agentDefinition: AgentDefinition; cwd: string; chatId: string; deps: ChatAggregateDepsInput };
+
+/** The live agent definition answer for a (re)launch. `missing` never spawns. */
+export type LaunchAgentDefinitionResolution =
+  | { kind: "available"; agentDefinition: AgentDefinition }
+  | { kind: "missing"; reason: string };
+/** The captured cancel target — the displayed identity every
+ * entrypoint echoes and the aggregate revalidates at effect time. */
+export type CapturedTurnTarget = { generation: number; turnToken: number };
+/** V9: per-submission delivery facts for one `prompt()` call. */
+export type PromptSendOptions = {
+  /** v2 (D6c): the stored key of a retried submission. Absent = mint one. */
+  idempotencyKey?: string;
+  /** V9 Retry: a duplicate-key acceptance may start no work, so a turn this
+   * prompt started optimistically settles once insertion is acknowledged. */
+  settleAfterAcceptance?: boolean;
+  /** The `session/prompt` request reached the wire (D6a "sent" queue row). */
+  onSent?(): void;
+  /** Per-delivery cancel signal; aborts on a held-prompt row cancel. */
+  signal?: AbortSignal;
+  /** Diagnostic only (debug log): the prompt came off the host queue. */
+  origin?: "queued";
+};
+export type ChatAggregate = {
+  start(): Promise<void>;
+  /** Reopen an existing session with transcript replay. */
+  loadExisting(sessionId: string): Promise<void>;
+  /** Reopen without a transcript — empty timeline + notice. */
+  resumeExisting(sessionId: string): Promise<void>;
+  /** Abort an in-flight load/resume — identical rollback, no error item. */
+  cancelLoad(): void;
+  /** Prompt + attachments — blocks are built here only. */
+  /** Resolves with the non-fatal per-attachment notices for the UI. */
+  prompt(text: string, attachments?: readonly AttachmentDraft[], options?: PromptSendOptions): Promise<AttachmentNotice[] | undefined>;
+  /** Cancel the CAPTURED turn only — the expected identity is
+   * revalidated against the live owning generation and turn token
+   * immediately before the effect; false = stale/absent target, zero effects. */
+  cancelTurn(expected: CapturedTurnTarget): Promise<boolean>;
+  /** The current turn's explicit identity (never a fake-empty state). */
+  turnIdentity(): TurnIdentity;
+  /** v2: cancel ONE advertised tool call or display terminal, without
+   *  touching the foreground turn. The advertised marker is re-read from the
+   *  live entity state here; a withdrawn one is refused with a notice and
+   *  nothing is sent. The item's own state changes only from agent updates. */
+  cancelItem(toolRowId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+  authenticate(methodId: string): Promise<void>;
+  /** Close under a retirement reason — the registry passes "shutdown"
+   * (skip the optional session/close, start the kill synchronously). */
+  close(reason?: RetirementReason): Promise<void>;
+  dispose(): Promise<void>;
+  snapshot(): { rev: number; items: TimelineItem[] };
+  /** Host-appended notice (e.g. prompt failure) — part of the snapshot, survives replay. */
+  appendNotice(text: string, tone?: "error" | "warning"): void;
+  /** A failed prompt as a record: a timeline row plus the bar entry. An error the agent
+   * answered with gets a catalog headline and its own redacted text as detail; any other
+   * failure keeps `prompt failed: <localDetail>`. */
+  reportPromptFailure(error: unknown, localDetail: string): void;
+  /** The connection's launch-secret redactor: a caller that puts agent-authored text
+   * into a notice passes it through here first. Identity when the host has none.
+   */
+  redactText(text: string): string;
+  /** Last usage_update reported for this chat (undefined = none yet). */
+  latestUsage(): UsageInfo | undefined;
+  /** The OWN connection's initialize record's prompt-
+   * capability view for the composer attach offer — null before it settles
+   * (never the capabilityCache). */
+  promptCapabilities(): { image: boolean; audio: boolean; embeddedContext: boolean } | null;
+  /** Session title from session_info_update (undefined = none reported). */
+  sessionTitle(): string | undefined;
+  /** Ask the agent to store the user's title (`session/set_title`). Waits for
+   * the session when there is none yet; does nothing on an agent without the
+   * capability. A refusal becomes a notice row. */
+  setSessionTitle(title: string, onStored: TitleStored, onLocal?: TitleLocal): void;
+  /** Available slash commands (undefined = none advertised yet). */
+  availableCommands(): SlashCommandView[] | undefined;
+  /** Canonical session options view (undefined = nothing captured yet). */
+  sessionOptions(): SessionOptionsView | undefined;
+  authMethods(): AuthMethodView[];
+  /** Pending permission/elicitation cards (host-owned, keyed by interactionId). */
+  pendingInteractions(): PendingInteraction[];
+  /** Settled permission audit records (auto-picked + user-answered). */
+  answeredPermissions(): AnsweredPermission[];
+  /** Settled elicitation audit records (frozen cards). */
+  answeredElicitations(): AnsweredElicitation[];
+  /** Mark the URL elicitation complete; false = unknown/already-complete id. */
+  completeElicitation(elicitationId: string): boolean;
+  /** Answer a pending card through the tracker (exactly-once); false if not pending. */
+  resolveInteraction(interactionId: string, result: unknown): boolean;
+  /** Cancel ONE pending interaction through the owning
+   * generation's tracker — a reachability failure of that single request,
+   * never a sibling and never a teardown. Freezes a visible cancelled
+   * audit card. */
+  cancelInteraction(interactionId: string): boolean;
+  /** Per-chat "Auto-approve in this chat" toggle (chat-lifetime only, never persisted). */
+  setAutoApprove(enabled: boolean): void;
+  autoApprove(): boolean;
+  /** Serialized per-chat option RPC (session/set_config_option,
+   * legacy session/set_mode for the modes picker). The authoritative response
+   * replaces local state wholesale; a failure keeps the last authoritative
+   * state (rollback) and reports the reason. */
+  setOption(configId: string, value: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+  agentDefinition(): AgentDefinition;
+  /** The immutable identity of the CURRENT owning connection
+   * generation (read-only; undefined before the first reserve). */
+  connectionIdentity(): ConnectionIdentity | undefined;
+  /** Read-only inactivity health of the current owning turn. */
+  turnHealth(): TurnHealth;
+  /** The current stall was dismissed by the user. */
+  healthDismissed(): boolean;
+  /** Dismiss the current stall; the expected identity is optional. */
+  dismissHealth(expected?: { generation: number; turnToken: number }): "dismissed" | "no-stall" | "stale";
+  applyAuthEvent(event: AuthLifecycleEvent): void;
+  reconnect(): Promise<void>;
+  /** The session binding rides the state seam for presentation. */
+  state(): {
+    lifecycle: LifecycleState;
+    turn: TurnState;
+    sessionId?: string;
+    binding: SessionBinding;
+    /** Newest of the agent's session `updatedAt` and this host's own
+     * observed live activity. Absent when neither exists. */
+    lastActivityAt?: number;
+    /** v2: the latest reported background-work count. */
+    background: number;
+    /** Host fact: the Send now control is offered. */
+    sendNowOffered: boolean;
+    /** Host fact: the Send now control starts pressed. */
+    sendNowDefault: boolean;
+    /** The captured-cancel identity of the live turn. */
+    turnIdentity: TurnIdentity;
+  };
+  /** Enqueue into the chat-lifetime FIFO (host-owned,
+   * unbounded, survives owner swaps). Returns the current projection.
+   * `actionId` is the immutable acceptance owner — host-side only.
+   * V9: `idempotencyKey` is the v2 submission key — host-side only. */
+  enqueuePrompt(text: string, attachments?: readonly AttachmentDraft[], actionId?: string, idempotencyKey?: string): QueuedPromptProjection;
+  /** Enqueue one send-now next row waiting for the in-flight request. */
+  enqueueNextPrompt(
+    text: string,
+    attachments?: readonly AttachmentDraft[],
+    options?: {
+      actionId?: string;
+      idempotencyKey?: string;
+      /** Host-only settlement observer (retried next row). */
+      onSettled?: (outcome: QueuedPromptSettlement, detail?: { reason?: string; failureKind?: string }) => void;
+      /** V9 Retry: the duplicate-key acceptance may start no work. */
+      settleAfterAcceptance?: true;
+    },
+  ): QueuedPromptProjection;
+  /** Remove one queued or next item by host id; the delivering row
+   *  is cancelled instead when the agent advertises held-prompt cancel;
+   *  false = unknown id. */
+  removeQueued(id: string): boolean;
+  /** Clear queued rows; `includeNext` also discards next rows (Discard/teardown). */
+  clearQueued(includeNext?: boolean): void;
+  /** Clear a user-Stop pause; true when the queue was paused. */
+  resumeQueue(): boolean;
+  /** Full text lookup for one queued/handoff row (host-only text). */
+  queuedPromptText(id: string): { found: true; text: string } | { found: false };
+  /** The wire-safe projection (bounded previews only). */
+  queuedProjection(): QueuedPromptProjection;
+  /** Host truth for queue-vs-send routing — still connecting, turn busy,
+   * the first-send operation in flight, or a non-empty FIFO/next rows. */
+  busyForSend(): boolean;
+  /** True while the operation slot is held (in-flight request / first send). */
+  requestInFlight(): boolean;
+  /** Host fact for the composer Send now control: live v2 connection and busy for send. */
+  sendNowOffered(): boolean;
+  /** Host fact for the composer Send now control's starting mode. */
+  sendNowDefault(): boolean;
+  /** V9: the live connection's negotiated version; undefined before one. */
+  protocolVersion(): ProtocolVersion | undefined;
+  /** Retry the RETAINED read-only establishment (auth-required
+   * or retryable failed-open). Never replays a prompt. The sign-in core owns
+   * the guard that makes the post-auth retry automatic only once. */
+  retryEstablishment(): Promise<void>;
+  /** The single retention predicate behind
+   * `retryEstablishment` — true only when a read-only establishment intent
+   * and its session id are both retained. Never replays a prompt. */
+  retainedEstablishment(): boolean;
+  /** Read-only child session nodes on the root connection (restricted
+   * nodes; nothing user-selectable). */
+  childNodes(): ChildNode[];
+  /** Per-root diagnostic records (count + last message + kind; host
+   * text only — never wire values). The child view renders these. */
+  treeDiagnostics(): Partial<Record<DiagnosticKind, DiagnosticEntry>>;
+  /** The host action entry point the
+   * cancel button calls. Revalidates the full spec order fresh on
+   * every activation, sends exactly one session/cancel for the child's
+   * sessionId on the root connection, settles the child's pending requests
+   * through the shared settle-once routine, and reports the outcome without
+   * ever inventing one. */
+  cancelChildWork(childId: string): CancelActivation;
+  /** Read-only subagent tree view — per-parent
+   * ordered child rows (deterministic plain data; never mutates). */
+  subagentTree(): SubagentTreeView;
+};
+
+/** The generation-scoped owner record; exported for the subagent tree's ctx. */
+export type GenerationOwner = {
+  readonly identity: ConnectionIdentity;
+  readonly tracker: RequestTracker;
+  readonly cancellation: AbortController;
+  retired: boolean;
+  /** Launch-secret redactor of THIS generation's process (see `launchRedactor`). */
+  redact?: (text: string) => string;
+  process?: SpawnedAgent;
+  connection?: ChatConnection;
+  sessionId?: string;
+  pendingUpdates: UpdateParams[];
+  /** V9 (D6a): the v2 submission whose insertion has not been observed yet;
+   * user-message updates are buffered here until the response names the id. */
+  pendingEcho?: PendingV2Echo;
+  /** Any foreground `state_update` arrived since this prompt began. */
+  foregroundSeen: boolean;
+  interactions: PendingInteraction[];
+  answered: AnsweredPermission[];
+  answeredElicitations: AnsweredElicitation[];
+  operation?: { controller: AbortController };
+  retirement?: Promise<void>;
+  /** §2.4 record from THIS connection's initialize result — never inferred. */
+  capabilities?: PeerCapabilities;
+  /** RequestIds whose card was reachability-cancelled BEFORE the
+   * wire's trackAgentRequest landed — the tracker entry settles cancelled
+   * the moment it registers (never parked unreachable). */
+  cancelRequested: Set<string>;
+  /** The generation-owned session routing table — created
+   * with the owner and invalidated wholesale on generation swap. */
+  router: SessionRouter;
+};
+
+/** V9 (D6a): the client-held echo of a v2 submission. The bubble is created
+ * at insertion, never at send, so the submitted text waits here. */
+export type PendingV2Echo = {
+  text: string;
+  /** Sent during an active turn: its insertion while idle reactivates the turn. */
+  held?: true;
+  attachments?: UserEchoAttachment[];
+  /** User-message updates that arrived before the response named their id. */
+  buffered: Array<{ messageId: string; update: NormalizedUpdate }>;
+  /** First-seen ids in the buffer, oldest first (bounded). */
+  bufferedIds: string[];
+};

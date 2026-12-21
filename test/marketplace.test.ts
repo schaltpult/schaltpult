@@ -1,0 +1,112 @@
+// Marketplace asset sync: one mapping + copy pass over the generated website
+// assets. A missing video (screenshots are generated first) must not throw;
+// equal targets are left untouched so an unchanged run keeps timestamps clean.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+interface MarketplaceApi {
+  readonly MARKETPLACE_SHOTS: Readonly<Record<string, string>>;
+  readonly MARKETPLACE_VIDEO: string;
+  syncMarketplace(root?: string): Promise<string[]>;
+}
+
+// Plain ESM outside the TypeScript build; Node 24 loads it through require(esm).
+const api = createRequire(__filename)("../../scripts/screenshots/marketplace.mjs") as MarketplaceApi;
+
+const SHOTS: Readonly<Record<string, string>> = {
+  "01-chat": "vscode-chat.png",
+  "03-diff": "vscode-diff.png",
+  "06-editor-tab": "vscode-editor-tab.png",
+};
+const VIDEO = "vscode-demo.webm";
+const VIDEO_SOURCE = join("website", "src", "assets", "videos", "dark", "vscode.webm");
+
+async function makeRoot(options: { video?: boolean } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "schaltpult-marketplace-"));
+  const site = join(root, "website", "src");
+  await mkdir(join(site, "assets", "screenshots", "vscode", "dark"), { recursive: true });
+  await mkdir(join(site, "assets", "videos", "dark"), { recursive: true });
+  for (const id of Object.keys(SHOTS)) {
+    await writeFile(join(site, "assets", "screenshots", "vscode", "dark", `${id}.png`), `shot:${id}`);
+  }
+  if (options.video !== false) {
+    await writeFile(join(site, "assets", "videos", "dark", "vscode.webm"), "video-bytes");
+  }
+  return { root, site, out: join(root, "website", "public", "marketplace") };
+}
+
+const names = async (dir: string): Promise<string[]> => (await readdir(dir)).sort();
+
+describe("marketplace asset sync", () => {
+  it("holds the single mapping and copies all four files when every source exists", async () => {
+    const { root, out } = await makeRoot();
+    try {
+      assert.deepEqual(api.MARKETPLACE_SHOTS, SHOTS);
+      assert.equal(api.MARKETPLACE_VIDEO, VIDEO);
+      const missing = await api.syncMarketplace(root);
+      assert.deepEqual(missing, []);
+      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-demo.webm", "vscode-diff.png", "vscode-editor-tab.png"]);
+      const expected: [string, string][] = [
+        ["vscode-chat.png", "shot:01-chat"],
+        ["vscode-diff.png", "shot:03-diff"],
+        ["vscode-editor-tab.png", "shot:06-editor-tab"],
+        ["vscode-demo.webm", "video-bytes"],
+      ];
+      for (const [name, bytes] of expected) {
+        assert.equal(await readFile(join(out, name), "utf8"), bytes, name);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("copies the shots and reports a missing video without throwing", async () => {
+    const { root, out } = await makeRoot({ video: false });
+    try {
+      const missing = await api.syncMarketplace(root);
+      assert.deepEqual(missing, [VIDEO_SOURCE]);
+      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-diff.png", "vscode-editor-tab.png"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not rewrite a target whose bytes already match", async () => {
+    const { root, out } = await makeRoot();
+    try {
+      assert.deepEqual(await api.syncMarketplace(root), []);
+      const stamp = new Date("2000-01-01T00:00:00.000Z");
+      for (const name of await names(out)) await utimes(join(out, name), stamp, stamp);
+      const before = new Map<string, number>();
+      for (const name of await names(out)) before.set(name, (await stat(join(out, name))).mtimeMs);
+
+      assert.deepEqual(await api.syncMarketplace(root), []);
+      for (const name of await names(out)) {
+        assert.equal((await stat(join(out, name))).mtimeMs, before.get(name), `${name} was rewritten`);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("recopies a changed source and leaves unchanged targets alone", async () => {
+    const { root, site, out } = await makeRoot();
+    try {
+      assert.deepEqual(await api.syncMarketplace(root), []);
+      const stamp = new Date("2000-01-01T00:00:00.000Z");
+      const diff = join(out, "vscode-diff.png");
+      await utimes(diff, stamp, stamp);
+      const unchanged = (await stat(diff)).mtimeMs;
+      await writeFile(join(site, "assets", "screenshots", "vscode", "dark", "01-chat.png"), "shot:01-chat:v2");
+
+      assert.deepEqual(await api.syncMarketplace(root), []);
+      assert.equal(await readFile(join(out, "vscode-chat.png"), "utf8"), "shot:01-chat:v2");
+      assert.equal((await stat(diff)).mtimeMs, unchanged, "an equal target stays untouched");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

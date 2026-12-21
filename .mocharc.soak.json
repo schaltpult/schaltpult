@@ -1,0 +1,5 @@
+{
+  "spec": ["dist-test/test/soak/**/*.soak.test.js"],
+  "timeout": 300000,
+  "require": ["dist-test/test/support/processGuard.js"]
+}

@@ -1,0 +1,274 @@
+{
+  "welcome": {
+    "chatId": "",
+    "childIdsByChat": {},
+    "crashed": false,
+    "live": false,
+    "openChatIds": [],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "welcome"
+  },
+  "show-chat-live": {
+    "chatId": "a",
+    "childIdsByChat": {
+      "a": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "a"
+    ],
+    "pendingInteractions": [
+      {
+        "interactionId": "req-a",
+        "kind": "permission",
+        "locationCount": 0,
+        "options": [
+          "allow"
+        ]
+      }
+    ],
+    "sessionOptions": {
+      "available": [
+        {
+          "id": "ask",
+          "name": "Ask"
+        },
+        {
+          "id": "code",
+          "name": "Code"
+        }
+      ],
+      "currentId": "ask",
+      "source": "modes"
+    },
+    "settledPermissions": [],
+    "toolItems": [
+      {
+        "cancel": true,
+        "diffs": [
+          {
+            "available": true
+          }
+        ],
+        "hasRawInput": true,
+        "hasRawOutput": false,
+        "id": "row-1",
+        "locations": [
+          {
+            "line": 3,
+            "path": "/work/a/a.ts"
+          }
+        ],
+        "toolCallId": "tool-1"
+      }
+    ],
+    "view": "show-chat"
+  },
+  "show-chat-crashed": {
+    "chatId": "a",
+    "childIdsByChat": {
+      "a": []
+    },
+    "crashed": true,
+    "live": true,
+    "openChatIds": [
+      "a"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "show-chat-error": {
+    "chatId": "a",
+    "childIdsByChat": {
+      "a": []
+    },
+    "crashed": true,
+    "live": true,
+    "openChatIds": [
+      "a"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "show-chat-closed": {
+    "chatId": "a",
+    "childIdsByChat": {
+      "a": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "a"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "show-chat-auth-required": {
+    "authFlow": {
+      "chatId": "a",
+      "methodIds": [
+        "method-1",
+        "method-2"
+      ],
+      "state": "waiting-pick"
+    },
+    "chatId": "a",
+    "childIdsByChat": {
+      "a": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "a"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "show-chat-recovery-gate": {
+    "chatId": "a",
+    "childIdsByChat": {
+      "a": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "a"
+    ],
+    "pendingInteractions": [],
+    "recovery": {
+      "chatId": "a",
+      "offersNewSession": true,
+      "retryable": true
+    },
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "two-roots": {
+    "chatId": "b",
+    "childIdsByChat": {
+      "a": [],
+      "b": []
+    },
+    "crashed": false,
+    "live": true,
+    "openChatIds": [
+      "a",
+      "b"
+    ],
+    "pendingInteractions": [
+      {
+        "interactionId": "req-b",
+        "kind": "permission",
+        "locationCount": 0,
+        "options": [
+          "allow"
+        ]
+      }
+    ],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  },
+  "consent": {
+    "chatId": "consent-1",
+    "childIdsByChat": {},
+    "crashed": false,
+    "live": false,
+    "openChatIds": [],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "consent"
+  },
+  "show-child-live": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": [
+        "<child>"
+      ]
+    },
+    "crashed": false,
+    "live": false,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [
+      {
+        "childId": "<child>",
+        "interactionId": "<interaction>",
+        "kind": "permission",
+        "locationCount": 0,
+        "options": [
+          "allow",
+          "reject"
+        ]
+      }
+    ],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-child"
+  },
+  "show-child-historical": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": [
+        "c3",
+        "<child>",
+        "c1"
+      ]
+    },
+    "crashed": true,
+    "live": false,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": null,
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-child"
+  },
+  "show-chat-crashed-real": {
+    "chatId": "<chat>",
+    "childIdsByChat": {
+      "<chat>": [
+        "c3",
+        "<child>",
+        "c1"
+      ]
+    },
+    "crashed": true,
+    "live": true,
+    "openChatIds": [
+      "<chat>"
+    ],
+    "pendingInteractions": [],
+    "sessionOptions": {
+      "source": "none"
+    },
+    "settledPermissions": [],
+    "toolItems": [],
+    "view": "show-chat"
+  }
+}

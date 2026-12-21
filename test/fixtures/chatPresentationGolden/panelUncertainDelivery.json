@@ -1,0 +1,270 @@
+[
+  {
+    "t": "message/set",
+    "message": {
+      "key": "delivery:panel:<chat>",
+      "code": "delivery.sending",
+      "scope": {
+        "kind": "chat",
+        "chatId": "<chat>"
+      },
+      "severity": "info",
+      "lifetime": "sticky",
+      "text": "Sending…",
+      "dismissible": false,
+      "createdAt": 0,
+      "owner": "host"
+    }
+  },
+  {
+    "t": "recovery",
+    "chatId": "<chat>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<chat>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<chat>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Creating session",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "recovery",
+    "chatId": "<chat>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<chat>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<chat>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Ready",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "recovery",
+    "chatId": "<chat>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<chat>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<chat>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Ready",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "session-meta",
+    "chatId": "<chat>",
+    "bannerTitle": "demo-agent",
+    "header": {
+      "title": "Conversation 1",
+      "agent": "demo-agent",
+      "directoryLabel": "w",
+      "directory": "/w",
+      "stateWord": "Ready"
+    },
+    "usage": null,
+    "availableCommands": null,
+    "sessionOptions": {
+      "source": "none"
+    },
+    "autoApprove": false
+  },
+  {
+    "t": "recovery",
+    "chatId": "<chat>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<chat>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<chat>",
+    "phase": "running",
+    "ready": true,
+    "stateWord": "Working",
+    "identity": {
+      "generation": 1,
+      "turnToken": 1
+    },
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "op",
+    "chatId": "<chat>",
+    "rev": 1,
+    "op": {
+      "kind": "append",
+      "item": {
+        "type": "user",
+        "id": "user-1",
+        "text": "edit my files",
+        "createdAt": 0,
+        "createdAtLabel": "<time>"
+      }
+    }
+  },
+  {
+    "t": "recovery",
+    "chatId": "<chat>",
+    "kind": "none",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "restart",
+    "chatId": "<chat>",
+    "agentName": "demo-agent",
+    "agentDisplayName": "demo-agent",
+    "cwd": "/w"
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  },
+  {
+    "t": "turn",
+    "chatId": "<chat>",
+    "phase": "idle",
+    "ready": true,
+    "stateWord": "Ready",
+    "identity": null,
+    "sendNowOffered": false,
+    "sendNowDefault": false
+  },
+  {
+    "t": "op",
+    "chatId": "<chat>",
+    "rev": 2,
+    "op": {
+      "kind": "append",
+      "item": {
+        "type": "notice",
+        "text": "The agent reported an error. It is not known whether the message was sent.",
+        "tone": "error",
+        "subLine": "failed after running tools",
+        "id": "notice-1",
+        "createdAt": 0,
+        "createdAtLabel": "<time>"
+      }
+    }
+  },
+  {
+    "t": "message/clear",
+    "key": "delivery:panel:<chat>"
+  },
+  {
+    "t": "message/set",
+    "message": {
+      "key": "delivery:panel:<chat>",
+      "code": "delivery.uncertain",
+      "scope": {
+        "kind": "chat",
+        "chatId": "<chat>"
+      },
+      "severity": "warning",
+      "lifetime": "sticky",
+      "text": "Delivery could not be confirmed. The message was not sent again.",
+      "dismissible": true,
+      "createdAt": 0,
+      "owner": "host"
+    }
+  },
+  {
+    "t": "op",
+    "chatId": "<chat>",
+    "rev": 3,
+    "op": {
+      "kind": "append",
+      "item": {
+        "type": "notice",
+        "id": "notice-2",
+        "text": "The agent may have received this message. It was not restored to the composer.",
+        "tone": "warning",
+        "createdAt": 0,
+        "createdAtLabel": "<time>"
+      }
+    }
+  },
+  {
+    "t": "chat-attachments",
+    "chatId": "<chat>",
+    "supported": false,
+    "attachments": []
+  }
+]

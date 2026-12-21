@@ -1,0 +1,69 @@
+---
+title: Troubleshooting
+description: Common problems with spawning agents, handshakes, sign-in, history and packaging.
+---
+
+## Seeing logs
+
+### VS Code extension
+
+- The **Schaltpult** output channel holds the normal lifecycle and error log. Open it with **Schaltpult: Show Log** from the Command Palette (or select it in the Output panel). Set `schaltpult.logLevel` to `error`, `warn`, `info` (default) or `debug` for more detail.
+- The **Schaltpult Traffic** output channel holds raw JSON-RPC frames in both directions. Turn on `schaltpult.logTraffic` (off by default) and run **Schaltpult: Show Protocol Traffic**. `schaltpult.logLevel` does not enable traffic logging. Frames can contain prompts, file contents and other sensitive data.
+
+### Web app
+
+- The server log goes to the terminal running `npm run start:web` (stderr). Change **Settings → Logging → Log level** (`error`, `warn`, `info` default, or `debug`); it is global-only and applies immediately.
+- The **Diagnostics** drawer — from the header, or the icon strip at narrow widths — shows the project's launch, handshake, stderr and crash events. Its traffic toggle starts live raw JSON-RPC capture in the drawer; raw frames can contain sensitive content, are not saved and turn off when the server restarts.
+
+## Agent fails to spawn ("spawn ENOENT")
+
+- The `command` in your agent definition is resolved from VS Code's environment, not an interactive login shell. A command installed through a version manager (nvm, mise, ...) may be missing when VS Code was launched from the desktop.
+- Start VS Code from a terminal (`code .`) so the shell PATH is inherited, or use an absolute path:
+
+  ```json
+  "schaltpult.agents": { "my-agent": { "command": "/home/you/.local/bin/my-agent", "args": ["--acp"] } }
+  ```
+
+- Arguments are a literal array. Never quote or escape them as a shell string. An empty argument is the string `""`, not an omitted one.
+
+## Protocol handshake failures
+
+- The agent must speak ACP over stdio; pass the flag your agent uses to enable ACP mode (commonly `--acp`). Starting an agent without ACP mode produces an immediate protocol or framing error.
+- If a chat hangs at initialization, opt in to `schaltpult.logTraffic` and run **Schaltpult: Show Protocol Traffic** to see the raw JSON-RPC frames in both directions. In the web app, use the Diagnostics drawer.
+- A mismatched ACP version can reject `initialize`; check the agent's `agentInfo` version in the traffic log. The `protocol` field of an agent definition selects `v1`, `v2` or `auto`.
+
+## Authentication
+
+- **Terminal sign-in.** The sign-in terminal is revealed and focused when the agent requests terminal authentication. Complete or cancel the flow there and focus returns to the chat. If you closed the terminal, cancel the sign-in state in the chat and retry.
+- **"Authentication required" while opening history.** The chat keeps the original session-open intent. Sign in and choose **retry**; the same session is reopened rather than a new one started.
+- If an agent offers several authentication methods, a native Quick Pick lists them; `Escape` cancels cleanly.
+
+## Restore and recovery states
+
+- **Session gone.** The agent no longer knows that session (fresh process, cleared state). You can load the stored history into a new session, or start a new empty one.
+- **Unsupported restore.** The agent advertises neither `session/load` nor `session/resume`. The chat says so instead of silently continuing as a new session.
+- **Failed restore or failed historical open.** The previous context stays on screen and you choose retry, reconnect-and-restore or new session. Uncertain prompts are never replayed automatically; an unsent draft is preserved where recovery is safe.
+- After a VS Code restart there is no stored transcript. Only metadata was persisted, and reopening re-establishes the session through the agent.
+
+## History folder problems
+
+- **Stale folder or rows from another folder.** Rows carry the folder they were listed from. If the tree looks stale, run **Schaltpult: Refresh Sessions**.
+- **Folders with the same name.** Hover a row for the full path tooltip.
+- **Schaltpult: Forget Session** removes metadata only, never agent-side state, and is available from tree rows rather than the Command Palette.
+
+## Agent options, mode and model
+
+- Option cards follow the agent's advertised modes and models. If the agent does not advertise them, no card is shown. That is the protocol contract, not a bug.
+- A failed settings write rolls the card back to the current effective value and reports the failure.
+
+## Webview and browser problems
+
+- If a VS Code panel renders blank or controls misbehave, run **Developer: Reload Webviews**. It re-creates the view and replays the current host state, with drafts restored per chat.
+- Slash completion (`/`) needs the agent to advertise commands. With none advertised, the composer shows a hint.
+- In the web app, if the page reports it could not refresh a conversation, reload the page.
+
+## Install and packaging problems
+
+- **Extensions: Install from VSIX** may silently do nothing if the VSIX version equals the installed one. Rebuild with a bumped `version`.
+- The manual `install-vsix.sh` path validates the replacement (manifest, bundles) before removing the previous installation. If it fails, the prior installation is preserved; check its log output.
+- Packaging with `@vscode/vsce` requires Node 24 or newer, even though the extension itself targets VS Code 1.125 or newer.
