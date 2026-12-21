@@ -33,11 +33,12 @@ npm run typecheck
 npm run build:vscode        # native extension + webviews
 npm run build:webapp    # standalone server + browser app
 npm run set-webapp-auth # optional: password sign-in (needs build:webapp)
-npm run start:web    # node dist/server/main.js
+npm run start:web       # same as: node dist/server/main.js
+node dist/server/main.js
 ```
 
-Run `node dist/server/main.js --help` (or `-h`) to list every server option
-and exit without starting the server.
+`node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- --help`)
+prints every server option and exits without starting the server.
 
 `start:web` prints one line: the loopback URL (for example
 `http://127.0.0.1:41234/#<one-time-token>`). Open it in a browser on the same

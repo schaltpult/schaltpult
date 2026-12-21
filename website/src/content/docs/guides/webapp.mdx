@@ -9,7 +9,13 @@ import Kbd from '../../../components/Kbd.astro';
 
 <HostBadge host="webapp" />
 
-The web app runs the same agent chats as the VS Code extension, served to a local browser. For setup see [Getting started](/getting-started/); for access control see [Security and sandboxing](/security/). Run `node dist/server/main.js --help` (or `-h`) to list every server option and exit without starting the server.
+The web app runs the same agent chats as the VS Code extension, served to a local browser. For setup see [Getting started](/getting-started/); for access control see [Security and sandboxing](/security/).
+
+```bash
+npm run start:web        # or: node dist/server/main.js
+```
+
+`node dist/server/main.js --help` (or `-h`) prints every server option and exits without starting the server.
 
 <Aside type="caution">
 The server spawns real agent processes under its user account and credentials. It has no per-user accounts; an optional single-operator password gate can be enabled locally (see [password sign-in](/security/#web-app-access-control)). Run it sandboxed.

@@ -6,6 +6,7 @@
 dist/
 dist-test/
 *.vsix
+*.tar.gz
 node_modules/
 test-results/
 .planning/tmp/

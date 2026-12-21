@@ -48,6 +48,7 @@
     "tutorials:webapp": "npm run build:webapp && playwright test --config playwright.tutorials.config.ts webapp.tutorial.ts && node scripts/tutorials/generate.mjs webapp",
     "tutorials:vscode": "npm run build:vscode && playwright test --config playwright.tutorials.config.ts vscode.tutorial.ts && node scripts/tutorials/generate.mjs vscode",
     "package": "npm run build:vscode && node scripts/package-vsix.mjs",
+    "package:webapp": "npm run build:webapp && node scripts/package-webapp.mjs",
     "test:soak": "node scripts/tsc-test.mjs && mocha --config .mocharc.soak.json",
     "typecheck": "tsc --noEmit",
     "test:unit:all": "node scripts/tsc-test.mjs && mocha",

@@ -53,10 +53,11 @@ processes. Full specification: `docs/WEBAPP.md`.
 npm run build:webapp
 npm run set-webapp-auth # optional: prompts for a username/password, writes auth.json
 npm run start:web    # prints http://127.0.0.1:<port>/#<one-time-token>
+node dist/server/main.js    # same, without npm
 ```
 
-Run `node dist/server/main.js --help` (or `-h`) to list every server option and
-exit without starting the server.
+Run `node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- --help`)
+to list every server option and exit without starting the server.
 
 - **Loopback by default.** The server prints a URL carrying a one-time fragment
   token on stdout at startup (one line per bound address for a wildcard bind);
