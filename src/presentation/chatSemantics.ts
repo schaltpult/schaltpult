@@ -58,7 +58,12 @@ export function forkFactOf(state: { forkOffered?: boolean } | undefined): { fork
   return state?.forkOffered === undefined ? {} : { forkOffered: state.forkOffered };
 }
 
-export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean; forkOffered?: boolean }, stateWord: string | null) {
+/** The agent's account as frames carry it: absent while nothing was ever reported. */
+export function accountFactOf(state: { account?: AuthAccountView | null } | undefined): { account?: AuthAccountView | null } {
+  return state?.account === undefined ? {} : { account: state.account };
+}
+
+export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean; forkOffered?: boolean; account?: AuthAccountView | null }, stateWord: string | null) {
   // The captured-cancel identity rides the turn facts —
   // the renderer captures it at action construction, never re-derives it.
   const identity = state.turnIdentity?.status === "active"
@@ -73,6 +78,7 @@ export function projectTurn(chatId: string, state: { turn: { phase: TurnState["p
     identity,
     ...sendNowFactsOf(undefined, state),
     ...forkFactOf(state),
+    ...accountFactOf(state),
   };
 }
 
@@ -147,7 +153,7 @@ export function projectChatCommands(chat: ChatPresentationSource | undefined, ca
   return chat?.availableCommands() ?? cached ?? null;
 }
 
-import type { ChatHeaderView, UsageView } from "../wire/protocol.js";
+import type { AuthAccountView, ChatHeaderView, UsageView } from "../wire/protocol.js";
 
 /** The complete session meta every presentation tail carries.
  * The same values ride `view show-chat`; this frame lets an in-place install

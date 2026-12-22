@@ -33,11 +33,11 @@ Every test is P (priority: fast, deterministic, core), E (exhaustive: slow, real
 
 ONLY invoke mocha or playwright directy when targetting subsets of the test suite if you want to run the entire suite, run using npm. Aim for 4 workers for both. Do not run test:unit:priority and test:unit:exhaustive in sequence as exhaustive covers all of priority!
 
-Running individual test files: `.mocharc.json` pins `spec` to the whole `dist-test/**` tree, so `npx mocha <file>` silently runs the ENTIRE suite (including R). Compile first (`node scripts/tsc-test.mjs`), then bypass the config:
+Running individual test files: `config/.mocharc.json` pins `spec` to the whole `dist-test/**` tree, so `npx mocha <file>` silently runs the ENTIRE suite (including R). Compile first (`node scripts/tsc-test.mjs`), then bypass the config:
 `npx mocha --no-config --timeout 10000 --require dist-test/test/support/processGuard.js dist-test/test/<name>.test.js [...]`
 Add `--grep "<title>"` for one test. Never loop a bare `npx mocha <file>` for flake checks. Never `pkill -f mocha` blindly: it can kill your own shell; check `ps` and kill by PID.
 
-Pieces: `test/test-tiers.json` (runtime file+title → bucket), `scripts/test-tiers.mjs` (manifest/install/archive), `.mocharc.tiers.cjs` (loads only files holding a selected key; base settings in `.mocharc.tiers.json`) + `scripts/mocha-test-tiers.cjs` (per-test filter). `.mocharc.json` remains the full run.
+Pieces: `test/test-tiers.json` (runtime file+title → bucket), `scripts/test-tiers.mjs` (manifest/install/archive), `config/.mocharc.tiers.cjs` (loads only files holding a selected key; base settings in `config/.mocharc.tiers.json`) + `scripts/mocha-test-tiers.cjs` (per-test filter). `config/.mocharc.json` remains the full run.
 
 New tests: MUST classify in `test/test-tiers.json` (file + full title → P/E/R), then run `node scripts/test-tiers.mjs manifest`. New tests default to E (but if there is a good reason can be P) and `test:manifest:check` fails until they are classified.
 
@@ -49,7 +49,7 @@ R tests are review candidates: do not delete them without user approval. `node s
 
 ## Test suite error mode: summary printed, process never exits
 
-Mocha runs without `exit: true` (`.mocharc.json`). A clean run ends by itself. If the suite prints the summary (`N passing`) and then hangs, the Node event loop still holds an open handle. In this repo the handle is usually a leaked child process:
+Mocha runs without `exit: true` (`config/.mocharc.json`). A clean run ends by itself. If the suite prints the summary (`N passing`) and then hangs, the Node event loop still holds an open handle. In this repo the handle is usually a leaked child process:
 
 1. A fixture spawns a real child that does not exit on its own (e.g. `node -e "process.stdin.resume()"`).
 2. A setup step after the spawn throws (e.g. a renderer regression).

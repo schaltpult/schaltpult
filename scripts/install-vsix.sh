@@ -1,10 +1,10 @@
 #!/bin/sh
 # Install the Schaltpult VSIX into server-side VSCodium (Remote-SSH extension host).
-# Run ON the server, next to the VSIX or a source checkout:
-#   sh install-vsix.sh [path/to/schaltpult-<ver>.vsix]
+# Run ON the server, from a source checkout or next to the VSIX:
+#   sh scripts/install-vsix.sh [path/to/schaltpult-<ver>.vsix]
 # An explicit VSIX path is installed as-is; only the default
 # (version-derived) VSIX is rebuilt when its inputs are newer.
-# Override CLI detection:  CODIUM_CLI=/path/to/codium sh install-vsix.sh
+# Override CLI detection:  CODIUM_CLI=/path/to/codium sh scripts/install-vsix.sh
 # In a source checkout (package.json + src/) the VSIX is rebuilt first when it
 # is missing or older than its inputs (src/, media/, MARKETPLACE.md, configs, lockfile).
 set -eu
@@ -12,21 +12,36 @@ set -eu
 EXT_ID="schaltpult-dev.schaltpult"
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# A checkout keeps this script in scripts/; a standalone copy sits next to the
+# VSIX, where the script directory itself is the root candidate.
+if [ "$(basename -- "$SCRIPT_DIR")" = "scripts" ]; then
+  ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+  CHECKOUT=1
+else
+  ROOT=$SCRIPT_DIR
+  CHECKOUT=0
+fi
 # Default VSIX name tracks the packaged version: .vsix-version holds the last
 # built counter version (npm run package writes it; package.json is untouched),
 # falling back to package.json before the first build. Re-read after any rebuild.
 read_ext_ver() {
-  if [ -f "$SCRIPT_DIR/.vsix-version" ]; then
-    tr -d '[:space:]' < "$SCRIPT_DIR/.vsix-version"
+  if [ -f "$ROOT/.vsix-version" ]; then
+    tr -d '[:space:]' < "$ROOT/.vsix-version"
   else
-    sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$SCRIPT_DIR/package.json" 2>/dev/null | head -n 1
+    sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/package.json" 2>/dev/null | head -n 1
   fi
 }
 EXT_VER=$(read_ext_ver)
 [ -n "$EXT_VER" ] || EXT_VER="0.1.0"
 EXPLICIT_VSIX=0
 [ -n "${1:-}" ] && EXPLICIT_VSIX=1
-VSIX=${1:-$SCRIPT_DIR/schaltpult-$EXT_VER.vsix}
+# In a checkout the VSIX is packaged into artifacts/; a standalone copy sits next
+# to its VSIX.
+if [ "$CHECKOUT" -eq 1 ]; then
+  VSIX=${1:-$ROOT/artifacts/schaltpult-$EXT_VER.vsix}
+else
+  VSIX=${1:-$ROOT/schaltpult-$EXT_VER.vsix}
+fi
 case $VSIX in /*) ;; *) VSIX=$PWD/$VSIX ;; esac
 
 say() { printf '%s\n' "$*"; }
@@ -35,13 +50,13 @@ say() { printf '%s\n' "$*"; }
 if [ "$EXPLICIT_VSIX" -eq 1 ]; then
   [ -f "$VSIX" ] || { echo "!! VSIX not found: $VSIX" >&2; exit 1; }
   say "==> Explicit VSIX given — installing as-is (rebuild skipped)"
-elif [ -f "$SCRIPT_DIR/package.json" ]; then
+elif [ -f "$ROOT/package.json" ]; then
   rebuild=0
   if [ ! -f "$VSIX" ]; then
     rebuild=1
     say "==> VSIX not found: $VSIX"
   else
-    newer=$(cd "$SCRIPT_DIR" && find src media MARKETPLACE.md package.json \
+    newer=$(cd "$ROOT" && find src media MARKETPLACE.md package.json \
       package-lock.json webpack.config.js tsconfig.json .vscodeignore \
       -newer "$VSIX" -print 2>/dev/null || true)
     if [ -n "$newer" ]; then
@@ -55,19 +70,23 @@ elif [ -f "$SCRIPT_DIR/package.json" ]; then
   fi
   if [ "$rebuild" -eq 1 ]; then
     command -v npm >/dev/null 2>&1 || { echo "!! rebuild needed but npm is not in PATH" >&2; exit 1; }
-    if [ ! -x "$SCRIPT_DIR/node_modules/.bin/vsce" ]; then
+    if [ ! -x "$ROOT/node_modules/.bin/vsce" ]; then
       say "==> Build dependencies missing — installing"
-      if [ -f "$SCRIPT_DIR/package-lock.json" ]; then
-        (cd "$SCRIPT_DIR" && npm ci --no-fund --no-audit)
+      if [ -f "$ROOT/package-lock.json" ]; then
+        (cd "$ROOT" && npm ci --no-fund --no-audit)
       else
-        (cd "$SCRIPT_DIR" && npm install --no-fund --no-audit)
+        (cd "$ROOT" && npm install --no-fund --no-audit)
       fi
     fi
     say "==> Rebuilding (npm run package)"
-    (cd "$SCRIPT_DIR" && npm run package)
+    (cd "$ROOT" && npm run package)
     EXT_VER=$(read_ext_ver)
     [ -n "$EXT_VER" ] || EXT_VER="0.1.0"
-    VSIX=$SCRIPT_DIR/schaltpult-$EXT_VER.vsix
+    if [ "$CHECKOUT" -eq 1 ]; then
+      VSIX=$ROOT/artifacts/schaltpult-$EXT_VER.vsix
+    else
+      VSIX=$ROOT/schaltpult-$EXT_VER.vsix
+    fi
     [ -f "$VSIX" ] || { echo "!! rebuild did not produce $VSIX" >&2; exit 1; }
   fi
 else

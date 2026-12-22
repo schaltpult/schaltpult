@@ -22,6 +22,8 @@
   "chat/auth-open": "chatInteractionsHandlers",
   "chat/auth-pick": "chatInteractionsHandlers",
   "chat/auth-retry": "chatInteractionsHandlers",
+  "chat/auth-sign-in": "chatInteractionsHandlers",
+  "chat/auth-sign-out": "chatInteractionsHandlers",
   "chat/auto-approve-toggle": "chatInteractionsHandlers",
   "chat/cancel-load": "chatTurnRecoveryHandlers",
   "chat/cancel-turn": "chatTurnRecoveryHandlers",

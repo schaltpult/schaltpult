@@ -21,6 +21,8 @@ const CAPABILITIES: PeerCapabilities = {
   sessionTitle: false,
   sessionFork: false,
   sessionOptions: false,
+  authStatus: false,
+  authLogout: false,
   additionalDirectories: true,
   mcpStdio: true,
   mcpHttp: true,
@@ -55,6 +57,8 @@ export function fakePeer(
     cancel: async () => {},
     setConfigOption: async () => ({}),
     authenticate: async () => {},
+    authStatus: async () => ({ state: "unknown" }),
+    logout: async () => {},
     close: () => {},
     ...overrides,
   };

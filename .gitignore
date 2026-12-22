@@ -5,6 +5,7 @@
 !webpack.config.js
 dist/
 dist-test/
+artifacts/
 *.vsix
 *.tar.gz
 node_modules/

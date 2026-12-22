@@ -18,7 +18,6 @@ import { connectTransport } from "../connection/transport.js";
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
 import { createV1Peer } from "../protocol/v1/peer.js";
 import { connectV2Agent } from "../protocol/v2/connect.js";
-import { v2ClientProfile } from "../protocol/v2/initialize.js";
 import { protocolOf } from "../protocol/peer.js";
 import { initializeFailureOutcome, protocolGreeting, type ProtocolVersionCache } from "../protocol/negotiate.js";
 import type { NegotiatedProtocol } from "../domain/agentProtocol.js";
@@ -41,7 +40,7 @@ import { isAuthIntent } from "../util/errors.js";
 import type { AgentInfoStore } from "../discovery/agentInfoStore.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { ProcessOwnership } from "../host/processOwnership.js";
-import { BROWSER_CLIENT_NAME, browserClientProfile } from "./standalonePorts.js";
+import { BROWSER_CLIENT_NAME, browserClientProfile, browserV2ClientProfile } from "./standalonePorts.js";
 import type { Diagnostics } from "./diagnostics.js";
 import type { TrafficStore } from "./traffic.js";
 import { secretRedactor } from "../util/secretRedactor.js";
@@ -280,7 +279,7 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
             child,
             clientName: BROWSER_CLIENT_NAME,
             clientVersion: deps.clientVersion,
-            profile: v2ClientProfile(BROWSER_CLIENT_NAME, deps.clientVersion),
+            profile: browserV2ClientProfile(deps.clientVersion),
             tap,
             log: deps.log,
             logLine,

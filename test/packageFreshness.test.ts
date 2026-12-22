@@ -45,7 +45,7 @@ const RUNTIME_ASSETS = [
 describe("package freshness", () => {
   it("derives the archive identity from the current build counter", () => {
     const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-    assert.equal(vsixPath(), join(ROOT, `${manifest.name}-${vsixVersion()}.vsix`));
+    assert.equal(vsixPath(), join(ROOT, "artifacts", `${manifest.name}-${vsixVersion()}.vsix`));
   });
 
   it("has freshly built dist bundles to compare against", () => {

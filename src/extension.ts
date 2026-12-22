@@ -91,6 +91,7 @@ import { createChatApplication } from "./application/chatApplication.js";
 import { createLocationService } from "./vscode/locationContentProvider.js";
 import { createDiffService, type DiffUri } from "./vscode/diffContentProvider.js";
 import { createAuthController } from "./connection/authController.js";
+import type { ConfirmTerminalLaunch } from "./connection/terminalLaunchReview.js";
 import type { AuthTerminal, TerminalLaunch } from "./connection/authFlow.js";
 import { messageText } from "./messages/catalog.js";
 import { createOverviewProvider, OVERVIEW_VIEW_ID } from "./agentOverview/provider.js";
@@ -381,6 +382,9 @@ export function activate(context: vscode.ExtensionContext): void {
     return wrapTerminal(terminal);
   };
   authTerminalAdapter = createAuthTerminal;
+  // The agent's method adds arguments and variables to the user's own command.
+  const confirmTerminalLaunch: ConfirmTerminalLaunch = ({ text, detail }) =>
+    createConfirmPort(vscode.window).confirm(text, "Run in terminal", { modal: true, detail });
   const authController = createAuthController({
     isAuthIntent,
     log: channels.log,
@@ -393,6 +397,7 @@ export function activate(context: vscode.ExtensionContext): void {
       );
     },
     captureShellEnv: () => captureShellEnv(channels.log),
+    confirmLaunch: confirmTerminalLaunch,
     onFlowChange: (chatId) => pushAuthFlow?.(chatId),
   });
   retireAuth = (chatId) => authController.retire(chatId);
@@ -618,6 +623,7 @@ export function activate(context: vscode.ExtensionContext): void {
         );
       },
       captureShellEnv: () => captureShellEnv(channels.log),
+      confirmLaunch: confirmTerminalLaunch,
     },
     {
       agentLabel: (agentName) => catalogOf().find((e) => e.name === agentName)?.agentDefinition.displayName ?? agentName,

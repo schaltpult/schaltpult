@@ -4,7 +4,7 @@
 // their only callers; every other helper is reached through ctx. No
 // module-scope mutable state.
 
-import { answerElicitation, answerPermission, resolveUrlCard, setChatAutoApprove } from "../../application/chatCommands.js";
+import { answerElicitation, answerPermission, resolveUrlCard, setChatAutoApprove, signOutChat } from "../../application/chatCommands.js";
 import type { AuthorizedCommand } from "../authority/types.js";
 import type { ProjectEvents, ProjectTabOriginEvent } from "../projectEvents.js";
 import type { ProjectRuntimes } from "../projects.js";
@@ -25,6 +25,8 @@ export const CHAT_INTERACTIONS_COMMANDS = [
   "chat/auth-retry",
   "chat/auth-dismiss",
   "chat/auth-open",
+  "chat/auth-sign-in",
+  "chat/auth-sign-out",
 ] as const;
 
 export type ChatInteractionsCommand = (typeof CHAT_INTERACTIONS_COMMANDS)[number];
@@ -202,6 +204,16 @@ export function createChatInteractionsHandlers(ctx: ChatInteractionsHandlersCtx)
         if (!chat) { ctx.log.warn("channel: chat/auto-approve-toggle for an unknown chat"); return; }
         setChatAutoApprove(chat, authorized.payload.enabled);
         ctx.send({ t: "chat/auto-approve", chatId: authorized.target.chatId, enabled: authorized.payload.enabled });
+        return;
+      }
+      case "chat/auth-sign-in":
+      case "chat/auth-sign-out": {
+        const { projectId, chatId } = authorized.target;
+        const chat = liveChat(ctx.deps.projects, projectId, chatId);
+        if (!chat) { ctx.log.warn(`channel: ${authorized.command} for an unknown chat`); return; }
+        // The card reaches every tab through the flow subscription.
+        if (authorized.command === "chat/auth-sign-in") { chat.requestSignIn(); return; }
+        ctx.runSafely(authorized.command, signOutChat(chat, chatId).then((notice) => ctx.send(notice)));
         return;
       }
       case "chat/auth-pick": {

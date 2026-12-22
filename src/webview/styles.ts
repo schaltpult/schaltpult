@@ -556,6 +556,7 @@ export const PANEL_RULES = `
   .row-rewind-text { margin: 0 0 var(--ui-space-sm); font-size: var(--ui-text-sm); }
   .row-rewind-buttons { display: flex; flex-wrap: wrap; gap: var(--ui-space-xs); }
   .view-menu-group-label { padding: var(--ui-space-xs) var(--ui-space-sm) var(--ui-space-xxs); color: var(--ui-text-muted); font-size: var(--ui-text-xs); font-weight: 600; }
+  .view-menu-account-text { max-width: 260px; padding: var(--ui-space-xxs) var(--ui-space-sm); color: var(--ui-text); font-size: var(--ui-text-xs); overflow-wrap: anywhere; }
   .view-menu-item { display: flex; align-items: center; gap: var(--ui-space-xs); width: 100%; min-height: 28px; padding: 0 var(--ui-space-sm); border: 1px solid transparent; border-radius: var(--ui-radius-control); background: transparent; color: var(--ui-text); font: inherit; font-size: var(--ui-text-sm); text-align: start; cursor: pointer; }
   .view-menu-item::before { content: ""; display: inline-block; width: 1em; flex: none; color: var(--ui-accent-text); }
   .view-menu-item:hover { background: var(--ui-hover); }

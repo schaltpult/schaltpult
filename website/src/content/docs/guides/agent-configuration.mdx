@@ -1,0 +1,201 @@
+---
+title: ACP agent configuration
+description: Install and add Claude Code, Codex, OpenCode 2, Antigravity, Cursor, Copilot, Cline, Kilo and Pi to Schaltpult.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import HostBadge from '../../../components/HostBadge.astro';
+
+Schaltpult runs any agent that speaks the Agent Client Protocol (ACP) over stdio. This page shows how to add popular coding agents: **Claude Code**, **Codex**, **OpenCode 2**, **Google Antigravity**, **Cursor**, **GitHub Copilot**, **Cline**, **Kilo** and **Pi**. For all definition fields and storage locations, see [Configuration](/reference/configuration/).
+
+<Aside type="note" title="Install and set up agents first">
+Schaltpult only launches the command you configure. It does not install an agent or complete its sign-in. Install each agent and finish its provider or account setup before you add it here.
+</Aside>
+
+| Agent | Install | `command` | `args` |
+|---|---|---|---|
+| Claude Code | `npm install -g @agentclientprotocol/claude-agent-acp` | `claude-agent-acp` | none |
+| Cline | `npm install -g cline` | `cline` | `["--acp"]` |
+| Codex | `npm install -g @agentclientprotocol/codex-acp` | `codex-acp` | none |
+| Cursor | `curl https://cursor.com/install -fsS \| bash` | `cursor-agent` | `["acp"]` |
+| GitHub Copilot | `npm install -g @github/copilot` | `copilot` | `["--acp"]` |
+| Google Antigravity | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy` | `["acp", "--process-per-session"]` |
+| Kilo | `npm install -g @kilocode/cli` | `kilo` | `["acp"]` |
+| OpenCode 2 | `npm install -g @opencode/cli` | `opencode2` | `["acp"]` |
+| Pi | `curl -fsSL https://pi.dev/install.sh \| sh && npm install -g pi-acp` | `pi-acp` | none |
+
+The command and arguments are passed to the agent as a literal argv array; no shell interprets them. Like any agent, these run under your user account and credentials. See [Security and sandboxing](/security/).
+
+## Add the definitions
+
+### In VS Code
+
+<HostBadge host="vscode" />
+
+Add the definitions to `schaltpult.agents` in your `settings.json`, or use **Schaltpult: Add Agent Configuration** from the Command Palette and the Agents view's **Edit Agent** row action:
+
+```json title="settings.json"
+"schaltpult.agents": {
+  "claude-code": { "command": "claude-agent-acp", "displayName": "Claude Code" },
+  "codex": { "command": "codex-acp", "displayName": "Codex" },
+  "opencode2": { "command": "opencode2", "args": ["acp"], "displayName": "OpenCode 2" },
+  "antigravity": { "command": "agy", "args": ["acp", "--process-per-session"], "displayName": "Google Antigravity" },
+  "cursor": { "command": "cursor-agent", "args": ["acp"], "displayName": "Cursor" },
+  "copilot": { "command": "copilot", "args": ["--acp"], "displayName": "GitHub Copilot" },
+  "cline": { "command": "cline", "args": ["--acp"], "displayName": "Cline" },
+  "kilo": { "command": "kilo", "args": ["acp"], "displayName": "Kilo" },
+  "pi": { "command": "pi-acp", "displayName": "Pi" }
+}
+```
+
+### In the web app
+
+<HostBadge host="webapp" />
+
+Use the **Agent management** drawer, or write the global file at `~/.config/schaltpult/agents.json` (or the path in `SCHALTPULT_CONFIG`):
+
+```json title="~/.config/schaltpult/agents.json"
+{
+  "claude-code": { "command": "claude-agent-acp", "displayName": "Claude Code" },
+  "codex": { "command": "codex-acp", "displayName": "Codex" },
+  "opencode2": { "command": "opencode2", "args": ["acp"], "displayName": "OpenCode 2" },
+  "antigravity": { "command": "agy", "args": ["acp", "--process-per-session"], "displayName": "Google Antigravity" },
+  "cursor": { "command": "cursor-agent", "args": ["acp"], "displayName": "Cursor" },
+  "copilot": { "command": "copilot", "args": ["--acp"], "displayName": "GitHub Copilot" },
+  "cline": { "command": "cline", "args": ["--acp"], "displayName": "Cline" },
+  "kilo": { "command": "kilo", "args": ["acp"], "displayName": "Kilo" },
+  "pi": { "command": "pi-acp", "displayName": "Pi" }
+}
+```
+
+The server reads the file at startup, so restart it after editing the file by hand. The drawer applies changes immediately.
+
+## Claude Code
+
+Claude Code connects through the **claude-agent-acp** adapter, which wraps the Claude Agent SDK.
+
+```bash
+npm install -g @agentclientprotocol/claude-agent-acp
+```
+
+- **Command:** `claude-agent-acp`, no arguments. Without a global install, use `command: "npx"` with `args: ["-y", "@agentclientprotocol/claude-agent-acp"]`.
+- **Requirements:** Node.js 22 or newer for the npm package. Standalone executables that bundle the Claude CLI are attached to the adapter's GitHub releases.
+- **Sign-in:** the adapter reuses an existing Claude Code sign-in. If there is none, sign in from a terminal with `claude-agent-acp --cli auth login --claudeai` (Claude subscription) or `claude-agent-acp --cli auth login --console` (Anthropic Console), or run `claude-agent-acp --cli` and use `/login` there. In VS Code, the chat's auth card can launch the terminal sign-in for you.
+
+## Codex
+
+Codex connects through the **codex-acp** adapter, which bundles a compatible `@openai/codex`.
+
+```bash
+npm install -g @agentclientprotocol/codex-acp
+```
+
+- **Command:** `codex-acp`, no arguments. Without a global install, use `command: "npx"` with `args: ["-y", "@agentclientprotocol/codex-acp"]`.
+- **Sign-in:** the chat's auth card offers ChatGPT login or sign-in with an API key. The key method reads `CODEX_API_KEY`, then `OPENAI_API_KEY`, from the definition's `env`; for example `"env": { "CODEX_API_KEY": "..." }`. On a remote or headless machine, set `"env": { "NO_BROWSER": "1" }` to hide the browser-based ChatGPT login.
+
+## OpenCode 2
+
+Install OpenCode 2 with one of:
+
+```bash
+npm install -g @opencode/cli
+# or
+curl -fsSL https://opencode.ai/v2/install | bash
+# or (macOS and Linux)
+brew install anomalyco/tap/opencode-v2
+```
+
+The package installs the same binary under both `opencode` and `opencode2`; the definitions above use `opencode2`.
+
+- **Command:** `opencode2` with `args: ["acp"]`. If you already have `opencode` on `PATH`, it is the same command.
+- **Sign-in:** OpenCode uses the provider credentials it already has. Run `opencode auth login` in a terminal before starting a chat, especially in the web app.
+- **Troubleshooting:** if the process exits or writes invalid protocol output, start it with logs enabled by using `args: ["--print-logs", "acp"]`. Logs go to stderr; stdout carries only ACP messages.
+
+## Google Antigravity
+
+Antigravity's command-line interface (CLI), `agy`, includes an ACP server.
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+```
+
+The installer places `agy` in `~/.local/bin`. Windows installers are in the Antigravity documentation.
+
+- **Command:** `agy` with `args: ["acp", "--process-per-session"]`. The flag serves each session from an isolated worker process, which matches the ACP Registry configuration. `args: ["acp"]` also works.
+- **Sign-in:** run `agy login` once, or `agy login --no-browser` over SSH. ACP sessions reuse the cached credentials. To use a Gemini key instead, set `GEMINI_API_KEY` in the definition's `env`.
+- **Troubleshooting:** run `agy acp --help` to confirm that the installed version includes ACP. Server logs are written to `~/.gemini/antigravity-cli/log/acp-*.log`.
+
+## Cursor
+
+Cursor's CLI installer provides `cursor-agent`, which is also linked as `agent` in recent versions.
+
+```bash
+curl https://cursor.com/install -fsS | bash
+```
+
+- **Command:** `cursor-agent` with `args: ["acp"]`.
+- **Sign-in:** run `cursor-agent login` once. Set `NO_OPEN_BROWSER=1` for headless sign-in. To use a key instead, set `CURSOR_API_KEY` or `GROK_BUILD_API_KEY` in the definition's `env`.
+- **Grok Build:** Cursor's site now promotes the unified Grok Build installer (`curl -fsSL https://x.ai/cli/unified/install.sh | bash`), which provides `agent` and runs ACP with `command: "agent"` and `args: ["agent", "stdio"]`.
+
+## GitHub Copilot
+
+GitHub Copilot CLI includes an ACP server in public preview.
+
+```bash
+npm install -g @github/copilot
+# or
+curl -fsSL https://gh.io/copilot-install | bash
+```
+
+- **Command:** `copilot` with `args: ["--acp"]`. The default transport is stdio; add `--stdio` to make it explicit.
+- **Sign-in:** an active GitHub Copilot subscription is required. Launch `copilot` once and run `/login`, or set a fine-grained personal access token with the Copilot Requests permission in `GH_TOKEN` or `GITHUB_TOKEN` in the definition's `env`. ACP sessions with a configured bring-your-own-key provider can run without GitHub login.
+
+## Cline
+
+Cline CLI shares its agent core with the Cline editor extensions.
+
+```bash
+npm install -g cline
+```
+
+- **Command:** `cline` with `args: ["--acp"]`. Without a global install, use `command: "npx"` with `args: ["-y", "cline", "--acp"]`.
+- **Sign-in:** run `cline auth` once to sign in with Cline, a ChatGPT subscription or a provider key. For a scripted provider setup, use `cline auth --provider <id> --apikey <key> --modelid <model>`.
+
+## Kilo
+
+Kilo Code's CLI is a fork of OpenCode and includes an ACP server, `kilo acp`.
+
+```bash
+npm install -g @kilocode/cli
+# or
+curl -fsSL https://kilo.ai/cli/install | bash
+```
+
+- **Command:** `kilo` with `args: ["acp"]`. Without a global install, use `command: "npx"` with `args: ["-y", "@kilocode/cli", "acp"]`.
+- **Sign-in:** run `kilo` once and use `/connect` to add provider credentials, or manage them with `kilo auth`. Configuration lives under `~/.config/kilo/`.
+- **Troubleshooting:** pass the global `--print-logs` flag before `acp` (`args: ["--print-logs", "acp"]`) to write logs to stderr.
+
+## Pi
+
+Pi does not include an ACP server itself. It connects through the community **pi-acp** adapter, which adds ACP support by spawning `pi --mode rpc`.
+
+```bash
+# Pi coding agent (or: npm install -g --ignore-scripts @earendil-works/pi-coding-agent)
+curl -fsSL https://pi.dev/install.sh | sh
+# ACP adapter
+npm install -g pi-acp
+```
+
+- **Command:** `pi-acp`, no arguments. Without a global install, use `command: "npx"` with `args: ["-y", "pi-acp"]`.
+- **Requirements:** install Pi separately and make sure `pi` is on `PATH`. Pi requires Node.js 22.19 or newer and stores its configuration in `~/.pi/agent/`.
+- **Sign-in:** configure Pi separately for your model providers, or run `pi` and use `/login`. The adapter also supports a terminal sign-in with `pi-acp --terminal-login`; run it in a terminal, especially in the web app.
+
+## After adding an agent
+
+1. Launch the agent and accept the consent prompt for its exact `(name, command, args)` identity.
+2. If the command cannot be found (`spawn ENOENT`), check that the host's `PATH` includes the tool's install directory or use an absolute path. See [Troubleshooting](/guides/troubleshooting/).
+3. The Claude Code and Codex adapters also serve ACP v2 (Preview). Add `"protocol": "auto"` to either definition to try v2 first and fall back to v1 when the agent only speaks v1. OpenCode 2 serves ACP v1.
+
+<Aside type="tip">
+Use **Debug Agents Config** in VS Code, or the web app's **Diagnostics** drawer, to inspect the resolved definitions and launch events. Environment values are not shown in diagnostics.
+</Aside>

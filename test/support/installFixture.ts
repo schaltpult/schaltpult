@@ -156,7 +156,7 @@ export function createInstallFixture(): InstallFixture {
   // branch is skipped ("No source checkout") and the test exercises the
   // manual fallback deterministically.
   const script = path.join(sandbox, "install-vsix.sh");
-  writeFileSync(script, readFileSync(path.resolve(__dirname, "../../../install-vsix.sh")));
+  writeFileSync(script, readFileSync(path.resolve(__dirname, "../../../scripts/install-vsix.sh")));
 
   // Failure-injection wrappers. Real binaries are exec'd through; a marker
   // file under the fixture root turns the next matching call into a failure.

@@ -81,7 +81,11 @@ export default defineConfig({
         },
         {
           label: 'Guides',
-          items: [{ slug: 'guides/webapp' }, { slug: 'guides/troubleshooting' }],
+          items: [
+            { slug: 'guides/webapp' },
+            { label: 'Agent configuration', slug: 'guides/agent-configuration' },
+            { slug: 'guides/troubleshooting' },
+          ],
         },
         {
           label: 'Reference',

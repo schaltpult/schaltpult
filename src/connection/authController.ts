@@ -8,6 +8,7 @@
 
 import { createAuthFlowCore } from "./authFlow.js";
 import type { AuthFlow, AuthFlowHandle, AuthFlowPhase, AuthTerminal, TerminalLaunch } from "./authFlow.js";
+import type { ConfirmTerminalLaunch } from "./terminalLaunchReview.js";
 import type { Log } from "../util/log.js";
 
 /** What the controller needs from the owning chat. */
@@ -19,6 +20,8 @@ export type AuthControllerDeps = {
   createTerminal(launch: TerminalLaunch): AuthTerminal;
   onDidCloseTerminal(callback: (terminal: AuthTerminal) => void): void;
   captureShellEnv(): NodeJS.ProcessEnv;
+  /** Asks before a terminal method that adds arguments or variables runs. */
+  confirmLaunch?: ConfirmTerminalLaunch;
   /** Card updates: fired on flow create/state change/retire (undefined). */
   onFlowChange?(
     chatId: string,
@@ -29,6 +32,9 @@ export type AuthControllerDeps = {
 export type AuthController = {
   /** Aggregate RPC-error hook: begins a flow when the error is auth-required. */
   notifyRpcError(chat: AuthChatHandle, error: unknown): void;
+  /** Show the card without a failed request; no method starts by itself. */
+  offer(chat: AuthChatHandle): void;
+  withdrawOffer(chatId: string): void;
   /** User picked a method from the card. */
   selectMethod(chatId: string, methodId: string): void;
   /** Card Cancel: aborts a running flow (closing the chat) or clears a pick. */
@@ -58,6 +64,7 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
         createTerminal: (launch) => deps.createTerminal(launch),
         onDidCloseTerminal: (callback) => deps.onDidCloseTerminal(callback),
         captureShellEnv: () => deps.captureShellEnv(),
+        ...(deps.confirmLaunch !== undefined ? { confirmLaunch: deps.confirmLaunch } : {}),
       },
       manualGuidance: false,
       onFailure: "close-unless-retained",
@@ -67,6 +74,8 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
 
   return {
     notifyRpcError: core.notifyRpcError,
+    offer: core.offer,
+    withdrawOffer: core.withdrawOffer,
 
     selectMethod(chatId, methodId) {
       core.select(chatId, methodId);
@@ -76,7 +85,8 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
       const flow = core.flowOf(chatId);
       if (!flow) return;
       core.releaseAutoRetry(chatId);
-      if (flow.state === "waiting-pick") {
+      const running = flow.state === "agent-running" || flow.state === "terminal-waiting";
+      if (flow.state === "waiting-pick" || (flow.offered && !running)) {
         core.retire(chatId);
         return;
       }

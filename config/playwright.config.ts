@@ -10,7 +10,8 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
-  testDir: "test/browser",
+  testDir: "../test/browser",
+  outputDir: "../test-results",
   // 48-02: the native-duplication proof runs only via playwright.proof.config.ts.
   // 49.1-05: the harness-cleanup proof runs only via playwright.harnessProof.config.ts.
   testIgnore: ["**/webapp/**", "**/proof/**", "**/harnessProof/**", "**/soakBudgets.spec.ts"],

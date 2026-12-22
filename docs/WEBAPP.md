@@ -1547,16 +1547,23 @@ open. The **Projects** drawer is the project catalog and setup surface only.
 
 ## Sign-in
 
-The standalone v1 profile omits terminal authentication
-(`clientCapabilities.auth.terminal` is absent); the shared v2 initialize always
-advertises `auth: { terminal: {} }` even though the browser host has no terminal
-seam. In both versions terminal-type methods are manual guidance only — never
+The web app does not advertise terminal authentication on v1 or v2: it has no
+terminal, and adding one would need `node-pty` (D-49). If an agent lists a
+terminal-type method anyway, it is manual guidance only — never
 executed by the browser — and only agent-type methods can run. A supported
 agent method authenticates on the owning connection, and every tab viewing that
 chat sees the same flow: one tab answers, all tabs follow. A single agent
 method may start automatically; with several methods the card waits for an
 explicit pick.
 
+- **Account.** For an agent that reports its status or accepts sign-out, the View
+  menu shows the account with `Sign in…` or `Sign out…`; sign-out asks first. An
+  agent that reports that the user is signed out gets the sign-in card at once,
+  but no method starts until one is picked, and `Cancel sign-in` closes the card.
+- **No method listed.** An agent whose only login needs a terminal may list no
+  method here. The card then says to sign in with the agent's own command-line
+  tool; `Reconnect` starts a new connection, which picks the sign-in up or asks
+  again.
 - **Explicit retry.** `Retry sign-in` re-runs a method; `Retry establishment`
   re-runs only an establishment the host retained (a gated historical open or
   reconnect restore). An explicit retry never replays a failed prompt, and a
@@ -1772,7 +1779,7 @@ profile is unchanged.
 - To regenerate them, run:
 
   ```sh
-  npx playwright test -c playwright.webapp.config.ts test/browser/webapp/visual.spec.ts --update-snapshots
+  npx playwright test -c config/playwright.webapp.config.ts test/browser/webapp/visual.spec.ts --update-snapshots
   ```
 
   Then run the spec three times without `--update-snapshots`; all three must

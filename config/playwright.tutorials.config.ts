@@ -5,7 +5,8 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
-  testDir: "scripts/tutorials",
+  testDir: "../scripts/tutorials",
+  outputDir: "../test-results",
   testMatch: "*.tutorial.ts",
   timeout: 300_000,
   // One at a time: two headless VS Code windows side by side have crashed the renderer.

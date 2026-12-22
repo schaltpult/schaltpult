@@ -58,7 +58,7 @@ async function readSettledEvidence() {
 
 async function main() {
   runner = spawn(process.execPath, [
-    RUNNER, "test", "--config", "playwright.harnessProof.config.ts",
+    RUNNER, "test", "--config", "config/playwright.harnessProof.config.ts",
   ], {
     cwd: ROOT,
     env: { ...process.env, HARNESS_CLEANUP_EVIDENCE: evidencePath },

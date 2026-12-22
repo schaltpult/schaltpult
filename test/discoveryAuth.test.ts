@@ -307,6 +307,19 @@ describe("06.2-08 Task 2: terminal choice, cancellation and stale completion mat
     }
   });
 
+  it("declining the launch review runs nothing and keeps the leaf", async () => {
+    const h = await activatedHarness(terminalOpts({ quickPick: async (items) => items[0], declineTerminal: true }));
+    try {
+      await parkedAuthLeaf(h);
+      await h.commands.get("schaltpult.treeAuthenticate")!({ agentName: h.agentName, cwd: h.cwd });
+      await h.turn();
+      assert.equal(h.terminalLaunches.length, 0);
+      assert.deepEqual(labelsOf(h), ["Authentication required"]);
+    } finally {
+      await h.deactivate();
+    }
+  });
+
   it("terminal creation failure retires the flow with feedback and never leaks env values into logs", async () => {
     const h = await activatedHarness(terminalOpts({
       quickPick: async (items) => items[0],

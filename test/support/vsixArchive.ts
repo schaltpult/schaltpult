@@ -34,7 +34,7 @@ export function vsixVersion(): string {
 
 export function vsixPath(): string {
   const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  return join(ROOT, `${manifest.name}-${vsixVersion()}.vsix`);
+  return join(ROOT, "artifacts", `${manifest.name}-${vsixVersion()}.vsix`);
 }
 
 function powerShell(script: string, args: string[]): string {

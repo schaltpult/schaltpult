@@ -170,7 +170,7 @@ const childCancelWork = projectBound<"child/cancel-work">((envelope, ctx) => {
   };
 });
 
-const chatAuthIntent = projectBound<"chat/auth-pick" | "chat/auth-cancel">((envelope, ctx) => {
+const chatAuthIntent = projectBound<"chat/auth-pick" | "chat/auth-cancel" | "chat/auth-sign-in" | "chat/auth-sign-out">((envelope, ctx) => {
   // The shared intent validator owns the flow-state and method-id gate.
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
@@ -304,6 +304,8 @@ export const PANEL_INTENT_AUTHORIZERS = {
   "child/cancel-work": childCancelWork,
   "chat/auth-pick": chatAuthIntent,
   "chat/auth-cancel": chatAuthIntent,
+  "chat/auth-sign-in": chatAuthIntent,
+  "chat/auth-sign-out": chatAuthIntent,
   "chat/reconnect": chatRecoveryIntent,
   "recovery/retry": chatRecoveryIntent,
   "recovery/new-session": chatRecoveryIntent,

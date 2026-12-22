@@ -1,6 +1,6 @@
 'use strict';
 // Mocha root hook: run only tests whose manifest bucket is selected.
-// Loaded by .mocharc.tiers.json (via .mocharc.tiers.cjs, which also limits the
+// Loaded by config/.mocharc.tiers.json (via config/.mocharc.tiers.cjs, which also limits the
 // spec to files holding a selected key); the full test:unit:all run does not use it.
 const { readFileSync } = require('node:fs');
 const path = require('node:path');

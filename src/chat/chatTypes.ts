@@ -36,7 +36,8 @@ import type { RegisterPendingInteraction } from "../connection/agentRequestTypes
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import type { AnsweredElicitation, AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
 import type { Log } from "../util/log.js";
-import type { BackgroundItemView } from "../wire/protocol.js";
+import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
+import type { AuthStatus } from "../connection/authStatus.js";
 
 export type OutEnvelope = { chatId: string; rev: number; op: TimelineOp };
 export type UpdateParams = { sessionId?: unknown; update?: unknown };
@@ -54,6 +55,8 @@ export type ChatHooks = {
   dismissInteraction(requestId: string | number, scope?: RequestOwnerScope): void;
   /** Elicitation/complete notification (URL cards, opaque id). */
   completeElicitation?(elicitationId: string): void;
+  /** `auth/status_update`: the connection's new authentication status. */
+  authStatusUpdated?(status: unknown): void;
 };
 
 export type ChatAggregateDeps = {
@@ -74,6 +77,13 @@ export type ChatAggregateDeps = {
   /** Explicit auth-required code only (-32000) — the sole auth signal a failed prompt turn may act on. */
   isAuthRequired(error: unknown): boolean;
   onRpcError?(error: unknown): void;
+  /** Show the sign-in card without a failed request: the agent reported that the user
+   * is signed out, or the user asked to sign in. Never starts a method by itself. */
+  onSignInOffer?(): void;
+  /** The host's sign-in card also helps when the agent lists no method (web app). */
+  signInWithoutMethods?: boolean;
+  /** The agent reports that no sign-in is needed any more. */
+  onSignInOfferWithdrawn?(): void;
   onGenerationRetire?(identity: ConnectionIdentity): void;
   /** Lifecycle events (connect/disconnect/error/spawn mechanism). */
   telemetry?: Telemetry;
@@ -120,7 +130,7 @@ export type ChatAggregateDeps = {
   messages?: ChatMessagePort;
   log: Log;
   emit(envelope: OutEnvelope): void;
-  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work; empty = none/not reported. */ background?: readonly BackgroundItemView[]; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean; /** Host fact: the whole chat can be forked now. */ forkOffered?: boolean }): void;
+  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work; empty = none/not reported. */ background?: readonly BackgroundItemView[]; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean; /** Host fact: the whole chat can be forked now. */ forkOffered?: boolean; /** Host fact: see `account()`. */ account?: AuthAccountView | null }): void;
   /** Per-chat inactivity watchdog factory — the composition root
    * injects clock/timer/policy; absent = no watchdog (pure observation is
    * optional and never operational). */
@@ -243,6 +253,13 @@ export type ChatAggregate = {
    * this chat ever supported it. */
   forkOffered(): boolean | undefined;
   authenticate(methodId: string): Promise<void>;
+  /** The agent's account on this connection; null = nothing to show now, undefined =
+   * no connection of this chat ever reported or accepted anything. */
+  account(): AuthAccountView | null | undefined;
+  /** The user asked to sign in: show the card. */
+  requestSignIn(): void;
+  /** `logout`: ends the agent's authenticated state. */
+  signOut(): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Close under a retirement reason — the registry passes "shutdown"
    * (skip the optional session/close, start the kill synchronously). */
   close(reason?: RetirementReason): Promise<void>;
@@ -327,6 +344,8 @@ export type ChatAggregate = {
     sendNowDefault: boolean;
     /** Host fact: see `forkOffered()`. */
     forkOffered?: boolean;
+    /** Host fact: see `account()`. */
+    account?: AuthAccountView | null;
     /** The captured-cancel identity of the live turn. */
     turnIdentity: TurnIdentity;
   };
@@ -423,6 +442,10 @@ export type GenerationOwner = {
   retirement?: Promise<void>;
   /** §2.4 record from THIS connection's initialize result — never inferred. */
   capabilities?: PeerCapabilities;
+  /** The latest authentication status of this connection; a new one replaces it. */
+  authStatus?: AuthStatus;
+  /** The user signed out here, so the sign-in card is not offered unasked. */
+  signedOutHere?: boolean;
   /** RequestIds whose card was reachability-cancelled BEFORE the
    * wire's trackAgentRequest landed — the tracker entry settles cancelled
    * the moment it registers (never parked unreachable). */

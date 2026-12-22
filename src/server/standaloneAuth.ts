@@ -40,6 +40,11 @@ export type StandaloneAuthRetry = "retried" | "no-flow" | "in-flight" | "no-reta
 
 export type StandaloneAuthFlow = {
   notifyRpcError(handle: StandaloneAuthHandle, error: unknown): void;
+  /** Show the card without a failed request; no method starts by itself. */
+  offer(handle: StandaloneAuthHandle): void;
+  withdrawOffer(chatId: string): void;
+  /** Manual sign-in ends with a reconnect; the new connection raises a card if it still needs one. */
+  connectionReplaced(chatId: string): void;
   /** Runs one agent method. False = the id is not selectable on this flow. */
   pick(chatId: string, methodId: string): boolean;
   /** Aborts only the current attempt; the flow (and chat) survive. */
@@ -98,6 +103,11 @@ export function createStandaloneAuthFlow(deps: StandaloneAuthDeps): StandaloneAu
 
   return {
     notifyRpcError: core.notifyRpcError,
+    offer: core.offer,
+    withdrawOffer: core.withdrawOffer,
+    connectionReplaced(chatId) {
+      if (core.flowOf(chatId)?.state === "manual-waiting") core.retire(chatId);
+    },
 
     pick: core.select,
 
@@ -105,6 +115,10 @@ export function createStandaloneAuthFlow(deps: StandaloneAuthDeps): StandaloneAu
       const flow = core.flowOf(chatId);
       if (flow === undefined) return;
       core.releaseAutoRetry(chatId);
+      if (flow.offered && flow.state !== "agent-running") {
+        core.retire(chatId); // nothing waits for this card
+        return;
+      }
       switch (flow.state) {
         case "agent-running":
           core.invalidateAttempt(flow);
@@ -128,6 +142,10 @@ export function createStandaloneAuthFlow(deps: StandaloneAuthDeps): StandaloneAu
     dismiss(chatId) {
       const flow = core.flowOf(chatId);
       if (flow === undefined || flow.dismissed) return;
+      if (flow.offered && flow.state !== "agent-running") {
+        core.retire(chatId);
+        return;
+      }
       flow.dismissed = true;
       core.publish(flow);
     },

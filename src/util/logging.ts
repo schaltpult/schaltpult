@@ -113,6 +113,28 @@ export function redactTrafficFrameText(text: string): string {
   return copied === 0 ? text : out + text.slice(copied);
 }
 
+/** `auth/status` answers and `auth/status_update` name the user's accounts: `name`,
+ * `email` and `organization` never reach a log. Every other frame is returned as is. */
+function redactAccounts(frame: string): string {
+  if (!/"accounts"/.test(frame)) return frame;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(frame);
+  } catch {
+    return frame;
+  }
+  if (!isObjectLike(parsed)) return frame;
+  const status = isObjectLike(parsed.result) ? parsed.result : parsed.params;
+  if (!isObjectLike(status) || typeof status.state !== "string" || !Array.isArray(status.accounts)) return frame;
+  for (const account of status.accounts as unknown[]) {
+    if (!isObjectLike(account)) continue;
+    for (const key of ["name", "email", "organization"]) {
+      if (account[key] !== undefined && account[key] !== null) account[key] = "[omitted]";
+    }
+  }
+  return JSON.stringify(parsed);
+}
+
 /** JSON-RPC ids are strings/numbers/null by convention; a hostile agent can
  * send any JSON value. Format total, never throw. */
 function formatId(id: unknown): string {
@@ -186,7 +208,7 @@ export function renderTrafficLine(prefix: string, direction: TrafficDirection, f
   const cls = classifyTrafficFrame(frame);
   const body = cls === "RAW"
     ? `RAW ${redactTrafficFrameText(frame)}`
-    : `${direction} ${cls} ${redactTrafficFrameText(frame)}`;
+    : `${direction} ${cls} ${redactTrafficFrameText(redactAccounts(frame))}`;
   return prefix.length === 0 ? body : `${prefix} ${body}`;
 }
 

@@ -28,6 +28,7 @@ export type AuthCard = {
 const AUTH_MANUAL_HEADING = "Manual sign-in";
 const AUTH_MANUAL_GUIDANCE = "The browser cannot run or observe this process. Run the command in an external terminal, then retry.";
 const AUTH_MANUAL_WAITING_GUIDANCE = "The browser cannot run or observe this process. Run the command in an external terminal, then retry establishment.";
+const AUTH_NO_METHOD_GUIDANCE = "This agent lists no sign-in method that works here. Sign in with the agent's own command-line tool on the machine that runs it, then reconnect. Reconnecting stops an answer that is still running.";
 const AUTH_AGENT_FAILURE_GUIDANCE = "The agent did not confirm a successful sign-in. Retry sign-in to try again, or cancel.";
 const AUTH_ESTABLISHMENT_FAILURE_GUIDANCE = "Sign-in may have completed in the terminal, but the browser cannot observe the external process. The next establishment attempt is the only confirmation.";
 const AUTH_NO_RETENTION_GUIDANCE = "No establishment is retained, so there is nothing to retry. Sign in again from the agent's request, or dismiss this card.";
@@ -267,7 +268,8 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
 
     if (m.state === "manual-waiting" || m.state === "auth-failed") {
       const guidance = h("div", failing ? "auth-guidance auth-guidance-failure" : "auth-guidance");
-      guidance.textContent = m.state === "manual-waiting" ? AUTH_MANUAL_WAITING_GUIDANCE
+      guidance.textContent = m.state === "manual-waiting"
+        ? (m.manualMethods ?? []).length === 0 ? AUTH_NO_METHOD_GUIDANCE : AUTH_MANUAL_WAITING_GUIDANCE
         : m.failure === "establishment-failed"
           ? (m.retainedEstablishment === true ? AUTH_ESTABLISHMENT_FAILURE_GUIDANCE : AUTH_NO_RETENTION_GUIDANCE)
           : AUTH_AGENT_FAILURE_GUIDANCE;
@@ -318,6 +320,10 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
         const retry = authButton("Retry establishment");
         retry.addEventListener("click", () => ctx.emit("chat/auth-retry", { chatId: m.chatId }));
         card.appendChild(retry);
+      } else if (manualMethods.length === 0) {
+        const reconnect = authButton("Reconnect", true);
+        reconnect.addEventListener("click", () => ctx.emit("chat/reconnect", { chatId: m.chatId }));
+        card.appendChild(reconnect);
       }
       const dismiss = authButton("Dismiss sign-in");
       dismiss.addEventListener("click", () => ctx.emit("chat/auth-dismiss", { chatId: m.chatId }));

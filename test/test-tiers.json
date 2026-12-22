@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 1877,
-    "E": 6486,
+    "P": 1900,
+    "E": 6492,
     "R": 394
   },
   "defaulted": [],
@@ -94,6 +94,32 @@
     },
     "test/activationVersionLog.test.ts": {
       "activation version log > writes the packaged build version to the Schaltpult channel": "E"
+    },
+    "test/agentAccount.test.ts": {
+      "account commands in the VS Code panel > routes sign-out to the chat and shows its refusal": "E",
+      "account menu > asks before it signs out, and an unchanged account keeps the question open": "P",
+      "agent account on a chat > asks only an agent that advertises status, and shows nothing otherwise": "P",
+      "agent account on a chat > does not offer a card without a method": "P",
+      "agent account on a chat > is not ready while a terminal sign-in replaces a working connection": "P",
+      "agent account on a chat > offers help without a method where the host has some": "P",
+      "agent account on a chat > offers sign-in once per sign-out by the agent, and withdraws it": "P",
+      "agent account on a chat > reports a refused sign-out and keeps the account": "P",
+      "agent account on a chat > signs out without asking to sign in again, and reads the status again after sign-in": "P",
+      "agent account on a chat > works for an agent with logout but no status": "P",
+      "authentication status payload > does not claim a terminal for the web app on v2": "P",
+      "authentication status payload > keeps account details out of traffic lines and leaves other frames alone": "P",
+      "authentication status payload > maps the capabilities of both versions": "P",
+      "authentication status payload > reads unknown states as unknown and drops malformed accounts": "P",
+      "authentication status payload > shows the accounts in use, or all when none is marked": "P",
+      "offered sign-in card > becomes the card of a request that really failed": "P",
+      "offered sign-in card > can be closed in the browser, and withdrawn": "P",
+      "offered sign-in card > keeps the card after a failed terminal": "P",
+      "offered sign-in card > keeps the card and the chat when the method fails": "P",
+      "offered sign-in card > launches nothing when the sign-in was cancelled while the question was open": "P",
+      "offered sign-in card > never starts a method by itself, and cancel only closes the card": "P",
+      "offered sign-in card > shows a manual card without methods in the browser only, until the reconnect": "P",
+      "offered sign-in card > shows a terminal launch first; declining runs nothing, accepting reconnects on exit 0": "P",
+      "terminal launch review > lists what the method adds and names risky variables": "P"
     },
     "test/agentConfig.test.ts": {
       "agentConfig B08 (own-key writes for prototype-named agents) > a constructor-named agent never inherits env from Object.prototype": "E",
@@ -1407,6 +1433,10 @@
       "the native card X is host-relayed: it hides both surfaces, survives a re-presentation and clears on healthy": "E",
       "the warning's settings link asks the host to open the inactivity setting": "E",
       "warning renders honest copy with Cancel turn and Restart while turn truth stays unchanged": "E"
+    },
+    "test/browser/webapp/agentAccount.spec.ts": {
+      "a signed-out agent offers sign-in at once; the View menu shows the account and signs out after a question": "E",
+      "an agent that lists no method says to sign in with its own tool; Reconnect picks the sign-in up": "E"
     },
     "test/browser/webapp/agentsEmpty.spec.ts": {
       "empty agents.json shows the rail message, Add agent opens agent management, and the pre-project rail stays collapsed": "E"
@@ -3903,6 +3933,7 @@
       "06.2-08 Task 2: controller unit matrix (argv/env precedence, scoped cancellation) > terminal argv/env precedence: shell base < agent definition < method, appended element-wise, values never logged": "E",
       "06.2-08 Task 2: terminal choice, cancellation and stale completion matrix > Escape cancels only that flow: the auth leaf stays, repeated clicks never stack pickers": "E",
       "06.2-08 Task 2: terminal choice, cancellation and stale completion matrix > agent definition change mid-pick rejects the stale pick (agent definition identity)": "E",
+      "06.2-08 Task 2: terminal choice, cancellation and stale completion matrix > declining the launch review runs nothing and keeps the leaf": "E",
       "06.2-08 Task 2: terminal choice, cancellation and stale completion matrix > folder change mid-pick rejects the stale pick: no authenticate, no restart": "E",
       "06.2-08 Task 2: terminal choice, cancellation and stale completion matrix > repeated clicks while the picker is open JOIN the live flow — one picker, no stacked flows": "E",
       "06.2-08 Task 2: terminal choice, cancellation and stale completion matrix > retired terminal completion is inert after a folder change": "E",
@@ -8572,7 +8603,7 @@
       "splitter model > steps 8px/32px toward the panel side and resets to the default": "P"
     },
     "test/standaloneAuth.test.ts": {
-      "standalone auth flow (46-01) > a chat with no advertised methods surfaces the error without a flow": "P",
+      "standalone auth flow (46-01) > a chat with no advertised methods gets a manual card, and a reconnect leaves the gate": "P",
       "standalone auth flow (46-01) > a failed agent method settles the chat lifecycle as authFailed": "P",
       "standalone auth flow (46-01) > a failed retry records establishment-failed without replaying anything": "E",
       "standalone auth flow (46-01) > a late authenticate resolution after retire mutates nothing and emits nothing": "E",
@@ -8923,7 +8954,7 @@
       "strict unknown-key policy over every command (FIX-25) > agentsView agents/retry: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentsView agents/toggle-expand: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > chat/option-favorite: the four-key payload is recognized and a forged key is named": "E",
-      "strict unknown-key policy over every command (FIX-25) > covers every command of every surface (95 rows)": "E",
+      "strict unknown-key policy over every command (FIX-25) > covers every command of every surface (97 rows)": "E",
       "strict unknown-key policy over every command (FIX-25) > known-key control: the same payloads without the forged key never fail on an unexpected-field reason": "P",
       "strict unknown-key policy over every command (FIX-25) > panel agent-form/back: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel agent-form/override-accept: an extra unknown key rejects naming the key": "E",
@@ -8937,6 +8968,8 @@
       "strict unknown-key policy over every command (FIX-25) > panel chat/auth-cancel: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/auth-pick: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/auth-return: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/auth-sign-in: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/auth-sign-out: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/auto-approve-toggle: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/cancel-load: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/cancel-turn: an extra unknown key rejects naming the key": "E",

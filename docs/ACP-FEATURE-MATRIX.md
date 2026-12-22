@@ -43,7 +43,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Initialization | Repeating `initialize` before the first other request | — | — | ✓ | — | ❌ | Re-connection uses a new attempt/process instead of repeating initialize. |
 | Initialization | Requests before initialization rejected with `-32600` | ✓ | — | ✓ | — | ✅ | SDK/client behavior; app sends only initialize first. |
 | Initialization | Implementation info (`clientInfo`/`agentInfo`; v2 required `info` with name/title/version) | ✓ | — | ✓ | ✓ | ✅ | Name/version on both versions; v2 sends title "Schaltpult"; v1 clientInfo carries no title. |
-| Capability (client) | `auth.terminal` | ✓ | ✓ | ✓ | ✓ | 🟡 | Native VS Code advertises it on v1 and v2; standalone v1 omits it. Standalone v2 still advertises it (`v2InitializeRequest` always sends `auth.terminal`) even though the browser host has no terminal seam: terminal methods are manual guidance only (`server/standaloneAuth.ts`). |
+| Capability (client) | `auth.terminal` | ✓ | ✓ | ✓ | ✓ | ✅ native / 🟡 standalone | Native VS Code advertises it on v1 and v2. Standalone omits it on both: a terminal would need `node-pty` (D-49). Terminal methods listed anyway are manual guidance. |
 | Capability (client) | `elicitation.form` and `elicitation.url` (explicit per-mode markers) | ✓ | ✓ | ✓ | ✓ | ✅ | Native advertises both; standalone advertises configured modes and omits the group when none. |
 | Capability (client) | `fs.readTextFile` / `fs.writeTextFile` | ✓ | — | removed | ✓ | ❌ | Deliberately not implemented for security reasons: exposing client-side file read/write would let an agent access host files outside the user-visible tool/permission path, so no fs handlers or capability are advertised. |
 | Capability (client) | `terminal` (client `terminal/*` execution) | ✓ | — | removed | ✓ | ❌ | No client terminal handlers or capability advertisement. |
@@ -66,8 +66,8 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Capability (agent) | `sessionCapabilities.additionalDirectories` / v2 `session.additionalDirectories` | ✓ | ✓ | ✓ | ✓ | ❌ | Flag parsed; never sent on setup/list; only agent-reported child directories are displayed. |
 | Capability (agent) | `sessionCapabilities.systemPrompt` including `mode.override` | ✓ | ✓ | ✓ | ✓ | ❌ | Not mapped in capability records and no `systemPrompt` is ever sent. |
 | Capability (agent) | `sessionCapabilities.options` / v2 `session.options` | ✓ | ✓ | ✓ | ✓ | ✅ | Pre-session `session/options` query and initial `configOptions` on setup. |
-| Capability (agent) | `auth.logout` (v1) / non-empty `authMethods` implying `auth/login` + `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | 🟡 | v2 peer exposes `logout` but nothing calls it; no logout UI; v1 logout absent. |
-| Capability (agent) | `auth.status` | ✓ | ✓ | ✓ | ✓ | ❌ | Not mapped or handled; no `auth/status` calls or `auth/status_update` handling. |
+| Capability (agent) | `auth.logout` (v1) / non-empty `authMethods` implying `auth/login` + `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authLogout`; gates "Sign out…" in the View menu. |
+| Capability (agent) | `auth.status` | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authStatus`; gates every `auth/status` call and update. |
 | Capability (agent) | `providers` (configurable LLM providers) | — | draft | — | draft | ❌ | Capability flag parsed only; RFD draft. |
 | Capability (agent) | `quota` | — | draft | — | draft | ❌ | RFD draft; only error-data schema mirrored. |
 | Capability (agent) | `session.fork` | — | draft | — | draft | ✅ | Gates every fork action. |
@@ -75,9 +75,9 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Auth | `authMethods` descriptors (v1 `id`, default type `agent`, `terminal` args/env map; v2 `methodId`, required `type`, env array) | ✓ | ✓ | ✓ | ✓ | ✅ | Validated; malformed entries dropped (incl. duplicate v2 env names, bad args/env). |
 | Auth | `authenticate` (v1) / `auth/login` (v2) | ✓ | ✓ | ✓ | ✓ | ✅ | Chat auth card and discovery auth retry. |
 | Auth | Terminal auth launch (configured agent program + args/env, exit 0, reconnect/reinitialize) | ✓ | ✓ | ✓ | ✓ | ✅ native / 🟡 standalone | Native runs the terminal and relaunches; standalone has no terminal seam and shows manual guidance for terminal methods. |
-| Auth | Terminal launch safety (argv array, no shell, env precedence, env not logged) | ✓ | ✓ | ✓ | ✓ | ✅ | Element-wise argv; env precedence shell < definition < method; env never logged. |
-| Auth | `logout` (v1) / `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | ❌ | See capability row; no product caller. |
-| Auth | `auth/status` and `auth/status_update` | ✓ | ✓ | ✓ | ✓ | ❌ | No references in `src/`. |
+| Auth | Terminal launch safety (argv array, no shell, env precedence, env not logged) | ✓ | ✓ | ✓ | ✓ | ✅ | Element-wise argv; env precedence shell < definition < method; env never logged. Added arguments and variables are shown for approval, risky variables with a warning (`terminalLaunchReview.ts`). A Windows batch file as the agent command is not refused. |
+| Auth | `logout` (v1) / `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | ✅ | View menu, after a confirmation (`chat/agentAccount.ts`). |
+| Auth | `auth/status` and `auth/status_update` | ✓ | ✓ | ✓ | ✓ | ✅ | Account in the View menu; `unauthenticated` offers the sign-in card. Chat connections only, not history listings. |
 | Auth | `-32000` Authentication required handling and retry after sign-in | ✓ | — | ✓ | ✓ | ✅ | Error routing (`util/errors.ts`), auth flow, one retry after successful sign-in. |
 | Auth | Auth failure during v2 work (`stopReason: "error"` with `error.code: -32000`) | — | — | ✓ | ✓ | ✅ | Idle error stop reason becomes an agent failure record; no automatic resubmission. |
 | Session | `session/new` (v1 requires `mcpServers`; v2 optional), cwd, config options | ✓ | — | ✓ | — | ✅ | Lazy session creation on first send; v1 sends `mcpServers: []`; v2 omits it; pending option picks sent. |
@@ -235,9 +235,9 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 
 ## Headline gaps and oddities
 
-- **Gaps by feature**: no client filesystem/terminal methods (correctly not advertised), no `auth/status`, no `logout` surface, no session deletion, no MCP server configuration, no `additionalDirectories` or `systemPrompt`, no compaction rendering, no boolean config option control, no plan operations on v1.
+- **Gaps by feature**: no client filesystem/terminal methods (correctly not advertised), no session deletion, no MCP server configuration, no `additionalDirectories` or `systemPrompt`, no compaction rendering, no boolean config option control, no plan operations on v1.
 - **v1 capability mismatch**: v1 advertises `subagents` but not `plan`, `session.notices`, or `session.compaction`; the v1 mirror still accepts the associated update variants, so they land as `Unsupported update` diagnostic rows.
 - **v2 partial surfaces**: `tool_call_update.name` and `terminal_update.size` are parsed but not rendered, `session` tool-content references show as a generic label, and root idle-state `usage` is dropped.
 - **v2 slash commands**: `available_commands_update` entries go through the shared v1 parser without filtering `type`, so `skill`/custom commands are shown as slash commands; setup responses do filter to `type:"command"`, and `otherTypes` is computed but never read.
 - **Held-prompt cancel**: gated by the private `dev.schaltpult/heldPromptCancel` marker on `session.prompt._meta` (v2 only); the cancel itself is the standard `$/cancel_request` the SDK emits when the prompt request's abort signal fires.
-- **Host difference**: standalone v1 omits `auth.terminal`; standalone URL/form elicitation support is configurable and unsupported modes are auto-cancelled (native keeps unknown modes tracked).
+- **Host difference**: standalone omits `auth.terminal` on v1 and v2; standalone URL/form elicitation support is configurable and unsupported modes are auto-cancelled (native keeps unknown modes tracked).

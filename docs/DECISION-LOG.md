@@ -145,6 +145,32 @@ Status: all entries are active unless listed under **Superseded decisions**.
   port; no multi-user accounts, password reset, session TTL UI, TLS termination
   or logout button UI. Source: `temp/user-pw-auth-proposal.md` §8 (confirmed
   decisions), 2026-12-18.*
+- **D-48 — The agent's sign-in is shown and ended per connection, in both
+  hosts.** `auth/status` is asked after `initialize` and again after a sign-in or
+  sign-out, only from an agent that advertises it; `auth/status_update` replaces
+  the snapshot; unknown states read as `unknown`. The View menu shows the account
+  with "Sign in…" or "Sign out…" (v1 needs `auth.logout`; on v2 a non-empty
+  `authMethods` is enough). An agent that reports `unauthenticated` gets the
+  sign-in card before a request fails, but no method starts by itself and closing
+  or failing that card never closes the chat. Sign-out asks first, because the
+  agent may end running sessions, and does not raise the card again. Accounts are
+  display only: name, email and organization are not logged and are removed from
+  captured traffic. In VS Code a terminal sign-in shows the arguments and
+  variables the agent adds and waits for approval, with a warning for variables
+  such as `PATH` or `NODE_OPTIONS`. Source: 2026-12-22 user decision.*
+- **D-49 — Terminal sign-in does not run in the web app, because it needs
+  `node-pty`.** Running an agent's interactive login from the browser needs a real
+  pseudo-terminal on the server. Node has none built in, so it would take
+  `node-pty`, a native module that has to be compiled or shipped per platform and
+  Node version, plus a browser terminal and input, resize and cleanup handling.
+  That cost is not accepted for a step the user can do in their own terminal. The
+  web app therefore does not advertise `auth.terminal` on v1 or v2 (v2 claimed it
+  before). If an agent lists a terminal method anyway, the card shows the command
+  to copy. Consequence: an agent that offers only terminal sign-in may list no
+  method in the web app (Claude's ACP adapter 0.119.0 does this). The card then says
+  to sign in with the agent's own CLI and offers Reconnect. Source: 2026-12-22 user
+  decision.*
+
 ## 3. Runtime state, lifecycle and persistence
 
 - **D-16 — Shared project facts and per-tab view contexts are separate

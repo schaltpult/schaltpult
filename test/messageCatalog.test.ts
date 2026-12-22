@@ -34,6 +34,8 @@ const SAMPLE_PARAMS: { [C in MessageCode]?: CatalogParams[C] } = {
   "session.title-not-stored": { reason: "boom" },
   "session.fork-failed": { reason: "boom" },
   "session.rewind-failed": { reason: "boom" },
+  "auth.signed-out": undefined,
+  "auth.sign-out-failed": { reason: "boom" },
   "session.rewound-unplaced": undefined,
   "chat.stop-close-failed": { title: "Chat A" },
   "agents.edit-not-found": { agent: "Claude" },

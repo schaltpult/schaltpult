@@ -4,7 +4,7 @@
 // the service never consults webview visibility or view state — pane
 // disposal does not cancel application intent; close does.
 
-import type { BackgroundItemView } from "../wire/protocol.js";
+import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { ChatAggregateDepsInput, LaunchAgentDefinitionResolution, OutEnvelope } from "../chat/chatTypes.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
@@ -48,6 +48,8 @@ export type AggregateViewSeams = {
     sendNowDefault?: boolean;
     /** Host fact: the whole chat can be forked now. */
     forkOffered?: boolean;
+    /** Host fact: the agent's account. */
+    account?: AuthAccountView | null;
   }): void;
   onSessionInfo(info: { usage?: unknown; title?: string; updatedAt?: number; meta?: boolean }): void;
   onInteractionsChange(): void;
@@ -100,6 +102,12 @@ export type ChatServiceDeps = SubmissionFlowDeps & {
 /** The RPC-error sink shared by the VSIX auth engine and the standalone per-chat flow. */
 export type AuthFlowSink = {
   notifyRpcError(handle: ChatAuthHandle, error: unknown): void;
+  /** Show the sign-in card without a failed request; nothing starts by itself. */
+  offer?(handle: ChatAuthHandle): void;
+  /** Remove a card that `offer` raised and the user has not acted on. */
+  withdrawOffer?(chatId: string): void;
+  /** The chat's connection is about to be replaced (reconnect admitted). */
+  connectionReplaced?(chatId: string): void;
   /** Synchronous revocation on chat close; never closes or settles anything. */
   retire(chatId: string): void;
 };
@@ -323,7 +331,29 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       deps.log.error(`chatService: reconnect refused for ${chatId}: ${String(error)}`);
       throw error;
     }
+    deps.auth?.connectionReplaced?.(chatId);
     await entry.chat.reconnect();
+  }
+
+  /** What the sign-in flow drives for one chat; undefined once the chat is gone. */
+  function authHandleFor(chatId: string): ChatAuthHandle | undefined {
+    const entry = deps.registry.get(chatId);
+    if (entry === undefined) return undefined;
+    return {
+      chatId,
+      agentDefinition: entry.chat.agentDefinition(),
+      cwd: entry.cwd,
+      authMethods: entry.chat.authMethods(),
+      applyAuthEvent: (event) => entry.chat.applyAuthEvent(event),
+      // The flow owns attempt settlement and emits
+      // authInitiated/authSucceeded/authFailed only for a live attempt.
+      authenticate: (methodId) => entry.chat.authenticate(methodId),
+      reconnect: () => reconnectGuarded(chatId),
+      retryEstablishment: () => entry.chat.retryEstablishment(),
+      retainedEstablishment: () => entry.chat.retainedEstablishment(),
+      retainOnFailure: () => entry.chat.state().binding.state === "auth-required",
+      close: () => deps.registry.close(chatId),
+    };
   }
 
   function aggregateDeps(
@@ -399,28 +429,14 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       },
       // Auth-required RPC errors pin the AuthController flow.
       onRpcError: (error) => {
-        const entry = deps.registry.get(chatId);
-        if (!entry || !deps.auth) return;
-        deps.auth.notifyRpcError(
-          {
-            chatId,
-            agentDefinition: entry.chat.agentDefinition(),
-            cwd: entry.cwd,
-            authMethods: entry.chat.authMethods(),
-            applyAuthEvent: (event) => entry.chat.applyAuthEvent(event),
-            // The flow owns attempt settlement and emits
-            // authInitiated/authSucceeded/authFailed only for a live attempt.
-            authenticate: (methodId) => entry.chat.authenticate(methodId),
-            reconnect: () => reconnectGuarded(chatId),
-            retryEstablishment: () => entry.chat.retryEstablishment(),
-            retainedEstablishment: () => entry.chat.retainedEstablishment(),
-            retainOnFailure: () =>
-              entry.chat.state().binding.state === "auth-required",
-            close: () => deps.registry.close(chatId),
-          },
-          error,
-        );
+        const handle = authHandleFor(chatId);
+        if (handle !== undefined) deps.auth?.notifyRpcError(handle, error);
       },
+      onSignInOffer: () => {
+        const handle = authHandleFor(chatId);
+        if (handle !== undefined) deps.auth?.offer?.(handle);
+      },
+      onSignInOfferWithdrawn: () => deps.auth?.withdrawOffer?.(chatId),
       onSessionGone: (sessionId) => {
         // Prune the local history entry for the exact triple.
         deps.history?.forget?.(agentName, cwd, sessionId);

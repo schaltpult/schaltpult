@@ -1,4 +1,4 @@
-// Global mocha leak guard (WS1). Loaded through `require` in .mocharc*.json so
+// Global mocha leak guard (WS1). Loaded through `require` in config/.mocharc*.json so
 // every unit/soak run intercepts the spawn seam, tracks each real child in a
 // process-ownership ledger, and turns an escaped child into a diagnosable test
 // failure instead of a summary-then-hang.

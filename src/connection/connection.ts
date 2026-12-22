@@ -77,6 +77,7 @@ export function mapAgentCapabilities(raw: unknown): CapabilityRecord {
 export function mapPeerCapabilities(raw: unknown): PeerCapabilities {
   const caps = isObject(raw) ? raw : {};
   const sessionCaps = isObject(caps.sessionCapabilities) ? caps.sessionCapabilities : {};
+  const authCaps = isObject(caps.auth) ? caps.auth : {};
   const mcpCaps = isObject(caps.mcpCapabilities) ? caps.mcpCapabilities : {};
   return {
     ...mapAgentCapabilities(raw),
@@ -84,6 +85,8 @@ export function mapPeerCapabilities(raw: unknown): PeerCapabilities {
     sessionTitle: isObject(sessionCaps.title),
     sessionFork: isObject(sessionCaps.fork),
     sessionOptions: isObject(sessionCaps.options),
+    authStatus: isObject(authCaps.status),
+    authLogout: isObject(authCaps.logout),
     additionalDirectories: isObject(sessionCaps.additionalDirectories),
     mcpStdio: true,
     mcpHttp: mcpCaps.http === true,
@@ -217,6 +220,9 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
       // Three-id rule — the ACP elicitationId is opaque here; the
       // aggregate decides whether it matches a tracked card.
       completeElicitationNotification(hooks, ctx.params);
+    })
+    .onNotification(methods.client.auth.statusUpdate, (ctx) => {
+      hooks.authStatusUpdated?.(ctx.params);
     });
 }
 

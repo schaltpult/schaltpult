@@ -4,7 +4,8 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
-  testDir: "test/browser/harnessProof",
+  testDir: "../test/browser/harnessProof",
+  outputDir: "../test-results",
   timeout: 60_000,
   fullyParallel: false,
   workers: 1,

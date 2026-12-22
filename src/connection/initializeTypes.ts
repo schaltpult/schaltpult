@@ -55,6 +55,10 @@ export type PeerCapabilities = CapabilityRecord & {
   sessionFork: boolean;
   /** `session/options`: v1 `sessionCapabilities.options`, v2 `session.options`. */
   sessionOptions: boolean;
+  /** `auth/status` and `auth/status_update`. */
+  authStatus: boolean;
+  /** Sign-out: v1 `auth.logout`; v2 every agent with a non-empty `authMethods`. */
+  authLogout: boolean;
   additionalDirectories: boolean;
   mcpStdio: boolean;
   mcpHttp: boolean;

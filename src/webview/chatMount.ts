@@ -668,6 +668,7 @@ const UPDATE_HANDLERS = {
       }
       if (typeof msg.backgroundText === "string") header.applyBackground(msg.backgroundText, msg.backgroundItems);
       if (typeof msg.forkOffered === "boolean") viewState.handles.visibilityControls?.setForkOffered(msg.forkOffered);
+      if (msg.account !== undefined) viewState.handles.visibilityControls?.setAccount(msg.account);
       if (typeof msg.ready === "boolean") {
         const readyChanged = viewState.session.sessionReady !== msg.ready;
         viewState.session.crashed = !msg.ready;

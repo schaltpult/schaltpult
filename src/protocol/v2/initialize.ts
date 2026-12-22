@@ -27,14 +27,21 @@ export type V2ClientProfile = {
   clientInfo: { name: string; version: string; title?: string };
   /** Per-host elicitation support; omitted modes are not advertised. */
   elicitation: { form: boolean; url: boolean };
+  /** The host can run the agent in an interactive terminal; false = not advertised. */
+  terminalAuth: boolean;
 };
 
 export function v2ClientProfile(
   name: string,
   clientVersion: string,
   elicitation: { form: boolean; url: boolean } = { form: true, url: true },
+  host: { terminalAuth: boolean } = { terminalAuth: true },
 ): V2ClientProfile {
-  return { clientInfo: { name, version: clientVersion, title: "Schaltpult" }, elicitation };
+  return {
+    clientInfo: { name, version: clientVersion, title: "Schaltpult" },
+    elicitation,
+    terminalAuth: host.terminalAuth,
+  };
 }
 
 export function v2InitializeRequest(profile: V2ClientProfile): InitializeRequest {
@@ -46,10 +53,10 @@ export function v2InitializeRequest(profile: V2ClientProfile): InitializeRequest
       version: profile.clientInfo.version,
       ...(profile.clientInfo.title !== undefined ? { title: profile.clientInfo.title } : {}),
     },
-    // Terminal auth, applying `session_rewound`, and exactly the handled elicitation modes;
+    // Terminal auth where the host has a terminal, applying `session_rewound`, and exactly the handled elicitation modes;
     // no subagents marker in v2.
     capabilities: {
-      auth: { terminal: {} },
+      ...(profile.terminalAuth ? { auth: { terminal: {} } } : {}),
       session: { rewind: {} },
       ...(form || url
         ? { elicitation: { ...(form ? { form: {} } : {}), ...(url ? { url: {} } : {}) } }
@@ -77,7 +84,7 @@ function envRecord(value: unknown): Record<string, string> | undefined {
  * methods; `loadSession` reports the replay-capable reopen (v2 resume +
  * replayFrom), not a v1 `session/load` method.
  */
-export function mapV2Capabilities(raw: unknown): PeerCapabilities {
+export function mapV2Capabilities(raw: unknown, authMethods?: unknown): PeerCapabilities {
   const caps = isObject(raw) ? raw : {};
   const session = isObject(caps.session) ? caps.session : undefined;
   const prompt = session !== undefined && isObject(session.prompt) ? session.prompt : undefined;
@@ -104,6 +111,9 @@ export function mapV2Capabilities(raw: unknown): PeerCapabilities {
     sessionTitle: session !== undefined && isObject(session.title),
     sessionFork: session !== undefined && isObject(session.fork),
     sessionOptions: session !== undefined && isObject(session.options),
+    authStatus: isObject(caps.auth) && isObject(caps.auth.status),
+    // A non-empty list commits the agent to auth/login and auth/logout.
+    authLogout: Array.isArray(authMethods) && authMethods.length > 0,
     additionalDirectories: session !== undefined && isObject(session.additionalDirectories),
     mcpStdio: mcp !== undefined && isObject(mcp.stdio),
     mcpHttp: mcp !== undefined && isObject(mcp.http),
@@ -258,7 +268,7 @@ export async function initializeConnectionV2(
   return {
     protocolVersion: 2,
     agentInfo: { name: info.name, version: info.version },
-    capabilities: mapV2Capabilities(response.capabilities),
+    capabilities: mapV2Capabilities(response.capabilities, response.authMethods),
     authMethods: parseV2AuthMethods(response.authMethods),
   };
 }

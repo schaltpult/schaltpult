@@ -50,7 +50,7 @@ const baseCapabilities = (): PeerCapabilities => ({
   sessionDelete: false,
   sessionTitle: false,
   sessionFork: false,
-  sessionOptions: false,
+  sessionOptions: false, authStatus: false, authLogout: false,
   additionalDirectories: true,
   mcpStdio: true,
   mcpHttp: true,

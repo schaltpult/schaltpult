@@ -301,7 +301,7 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.close();
   });
 
-  it("a chat with no advertised methods surfaces the error without a flow", async () => {
+  it("a chat with no advertised methods gets a manual card, and a reconnect leaves the gate", async () => {
     const mock = createMockAgent({ auth: { methods: [], gated: ["session/new"] } });
     const f = makeFixture(mock);
     await f.chat.start();
@@ -309,8 +309,12 @@ describe("standalone auth flow (46-01)", () => {
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
     await settleAll();
 
-    assert.strictEqual(f.flow.state(CHAT), undefined);
-    assert.deepStrictEqual(f.events, []);
+    assert.strictEqual(f.flow.state(CHAT), "manual-waiting");
+    assert.deepStrictEqual(f.flow.describe(CHAT)?.methodIds, []);
+    assert.strictEqual(f.chat.state().lifecycle.phase, "auth-required");
+    await f.chat.reconnect();
+    assert.strictEqual(f.chat.state().lifecycle.phase, "ready");
+    assert.strictEqual(f.chat.state().binding.state, "provisional");
     await f.chat.close();
   });
 

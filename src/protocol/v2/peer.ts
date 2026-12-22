@@ -137,6 +137,7 @@ export function createV2Peer(
     authenticate: async (methodId, signal) => {
       await conn.agent.request(methods.agent.auth.login, { methodId }, { cancellationSignal: signal });
     },
+    authStatus: (signal) => conn.agent.request(methods.agent.auth.status, {}, { cancellationSignal: signal }),
     logout: async (signal) => {
       await conn.agent.request(methods.agent.auth.logout, {}, { cancellationSignal: signal });
     },

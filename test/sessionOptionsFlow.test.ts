@@ -52,6 +52,8 @@ function capabilitiesFor(sessionOptions: boolean): PeerCapabilities {
     sessionTitle: false,
     sessionFork: false,
     sessionOptions,
+    authStatus: false,
+    authLogout: false,
     additionalDirectories: true,
     mcpStdio: true,
     mcpHttp: true,
@@ -188,6 +190,8 @@ function make(options: FixtureOptions = {}): Fixture {
       return options.setConfigOptionImpl?.(params) ?? {};
     },
     authenticate: async () => {},
+    authStatus: async () => ({ state: "unknown" }),
+    logout: async () => {},
     close: () => {},
   };
   if (version === 1 && options.setModeImpl !== undefined) {

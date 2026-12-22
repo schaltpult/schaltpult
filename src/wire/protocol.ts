@@ -183,6 +183,14 @@ export type AuthCardMessage = {
   failure?: "method-failed" | "establishment-failed";
 };
 
+/** The agent's account, for display only. `text` is the host-composed state sentence. */
+export type AuthAccountView = {
+  text: string;
+  accounts: { label: string; detail: string }[];
+  signIn: boolean;
+  signOut: boolean;
+};
+
 /** One ancestor link in the child view's breadcrumb nav. */
 export type BreadcrumbCrumb = { label: string; chatId: string; childId?: string };
 
@@ -266,6 +274,8 @@ export type ChatHeaderView = {
   backgroundItems?: readonly BackgroundItemView[];
   /** The whole chat can be forked now; absent = the agent does not support it. */
   forkOffered?: boolean;
+  /** The agent's account; null = nothing to show now, absent = never reported. */
+  account?: AuthAccountView | null;
 };
 
 /** One entry of the agent's background-work list (v2), joined with what the
@@ -528,6 +538,8 @@ export type HostMessage =
       sendNowDefault?: boolean;
       /** Host fact: the whole chat can be forked now; absent = never supported. */
       forkOffered?: boolean;
+      /** The agent's account; null = nothing to show now, absent = never reported. */
+      account?: AuthAccountView | null;
     }
   /** v2: a background-work count change that does not move the turn. */
   | { t: "background"; chatId: string; text: string; items?: readonly BackgroundItemView[] }

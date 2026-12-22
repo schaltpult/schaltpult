@@ -3,7 +3,7 @@
 // connection state stays in `ConnectionState` (`ctx.conn`).
 
 import { hiddenOptionsForAgent } from "../discovery/catalog.js";
-import { forkFactOf } from "../presentation/chatSemantics.js";
+import { accountFactOf, forkFactOf } from "../presentation/chatSemantics.js";
 import { backgroundFactOf } from "../presentation/backgroundText.js";
 import { projectPanelHostState, rowChildIdsByChat } from "../application/panelHostState.js";
 import { parentKeyOf, projectChildRows } from "../agentOverview/childRows.js";
@@ -228,8 +228,8 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
     const header = conn.rootsPresentation?.headerOf(chatId) ?? null;
     if (header === null) return null;
     const background = backgroundOf(chatId);
-    const fork = forkFactOf(entryOf(chatId)?.chat.state());
-    return { ...header, ...(background.backgroundText.length > 0 ? background : {}), ...fork };
+    const state = entryOf(chatId)?.chat.state();
+    return { ...header, ...(background.backgroundText.length > 0 ? background : {}), ...forkFactOf(state), ...accountFactOf(state) };
   }
 
   /** The host-owned messages this tab shows, whole: on bind (also a reconnect,

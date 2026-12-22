@@ -129,7 +129,7 @@ describe("P-1 panel hostState characterisation", function () {
   it("show-chat with a sign-in flow pinned to the chat", async () => {
     const flows = new Set<string>();
     const auth: AuthController = {
-      notifyRpcError: () => undefined,
+      notifyRpcError: () => undefined, offer: () => undefined, withdrawOffer: () => undefined,
       selectMethod: () => undefined,
       cancel: () => undefined,
       retire: () => undefined,

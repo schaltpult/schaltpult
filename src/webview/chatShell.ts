@@ -126,11 +126,16 @@ function chatShell(
     const key = (): VisibilityKey => ({ chatId: ctx.viewState.session.currentChatId, scope: "root" });
     const onSelect: VisibilityModeSelect = (kind, mode) => ctx.emit("ui/display-mode", { kind, mode });
     const onFork = (): void => ctx.emit("chat/fork", { chatId });
+    const accountActions = {
+      signIn: (): void => ctx.emit("chat/auth-sign-in", { chatId }),
+      signOut: (): void => ctx.emit("chat/auth-sign-out", { chatId }),
+    };
     const controls = ctx.capabilities.externalViewMenu === true
-      ? buildVisibilityGroups(key, ctx.chatVisibility, onSelect, onFork)
-      : buildVisibilityControls(key, ctx.chatVisibility, onSelect, onFork);
+      ? buildVisibilityGroups(key, ctx.chatVisibility, onSelect, onFork, accountActions)
+      : buildVisibilityControls(key, ctx.chatVisibility, onSelect, onFork, accountActions);
     ctx.viewState.handles.visibilityControls = controls;
     controls.setForkOffered(header?.forkOffered === true);
+    controls.setAccount(header?.account ?? null);
     controls.span.dataset.role = "banner-controls";
     line1.appendChild(controls.span);
     const line2 = h("div", "banner-sub");

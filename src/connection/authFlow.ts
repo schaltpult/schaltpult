@@ -9,6 +9,7 @@ import type { AuthMethodView } from "./initializeTypes.js";
 import type { AuthLifecycleEvent } from "./lifecycle.js";
 import type { AgentDefinition } from "./spawnTypes.js";
 import { prefixLog, type Log } from "../util/log.js";
+import { terminalLaunchReview, type ConfirmTerminalLaunch } from "./terminalLaunchReview.js";
 
 /** Terminal handle (VS Code `window.createTerminal` shape, subset). */
 export type AuthTerminal = {
@@ -31,6 +32,8 @@ type TerminalSeam = {
   createTerminal(launch: TerminalLaunch): AuthTerminal;
   onDidCloseTerminal(callback: (terminal: AuthTerminal) => void): void;
   captureShellEnv(): NodeJS.ProcessEnv;
+  /** Shows what the agent's method adds to the launch. Absent = no review. */
+  confirmLaunch?: ConfirmTerminalLaunch;
 };
 
 /** What the flow needs from the owning chat. Members only one host uses are optional. */
@@ -84,7 +87,8 @@ export type AuthFlowFailure = "method-failed" | "establishment-failed";
 export type AuthFlowPolicy = {
   /** Present: terminal-type methods relaunch the agent in a terminal and reconnect on exit 0. */
   terminal?: TerminalSeam;
-  /** True: terminal-type methods are manual guidance only, never selectable. */
+  /** True: terminal-type methods are manual guidance only, never selectable, and an agent
+   * that lists no method still gets a card: sign in with its own CLI, then reconnect. */
   manualGuidance: boolean;
   /**
    * "close-unless-retained": a failed or cancelled flow retires and closes the
@@ -112,6 +116,9 @@ export type AuthFlow = {
   failure?: AuthFlowFailure;
   /** Browser overlay: the card is hidden, the facts are retained. */
   dismissed: boolean;
+  /** Raised without a failed request: nothing starts by itself, a failure keeps the
+   * card, and closing the card never touches the chat. */
+  offered: boolean;
   attempt?: AuthAttempt;
   /** The one automatic retry of this flow has been issued. */
   autoRetryIssued: boolean;
@@ -129,6 +136,10 @@ export type AuthFlowDeps = {
 export type AuthFlowCore = {
   /** Aggregate RPC-error hook: begins (or, on keep-card, refreshes) a flow. */
   notifyRpcError(handle: AuthFlowHandle, error: unknown): void;
+  /** Show the card without a failed request, or reopen the one that exists. */
+  offer(handle: AuthFlowHandle): void;
+  /** Retire a flow that `offer` raised, unless an attempt is running. */
+  withdrawOffer(chatId: string): void;
   /** Runs one selectable method. False = not selectable on this flow now. */
   select(chatId: string, methodId: string): boolean;
   /** Synchronous authority revocation; never closes the chat or settles auth. */
@@ -272,6 +283,7 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       methods: flow.methods,
       failure: "establishment-failed",
       dismissed: false,
+      offered: false,
       autoRetryIssued: false,
     };
     flows.set(chatId, current);
@@ -291,8 +303,18 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
     }
   }
 
+  const attemptRunning = (flow: AuthFlow): boolean =>
+    flow.state === "agent-running" || flow.state === "terminal-waiting";
+
+  /** A request may have failed with auth-required after an offered attempt began;
+   * its lifecycle must then take the sign-in result too. A no-op otherwise. */
+  function rejoinLifecycle(flow: AuthFlow): void {
+    if (flow.offered) flow.handle.applyAuthEvent({ type: "authInitiated" });
+  }
+
   function agentSucceeded(flow: AuthFlow): void {
     const id = flow.handle.chatId;
+    rejoinLifecycle(flow);
     if (keepCard) {
       // The card's flow settles the chat while it still exists, then retires.
       flow.handle.applyAuthEvent({ type: "authSucceeded", freshConnection: false });
@@ -308,7 +330,7 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
   }
 
   function agentFailed(flow: AuthFlow, error: unknown): void {
-    if (keepCard) {
+    if (keepCard || flow.offered) {
       flow.handle.applyAuthEvent({ type: "authFailed" });
       if (!owns(flow)) return;
       log.error(`authenticate failed: ${String(error)}`);
@@ -346,6 +368,35 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
 
   function runTerminalMethod(flow: AuthFlow, method: AuthMethodView, seam: TerminalSeam): void {
     flow.state = "terminal-waiting";
+    const { agentDefinition } = flow.handle;
+    const review = seam.confirmLaunch === undefined
+      ? undefined
+      : terminalLaunchReview(agentDefinition.displayName ?? agentDefinition.command, method);
+    if (review === undefined || seam.confirmLaunch === undefined) {
+      launchTerminal(flow, method, seam);
+      return;
+    }
+    const attempt = beginAttempt(flow);
+    publish(flow);
+    if (!settles(flow, attempt)) return;
+    seam.confirmLaunch(review).then(
+      (confirmed) => {
+        if (!settles(flow, attempt)) return;
+        invalidateAttempt(flow);
+        if (confirmed) {
+          launchTerminal(flow, method, seam);
+          return;
+        }
+        // Declined: nothing ran, so the card offers the methods again.
+        flow.state = "waiting-pick";
+        publish(flow);
+      },
+    ).catch((error) => {
+      if (owns(flow)) setupFailed(flow, error);
+    });
+  }
+
+  function launchTerminal(flow: AuthFlow, method: AuthMethodView, seam: TerminalSeam): void {
     const { agentDefinition } = flow.handle;
     const shellEnv = seam.captureShellEnv();
     const baseEnv: Record<string, string> = {};
@@ -392,15 +443,15 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
     }
   }
 
-  function startFlow(handle: AuthFlowHandle): void {
+  function startFlow(handle: AuthFlowHandle, offered: boolean): void {
     const chatId = handle.chatId;
     const methods = handle.authMethods;
-    if (methods.length === 0) {
+    if (methods.length === 0 && !policy.manualGuidance) {
       // No advertised methods: surface the error plainly, never a card loop.
       log.warn("authentication required, agent advertised no authMethods");
       return;
     }
-    const flow: AuthFlow = { handle, state: "waiting-pick", methods, dismissed: false, autoRetryIssued: false };
+    const flow: AuthFlow = { handle, state: "waiting-pick", methods, dismissed: false, offered, autoRetryIssued: false };
     flows.set(chatId, flow);
     // Ownership is published before any notification; a throwing
     // notification settles the owned flow instead of stranding it.
@@ -410,7 +461,7 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       publish(flow);
       // Exactly one runnable method starts immediately; a sticky gate after the
       // automatic retry waits for an explicit pick instead.
-      if (runnable.length === 1 && !autoRetrySpent.has(chatId)) runMethod(flow, runnable[0]!);
+      if (!offered && runnable.length === 1 && !autoRetrySpent.has(chatId)) runMethod(flow, runnable[0]!);
     } catch (error) {
       setupFailed(flow, error);
     }
@@ -429,8 +480,18 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       if (flow.state !== "terminal-waiting" || flow.terminal !== terminal) continue;
       // Capture the exit status BEFORE disposing.
       const code = terminal.exitStatus?.code;
+      if (code !== 0 && flow.offered) {
+        log.error(`terminal sign-in failed (exit ${code ?? "terminated"})`);
+        flow.terminal = undefined;
+        flow.handle.applyAuthEvent({ type: "authFailed" });
+        if (!owns(flow)) return;
+        flow.state = "auth-failed";
+        publish(flow);
+        return;
+      }
       retireFlow(flow, () => {
         if (code === 0) {
+          rejoinLifecycle(flow);
           flow.handle.applyAuthEvent({ type: "authSucceeded", freshConnection: true });
           if (revoked(flow.handle.chatId)) return;
           flow.handle.reconnect?.().catch((e) => {
@@ -450,6 +511,12 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       if (!deps.isAuthIntent(error)) return;
       const existing = flows.get(handle.chatId);
       if (existing !== undefined) {
+        // A request now really failed: the offered card becomes its card.
+        if (existing.offered && !attemptRunning(existing)) {
+          existing.offered = false;
+          refreshFlow(existing, handle);
+          return;
+        }
         // A kept card meets a repeated notification: it updates the SAME flow,
         // never a competitor, and an in-flight attempt owns its own settlement.
         // Otherwise a flow is already running: no restart.
@@ -458,7 +525,25 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
         return;
       }
       if (completing.has(handle.chatId)) return; // retirement in progress
-      startFlow(handle);
+      startFlow(handle, false);
+    },
+
+    offer(handle) {
+      const existing = flows.get(handle.chatId);
+      if (existing !== undefined) {
+        if (!existing.dismissed) return;
+        existing.dismissed = false;
+        publish(existing);
+        return;
+      }
+      if (completing.has(handle.chatId)) return;
+      // The chat works without this card, so no outcome of it may close the chat.
+      startFlow({ ...handle, retainOnFailure: () => true }, true);
+    },
+
+    withdrawOffer(chatId) {
+      const flow = flows.get(chatId);
+      if (flow !== undefined && flow.offered && !attemptRunning(flow)) retireFlow(flow);
     },
 
     select(chatId, methodId) {

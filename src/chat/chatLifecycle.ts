@@ -9,7 +9,7 @@
 // the pre-extraction text; only the closure access to the aggregate's own facts
 // became `ctx.*`. No module-scope mutable state anywhere in this family.
 
-import type { BackgroundItemView } from "../wire/protocol.js";
+import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
 import { canReplay } from "../protocol/peer.js";
 import type { ProtocolVersion, NegotiatedProtocol } from "../domain/agentProtocol.js";
 import { negotiateProtocol, type NegotiateAttempt } from "../protocol/negotiate.js";
@@ -128,6 +128,10 @@ export type ChatLifecycleCtx = {
   sendNowDefault(): boolean;
   /** Host fact: the whole chat can be forked now; undefined = never supported. */
   forkOffered(): boolean | undefined;
+  /** Host fact: the agent's account; undefined = never reported. */
+  account(): AuthAccountView | null | undefined;
+  /** The connection is initialized and its capabilities are recorded. */
+  onConnected(owner: GenerationOwner): void;
   /** The reported background work, joined with the live rows. */
   backgroundItems(): readonly BackgroundItemView[];
   /** A full replay is about to rebuild the session's cursors. */
@@ -237,6 +241,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   /** The ONE state-publication payload; every field is read at call time. */
   function publishState(): void {
     const forkOffered = ctx.forkOffered();
+    const account = ctx.account();
     deps.onStateChange({
       lifecycle,
       turn,
@@ -247,6 +252,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       sendNowOffered: ctx.sendNowOffered(),
       sendNowDefault: ctx.sendNowDefault(),
       ...(forkOffered !== undefined ? { forkOffered } : {}),
+      ...(account !== undefined ? { account } : {}),
     });
   }
   function setState(nextLifecycle: LifecycleState, nextTurn: TurnState): void {
@@ -489,6 +495,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
         handleCleanExit(owner);
         return;
       }
+      if (owns(owner)) ctx.onConnected(owner);
       // establish() also arms the drain so items enqueued
       // BEFORE start() (or before a reconnect) deliver on readiness — a
       // no-op when the queue is empty.
@@ -879,6 +886,12 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
 
 
 
+  function forgetUnsentFirstSend(): void {
+    if (binding.state === "failed-open" && binding.intent.kind === "first-send" && binding.sessionId === undefined) {
+      setBinding(provisionalBinding());
+    }
+  }
+
   const api: ChatLifecycle["api"] = {
     async start() {
       if (disposed) throw new Error("chat disposed");
@@ -911,10 +924,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       // session/new) is resolved by a successful sign-in: the next explicit send
       // creates the session, so the stale failed-open must not surface as a
       // recovery card that blocks the composer.
-      if (event.type === "authSucceeded" && binding.state === "failed-open"
-        && binding.intent.kind === "first-send" && binding.sessionId === undefined) {
-        setBinding(provisionalBinding());
-      }
+      if (event.type === "authSucceeded") forgetUnsentFirstSend();
       if (!disposed && (!current || owns(current))) setState(lifecycleEvent(lifecycle, event, deps), turn);
       if (event.type === "authSucceeded" && !event.freshConnection && current !== undefined
         && owns(current) && current.sessionId === undefined) {
@@ -938,7 +948,16 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       if (!owns(owner)) return;
       reducer.boundary(); authMethods = [];
       turnLog.end(old?.identity ?? owner.identity, "reconnect");
-      setState(lifecycleEvent(lifecycle, { type: "authSucceeded", freshConnection: true }, deps), { phase: "idle" });
+      // The user signed in outside this host and reconnects from the sign-in gate.
+      const fromGate = lifecycle.phase === "auth-required";
+      if (fromGate) forgetUnsentFirstSend();
+      // Replacing a working connection: not ready meanwhile.
+      setState(
+        lifecycle.phase === "ready" || fromGate
+          ? { phase: "connecting" }
+          : lifecycleEvent(lifecycle, { type: "authSucceeded", freshConnection: true }, deps),
+        { phase: "idle" },
+      );
       if (!owns(owner)) return;
       setState(lifecycleEvent(lifecycle, { type: "spawnStarted" }, deps), turn);
       if (!owns(owner)) return;

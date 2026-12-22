@@ -13,7 +13,9 @@ npm run typecheck
 npm run build:vscode
 npm run test:unit:all      # full suite, natural exit — never use mocha --exit
 npm run test:soak          # soak gate (serial)
-npm run package            # builds, then packages schaltpult-<build>.vsix (version from .vsix-version)
+npm run package            # builds, then packages artifacts/schaltpult-<build>.vsix (version from .vsix-version)
+npm run package:webapp     # builds, then packages artifacts/schaltpult-webapp-<build>.tar.gz (version from .vsix-version)
+npm run package:all        # both artifacts (VSIX + webapp tarball)
 ACP_VERIFY_PACKAGE=1 npm run test:unit:all                  # gated: packaged bytes fresh
 npm run test:unit:all -- --grep "installer"                 # installer preservation suite
 npm run test:vscode        # builds the webviews, then the Playwright renderer/webview suites
@@ -58,7 +60,7 @@ they are the documented release procedure, not executed CI evidence.
   website (`extension/website/`) or server-only dependencies (`ws`,
   `bufferutil`, `utf-8-validate`), and checks the shipped manifest keeps the
   `^1.125.0` engine and no shipped agent default.
-- Manual `install-vsix.sh` installation stages and validates the replacement
+- Manual `scripts/install-vsix.sh` installation stages and validates the replacement
   (manifest identity, required bundles) **before** removing any previous
   installation; every pre-promotion failure leaves the prior install intact.
   Test this only against a disposable fake home, never a real installation
@@ -72,7 +74,7 @@ they are the documented release procedure, not executed CI evidence.
   from the gitignored `.vsix-version` counter, writes the counter and runs
   `vsce package <version> --no-dependencies --no-update-package-json`;
   `package.json` keeps its committed version. Record the artifact hash:
-  `sha256sum schaltpult-<version>.vsix` (Windows: `Get-FileHash`).
+  `sha256sum artifacts/schaltpult-<version>.vsix` (Windows: `Get-FileHash`).
 - Installers/VSIXes are rebuilt from `npm ci` + `npm run package` at that
   revision; there is no separate artifact store. Because `.vsix-version` is
   local and gitignored, a rebuild at the same revision carries a higher build

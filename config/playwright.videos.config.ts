@@ -4,7 +4,8 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
-  testDir: "scripts/videos",
+  testDir: "../scripts/videos",
+  outputDir: "../test-results",
   testMatch: "*.video.ts",
   timeout: 300_000,
   workers: 1,

@@ -579,6 +579,14 @@ export async function forkChat(
   }
 }
 
+/** `chat/auth-sign-out`: the notice to show, whatever the outcome. */
+export async function signOutChat(chat: Pick<ChatAggregate, "signOut">, chatId: string): Promise<NoticeFrame> {
+  const outcome = await chat.signOut();
+  return outcome.ok
+    ? noticeFrame("auth.signed-out")
+    : noticeFrame("auth.sign-out-failed", { reason: outcome.reason }, { chatId, tone: "error" });
+}
+
 export type RewindChatResult =
   /** The composer text now: the removed prompt, above anything typed there. The frame
    * replaces what the composer shows, typed text included. */

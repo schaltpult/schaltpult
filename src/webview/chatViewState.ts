@@ -11,6 +11,7 @@ import type {
   SettledElicitationCard,
   SettledPermissionCard,
   UsageView,
+  AuthAccountView,
 } from "../wire/protocol.js";
 import { COMPOSER_DEFAULT_PX, type Composer } from "./composer.js";
 import type { QueuedPromptsView } from "./composerQueue.js";
@@ -149,7 +150,7 @@ export type ViewHandles = {
   /** The child shell's middle region; the child recovery banner installs before it. */
   childRecoveryAnchor: HTMLElement | null;
   /** The banner's visibility-menu subscription; dies with the view. */
-  visibilityControls: { setForkOffered(offered: boolean): void; dispose(): void } | null;
+  visibilityControls: { setForkOffered(offered: boolean): void; setAccount(account: AuthAccountView | null): void; dispose(): void } | null;
 };
 
 /** Host-pushed recovery, restart and stall cards plus their one-shot focus

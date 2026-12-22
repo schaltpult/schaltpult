@@ -143,7 +143,7 @@ per project, never persisted).
 - `Extensions: Install from VSIX` requires the version in the VSIX to differ from
   the installed one for some hosts; if the install silently no-ops, run
   `npm run package` again — it takes the next build version from `.vsix-version`.
-- The manual `install-vsix.sh` path stages and validates the replacement (manifest,
+- The manual `scripts/install-vsix.sh` path stages and validates the replacement (manifest,
   bundles) **before** removing the previous installation; if it fails, the prior
   installation is preserved — check its log output for the failing step.
 - Development tooling (packaging via `@vscode/vsce`) requires Node ≥ 24 even

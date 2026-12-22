@@ -9,8 +9,8 @@
 const { readFileSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 
-const ROOT = __dirname;
-const base = JSON.parse(readFileSync(path.join(ROOT, '.mocharc.tiers.json'), 'utf8'));
+const ROOT = path.resolve(__dirname, '..');
+const base = JSON.parse(readFileSync(path.join(__dirname, '.mocharc.tiers.json'), 'utf8'));
 const manifest = JSON.parse(readFileSync(
   process.env.ACP_TEST_MANIFEST || path.join(ROOT, 'test', 'test-tiers.json'), 'utf8')).tests;
 const buckets = new Set(String(process.env.ACP_TEST_BUCKETS || 'P').split(',').map((s) => s.trim()).filter(Boolean));

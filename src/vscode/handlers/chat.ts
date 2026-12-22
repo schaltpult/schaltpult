@@ -12,7 +12,7 @@ import type { MessageCenter } from "../../messages/messageCenter.js";
 import type { PanelDeps } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
-import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, rewindChat, selectSessionOption, setChatAutoApprove } from "../../application/chatCommands.js";
+import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
 import { clearFavoriteFailure, clearFieldFailures, clearOptionFailure, favoriteFailure } from "../../messages/optionFailures.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 
@@ -158,6 +158,15 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
       },
       "chat/auth-cancel": (intent) => {
         ctx.deps.auth?.cancel(intent.chatId);
+        return;
+      },
+      "chat/auth-sign-in": (intent) => {
+        ctx.deps.registry.get(intent.chatId)?.chat.requestSignIn();
+        return;
+      },
+      "chat/auth-sign-out": async (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry !== undefined) ctx.post(await signOutChat(entry.chat, intent.chatId));
         return;
       },
       "chat/auth-return": (intent) => {

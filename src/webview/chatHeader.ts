@@ -112,6 +112,7 @@ function patchHeader(header: ChatHeaderView): void {
   }
   applyBackground(header.backgroundText, header.backgroundItems);
   if (header.forkOffered !== undefined) viewState.handles.visibilityControls?.setForkOffered(header.forkOffered);
+  if (header.account !== undefined) viewState.handles.visibilityControls?.setAccount(header.account);
 }
 
 /** The restricted child

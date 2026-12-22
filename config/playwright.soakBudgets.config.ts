@@ -4,7 +4,8 @@
 import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
-  testDir: "test/browser",
+  testDir: "../test/browser",
+  outputDir: "../test-results",
   testMatch: /soakBudgets\.spec\.ts/,
   timeout: 30_000,
   fullyParallel: false,

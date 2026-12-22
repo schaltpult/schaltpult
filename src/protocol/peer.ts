@@ -131,8 +131,10 @@ export type AcpPeer = {
   setMode?(sessionId: string, modeId: string, signal: AbortSignal): Promise<void>;
   setConfigOption(params: SetConfigOptionParams): Promise<{ configOptions?: unknown }>;
   authenticate(methodId: string, signal?: AbortSignal): Promise<void>;
-  /** v2 only: `auth/logout`, advertised exactly when `authMethods` is non-empty. */
-  logout?(signal?: AbortSignal): Promise<void>;
+  /** `auth/status`: read-only. Callers check `capabilities.authStatus` first. */
+  authStatus(signal?: AbortSignal): Promise<unknown>;
+  /** v1 `logout`, v2 `auth/logout`. Callers check `capabilities.authLogout` first. */
+  logout(signal?: AbortSignal): Promise<void>;
   /** v2 only: `tool_call/cancel` / `terminal/cancel` for one advertised item. */
   cancelItem?(params: CancelItemParams): Promise<void>;
   close(error?: Error): void;

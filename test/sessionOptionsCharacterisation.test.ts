@@ -41,7 +41,7 @@ const CAPABILITIES: PeerCapabilities = {
   sessionDelete: false,
   sessionTitle: false,
   sessionFork: false,
-  sessionOptions: false,
+  sessionOptions: false, authStatus: false, authLogout: false,
   additionalDirectories: true,
   mcpStdio: true,
   mcpHttp: true,
@@ -102,6 +102,8 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     setConfigOption: async (params) => options.setConfigOption?.(params) ?? {},
     sessionOptions: async () => ({}),
     authenticate: async () => {},
+    authStatus: async () => ({ state: "unknown" }),
+    logout: async () => {},
     close: () => {},
   };
   const definition: AgentDefinition = { command: "fake", protocol: version === 2 ? "v2" : "v1" };

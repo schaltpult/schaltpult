@@ -72,6 +72,8 @@ export type AgentRequestPort = {
    * aggregate can resolve root-or-announced-child at the single choke point. */
   requestScope(incomingSessionId?: unknown): AgentRequestScope;
   onUpdate(params: unknown): void;
+  /** `auth/status_update`: connection-wide, so it names no session. */
+  authStatusUpdated?(status: unknown): void;
   /** The scope keys the tracker entry by the composite owner key so
    * a same-id request of another owner never collides. */
   trackAgentRequest<R>(requestId: string | number, options: TrackOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;

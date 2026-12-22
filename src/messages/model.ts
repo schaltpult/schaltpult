@@ -38,6 +38,8 @@ export type MessageCode =
   // card headlines raised by the host (4D)
   | "restart.confirm"
   | "auth.card"
+  | "auth.signed-out"
+  | "auth.sign-out-failed"
   | "child.recovery"
   // another tab
   | "tab.created"

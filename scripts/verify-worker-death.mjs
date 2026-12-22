@@ -47,7 +47,7 @@ async function readEvidence() {
 
 async function main() {
   runner = spawn(process.execPath, [
-    RUNNER, "test", "--config", "playwright.webapp.config.ts", "--grep", "worker death", SPEC,
+    RUNNER, "test", "--config", "config/playwright.webapp.config.ts", "--grep", "worker death", SPEC,
   ], {
     cwd: ROOT,
     env: { ...process.env, WEBAPP_WORKER_DEATH: "1", WEBAPP_EVIDENCE_FILE: evidencePath },

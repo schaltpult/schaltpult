@@ -357,7 +357,7 @@ const HELD_CANCEL_CAPABILITIES: PeerCapabilities = {
   sessionDelete: false,
   sessionTitle: false,
   sessionFork: false,
-  sessionOptions: false,
+  sessionOptions: false, authStatus: false, authLogout: false,
   additionalDirectories: false,
   mcpStdio: false,
   mcpHttp: false,

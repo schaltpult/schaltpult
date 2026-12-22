@@ -8,7 +8,7 @@
 // strip diff baseline lives in `ctx.childState`, a record owned by createPanel
 // and shared by reference (the live child-facts patch reads it too).
 
-import type { BackgroundItemView } from "../wire/protocol.js";
+import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
 import type { PanelDeps } from "./panelTypes.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatOpRouter } from "../chat/chatRegistry.js";
@@ -38,6 +38,7 @@ import {
   projectChatInteractions,
   projectChatOptions,
   projectQueuedPrompts,
+  accountFactOf,
   forkFactOf,
   sendNowFactsOf,
 } from "../presentation/chatSemantics.js";
@@ -257,6 +258,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     sendNowOffered?: boolean;
     sendNowDefault?: boolean;
     forkOffered?: boolean;
+    account?: AuthAccountView | null;
   };
 
   function postTurn(chatId: string, state: ChatStateFacts): void {
@@ -277,6 +279,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
         : null,
       ...sendNowFactsOf(chat, state),
       ...forkFactOf(state),
+      ...accountFactOf(state),
     });
     deps.setTurnInProgress(
       state.turn.phase === "running" ||
@@ -462,6 +465,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       // background work (empty is omitted, not sent as a new key).
       ...(background.backgroundText.length > 0 ? background : {}),
       ...forkFactOf(deps.registry.get(chatId)?.chat.state()),
+      ...accountFactOf(deps.registry.get(chatId)?.chat.state()),
     };
   }
 

@@ -111,11 +111,11 @@ function toSourceFile(abs) {
 }
 
 const PLAYWRIGHT_CONFIGS = [
-  { config: "playwright.config.ts", dir: "test/browser", suite: "browser" },
-  { config: "playwright.webapp.config.ts", dir: "test/browser/webapp", suite: "webapp" },
-  { config: "playwright.proof.config.ts", dir: "test/browser/proof", suite: "proof" },
+  { config: "config/playwright.config.ts", dir: "test/browser", suite: "browser" },
+  { config: "config/playwright.webapp.config.ts", dir: "test/browser/webapp", suite: "webapp" },
+  { config: "config/playwright.proof.config.ts", dir: "test/browser/proof", suite: "proof" },
   {
-    config: "playwright.harnessProof.config.ts",
+    config: "config/playwright.harnessProof.config.ts",
     dir: "test/browser/harnessProof",
     suite: "harnessProof",
     env: { HARNESS_CLEANUP_EVIDENCE: path.join(os.tmpdir(), "acp-tiers-harness-evidence.json") },
@@ -353,7 +353,7 @@ function buildManifest(data) {
 
 const PLUGIN = `'use strict';
 // Mocha root hook: run only tests whose manifest bucket is selected.
-// Loaded by .mocharc.tiers.json (via .mocharc.tiers.cjs, which also limits the
+// Loaded by config/.mocharc.tiers.json (via config/.mocharc.tiers.cjs, which also limits the
 // spec to files holding a selected key); the full test:unit:all run does not use it.
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
@@ -412,15 +412,15 @@ const TIERS_CONFIG = {
 };
 
 const NPM_SCRIPTS = {
-  "test:unit:all": "node scripts/tsc-test.mjs && mocha",
-  "test:unit:priority": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P mocha --config .mocharc.tiers.cjs",
-  "test:unit:exhaustive": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P,E mocha --config .mocharc.tiers.cjs",
-  "test:unit:removable": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=R mocha --config .mocharc.tiers.cjs --reporter list",
-  "test:webapp": "playwright test --config playwright.webapp.config.ts --fail-on-flaky-tests",
+  "test:unit:all": "node scripts/tsc-test.mjs && mocha --config config/.mocharc.json",
+  "test:unit:priority": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P mocha --config config/.mocharc.tiers.cjs",
+  "test:unit:exhaustive": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P,E mocha --config config/.mocharc.tiers.cjs",
+  "test:unit:removable": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=R mocha --config config/.mocharc.tiers.cjs --reporter list",
+  "test:webapp": "playwright test --config config/playwright.webapp.config.ts --fail-on-flaky-tests",
   "pretest:webapp": "node scripts/tsc-test.mjs && npm run build:webapp",
   "pretest:vscode": "npm run build:vscode",
   "test:vscode":
-    "playwright test --config playwright.soakBudgets.config.ts --fail-on-flaky-tests && playwright test --config playwright.config.ts --fail-on-flaky-tests",
+    "playwright test --config config/playwright.soakBudgets.config.ts --fail-on-flaky-tests && playwright test --config config/playwright.config.ts --fail-on-flaky-tests",
   "test:exhaustive": "npm run test:unit:exhaustive && npm run test:webapp",
   "test:full": "npm run build:vscode && npm run test:unit:all && npm run test:vscode && npm run test:webapp && npm run test:soak",
   "test:manifest:check": "node scripts/tsc-test.mjs && node scripts/test-tiers.mjs manifest --check --no-build",
@@ -470,13 +470,13 @@ function cmdManifest(data) {
 }
 
 function cmdInstall() {
-  writeJson(".mocharc.tiers.json", TIERS_CONFIG);
+  writeJson("config/.mocharc.tiers.json", TIERS_CONFIG);
   writeFileSync(repoPath("scripts/mocha-test-tiers.cjs"), PLUGIN);
   const pkg = JSON.parse(readFileSync(repoPath("package.json"), "utf8"));
   for (const name of REMOVED_SCRIPTS) delete pkg.scripts[name];
   for (const [name, command] of Object.entries(NPM_SCRIPTS)) pkg.scripts[name] = command;
   writeFileSync(repoPath("package.json"), JSON.stringify(pkg, null, 2) + "\n");
-  console.log("wrote .mocharc.tiers.json, scripts/mocha-test-tiers.cjs and package.json scripts");
+  console.log("wrote config/.mocharc.tiers.json, scripts/mocha-test-tiers.cjs and package.json scripts");
 }
 
 // ---------- archive ----------

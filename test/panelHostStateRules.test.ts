@@ -100,7 +100,7 @@ describe("P-1 panel host-state rules", function () {
       const flows = new Set<string>();
       const cancelled: string[] = [];
       const auth: AuthController = {
-        notifyRpcError: () => undefined,
+        notifyRpcError: () => undefined, offer: () => undefined, withdrawOffer: () => undefined,
         selectMethod: () => undefined,
         cancel: id => { cancelled.push(id); },
         retire: () => undefined,

@@ -41,6 +41,8 @@ export interface CatalogParams {
   "recovery.gone": undefined;
   "restart.confirm": { agent: string; cwd: string };
   "auth.card": { state: AuthCardState; failure?: AuthCardFailure };
+  "auth.signed-out": undefined;
+  "auth.sign-out-failed": { reason: string };
   "child.recovery": { text: string };
   "tab.created": { title: string };
   "tab.renamed": { title: string };
@@ -310,6 +312,14 @@ export const CATALOG: Catalog = {
         case "auth-failed": return failure === "establishment-failed" ? "Establishment did not complete." : "Sign-in did not complete.";
       }
     },
+  },
+  "auth.signed-out": {
+    severity: "success", lifetime: "transient", dismissible: true,
+    text: () => "Signed out of the agent.",
+  },
+  "auth.sign-out-failed": {
+    severity: "error", lifetime: "record", dismissible: true,
+    text: ({ reason }) => `Could not sign out: ${reason}.`,
   },
   // The host composes the whole sentence of a subagent's recovery banner (src/host/childRecoveryCopy.ts).
   "child.recovery": {

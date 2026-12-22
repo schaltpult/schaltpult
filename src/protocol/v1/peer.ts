@@ -122,6 +122,10 @@ export function createV1Peer(
     authenticate: async (methodId, signal) => {
       await conn.agent.request(methods.agent.authenticate, { methodId }, { cancellationSignal: signal });
     },
+    authStatus: (signal) => conn.agent.request(methods.agent.auth.status, {}, { cancellationSignal: signal }),
+    logout: async (signal) => {
+      await conn.agent.request(methods.agent.logout, {}, { cancellationSignal: signal });
+    },
     close: (error) => conn.close(error),
   };
 }

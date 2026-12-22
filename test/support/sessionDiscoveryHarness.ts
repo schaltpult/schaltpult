@@ -86,6 +86,8 @@ export type HarnessOpts = {
   /** Initial schaltpult.defaultWorkingDirectory (overridable later via setSetting). */
   defaultWorkingDirectory?: string;
   /** 06.2-08 (B09/D-03): native picker responder. Default: Escape (undefined). */
+  /** Decline the review shown before a terminal sign-in (default: approve). */
+  declineTerminal?: boolean;
   quickPick?: (
     items: QuickPickView["items"],
     options: { title: string | undefined },
@@ -439,9 +441,10 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
         if (id === "schaltpult-sessions") webviewProvider = p;
         return disposable;
       },
-      showWarningMessage: async (message: string) => {
+      showWarningMessage: async (message: string, ...rest: unknown[]) => {
         windowMessages.push(message);
-        return undefined;
+        // The review of a terminal sign-in's added arguments and variables.
+        return rest.includes("Run in terminal") && opts.declineTerminal !== true ? "Run in terminal" : undefined;
       },
       showInformationMessage: async (message: string) => {
         windowMessages.push(message);

@@ -179,5 +179,8 @@ export function registerV2ClientHandlers<T extends ClientApp>(
     })
     .onNotification(methods.client.elicitation.complete, (ctx) => {
       completeElicitationNotification(hooks, ctx.params);
+    })
+    .onNotification(methods.client.auth.statusUpdate, (ctx) => {
+      hooks.authStatusUpdated?.(ctx.params);
     }));
 }

@@ -144,7 +144,9 @@ export const chatReconnect: IntentRule<"chat/reconnect"> = (raw, state, { comman
   if (!inChatSurfaceView(state)) return reject("chat/reconnect outside the chat view");
   const chatId = owningChatId(raw, state.chatId);
   if (typeof chatId !== "string") return chatId;
-  if (!state.crashed) return reject("chat/reconnect for a chat that has not crashed");
+  // Manual sign-in happens outside the host, so its card ends with a reconnect.
+  const manualSignIn = state.authFlow?.chatId === chatId && state.authFlow.state === "manual-waiting";
+  if (!state.crashed && !manualSignIn) return reject("chat/reconnect for a chat that has not crashed");
   return { accepted: true, intent: { command, chatId } };
 };
 
@@ -370,6 +372,14 @@ export const chatAuthCancel: IntentRule<"chat/auth-cancel"> = (raw, state, { com
   if (typeof chatId !== "string") return chatId;
   const flow = state.authFlow;
   if (!flow || flow.chatId !== chatId) return reject("no auth flow for this chat");
+  return { accepted: true, intent: { command, chatId } };
+};
+
+/** The aggregate re-reads what the agent offers; the click is never the authority. */
+export const chatAccount: IntentRule<"chat/auth-sign-in" | "chat/auth-sign-out"> = (raw, state, { command }) => {
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
   return { accepted: true, intent: { command, chatId } };
 };
 

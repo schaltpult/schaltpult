@@ -41,7 +41,7 @@ describe("panel intent dispatch characterisation (8G2)", () => {
   it("chat/auth-pick and chat/auth-cancel reach the owning auth controller", async () => {
     const calls: string[] = [];
     const auth: AuthController = {
-      notifyRpcError: () => undefined,
+      notifyRpcError: () => undefined, offer: () => undefined, withdrawOffer: () => undefined,
       selectMethod: (chatId, methodId) => calls.push(`pick:${chatId}:${methodId}`),
       cancel: (chatId) => calls.push(`cancel:${chatId}`),
       retire: () => undefined,

@@ -8,6 +8,7 @@
 
 import type { DiscoveryTarget } from "../discovery/discoveryIdentity.js";
 import { sameDiscoveryTarget } from "../discovery/discoveryIdentity.js";
+import { terminalLaunchReview, type ConfirmTerminalLaunch } from "../connection/terminalLaunchReview.js";
 import type { Log } from "../util/log.js";
 
 /** Advertised-method view (mirrors connection.AuthMethodView shape). */
@@ -82,6 +83,8 @@ export type DiscoveryAuthDeps = {
   createTerminal(launch: DiscoveryTerminalLaunch): DiscoveryAuthTerminal;
   onDidCloseTerminal(callback: (terminal: DiscoveryAuthTerminal) => void): void;
   captureShellEnv(): NodeJS.ProcessEnv;
+  /** Asks before a terminal method that adds arguments or variables runs. */
+  confirmLaunch?: ConfirmTerminalLaunch;
   /** Flow-card/tree updates: fired on create/state change/retire (undefined). */
   onFlowChange?(
     target: DiscoveryTarget,
@@ -204,9 +207,26 @@ export function createDiscoveryAuthController(deps: DiscoveryAuthDeps, host: Dis
     deps.onFlowChange?.(flow.target, { state: flow.state, methodIds: methodIds(flow) });
   }
 
+  async function reviewTerminalMethod(flow: ActiveFlow, method: DiscoveryAuthMethod): Promise<void> {
+    const review = terminalLaunchReview(host.agentLabel(flow.target.agentName), method);
+    if (review !== undefined && deps.confirmLaunch !== undefined) {
+      let confirmed = false;
+      try {
+        confirmed = await deps.confirmLaunch(review);
+      } catch (error) {
+        deps.log.error(`discoveryAuth: sign-in confirmation failed: ${String(error)}`);
+      }
+      if (!confirmed || !stillAuthorized(flow)) {
+        retireFlow(flow);
+        return;
+      }
+    }
+    runTerminalMethod(flow, method);
+  }
+
   function runMethod(flow: ActiveFlow, method: DiscoveryAuthMethod): void {
     if (method.type === "agent") runAgentMethod(flow, method);
-    else runTerminalMethod(flow, method);
+    else void reviewTerminalMethod(flow, method);
   }
 
   async function pickMethod(flow: ActiveFlow): Promise<void> {

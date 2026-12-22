@@ -14,7 +14,7 @@ import { PANEL_COMMANDS } from "../protocol/intentSurface.js";
 import type { DisplayModeKind, VisibilityMode } from "./visibilityMode.js";
 import { welcomeClick, welcomeChangeFolder, welcomeLauncherCancel, welcomeAddAgent, welcomeRemoveChoice } from "./intentRules/welcome.js";
 import { consentAnswer, uiComposerHeight, uiDisplayMode, childCancelWork, childSelect, webviewReady, messageDismiss, messageAction, directedOpen } from "./intentRules/misc.js";
-import { chatSend, chatCancelTurnOrStop, chatDismissHealth, chatQueueEdit, chatCancelLoad, chatReplacementDismiss, chatReconnect, chatFork, chatRewind, chatCloseChoice, chatDraft, chatAttach, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState, chatOpenInactivitySettings } from "./intentRules/chat.js";
+import { chatSend, chatCancelTurnOrStop, chatDismissHealth, chatQueueEdit, chatCancelLoad, chatReplacementDismiss, chatReconnect, chatFork, chatRewind, chatAccount, chatCloseChoice, chatDraft, chatAttach, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState, chatOpenInactivitySettings } from "./intentRules/chat.js";
 import { toolOpenLocation, toolReviewDiff, toolCopyRaw, toolCancelItem } from "./intentRules/tool.js";
 import { recoveryRetry, recoveryNewSession, recoveryNewSessionChoice, recoveryRestartRequest, recoveryRestartChoice } from "./intentRules/recovery.js";
 import { agentFormSubmitArgv, agentFormOverrideAccept, agentFormBack } from "./intentRules/agentForm.js";
@@ -63,6 +63,8 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/auth-pick": ["chatId", "methodId"],
   "chat/auth-cancel": ["chatId"],
   "chat/auth-return": ["chatId"],
+  "chat/auth-sign-in": ["chatId"],
+  "chat/auth-sign-out": ["chatId"],
   "chat/permission-answer": ["chatId", "interactionId", "optionId", "childId"],
   "chat/elicitation-answer": ["chatId", "interactionId", "action", "content", "childId"],
   "chat/auto-approve-toggle": ["chatId", "enabled"],
@@ -130,6 +132,8 @@ export type IntentCommand =
   | "chat/auth-pick"
   | "chat/auth-cancel"
   | "chat/auth-return"
+  | "chat/auth-sign-in"
+  | "chat/auth-sign-out"
   | "chat/permission-answer"
   | "chat/elicitation-answer"
   | "chat/auto-approve-toggle"
@@ -303,6 +307,7 @@ export type PanelIntent =
   | { command: "chat/auth-pick"; chatId: string; methodId: string }
   | { command: "chat/auth-cancel"; chatId: string }
   | { command: "chat/auth-return"; chatId: string }
+  | { command: "chat/auth-sign-in" | "chat/auth-sign-out"; chatId: string }
   | { command: "chat/permission-answer"; chatId: string; interactionId: string; optionId: string }
   | {
       command: "chat/elicitation-answer";
@@ -381,6 +386,8 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/anchor": chatAnchor,
   "chat/auth-pick": chatAuthPick,
   "chat/auth-return": chatAuthReturn,
+  "chat/auth-sign-in": chatAccount,
+  "chat/auth-sign-out": chatAccount,
   "chat/auth-cancel": chatAuthCancel,
   "chat/permission-answer": chatPermissionAnswer,
   "chat/elicitation-answer": chatElicitationAnswer,

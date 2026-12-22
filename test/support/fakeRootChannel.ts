@@ -470,7 +470,7 @@ export function createFakeProject(
   // 8E2: one live sign-in flow, opt-in (absent keeps runtime.auth() undefined).
   const auth = options.auth;
   const authFlow: StandaloneAuthFlow | undefined = auth === undefined ? undefined : {
-    notifyRpcError: () => {},
+    notifyRpcError: () => {}, offer: () => undefined, withdrawOffer: () => undefined, connectionReplaced: () => undefined,
     pick: () => false,
     cancel: chatId => { effects.authCancels.push(chatId); },
     dismiss: () => {},

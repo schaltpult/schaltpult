@@ -38,6 +38,9 @@ export const PANEL_COMMANDS = [
   "chat/auth-pick",
   "chat/auth-cancel",
   "chat/auth-return",
+  // The account menu: show the sign-in card, or end the agent's sign-in.
+  "chat/auth-sign-in",
+  "chat/auth-sign-out",
   "chat/permission-answer",
   "chat/elicitation-answer",
   "chat/auto-approve-toggle",

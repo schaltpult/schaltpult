@@ -15,6 +15,8 @@ node_modules/**
 **/*.ts
 tsconfig*.json
 webpack.config.js
+config/**
+artifacts/**
 build-spec.md
 agentoverview.md
 ideas/**
@@ -24,16 +26,12 @@ test-results/**
 website/**
 scripts/**
 .gitignore
-.mocharc.json
-.mocharc.soak.json
 .github/**
 AGENTS.md
 README.md
-install-vsix.sh
 *.vsix
+*.tar.gz
 .vsix-version
-.mocharc.tiers.json
-playwright*.config.ts
 removed/**
 risk.md
 milestone-uat.md

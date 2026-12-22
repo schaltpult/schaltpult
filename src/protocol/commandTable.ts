@@ -131,6 +131,8 @@ export const COMMAND_TABLE = {
   "report/read": { surface: browser, target: "report", project: optional, claimVsBound: true },
   "chat/auth-pick": { surface: both, target: "chat", project: required },
   "chat/auth-cancel": { surface: both, target: "chat", project: required },
+  "chat/auth-sign-in": { surface: both, target: "chat", project: required },
+  "chat/auth-sign-out": { surface: both, target: "chat", project: required },
   "chat/auth-retry": { surface: browser, target: "auth", project: required },
   "chat/auth-dismiss": { surface: browser, target: "chat", project: required },
   "chat/auth-open": { surface: browser, target: "chat", project: required },

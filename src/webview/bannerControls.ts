@@ -9,6 +9,7 @@ import {
   type ChatVisibility,
   type VisibilityKey,
 } from "./chatVisibility.js";
+import type { AuthAccountView } from "../wire/protocol.js";
 import { MODE_CYCLE, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
@@ -32,9 +33,14 @@ export type VisibilityControls = {
   span: HTMLElement;
   /** Show or remove the "Fork chat" item. */
   setForkOffered(offered: boolean): void;
+  /** Show the agent's account, or remove it (null). */
+  setAccount(account: AuthAccountView | null): void;
   refresh(): void;
   dispose(): void;
 };
+
+/** The account items' actions; absent = this menu never shows an account. */
+export type AccountActions = { signIn(): void; signOut(): void };
 
 /** The radio groups alone, for a host-owned menu (the browser shell's View
  * menu). Selecting a mode updates the shared store and reports it once. */
@@ -43,6 +49,7 @@ export function buildVisibilityGroups(
   chatVisibility: ChatVisibility = defaultVisibility,
   onSelect?: VisibilityModeSelect,
   onFork?: () => void,
+  accountActions?: AccountActions,
 ): VisibilityControls {
   const element = h("div", "view-menu-groups");
   const entries: { kind: DisplayModeKind; mode: VisibilityMode; button: HTMLButtonElement }[] = [];
@@ -112,6 +119,66 @@ export function buildVisibilityGroups(
     element.appendChild(forkGroup);
   }
 
+  // Same rule: only the actions that are offered are in the DOM.
+  let accountGroup: HTMLElement | undefined;
+  let shownAccount: AuthAccountView | null = null;
+  function accountItem(role: string, text: string, closesMenu: boolean, onClick: () => void): HTMLButtonElement {
+    const button = h("button", "view-menu-item") as HTMLButtonElement;
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    button.setAttribute("tabindex", "-1");
+    button.dataset.role = role;
+    if (closesMenu) button.dataset.menuAction = "true";
+    button.textContent = text;
+    button.addEventListener("click", onClick);
+    return button;
+  }
+  function accountText(text: string): HTMLElement {
+    const line = h("div", "view-menu-account-text");
+    line.textContent = text;
+    return line;
+  }
+  function renderAccount(confirming: boolean): void {
+    accountGroup?.remove();
+    accountGroup = undefined;
+    const account = shownAccount;
+    if (account === null || accountActions === undefined) return;
+    const group = h("div", "view-menu-group");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", "Agent account");
+    group.dataset.role = "account-group";
+    const label = h("div", "view-menu-group-label");
+    label.textContent = "Agent account";
+    label.setAttribute("aria-hidden", "true");
+    group.appendChild(label);
+    accountGroup = group;
+    if (confirming) {
+      group.appendChild(accountText("Sign out of the agent? It may end chats that are already running."));
+      const keep = accountItem("sign-out-cancel", "Stay signed in", false, () => {
+        renderAccount(false);
+        accountGroup?.querySelector<HTMLElement>("button")?.focus();
+      });
+      // "Stay signed in" takes the place of the clicked item, so a double click never signs out.
+      group.append(keep, accountItem("sign-out-confirm", "Sign out", true, accountActions.signOut));
+      element.appendChild(group);
+      keep.focus();
+      return;
+    }
+    group.appendChild(accountText(account.text));
+    for (const entry of account.accounts) {
+      group.appendChild(accountText(entry.detail.length > 0 ? `${entry.label} (${entry.detail})` : entry.label));
+    }
+    if (account.signIn) group.appendChild(accountItem("sign-in", "Sign in…", true, accountActions.signIn));
+    if (account.signOut) group.appendChild(accountItem("sign-out", "Sign out…", false, () => renderAccount(true)));
+    element.appendChild(group);
+  }
+  function setAccount(account: AuthAccountView | null): void {
+    // The fact rides every turn frame: an unchanged one must not reset an open question.
+    if (JSON.stringify(account) === JSON.stringify(shownAccount)) return;
+    shownAccount = account;
+    renderAccount(false);
+  }
+
   function refresh(): void {
     const k = key();
     const current: Record<DisplayModeKind, VisibilityMode> = {
@@ -135,6 +202,7 @@ export function buildVisibilityGroups(
   return {
     span: element,
     setForkOffered,
+    setAccount,
     refresh,
     dispose: () => { unsubscribe(); },
   };
@@ -147,6 +215,7 @@ export function buildVisibilityControls(
   chatVisibility: ChatVisibility = defaultVisibility,
   onSelect?: VisibilityModeSelect,
   onFork?: () => void,
+  accountActions?: AccountActions,
 ): VisibilityControls {
   const span = h("span", "banner-controls view-menu-controls");
   const toggle = h("button", "view-menu-toggle") as HTMLButtonElement;
@@ -164,7 +233,7 @@ export function buildVisibilityControls(
   menu.setAttribute("aria-label", "View options");
   menu.hidden = true;
   const body = h("div", "view-menu-body");
-  const groups = buildVisibilityGroups(key, chatVisibility, onSelect, onFork);
+  const groups = buildVisibilityGroups(key, chatVisibility, onSelect, onFork, accountActions);
   body.appendChild(groups.span);
   menu.appendChild(body);
   span.append(toggle, menu);
@@ -174,6 +243,7 @@ export function buildVisibilityControls(
   return {
     span,
     setForkOffered: groups.setForkOffered,
+    setAccount: groups.setAccount,
     refresh: groups.refresh,
     dispose: () => {
       controller?.dispose();

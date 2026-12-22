@@ -28,6 +28,7 @@ import { createSessionOptionsState } from "./sessionOptionsCache.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { createPromptDelivery } from "./promptDelivery.js";
 import { createSessionTitleSync } from "./sessionTitle.js";
+import { createAgentAccount } from "./agentAccount.js";
 import { createForkCursors, cursorUpdateOf, rewoundCursorOf, type CursorTimeline } from "./forkCursors.js";
 import { canReplay } from "../protocol/peer.js";
 import { errorMessage } from "../util/errorMessage.js";
@@ -1142,6 +1143,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     },
     beginCursorReplay: () => forkCursors.beginReplay(),
     forkOffered,
+    account: () => account.view(),
+    onConnected: (owner) => account.connected(owner),
     backgroundItems: () => {
       const items = backgroundItems();
       publishedBackground = JSON.stringify(items);
@@ -1201,10 +1204,20 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       registerInteraction: (input) => registerPending(owner, input),
       dismissInteraction: (id, scope) => dismissPending(owner, id, scope),
       completeElicitation: (id) => completeElicitationOn(owner, id),
+      authStatusUpdated: (status) => account.updated(owner, status),
     };
   }
 
 
+  const account = createAgentAccount({
+    chatId,
+    deps,
+    current: () => lc.current(),
+    owns,
+    authMethods: () => lc.authMethods(),
+    publishState: () => lc.publishState(),
+    redact: redactAgentText,
+  });
   const api: ChatAggregate = {
     start: lc.api.start,
     loadExisting: lc.api.loadExisting,
@@ -1352,8 +1365,12 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       if (!owner || !owns(owner) || !owner.connection) throw new Error("chat disposed or not started");
       try {
         await owner.connection.peer.authenticate(methodId, owner.cancellation.signal);
-      } catch (error) { if (owns(owner)) throw error; }
+      } catch (error) { if (owns(owner)) throw error; return; }
+      account.signedIn(owner);
     },
+    account: () => account.view(),
+    requestSignIn: () => account.requestSignIn(),
+    signOut: () => account.signOut(),
     // A chat whose open failed is already torn down but stays registered with its recovery
     // card; only an explicit close or dispose (the registry removing it) ends that headline.
     close: (reason?: RetirementReason) => { health.clearRecoveryCardMessage(); return lc.teardown(true, reason); },
@@ -1418,6 +1435,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       const activity = lastActivityAt();
       const sessionId = lc.current()?.sessionId;
       const offered = forkOffered();
+      const accountView = account.view();
       return {
         lifecycle: lc.lifecycle(),
         turn: lc.turn(),
@@ -1427,6 +1445,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         sendNowOffered: liveSendNowOffered(),
         sendNowDefault: liveSendNowDefault(),
         ...(offered !== undefined ? { forkOffered: offered } : {}),
+        ...(accountView !== undefined ? { account: accountView } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(activity !== undefined ? { lastActivityAt: activity } : {}),
       };

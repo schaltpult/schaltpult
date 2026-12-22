@@ -101,6 +101,10 @@ export type V2Agent = {
 export type V2AgentOptions = {
   /** Advertise auth methods + implement auth/login (default true). */
   auth?: boolean;
+  /** Also advertise `auth.status`, start signed out and report every change. */
+  authStatus?: boolean;
+  /** List no method; signed in exactly when this file exists (a login outside the client). */
+  authFile?: string;
   /** Advertised title of the listed history session (default "V2 Earlier"). */
   historyTitle?: string;
   /** `drop-response` transport loss. Default: exit the child process. */
@@ -907,7 +911,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
             additionalDirectories: {},
             ...(options.sessionOptionsCapability === true ? { options: {} } : {}),
           },
-          ...(options.auth === true ? { auth: {} } : {}),
+          ...(options.auth === true || options.authFile !== undefined ? { auth: options.authStatus === true ? { status: {} } : {} } : {}),
         },
         authMethods: options.auth === true
           ? [{ methodId: "agent-login", type: "agent", name: "Agent login" }]
@@ -919,7 +923,13 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       authenticated = true;
       return {};
     })
-    .onRequest(methods.agent.auth.logout, () => ({}))
+    .onRequest(methods.agent.auth.logout, () => {
+      if (options.authStatus === true) authenticated = false;
+      return {};
+    })
+    .onRequest(methods.agent.auth.status, () => (options.authFile !== undefined ? existsSync(options.authFile) : authenticated)
+      ? { state: "authenticated", accounts: [{ label: "Demo Plan", active: true, email: "me@example.com" }] }
+      : { state: "unauthenticated" })
     .onRequest(methods.agent.session.new, async ({ params }) => {
       sessionSeq += 1;
       const sessionId = `v2-session-${sessionSeq}`;
@@ -1250,7 +1260,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
 
 /** Child mode: NDJSON over stdio, indistinguishable from a real agent. */
 export function startChild(): AgentConnection {
-  const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1", fork: process.env.V2_AGENT_FORK === "1" });
+  const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1", authStatus: process.env.V2_AGENT_AUTH_STATUS === "1", authFile: process.env.V2_AGENT_AUTH_FILE, fork: process.env.V2_AGENT_FORK === "1" });
   const stream = ndJsonStream(
     Writable.toWeb(process.stdout) as unknown as WritableStream<Uint8Array>,
     Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,

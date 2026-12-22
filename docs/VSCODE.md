@@ -58,10 +58,10 @@ takes the next `<major>.<minor>.<build>` version from the gitignored
 `.vsix-version` counter (restarting with a new minor and never falling behind
 the manifest patch), writes the counter, and runs
 `vsce package <version> --no-dependencies --no-update-package-json`; the
-artifact is `schaltpult-<version>.vsix` and `package.json` keeps its committed
+artifact is `artifacts/schaltpult-<version>.vsix` and `package.json` keeps its committed
 version. Install it with **Extensions: Install from VSIX**.
 
-`install-vsix.sh` installs into a server-side VSCodium extension host: an
+`scripts/install-vsix.sh` installs into a server-side VSCodium extension host: an
 explicit VSIX path is installed as-is; otherwise it rebuilds from the source
 checkout when the VSIX is missing or older than its inputs, locates the
 server-side CLI before a desktop one, and stages and validates the replacement

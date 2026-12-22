@@ -425,6 +425,14 @@ export type AuthorizedCommand = {
   target: Extract<CommandTarget, { kind: "chat" }>;
   intent: Extract<PanelIntent, { command: "chat/auth-pick" }>;
 } | {
+  command: "chat/auth-sign-in";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<PanelIntent, { command: "chat/auth-sign-in" | "chat/auth-sign-out" }>;
+} | {
+  command: "chat/auth-sign-out";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<PanelIntent, { command: "chat/auth-sign-in" | "chat/auth-sign-out" }>;
+} | {
   command: "chat/auth-cancel";
   target: Extract<CommandTarget, { kind: "chat" }>;
   intent: Extract<PanelIntent, { command: "chat/auth-cancel" }>;

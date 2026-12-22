@@ -11,7 +11,7 @@ import { registerAgentRequestHandlers, type ClientProfile } from "../connection/
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
 import { createV1Peer } from "../protocol/v1/peer.js";
 import { connectV2Agent } from "../protocol/v2/connect.js";
-import { v2ClientProfile } from "../protocol/v2/initialize.js";
+import { v2ClientProfile, type V2ClientProfile } from "../protocol/v2/initialize.js";
 import { protocolOf } from "../protocol/peer.js";
 import { initializeFailureOutcome, type ProtocolVersionCache } from "../protocol/negotiate.js";
 import { negotiatedProtocolLabel } from "../presentation/protocolLabel.js";
@@ -74,6 +74,14 @@ export function browserClientProfile(
       subagents: {},
     },
   };
+}
+
+/** The v2 counterpart: like v1 it omits terminal sign-in, because this host has no terminal. */
+export function browserV2ClientProfile(
+  clientVersion: string,
+  support: BrowserElicitationSupport = BROWSER_ELICITATION_SUPPORT,
+): V2ClientProfile {
+  return v2ClientProfile(BROWSER_CLIENT_NAME, clientVersion, support, { terminalAuth: false });
 }
 
 /** Version from the packaged manifest, walking up from the start directory. */
@@ -230,6 +238,7 @@ export function createStandalonePorts(deps: {
       let redact: (text: string) => string = text => text;
       let spawnedDefinitionProtocol: AgentDefinition["protocol"] = undefined;
       return {
+        signInWithoutMethods: true,
         sendNowDefault: () => {
           const source = deps.settings;
           return source === undefined ? false : sendNowDefaultOf(source.effective(projectId).busySendMode.value);
@@ -280,7 +289,7 @@ export function createStandalonePorts(deps: {
               hooks,
               clientName: BROWSER_CLIENT_NAME,
               clientVersion: deps.clientVersion,
-              profile: v2ClientProfile(BROWSER_CLIENT_NAME, deps.clientVersion, support),
+              profile: browserV2ClientProfile(deps.clientVersion, support),
               tap: traffic.tapFor(projectId, {
                 kind: "chat",
                 chatId: identity.chatId,

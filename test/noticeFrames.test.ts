@@ -90,6 +90,8 @@ const NOTICE_SENTENCES: { [C in MessageCode]?: { params: CatalogParams[C]; text:
   },
   "session.fork-failed": { params: { reason: "boom" }, text: "Could not fork this chat: boom." },
   "session.rewind-failed": { params: { reason: "boom" }, text: "Could not go back to this message: boom." },
+  "auth.signed-out": { params: undefined, text: "Signed out of the agent." },
+  "auth.sign-out-failed": { params: { reason: "boom" }, text: "Could not sign out: boom." },
   "section.delivery": { params: undefined, text: "Delivery" },
   "section.rejected-work": { params: undefined, text: "Not sent" },
   "section.failed-work": { params: undefined, text: "Failed to send" },
@@ -131,6 +133,7 @@ const ROW_NOTICE_CODES: { code: MessageCode; tone: "error" | "warning" }[] = [
   { code: "recovery.new-session-failed", tone: "error" },
   { code: "session.fork-failed", tone: "error" },
   { code: "session.rewind-failed", tone: "error" },
+  { code: "auth.sign-out-failed", tone: "error" },
   { code: "recovery.restart-stale", tone: "warning" },
   { code: "recovery.new-session-stale", tone: "warning" },
 ];
