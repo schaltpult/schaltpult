@@ -114,12 +114,6 @@ function fixture(options: FixtureOptions = {}): Fixture {
     authorizedRuntime: runtimeOf,
     pendingRuntime: () => projects.get(PROJECT),
     entryOf: chatId => projects.get(PROJECT)?.application()?.registry.get(chatId),
-    draftOfChat: chatId => {
-      const text = viewContext.displayStore.draftOf(chatId);
-      return text === ""
-        ? { kind: "absent", revision: viewContext.displayStore.draftRevisionOf(chatId) }
-        : { kind: "present", text, revision: viewContext.displayStore.draftRevisionOf(chatId) };
-    },
     postAgents: force => { agents.push(force); },
     postTurnHealthNow: chatId => { health.push(chatId); },
     postRecovery: chatId => { recoveries.push(chatId); },
@@ -279,6 +273,26 @@ describe("8E2 chatTurnRecovery handlers", () => {
     await fx.flush();
     const restored = fx.frames.find(frame => (frame as { t?: unknown }).t === "tab/restore") as { draft?: unknown };
     assert.equal(restored.draft, "unsent");
+    assert.equal(fx.viewContext.displayStore.draftOf("chat-1"), "");
+  });
+
+  it("moves the draft as it is when the new chat started, and keeps text already in the new chat", async () => {
+    const fx = fixture({
+      roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],
+      catalog: [ENTRY],
+      view: "show-chat",
+      focusedChatId: "chat-2",
+      launch: { kind: "started", chatId: "chat-2" },
+    });
+    fx.viewContext.displayStore.setDraft("chat-1", "unsent");
+    fx.handlers.handle({ command: "recovery/new-session", target: CHAT }, {});
+    fx.handlers.handle({ command: "recovery/new-session-confirm", target: CHAT }, {});
+    fx.viewContext.displayStore.setDraft("chat-1", "unsent, edited");
+    fx.viewContext.displayStore.setDraft("chat-2", "new text");
+    await fx.flush();
+    const restored = fx.frames.find(frame => (frame as { t?: unknown }).t === "tab/restore") as { draft?: unknown };
+    assert.equal(restored.draft, "unsent, edited\nnew text");
+    assert.equal(fx.viewContext.displayStore.draftOf("chat-2"), "unsent, edited\nnew text");
     assert.equal(fx.viewContext.displayStore.draftOf("chat-1"), "");
   });
 

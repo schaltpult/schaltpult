@@ -352,7 +352,8 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
 
   // CR-01 (09 review): the renderer permits attachments-only sends; the host
   // validator must accept text:"" with ids — end-to-end, no state loss.
-  it("a text-empty send with attachment ids reaches the agent as text:\"\" + links", async () => {
+  // No empty text block goes out: some model APIs refuse one.
+  it("a text-empty send with attachment ids reaches the agent as links only", async () => {
     const h = loadHostPanel(() => ({}), undefined, {
       pickAttachments: async () => [{ fsPath: "/w/a.txt" }],
     });
@@ -365,8 +366,7 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.ok(frame, "session/prompt reached the mock agent");
     assert.equal(h.posts.filter((p) => p.t === "prompt-error").length, 0, "no silent rejection");
-    assert.equal((frame.prompt[0] as { text: string }).text, "");
-    assert.equal(frame.prompt[1]!.type, "resource_link");
+    assert.deepEqual(frame.prompt.map((block) => block.type), ["resource_link"]);
   });
 
   // WR-01 (09 review): files beyond the 20-per-chat cap surface a visible

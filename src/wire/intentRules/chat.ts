@@ -148,6 +148,24 @@ export const chatReconnect: IntentRule<"chat/reconnect"> = (raw, state, { comman
   return { accepted: true, intent: { command, chatId } };
 };
 
+export const chatFork: IntentRule<"chat/fork"> = (raw, state, { command }) => {
+  // A bounded row id only; the aggregate re-reads what the agent offers there.
+  if (state.view !== "show-chat") return reject("chat/fork outside the chat view");
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
+  if (raw.rowId === undefined) return { accepted: true, intent: { command, chatId } };
+  if (typeof raw.rowId !== "string" || raw.rowId.length === 0 || raw.rowId.length > 256) return reject("invalid rowId");
+  return { accepted: true, intent: { command, chatId, rowId: raw.rowId } };
+};
+
+export const chatRewind: IntentRule<"chat/rewind"> = (raw, state, { command }) => {
+  if (state.view !== "show-chat") return reject("chat/rewind outside the chat view");
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
+  if (typeof raw.rowId !== "string" || raw.rowId.length === 0 || raw.rowId.length > 256) return reject("invalid rowId");
+  return { accepted: true, intent: { command, chatId, rowId: raw.rowId } };
+};
+
 export const chatCloseChoice: IntentRule<"chat/close-stop" | "chat/close-keep"> = (raw, state, { command }) => {
   if (typeof raw.chatId !== "string") return reject("non-string chatId");
   if (state.pendingCloseChatId === undefined || raw.chatId !== state.pendingCloseChatId) {

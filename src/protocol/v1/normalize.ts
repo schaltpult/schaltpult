@@ -163,6 +163,12 @@ export function normalizeV1Update(raw: unknown, context: V1NormalizeContext): No
         updatedAt: typeof update.updatedAt === "string" ? set(update.updatedAt) : KEEP,
       }];
 
+    case "cursor_update":
+      return typeof update.cursorId === "string" ? [{ kind: "cursor", update }] : [];
+
+    case "session_rewound":
+      return typeof update.cursorId === "string" ? [{ kind: "rewound", cursorId: update.cursorId }] : [];
+
     default:
       return [{ kind: "unknown", variant: update.sessionUpdate, update }];
   }

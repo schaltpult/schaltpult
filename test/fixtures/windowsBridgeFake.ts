@@ -61,6 +61,11 @@ function onRequest(line: string): void {
     }
     return;
   }
+  if (message.type === "input") {
+    record(`input:${line.length}`);
+    record(`bytes:${Buffer.from(String((message as { data?: unknown }).data), "base64").length}`);
+    return;
+  }
   if (message.type === "stop") {
     record("stop");
     if (mode === "retirement-hold") {

@@ -20,6 +20,7 @@
 //   HISTORY_UPDATED        newest|ascending|equal (default newest) newest lists newest first; ascending
 //                          lists the OLDEST first (page order contradicts time order); equal gives every
 //                          row one timestamp. Used to prove the host never re-sorts the agent's page order.
+//   HISTORY_PROMPT_HANG    1 never answers session/prompt (a turn that is still running)
 //   HISTORY_REPLAY_ITEMS   session/update notifications sent before session/load answers (default 0);
 //                          each is an agent_message_chunk with its own messageId, the same shape
 //                          the subagent smoke fixture's load replay uses
@@ -208,6 +209,7 @@ const app = agent({ name: 'history-agent' })
     const list = Array.isArray(blocks) ? blocks as Array<{ type?: unknown; text?: unknown }> : [];
     const text = list.filter(block => block.type === 'text').map(block => String(block.text ?? '')).join(' ');
     mark(`prompt-text ${text.slice(0, 40)}`);
+    if (process.env.HISTORY_PROMPT_HANG === '1') return new Promise<never>(() => {});
     return { stopReason: 'end_turn' };
   });
 

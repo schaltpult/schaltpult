@@ -109,21 +109,23 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     const entry = deps.registry.get(chatId);
     if (!entry) return { status: "unknown-chat" };
     const hadSession = entry.chat.state().sessionId !== undefined;
-    try {
-      const notices = await entry.chat.prompt(text, attachments, options);
+    // Recorded when the prompt goes out, not when the turn ends: a v1 prompt
+    // answers only after the whole turn, and a crash or shutdown during a long
+    // first turn must still leave the session in the history.
+    let recorded = false;
+    const recordSession = (): void => {
       const sessionId = entry.chat.state().sessionId;
-      if (sessionId !== undefined) {
-        if (!hadSession) {
-          deps.history?.onSessionNew(
-            entry.agentName,
-            entry.cwd,
-            sessionId,
-            text,
-          );
-        } else {
-          deps.history?.onActivity(entry.agentName, entry.cwd, sessionId);
-        }
+      if (sessionId === undefined) return;
+      if (!hadSession && !recorded) {
+        deps.history?.onSessionNew(entry.agentName, entry.cwd, sessionId, text);
+      } else {
+        deps.history?.onActivity(entry.agentName, entry.cwd, sessionId);
       }
+      recorded = true;
+    };
+    try {
+      const notices = await entry.chat.prompt(text, attachments, { ...options, onSent: recordSession });
+      recordSession(); // the end of the turn is activity too
       return {
         status: "sent",
         chatId,

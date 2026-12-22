@@ -65,6 +65,19 @@ describe("v2 AcpPeer (V4)", () => {
     assert.deepEqual(calls[0]?.options, { cancellationSignal: signal });
   });
 
+  it("rewindSession sends session/rewind with the cursor", async () => {
+    const { conn, calls } = fakePeer({ "session/rewind": () => ({}) });
+    await createV2Peer(conn, profile, deps).rewindSession({ sessionId: "s1", cursorId: "cur" });
+    assert.deepEqual(calls.map((call) => [call.method, call.params]), [["session/rewind", { sessionId: "s1", cursorId: "cur" }]]);
+  });
+
+  it("forkSession sends session/fork without mcpServers", async () => {
+    const { conn, calls } = fakePeer({ "session/fork": () => ({ sessionId: "s2" }) });
+    assert.equal(await createV2Peer(conn, profile, deps).forkSession({ sessionId: "s1", cwd: "/ws", cursorId: "cur" }), "s2");
+    assert.equal(calls[0]?.method, "session/fork");
+    assert.deepEqual(calls[0]?.params, { sessionId: "s1", cwd: "/ws", cursorId: "cur" });
+  });
+
   it("maps session.title only when it is an object", () => {
     assert.equal(mapV2Capabilities({ session: { title: {} } }).sessionTitle, true);
     for (const bad of [undefined, null, false, true, "yes", [], 0]) {

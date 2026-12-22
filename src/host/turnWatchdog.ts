@@ -78,7 +78,7 @@ export type WatchdogTimer = {
 };
 export type WatchdogPorts = { clock: WatchdogClock; timer: WatchdogTimer };
 
-export type ProgressKind = "message" | "tool" | "plan" | "usage" | "announcement";
+export type ProgressKind = "message" | "tool" | "output" | "plan" | "usage" | "announcement";
 /** `value` participates in duplicate suppression: an identical (key,value)
  * pair for tool/usage signals is a no-op, never a reset; an announcement
  * signature is remembered for the whole generation. */

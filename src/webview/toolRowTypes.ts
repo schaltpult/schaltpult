@@ -49,6 +49,8 @@ export interface ToolRowHandle {
   /** Re-resolve openness from the current display mode + explicit choice —
    * no data change, no rebuild, identity preserved. */
   reResolve(): void;
+  /** Unfold the row as an explicit choice; an open row stays open. */
+  open(): void;
   /** Apply a host-confirmed copy outcome to one field's control. */
   setCopyOutcome(field: "input" | "output", outcome: "copied" | "missing" | "no-adapter" | "failed"): void;
   /** Apply a chat-scoped captured diff state to one keyed diff row. */

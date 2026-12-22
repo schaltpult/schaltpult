@@ -20,6 +20,7 @@ import { isAuthRequired } from "../src/util/errors.js";
 import type { InitializeResult } from "../src/connection/initializeTypes.js";
 import { createV2Agent, type V2Agent } from "./support/v2Agent.js";
 import type { TimelineItem, ToolItem } from "../src/timeline/types.js";
+import type { BackgroundItemView } from "../src/wire/protocol.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { settle, until } from "./support/ticks.js";
 import { noopLog, type Log } from "../src/util/log.js";
@@ -31,11 +32,14 @@ type Fixture = {
   agent: V2Agent;
   envelopes: OutEnvelope[];
   logs: string[];
+  /** The background work of every published state. */
+  published: (readonly BackgroundItemView[])[];
 };
 
 function makeFixture(): Fixture {
   const envelopes: OutEnvelope[] = [];
   const logs: string[] = [];
+  const published: Fixture["published"] = [];
   const agent = createV2Agent();
   const definition: AgentDefinition = { command: "fake", protocol: "v2" };
   const deps = {
@@ -51,10 +55,10 @@ function makeFixture(): Fixture {
     isAuthRequired,
     log: collectLog((line) => logs.push(line)),
     emit: (envelope: OutEnvelope) => envelopes.push(envelope),
-    onStateChange: () => {},
+    onStateChange: (state: { background?: readonly BackgroundItemView[] }) => { published.push(state.background ?? []); },
   };
   const chat = createChatAggregate({ agentDefinition: definition, cwd: "/ws", chatId: "chat-v2-term", deps });
-  return { chat, agent, envelopes, logs };
+  return { chat, agent, envelopes, logs, published };
 }
 
 const rows = (fixture: Fixture): TimelineItem[] => fixture.chat.snapshot().items;
@@ -163,5 +167,27 @@ describe("v2 display terminals and item cancel (V6)", () => {
     assert.ok(notices(f).some((notice) => notice.tone === "warning"));
     assert.ok(f.logs.every((line) => !line.includes("item cancel failed")), "no wire attempt was logged");
     await f.chat.dispose();
+  });
+
+  it("lists background work with names, stops one item at a time, and ends empty", async () => {
+    const f = makeFixture();
+    try {
+      await f.chat.start();
+      await f.chat.prompt("please background-list");
+      await until(() => idle(f) && f.chat.state().background.length === 2);
+      const [server, watch] = f.chat.state().background;
+      assert.deepEqual([server!.label, server!.status, server!.detail, server!.canStop], ["npm run dev", "Running", "/workspace/project", true]);
+      assert.deepEqual([watch!.label, watch!.status, watch!.canStop], ["Watch deploy logs", "Waiting", true]);
+      assert.deepEqual(f.published.at(-1), f.chat.state().background, "the published state carries the same rows");
+      assert.deepEqual(await f.chat.cancelItem(server!.rowId!), { ok: true });
+      await until(() => f.chat.state().background.length === 1);
+      assert.deepEqual(await f.chat.cancelItem(watch!.rowId!), { ok: true });
+      await until(() => f.chat.state().background.length === 0);
+      assert.deepEqual(f.published.at(-1), []);
+      assert.equal(f.agent.received.terminalCancel.length, 1);
+      assert.equal(f.agent.received.toolCancel.length, 1);
+    } finally {
+      await f.chat.dispose();
+    }
   });
 });

@@ -8,6 +8,7 @@
 // strip diff baseline lives in `ctx.childState`, a record owned by createPanel
 // and shared by reference (the live child-facts patch reads it too).
 
+import type { BackgroundItemView } from "../wire/protocol.js";
 import type { PanelDeps } from "./panelTypes.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatOpRouter } from "../chat/chatRegistry.js";
@@ -30,13 +31,14 @@ import { buildChildFacts } from "../host/childFactsView.js";
 import { clearFieldFailures } from "../messages/optionFailures.js";
 import type { PartialFormValues } from "../application/partialForms.js";
 import { unreachableChildFacts, unreachableChildRecoveryFrame } from "../presentation/unreachableChild.js";
-import { backgroundTaskText } from "../presentation/backgroundText.js";
+import { backgroundFactOf } from "../presentation/backgroundText.js";
 import { turnHealthFrame } from "../presentation/turnHealth.js";
 import {
   projectChatCommands,
   projectChatInteractions,
   projectChatOptions,
   projectQueuedPrompts,
+  forkFactOf,
   sendNowFactsOf,
 } from "../presentation/chatSemantics.js";
 import { hiddenOptionsForAgent } from "../discovery/catalog.js";
@@ -251,16 +253,16 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     turn: TurnState;
     binding?: SessionBinding;
     turnIdentity?: TurnIdentity;
-    background?: number;
+    background?: readonly BackgroundItemView[];
     sendNowOffered?: boolean;
     sendNowDefault?: boolean;
+    forkOffered?: boolean;
   };
 
   function postTurn(chatId: string, state: ChatStateFacts): void {
-    // The background count rides the same live state push.
-    const background = backgroundTaskText(state.background ?? 0);
-    if (background.length > 0) hadBackground.add(chatId);
-    const backgroundText = hadBackground.has(chatId) ? background : undefined;
+    // The background work rides the same live state push.
+    const background = backgroundFactOf(state.background);
+    if (background.backgroundText.length > 0) hadBackground.add(chatId);
     const chat = deps.registry.get(chatId)?.chat;
     post({
       t: "turn",
@@ -268,12 +270,13 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       phase: state.turn.phase,
       ready: state.lifecycle.phase === "ready",
       stateWord: headerOf(chatId)?.stateWord ?? null,
-      ...(backgroundText !== undefined ? { backgroundText } : {}),
+      ...(hadBackground.has(chatId) ? background : {}),
       // The captured-cancel target rides the turn facts.
       identity: state.turnIdentity?.status === "active"
         ? { generation: state.turnIdentity.generation, turnToken: state.turnIdentity.turnToken }
         : null,
       ...sendNowFactsOf(chat, state),
+      ...forkFactOf(state),
     });
     deps.setTurnInProgress(
       state.turn.phase === "running" ||
@@ -447,8 +450,8 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
   function headerOf(chatId: string): ChatHeaderView | null {
     const card = coordinator.snapshot().cards.find((c) => c.chatId === chatId);
     if (card === undefined) return null;
-    const backgroundText = backgroundTaskText(deps.registry.get(chatId)?.chat.state().background ?? 0);
-    if (backgroundText.length > 0) hadBackground.add(chatId);
+    const background = backgroundFactOf(deps.registry.get(chatId)?.chat.state().background);
+    if (background.backgroundText.length > 0) hadBackground.add(chatId);
     return {
       title: card.title,
       agent: card.agentDisplayName,
@@ -457,7 +460,8 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       stateWord: PRIMARY_STATE_LABELS[card.primary],
       // v1 byte identity: the field exists only when v2 actually reported
       // background work (empty is omitted, not sent as a new key).
-      ...(backgroundText.length > 0 ? { backgroundText } : {}),
+      ...(background.backgroundText.length > 0 ? background : {}),
+      ...forkFactOf(deps.registry.get(chatId)?.chat.state()),
     };
   }
 

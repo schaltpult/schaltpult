@@ -16,6 +16,7 @@ import {
   createChildNode,
   type ChildNode,
   type ChildSnapshot,
+  type EffectiveDirs,
 } from "./childNode.js";
 import { matchesRequestOnlyOwner } from "./requestOnlyIdentity.js";
 import {
@@ -72,6 +73,8 @@ export type SubagentTreeCtx = {
   readonly sharedBudget: TimelineBudget;
   readonly watchdog: TurnWatchdog | null;
   isDisposed(): boolean;
+  /** Child facts changed; runs after the per-child notifications. */
+  childrenChanged(): void;
   current(): GenerationOwner | undefined;
   isOwned(owner: GenerationOwner): boolean;
   turnToken(): number;
@@ -183,6 +186,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
           ...(bulk ? { bulk: true as const } : {}),
         });
       }
+      ctx.childrenChanged();
     }, 10);
   }
   // Directed messages on the ROOT transcript (per-enclosing-session
@@ -550,15 +554,18 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   }
   /** The root's effective values are the chain root; a
    * child parent contributes its own materialized effective pair. */
-  function parentEffectiveFor(owner: GenerationOwner, enclosing: string): { cwd?: string; additionalDirectories?: string[] } {
+  /** Live: a later directory change of the parent reaches inheriting children. */
+  function parentEffectiveFor(owner: GenerationOwner, enclosing: string): () => EffectiveDirs {
     if (owner.sessionId !== undefined && enclosing === owner.sessionId) {
       // Roots report no directories in the subagent context (v1), so
       // the root's contribution to inheritance is an explicit empty list —
       // revisit when a root-level directory source exists.
-      return { cwd: ctx.cwd, additionalDirectories: [] };
+      return () => ({ cwd: ctx.cwd, additionalDirectories: [] });
     }
     const parent = owner.router.resolve(enclosing);
-    return parent.kind === "child" ? { ...parent.node.effectiveDirs() } : {};
+    if (parent.kind !== "child") return () => ({});
+    const { node } = parent;
+    return () => node.effectiveDirs();
   }
   /** The ONE invalidation entry point — every
    * child's confirmations and mutation grants die in a single sweep on the

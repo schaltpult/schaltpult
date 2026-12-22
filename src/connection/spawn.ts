@@ -225,6 +225,7 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
   let pendingLine = "";
   const stderrLineCbs: Array<(line: string) => void> = [];
   const crashCbs: Array<(info: CrashInfo) => void> = [];
+  const cleanExitCbs: Array<() => void> = [];
 
   function emitLines(text: string): void {
     pendingLine += text;
@@ -256,7 +257,8 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
     flushPendingLine();
     // Unexpected termination is anything not intentionally killed —
     // a nonzero numeric exit OR a signal death. killRequested suppresses
-    // both (Stop teardown); clean exits (code 0, no signal) never crash.
+    // both (Stop teardown); clean exits (code 0, no signal) never crash but
+    // are reported on their own channel, because the connection is gone.
     const crashed = !killRequested && (exitInfo.signal !== null || (exitInfo.code !== null && exitInfo.code !== 0));
     if (crashed) {
       const payload = stderrTruncated
@@ -272,6 +274,8 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
       for (const cb of crashCbs) {
         cb({ ...exitInfo, stderr: payload });
       }
+    } else if (!killRequested) {
+      for (const cb of cleanExitCbs) cb();
     }
   }
 
@@ -338,6 +342,9 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
     },
     onCrash(cb) {
       crashCbs.push(cb);
+    },
+    onCleanExit(cb) {
+      cleanExitCbs.push(cb);
     },
   };
 }

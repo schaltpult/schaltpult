@@ -52,7 +52,7 @@ function makeChat(): FakeChat {
     sessionId: undefined as string | undefined,
   };
   return completeChat(Object.assign(chat, {
-    state: () => ({
+    state: () => ({ background: [],
       lifecycle: { phase: chat.lifecycle } as LifecycleState,
       turn: { phase: chat.turn } as TurnState,
       ...(chat.sessionId !== undefined ? { sessionId: chat.sessionId } : {}),

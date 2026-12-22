@@ -82,11 +82,15 @@ export function createStopResume(ctx: StopResumeCtx) {
       conn.context.launch = undefined;
       const outcome = launch.outcome;
       delete launch.outcome;
-      if (outcome?.kind === "started" && application !== undefined && application.registry.get(outcome.chatId) !== undefined) {
+      // The tab had already moved to another chat before it disconnected.
+      const surface = conn.context.surface;
+      const movedOn = launch.chatId !== undefined && surface.kind === "chat" && surface.chatId !== launch.chatId;
+      if (outcome?.kind === "failed" && movedOn) send(noticeFrame("launch.failed", { reason: outcome.reason }));
+      if (!movedOn && outcome?.kind === "started" && application !== undefined && application.registry.get(outcome.chatId) !== undefined) {
         presentLiveChat(runtime, application, outcome.chatId, launch.startId);
         return;
       }
-      if (outcome?.kind === "failed") {
+      if (!movedOn && outcome?.kind === "failed") {
         setSurface({ kind: "launcher" });
         conn.view = "welcome";
         postWelcome();
@@ -202,6 +206,24 @@ export function createStopResume(ctx: StopResumeCtx) {
       ...(startId !== undefined ? { startId } : {}),
     };
     if (conn.context !== undefined) conn.context.launch = launch;
+    // The user may open another chat, consent card or launch while this one
+    // starts. The outcome then only reports; it never moves the view.
+    const movedOn = (): boolean => {
+      if (conn.view === "consent") return true;
+      if (conn.view === "transitioning") return conn.context?.launch !== undefined && conn.context.launch !== launch;
+      return (conn.view === "show-chat" || conn.view === "show-child") && conn.focusedChatId !== launch.chatId;
+    };
+    const presentFailure = (reason: string): void => {
+      const keepView = movedOn();
+      const recorded = recordLaunchOutcome(launch, { kind: "failed", reason });
+      if (!recorded) send(noticeFrame("launch.failed", { reason }));
+      if (keepView) return;
+      conn.view = "welcome";
+      if (conn.lease === "active") {
+        setSurface({ kind: "launcher" });
+        postWelcome();
+      }
+    };
     try {
       const { application } = runtime.activate(activationPorts(runtime));
       ensureFactsSubscribed(runtime, application);
@@ -209,9 +231,8 @@ export function createStopResume(ctx: StopResumeCtx) {
       deps.ports.diagnostics.record(runtime.projectId, { kind: "lifecycle", outcome: "launching" });
       const outcome = await application.service.startConversation(entry, { cwdDir: runtime.canonicalDir });
       if (outcome.status === "started") {
-        if (conn.focusedChatId !== outcome.chatId) conn.focusedChatId = outcome.chatId;
         deps.ports.diagnostics.record(runtime.projectId, { kind: "lifecycle", outcome: "started", chatId: outcome.chatId });
-        // view/snapshot were pushed by the registered facts event
+        // view, focus and snapshot were set by the registered facts event
         recordLaunchOutcome(launch, { kind: "started", chatId: outcome.chatId });
       } else {
         const reason = outcome.status === "failed" ? String(outcome.error) : outcome.status;
@@ -220,28 +241,15 @@ export function createStopResume(ctx: StopResumeCtx) {
           outcome: outcome.status,
           detail: reason,
         });
-        const recorded = recordLaunchOutcome(launch, { kind: "failed", reason });
-        conn.view = "welcome";
-        if (!recorded) send(noticeFrame("launch.failed", { reason }));
-        if (conn.lease === "active") {
-          setSurface({ kind: "launcher" });
-          postWelcome();
-        }
+        presentFailure(reason);
       }
     } catch (error) {
       // A launch failure is a failure notice, never a stopped conversation.
       deps.ports.diagnostics.record(runtime.projectId, { kind: "error", outcome: "launch-failed", detail: String(error) });
-      const reason = error instanceof Error ? error.message : String(error);
-      const recorded = recordLaunchOutcome(launch, { kind: "failed", reason });
-      conn.view = "welcome";
-      if (!recorded) send(noticeFrame("launch.failed", { reason }));
-      if (conn.lease === "active") {
-        setSurface({ kind: "launcher" });
-        postWelcome();
-      }
+      presentFailure(error instanceof Error ? error.message : String(error));
     } finally {
       runtime.endLaunch(entry.name);
-      conn.launchingChatId = undefined;
+      if (conn.launchingChatId === launch.chatId) conn.launchingChatId = undefined;
     }
   }
 

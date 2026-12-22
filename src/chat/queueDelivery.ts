@@ -45,6 +45,8 @@ import type { TurnState } from "../domain/turn.js";
 export type QueueDeliveryCtx = {
   readonly deps: ChatAggregateDeps;
   owns(owner: GenerationOwner): boolean;
+  /** `session/rewind` is under way: nothing may be sent until it ends. */
+  rewinding(): boolean;
   isDisposed(): boolean;
   current(): GenerationOwner | undefined;
   lifecycle(): LifecycleState;
@@ -494,13 +496,13 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
           ...(head.idempotencyKey !== undefined ? { idempotencyKey: head.idempotencyKey } : {}),
           ...(head.settleAfterAcceptance === true ? { settleAfterAcceptance: true } : {}),
           ...(cancelController !== undefined ? { signal: cancelController.signal } : {}),
-          ...(v2
-            ? {
-                onSent: () => {
-                  deliveryCell.transition((state) => markDeliverySent(state, head));
-                },
-              }
-            : {}),
+          onSent: () => {
+            if (v2) deliveryCell.transition((state) => markDeliverySent(state, head));
+            const sessionId = owner.sessionId; // may have just been created by this delivery
+            if (sessionId !== undefined) {
+              ctx.deps.onQueuedSent?.({ text: head.text, firstPrompt: !hadSession, sessionId });
+            }
+          },
         });
         delivered = true;
       } catch (error) {
@@ -526,6 +528,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
       if (!ctx.owns(owner) || ctx.isDisposed()) return;
       if (queue.waitingLength() === 0 || queue.paused()) return;
       if (!owner.connection) return; // no live connection yet — HOLD
+      if (ctx.rewinding()) return; // HOLD: the history is being cut
       if (owner.operation !== undefined) return; // a send owns the slot (incl. creatingSession)
       if (ctx.lifecycle().phase !== "ready") return; // HOLD — not a fail-drop
       // Hold on EVERY non-deliverable binding state,

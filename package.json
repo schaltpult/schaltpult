@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "schaltpult-dev",
   "license": "AGPL-3.0-or-later",
   "repository": {

@@ -133,31 +133,42 @@ describe("subagents/childNode directories & titles (19-04)", () => {
     const node = child("c1", "child-s1");
     const invalid: string[] = [];
     // unreported → parent's effective values
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: { kind: "unchanged" } }, parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs(), { cwd: "/parent/root", additionalDirectories: ["/parent/extra"] });
     // concrete cwd → own value; additionalDirectories still inherited (independent)
-    node.applyDirectories({ cwd: SET("/child/own"), additionalDirectories: { kind: "unchanged" } }, parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: SET("/child/own"), additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs(), { cwd: "/child/own", additionalDirectories: ["/parent/extra"] });
     // null cwd → back to inheritance
-    node.applyDirectories({ cwd: CLEAR, additionalDirectories: { kind: "unchanged" } }, parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: CLEAR, additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
     assert.equal(node.effectiveDirs().cwd, "/parent/root");
     // empty array → explicit none (not inheritance)
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: SET([]) }, parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: SET([]) }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs().additionalDirectories, []);
     // null → back to inheritance again
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: CLEAR }, parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: CLEAR }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs().additionalDirectories, ["/parent/extra"]);
     // invalid (non-absolute, defensively re-validated) → diagnostic, effective unchanged
-    node.applyDirectories({ cwd: SET("relative/path"), additionalDirectories: { kind: "unchanged" } }, parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: SET("relative/path"), additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(invalid, ["cwd"]);
     assert.equal(node.effectiveDirs().cwd, "/parent/root");
   });
 
+  it("a later parent directory change reaches an inheriting child, never an own value", () => {
+    const node = child("c1", "child-s1");
+    let live: { cwd: string; additionalDirectories: string[] } = { cwd: "/old", additionalDirectories: ["/x"] };
+    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: SET(["/own"]) }, () => live, () => {});
+    const before = node.snapshot();
+    live = { cwd: "/new", additionalDirectories: [] };
+    assert.deepEqual(node.effectiveDirs(), { cwd: "/new", additionalDirectories: ["/own"] });
+    node.restoreSnapshot(before);
+    assert.deepEqual(node.effectiveDirs(), { cwd: "/new", additionalDirectories: ["/own"] }, "a rollback keeps inheritance");
+  });
+
   it("CHILD-05: tool receipt contexts snapshot the effective cwd and are retarget-proof", () => {
     const node = child("c1", "child-s1");
-    node.applyDirectories({ cwd: SET("/e1"), additionalDirectories: { kind: "unchanged" } }, parent, () => {});
+    node.applyDirectories({ cwd: SET("/e1"), additionalDirectories: { kind: "unchanged" } }, () => parent, () => {});
     node.apply({ sessionUpdate: "tool_call", toolCallId: "t-1", title: "T", kind: "execute", status: "in_progress", content: [] });
-    node.applyDirectories({ cwd: SET("/e2"), additionalDirectories: { kind: "unchanged" } }, parent, () => {});
+    node.applyDirectories({ cwd: SET("/e2"), additionalDirectories: { kind: "unchanged" } }, () => parent, () => {});
     node.apply({ sessionUpdate: "tool_call", toolCallId: "t-2", title: "T2", kind: "execute", status: "in_progress", content: [] });
     assert.deepEqual(node.receiptContext("t-1"), { cwd: "/e1", additionalDirectories: ["/parent/extra"] });
     assert.deepEqual(node.receiptContext("t-2"), { cwd: "/e2", additionalDirectories: ["/parent/extra"] });
@@ -243,13 +254,13 @@ describe("subagents/childNode review-fix regressions", () => {
 
   it("WR-03: a reducer-rejected tool-call frame leaves no receipt entry; the later accepted frame snapshots its own context", () => {
     const node = child("c1", "child-s1");
-    node.applyDirectories({ cwd: SET("/at-reject"), additionalDirectories: { kind: "unchanged" } }, parentDirs, () => {});
+    node.applyDirectories({ cwd: SET("/at-reject"), additionalDirectories: { kind: "unchanged" } }, () => parentDirs, () => {});
     // tool_call_update for an unknown id: the reducer drops the frame (null
     // envelope) — no receipt may be created for t-1.
     node.apply({ sessionUpdate: "tool_call_update", toolCallId: "t-1", status: "completed", content: [] });
     assert.equal(node.receiptContext("t-1"), undefined, "rejected frame must not freeze a receipt context");
     // A later ACCEPTED frame with the same id snapshots the context at its own receipt time.
-    node.applyDirectories({ cwd: SET("/at-accept"), additionalDirectories: { kind: "unchanged" } }, parentDirs, () => {});
+    node.applyDirectories({ cwd: SET("/at-accept"), additionalDirectories: { kind: "unchanged" } }, () => parentDirs, () => {});
     node.apply({
       sessionUpdate: "tool_call", toolCallId: "t-1", title: "T", kind: "execute",
       status: "in_progress", content: [],

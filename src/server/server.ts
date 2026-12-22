@@ -519,6 +519,9 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   const shutdown = () => {
     channel.dispose();
     return coordinator().then(async (result) => {
+      // Chats still record activity while they close, after their runtime's own
+      // flush: write what that left pending (a clean store writes nothing).
+      await Promise.all(projects.all().map(project => project.stores().flush()));
       await historyDocuments.flush();
       await messageDismissals.flush();
       return result;

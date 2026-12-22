@@ -4,6 +4,7 @@
 // pure transform over host-computed facts. The existing projections own the
 // precedence/ranking rules; this module only assembles them.
 
+import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import type { DescendantAttention, RootAttentionInput } from "../subagents/attention.js";
@@ -58,6 +59,8 @@ export type RootFacts = {
   unread: boolean;
   hasDraft: boolean;
   queued: number;
+  /** Work the agent reports as running outside the turn. */
+  background: number;
   health?: OverviewTurnHealth;
   /** Newest of the agent's session `updatedAt` and this host's observed
    * live activity; absent = no truthful activity time (no row is rendered). */
@@ -130,6 +133,7 @@ export function buildRootSnapshot(input: RootSnapshotInput): Omit<OverviewSnapsh
       unread: root.unread,
       draft: root.hasDraft,
       queued: root.queued,
+      ...(root.background > 0 ? { background: root.background } : {}),
       permittedActions: root.permittedActions ?? input.selectedActions?.(root) ?? BROWSER_ROOTS_ACTIONS,
       ...(root.health !== undefined ? { health: root.health } : {}),
       ...(root.lastActivityAt !== undefined ? { lastActivityAt: root.lastActivityAt } : {}),
@@ -168,6 +172,16 @@ export function buildRootSnapshot(input: RootSnapshotInput): Omit<OverviewSnapsh
       : {}),
     ...(input.emptyBody !== undefined ? { emptyBody: input.emptyBody } : {}),
   };
+}
+
+/** What stopping this chat would lose, for its card's confirmation. */
+export function cardConfirmationOf(
+  chatId: string,
+  hasDraft: boolean,
+  chat: Pick<ChatAggregate, "state"> | undefined,
+): CardConfirmation {
+  const background = chat?.state().background.length ?? 0;
+  return { chatId, hasDraft, ...(background > 0 ? { background } : {}) };
 }
 
 /** Any descendant at any depth with an unresolved request. */

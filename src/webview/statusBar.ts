@@ -6,6 +6,7 @@
 
 import type { UsageView } from "../wire/protocol.js";
 import { getOwnValue } from "../storage/dictionary.js";
+import { backgroundIndicator } from "./backgroundList.js";
 import { costString } from "../presentation/backgroundText.js";
 import { buildOptionsPanel } from "../presentation/sessionOptions.js";
 import type { OptionsCategory, PanelPicker } from "../presentation/sessionOptions.js";
@@ -105,7 +106,7 @@ function syncMarkers(
 }
 
 /** Add/patch/remove the v2 background indicator without rebuilding the bar. */
-function syncBackgroundText(bar: HTMLElement, text: string | undefined): void {
+function syncBackgroundText(bar: HTMLElement, text: string | undefined, cb: StatusBarCallbacks): void {
   const value = text ?? "";
   const existing = bar.querySelector("[data-role='status-background']");
   if (value.length === 0) {
@@ -113,10 +114,7 @@ function syncBackgroundText(bar: HTMLElement, text: string | undefined): void {
     return;
   }
   if (existing == null) {
-    const el = h("span", "status-background");
-    el.dataset.role = "status-background";
-    el.textContent = value;
-    bar.appendChild(el);
+    bar.appendChild(backgroundIndicator("status-background", value, cb.onOpenBackground));
     return;
   }
   existing.textContent = value;
@@ -232,7 +230,7 @@ function pickerCategory(
 export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState, cb: StatusBarCallbacks): void {
   // The background text is a live count that can change while the
   // turn stays idle; it must not be gated on the controls cluster.
-  syncBackgroundText(bar, state.backgroundText);
+  syncBackgroundText(bar, state.backgroundText, cb);
   // A capability-narrowed host renders no session-controls cluster; the
   // context stats are refreshed separately by updateStatusBarStats.
   if (state.sessionControls === false) return;
@@ -321,6 +319,7 @@ export type StatusBarCallbacks = {
   onSelect: (configId: string, value: string) => void;
   onToggleFavorite: (configId: string, value: string, favorite: boolean) => void;
   onOpenOptions: () => void;
+  onOpenBackground: (opener: HTMLElement) => void;
   /** The message bar's field marker for one field, or null when it has no
    * current message. Asked again on every build and patch. */
   markerFor?: (field: FieldRef) => HTMLElement | null;
@@ -407,12 +406,6 @@ export function buildStatusBar(state: StatusBarState, cb: StatusBarCallbacks): H
   stats.append(footer, meter);
   bar.appendChild(stats);
   // v2 only: the v1 bar has no backgroundText and stays byte-identical.
-  const backgroundText = state.backgroundText ?? "";
-  if (backgroundText.length > 0) {
-    const background = h("span", "status-background");
-    background.dataset.role = "status-background";
-    background.textContent = backgroundText;
-    bar.appendChild(background);
-  }
+  syncBackgroundText(bar, state.backgroundText, cb);
   return bar;
 }

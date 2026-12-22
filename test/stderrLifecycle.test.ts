@@ -39,6 +39,7 @@ async function waitFor(pred: () => boolean, ms = 2000): Promise<void> {
 }
 
 type Fixture = {
+  phase: () => string;
   spawned: SpawnedAgent;
   readiness: Readiness;
   events: string[]; // ordered "line:<text>" / "crash:<code>" evidence
@@ -133,6 +134,7 @@ async function startReal(script: string): Promise<Fixture> {
     return {
       spawned, readiness, events, lines, crashes, envelopes,
       rows: () => dom.rows(),
+      phase: () => chat.state().lifecycle.phase,
       inject: (buf: Buffer) => spawned.child.stderr?.emit("data", buf),
       dispose: async () => { readiness.dispose(); await chat.dispose(); },
     };
@@ -257,7 +259,7 @@ describe("stderr lifecycle", () => {
     }
   });
 
-  it("numeric nonzero exit is a crash; clean exit (code 0, no signal) is not", async function () {
+  it("numeric nonzero exit is a crash; clean exit (code 0, no signal) is not, but the chat still offers Reconnect", async function () {
     this.timeout(10000);
     const f = await startReal("process.stdin.resume()");
     try {
@@ -274,7 +276,10 @@ describe("stderr lifecycle", () => {
       await clean.spawned.exited;
       await new Promise(r => setTimeout(r, 50));
       assert.equal(clean.crashes.length, 0);
-      assert.ok(!clean.rows().some(r => r.dataset.id.startsWith("crash-")), "no crash row on clean exit");
+      const row = clean.rows().find(r => r.dataset.id.startsWith("crash-"));
+      assert.ok(row, "the dead connection is recoverable");
+      assert.equal(clean.phase(), "crashed");
+      assert.ok(row.children.some(c => c.tag === "button" && c.textContent === "Reconnect"));
     } finally {
       await clean.dispose();
     }

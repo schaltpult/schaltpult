@@ -36,7 +36,7 @@ function fakeChat(): FakeChat {
       chat.lifecyclePhase = "closed";
     },
     dispose: async () => {},
-    state: () => ({
+    state: () => ({ background: [],
       lifecycle: { phase: chat.lifecyclePhase },
       turn: { phase: chat.turnPhase },
     }),

@@ -223,7 +223,7 @@ function entryOf(
     agentName: root.agentName ?? "agent",
     cwd: root.cwd ?? `/work/${root.chatId}`,
     chat: completeChat({
-      state: () => ({
+      state: () => ({ background: [],
         lifecycle: { phase: root.lifecyclePhase ?? "ready" },
         turn: { phase: turnPhase },
         binding: root.binding ?? { state: "provisional", intent: { kind: "first-send" } },

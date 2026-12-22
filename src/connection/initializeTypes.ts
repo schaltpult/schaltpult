@@ -34,7 +34,8 @@ export type AuthMethodView = {
 
 export type InitializeResult = {
   protocolVersion: number;
-  agentInfo: { name: string; version: string };
+  /** v1 agents may omit it; v2 requires it. */
+  agentInfo?: { name: string; version: string };
   capabilities: PeerCapabilities;
   authMethods: AuthMethodView[];
 };
@@ -50,6 +51,8 @@ export type PeerCapabilities = CapabilityRecord & {
   sessionDelete: boolean;
   /** `session/set_title`: v1 `sessionCapabilities.title`, v2 `session.title`. */
   sessionTitle: boolean;
+  /** `session/fork`: v1 `sessionCapabilities.fork`, v2 `session.fork`. */
+  sessionFork: boolean;
   /** `session/options`: v1 `sessionCapabilities.options`, v2 `session.options`. */
   sessionOptions: boolean;
   additionalDirectories: boolean;

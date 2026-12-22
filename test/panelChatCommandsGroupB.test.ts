@@ -6,6 +6,7 @@
 // src/application/chatCommands.ts and what the user sees when one refuses.
 
 import assert from "node:assert/strict";
+import type { AcpPeer } from "../src/protocol/peer.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import { flushTwice, loadHostPanel, startChat, waitFor, type HostHarness } from "./support/panelHostHarness.js";
@@ -108,6 +109,27 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
       await h.receive({ command: "recovery/new-session-confirm", chatId });
       await waitFor(() => (h.registry.all().length === 2 ? true : undefined));
       assert.equal(notices(h).length, 0, "no refusal notice");
+    });
+
+    it("a draft edited while the replacement starts moves in its edited form", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const h = load(failingOnce(), undefined, {
+        aggregateDeps: (index: number) => index === 0
+          ? {}
+          : { initialize: async (peer: AcpPeer) => { await gate; return peer.initialize(); } },
+      });
+      const chatId = await armedFailedChat(h);
+      await h.receive({ command: "chat/draft", chatId, text: "unsent" });
+      const confirmed = h.receive({ command: "recovery/new-session-confirm", chatId });
+      const started = await waitFor(() => h.registry.all()[1]);
+      // Only the chat on screen accepts draft edits: go back to the old one.
+      h.panel.activateChat(chatId, "overview");
+      await h.receive({ command: "chat/draft", chatId, text: "unsent, edited" });
+      release();
+      await confirmed;
+      const view = await waitFor(() => lastPost(h, (p) => p.t === "view" && p.chatId === started.chatId && p.draft !== null));
+      assert.equal(view.draft, "unsent, edited");
     });
 
     it("a confirm after the binding recovered is refused: nothing is created, a warning notice and a log say so", async () => {

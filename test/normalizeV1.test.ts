@@ -184,7 +184,6 @@ describe("normalizeV1Update", () => {
       "compaction_update",
       "compaction_summary_chunk",
       "prompt_suggestions_update",
-      "cursor_update",
       "subagent_update",
       "session_message",
       "session_message_chunk",
@@ -199,6 +198,17 @@ describe("normalizeV1Update", () => {
       assert.equal(first.variant, variant);
       assert.equal(first.update, update, "the raw update is preserved for diagnostics");
     }
+  });
+
+  it("session_rewound becomes a rewind to its cursor; one without an id is dropped", () => {
+    assert.deepEqual(normalize({ sessionUpdate: "session_rewound", cursorId: "c1" }), [{ kind: "rewound", cursorId: "c1" }]);
+    assert.deepEqual(normalize({ sessionUpdate: "session_rewound" }), []);
+  });
+
+  it("cursor_update becomes a cursor with the raw update; one without an id is dropped", () => {
+    const update = { sessionUpdate: "cursor_update", cursorId: "c1", capabilities: { fork: {} } };
+    assert.deepEqual(normalize(update), [{ kind: "cursor", update }]);
+    assert.deepEqual(normalize({ sessionUpdate: "cursor_update" }), []);
   });
 
   it("Patch<T> never uses T | null: keep/clear/set are the only states", () => {

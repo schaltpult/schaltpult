@@ -49,6 +49,11 @@ export type OpenSessionParams = {
   signal?: AbortSignal;
 };
 
+/** `cursorId` names the fork point; without one the agent chooses it. */
+export type ForkSessionParams = { sessionId: string; cwd: string; cursorId?: string; signal?: AbortSignal };
+
+export type RewindSessionParams = { sessionId: string; cursorId: string; signal?: AbortSignal };
+
 export type ListSessionsParams = { cwd: string; cursor?: string };
 
 /** v1 and v2 send the same `session/list` params: cwd plus the cursor only when present. */
@@ -108,6 +113,12 @@ export type AcpPeer = {
   openSession(params: OpenSessionParams): Promise<unknown>;
   listSessions(params: ListSessionsParams, signal?: AbortSignal): Promise<unknown>;
   closeSession(sessionId: string): Promise<void>;
+  /** `session/fork`: resolves with the new session's id. Callers check
+   * `capabilities.sessionFork` first. */
+  forkSession(params: ForkSessionParams): Promise<string>;
+  /** `session/rewind`: the agent stops running work, reports `session_rewound`, then
+   * answers. Only for a cursor that advertises `rewind`. */
+  rewindSession(params: RewindSessionParams): Promise<void>;
   /** `session/set_title`: resolves with the title the agent stored, which it may
    * have normalized. Callers check `capabilities.sessionTitle` first. */
   setTitle(sessionId: string, title: string, signal?: AbortSignal): Promise<string>;

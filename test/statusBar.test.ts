@@ -65,7 +65,7 @@ function build(state: Partial<StatusBarState>, calls: { select: [string, string]
     {
       onSelect: (configId, value) => calls.select.push([configId, value]),
       onToggleFavorite: () => {},
-      onOpenOptions: () => { calls.open += 1; },
+      onOpenBackground: () => {}, onOpenOptions: () => { calls.open += 1; },
       markerFor: (field) => (markers[field] as unknown as HTMLElement | undefined) ?? null,
     },
   )) as unknown as FakeElement;
@@ -251,7 +251,7 @@ describe("status bar (module-level)", () => {
           pendingPicks: {},
           favorites: {},
         },
-        { onSelect: () => {}, onToggleFavorite: () => {}, onOpenOptions: () => {} },
+        { onSelect: () => {}, onToggleFavorite: () => {}, onOpenBackground: () => {}, onOpenOptions: () => {} },
       )) as unknown as FakeElement;
       const input = bar.querySelector(".model-picker-input")!;
       assert.equal(input.getAttribute("aria-label"), long, "full name on aria-label");

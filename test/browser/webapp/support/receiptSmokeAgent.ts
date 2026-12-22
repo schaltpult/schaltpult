@@ -29,6 +29,8 @@ const refuseOnce = process.env.SMOKE_REFUSE_ONCE;
 // Holds the initialize answer until this file exists: the request has
 // arrived (marker written) but the host's chat is still connecting.
 const initializeGatePath = process.env.SMOKE_INITIALIZE_GATE;
+// SMOKE_RESUME=1 advertises session/resume, so a reconnect restores the chat.
+const resumable = process.env.SMOKE_RESUME === '1';
 let refusedOnce = false;
 
 // A vanished parent closes the transport. A gated prompt waits on a plain
@@ -59,11 +61,15 @@ const app = agent({ name: 'receipt-smoke' })
   .onRequest(methods.agent.initialize, async () => {
     mark('initialize');
     if (initializeGatePath !== undefined) await waitForRelease(initializeGatePath);
-    return { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: 'receipt-smoke', version: '1' }, authMethods: [] };
+    return { protocolVersion: 1, agentCapabilities: resumable ? { sessionCapabilities: { resume: {} } } : {}, agentInfo: { name: 'receipt-smoke', version: '1' }, authMethods: [] };
   })
   .onRequest(methods.agent.session.new, () => {
     mark('session-new');
     return { sessionId: 'receipt-session' };
+  })
+  .onRequest(methods.agent.session.resume, () => {
+    mark('session-resume');
+    return {};
   })
   .onRequest(methods.agent.session.prompt, async ({ params: { sessionId, prompt } }) => {
     const text = prompt.filter(block => block.type === 'text').map(block => block.type === 'text' ? block.text : '').join(' ');

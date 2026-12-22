@@ -72,7 +72,8 @@ export type ChildSnapshot = {
   associationTitle?: string;
   commands?: SlashCommandView[];
   options?: SessionOptionsView;
-  effective?: EffectiveDirs;
+  /** Self-reported directories only; inherited ones resolve live. */
+  ownDirs?: EffectiveDirs;
   /** The pinned request-only context at capture (additive). */
   requestOnly?: RequestOnlyContext;
 };
@@ -142,7 +143,7 @@ export type ChildNode = {
    * value and report through `onInvalid` (diagnosed, never presented). */
   applyDirectories(
     dirs: { cwd: DirectoryPatch; additionalDirectories: DirectoriesPatch },
-    parentEffective: EffectiveDirs,
+    parentEffective: () => EffectiveDirs,
     onInvalid: (field: "cwd" | "additionalDirectories") => void,
   ): void;
   effectiveDirs(): Readonly<EffectiveDirs>;
@@ -181,7 +182,18 @@ export function createChildNode(args: {
   let options: SessionOptionsView | undefined;
   let view: ChildViewState = {};
   let associationTitle: string | undefined;
-  let effective: EffectiveDirs = {};
+  /** Directories this child reported itself; everything else is inherited live. */
+  let ownDirs: EffectiveDirs = {};
+  let parentDirs: () => EffectiveDirs = () => ({});
+  function effectiveDirs(): EffectiveDirs {
+    const parent = parentDirs();
+    const cwd = ownDirs.cwd ?? parent.cwd;
+    const additional = ownDirs.additionalDirectories ?? parent.additionalDirectories;
+    return {
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(additional !== undefined ? { additionalDirectories: [...additional] } : {}),
+    };
+  }
   let historical = false;
   let cancelPending = false;
   // The retained last work-state — survives
@@ -247,7 +259,7 @@ export function createChildNode(args: {
         }
       }
       const envelope = reducer.apply(update);
-      if (envelope !== null && pendingReceiptId !== undefined) receipts.set(pendingReceiptId, effective);
+      if (envelope !== null && pendingReceiptId !== undefined) receipts.set(pendingReceiptId, effectiveDirs());
       if (!envelope) return false;
       emitEnvelope(envelope);
       const op = envelope.op;
@@ -297,7 +309,7 @@ export function createChildNode(args: {
         ...(associationTitle !== undefined ? { associationTitle } : {}),
         ...(commands !== undefined ? { commands: commands.slice() } : {}),
         ...(options !== undefined ? { options } : {}),
-        effective,
+        ownDirs,
         ...(requestOnly !== undefined ? { requestOnly } : {}),
         // never included: the overlay is host state, not agent snapshot data
       };
@@ -314,9 +326,7 @@ export function createChildNode(args: {
       associationTitle = pre.associationTitle;
       commands = pre.commands !== undefined ? pre.commands.slice() : undefined;
       options = pre.options;
-      effective = pre.effective !== undefined
-        ? { ...pre.effective, ...(pre.effective.additionalDirectories !== undefined ? { additionalDirectories: [...pre.effective.additionalDirectories] } : {}) }
-        : {};
+      ownDirs = pre.ownDirs ?? {};
       receipts.clear(); // a replayed tool-call receipt never survives a rollback
     },
     ownTitle: () => ownTitle,
@@ -363,31 +373,25 @@ export function createChildNode(args: {
       return `Subagent ${args.lifetime}`;
     },
     applyDirectories(dirs, parentEffective, onInvalid) {
+      parentDirs = parentEffective;
       if (dirs.cwd.kind === "set") {
         if (!isAbsoluteDirectory(dirs.cwd.value)) onInvalid("cwd");
-        else effective = { ...effective, cwd: dirs.cwd.value };
+        else ownDirs = { ...ownDirs, cwd: dirs.cwd.value };
       } else if (dirs.cwd.kind === "clear") {
         // null returns the field to inheritance
-        const { cwd: _drop, ...rest } = effective;
-        effective = rest;
+        const { cwd: _drop, ...rest } = ownDirs;
+        ownDirs = rest;
       }
       if (dirs.additionalDirectories.kind === "set") {
         const values = dirs.additionalDirectories.value;
         if (!values.every(isAbsoluteDirectory)) onInvalid("additionalDirectories");
-        else effective = { ...effective, additionalDirectories: [...values] }; // [] = explicit none
+        else ownDirs = { ...ownDirs, additionalDirectories: [...values] }; // [] = explicit none
       } else if (dirs.additionalDirectories.kind === "clear") {
-        const { additionalDirectories: _drop, ...rest } = effective;
-        effective = rest;
-      }
-      // Inheritance fills anything not explicitly owned; independent per field.
-      if (effective.cwd === undefined && parentEffective.cwd !== undefined) {
-        effective = { ...effective, cwd: parentEffective.cwd };
-      }
-      if (effective.additionalDirectories === undefined && parentEffective.additionalDirectories !== undefined) {
-        effective = { ...effective, additionalDirectories: [...parentEffective.additionalDirectories] };
+        const { additionalDirectories: _drop, ...rest } = ownDirs;
+        ownDirs = rest;
       }
     },
-    effectiveDirs: () => effective,
+    effectiveDirs,
     receiptContext: (toolCallId) => receipts.get(toolCallId),
     setCancelPending(pending) {
       // A retired node can never re-arm the flag —

@@ -4,7 +4,7 @@
 // No module-scope mutable state: the notice maps are owned by createPanel.
 
 import * as vscode from "vscode";
-import { appendPicked, markSendErrors, removeAttachment, resolveIds } from "../../attachments/attachmentDraft.js";
+import { appendPicked, markSendErrors, removeAttachment, resolveIds, restoreSubmission } from "../../attachments/attachmentDraft.js";
 import { appendPastedImage, MAX_PASTED_IMAGE_BYTES } from "../../attachments/pasteImage.js";
 import { appendClientFile } from "../../attachments/clientFile.js";
 import { messageText } from "../../messages/catalog.js";
@@ -106,12 +106,34 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         const deliveryKey = deliveryStatusKey(ctx.STATUS_ID, intent.chatId);
         ctx.statusSink.clear(deliveryKey);
         raiseDeliverySending(ctx.statusSink, deliveryKey, intent.chatId);
+        // The send consumes its chips now, not at settlement: on v1 the prompt
+        // settles only when the turn ends, and files attached meanwhile belong
+        // to the next message.
+        const consumed = new Set(attachments.map((a) => a.id));
+        if (consumed.size > 0) {
+          ctx.display.setAttachments(
+            intent.chatId,
+            ctx.display.attachmentsOf(intent.chatId).filter((a) => !consumed.has(a.id)),
+          );
+          ctx.postAttachments(intent.chatId);
+        }
+        const restoreFailed = (): string => {
+          const restored = restoreSubmission(
+            { text: intent.text, attachments },
+            { text: ctx.display.draftOf(intent.chatId), attachments: ctx.display.attachmentsOf(intent.chatId) },
+          );
+          ctx.display.setAttachments(intent.chatId, restored.attachments);
+          ctx.display.setDraft(intent.chatId, restored.text);
+          return restored.text;
+        };
         let outcome: Awaited<ReturnType<typeof ctx.deps.chatService.submitPrompt>>;
         try {
           outcome = await ctx.deps.chatService.submitPrompt(intent.chatId, intent.text, attachments);
         } catch (error) {
           // The boundary reports the failure; `Sending…` must not outlive it.
           ctx.statusSink.clear(deliveryKey);
+          restoreFailed();
+          ctx.postAttachments(intent.chatId);
           throw error;
         }
         // An uncertain delivery may already have run. The echo row
@@ -128,21 +150,21 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         } else if (outcome.status === "failed") {
           ctx.statusSink.clear(deliveryKey);
           raiseDeliveryNotAccepted(ctx.statusSink, deliveryKey, intent.chatId);
+          // The restored text is a draft again — the webview's input
+          // event does not re-fire, so the host set is authoritative here.
+          const draft = restoreFailed();
           if (outcome.attachmentFailures !== undefined) {
             ctx.display.setAttachments(
               intent.chatId,
               markSendErrors(ctx.display.attachmentsOf(intent.chatId), outcome.attachmentFailures),
             );
           }
-          // The restored text is a draft again — the webview's input
-          // event does not re-fire, so the host set is authoritative here.
-          ctx.display.setDraft(intent.chatId, intent.text);
           ctx.postAttachments(intent.chatId); // Chips restore on failed send
           ctx.post({
             t: "prompt-error",
             chatId: intent.chatId,
             reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
-            draft: intent.text,
+            draft,
           });
           return;
         }
@@ -150,8 +172,6 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           ctx.statusSink.clear(deliveryKey);
           return;
         }
-        // Accepted send (accepted-send boundary — mirrors the draft-clear above).
-        ctx.display.setAttachments(intent.chatId, []);
         if (outcome.status === "sent") {
           ctx.statusSink.clear(deliveryKey);
           raiseDeliveryAccepted(ctx.statusSink, deliveryKey, intent.chatId);

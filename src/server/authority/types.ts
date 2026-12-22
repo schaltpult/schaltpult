@@ -274,6 +274,17 @@ export type AuthorizedCommand = {
   target: Extract<CommandTarget, { kind: "chat" }>;
   intent: Extract<PanelIntent, { command: "tool/cancel-item" }>;
 } | {
+  /** Fork the session into a new chat. A row id is a hint only: the aggregate
+   * re-reads the cursor the agent currently offers for it. */
+  command: "chat/fork";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<PanelIntent, { command: "chat/fork" }>;
+} | {
+  /** Go back to before one prompt. The row id is a hint only, as for a fork. */
+  command: "chat/rewind";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<PanelIntent, { command: "chat/rewind" }>;
+} | {
   command: "webview/ready";
   target: Extract<CommandTarget, { kind: "connection" }>;
   intent: Extract<PanelIntent, { command: "webview/ready" }>;

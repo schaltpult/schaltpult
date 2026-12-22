@@ -137,6 +137,8 @@ export const COMMAND_TABLE = {
   "tool/open-location": { surface: both, target: "chat", project: required },
   "tool/cancel-item": { surface: both, target: "chat", project: required },
   "chat/reconnect": { surface: both, target: "chat", project: required },
+  "chat/fork": { surface: both, target: "chat", project: required },
+  "chat/rewind": { surface: both, target: "chat", project: required },
   "recovery/retry": { surface: both, target: "chat", project: required },
   "recovery/new-session": { surface: both, target: "chat", project: required },
   "recovery/new-session-confirm": { surface: both, target: "chat", project: required },

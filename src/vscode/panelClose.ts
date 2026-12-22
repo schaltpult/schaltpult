@@ -20,6 +20,7 @@ import type { ChatDisplayStore, FlowTransition, PanelFlowState } from "../wire/p
 import type { PanelViewName } from "../wire/intentValidator.js";
 import type { createViewStateTracker } from "../wire/viewStateTracker.js";
 import type { RecoveryState } from "./panelTypes.js";
+import { closeWarningText } from "../presentation/backgroundText.js";
 import { showChatFrame } from "../presentation/chatViewPresenter.js";
 import { clearQueueForTeardown } from "../application/chatCommands.js";
 import { errorSummary } from "../messages/boundary.js";
@@ -71,7 +72,12 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     commandsOf, optionsOf, favoritesOf, clearAttachmentMessages, logError, refreshWelcome, focusChat, showWelcome,
   } = ctx;
 
-  /** Close: immediate when idle + draft-free; otherwise the inline
+  function postCloseConfirm(capture: StopCapture): void {
+    const text = closeWarningText(capture);
+    post({ t: "close/confirm", chatId: capture.chatId, ...(text !== undefined ? { text } : {}) });
+  }
+
+  /** Close: immediate when idle, draft-free and without background work; otherwise the inline
    * chat-scoped Stop/Keep card decides. Never a global modal. */
   async function closeChat(chatId: string): Promise<void> {
     const entry = deps.registry.get(chatId);
@@ -79,7 +85,7 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     // One shared decision — identical repeats share it, changed
     // consequences renew it, and a no-work idle stop proceeds directly.
     const decision = stopGuard.request(stopCaptureOf(chatId, entry));
-    if (decision.kind === "closing") return;
+    if (decision.kind === "closing" || decision.kind === "stale") return;
     if (decision.kind === "safe") {
       stopGuard.beginClosing(chatId);
       try { await doClose(chatId); } finally { stopGuard.settle(chatId); }
@@ -94,7 +100,7 @@ export function createPanelClose(ctx: PanelCloseCtx) {
       return;
     }
     if (ui().view === "welcome") refreshWelcome();
-    else post({ t: "close/confirm", chatId });
+    else postCloseConfirm(decision.capture);
   }
 
   /** Close for real: registry close (cancel + teardown, exactly once), then
@@ -110,7 +116,7 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     const decision = stopGuard.confirm(stopCaptureOf(chatId, entry));
     if (decision.kind === "stale" || decision.kind === "closing") return;
     if (decision.kind === "renewed") {
-      post({ t: "close/confirm", chatId });
+      postCloseConfirm(decision.capture);
       return;
     }
     stopGuard.beginClosing(chatId);

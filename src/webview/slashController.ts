@@ -43,6 +43,9 @@ export interface SlashController {
 
 let nextSlashId = 0;
 
+/** Only a bare command name is a prefix: any whitespace starts the arguments. */
+const isSlashPrefix = (value: string): boolean => /^\/\S*$/.test(value);
+
 export function createSlashController(opts: {
   chatId: string;
   getInput(): HTMLTextAreaElement | undefined;
@@ -156,13 +159,13 @@ export function createSlashController(opts: {
     intents.popupClosed();
   }
 
-  /** Filter: input starts with "/" and carries no space yet; case-insensitive substring on name. */
+  /** Filter: input starts with "/" and carries no whitespace yet; case-insensitive substring on name. */
   function refreshFromInput(): void {
     if (disposed) return;
     const el = getInput() as (HTMLTextAreaElement & { value: string }) | undefined;
     if (!el) return;
     const commands = getCommands() ?? [];
-    const slashPrefix = el.value.startsWith("/") && !el.value.slice(1).includes(" ");
+    const slashPrefix = isSlashPrefix(el.value);
     if (!slashPrefix || commands.length === 0) {
       if (el.value.length === 0) hint = null; // hint consumed/cleared
       close();
@@ -222,6 +225,8 @@ export function createSlashController(opts: {
         active = next;
         openOrRefresh();
       }
+    } else if (e.key === "Enter" && e.shiftKey) {
+      return false; // Shift+Enter is a newline; the input event closes the popup
     } else if (e.key === "Tab" || e.key === "Enter") {
       e.preventDefault();
       complete(active);
@@ -237,7 +242,7 @@ export function createSlashController(opts: {
   function onPromptError(): void {
     if (disposed) return;
     const el = getInput() as (HTMLTextAreaElement & { value: string }) | undefined;
-    const slashPrefix = el !== undefined && el.value.startsWith("/") && !el.value.slice(1).includes(" ");
+    const slashPrefix = el !== undefined && isSlashPrefix(el.value);
     close();
     renderEmptyHint(slashPrefix && (getCommands()?.length ?? 0) === 0);
     refreshPlaceholder();

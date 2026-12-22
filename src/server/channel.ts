@@ -5,6 +5,7 @@
 // commands are refused by default. Transport close releases the lease only:
 // live chats, processes and pending state belong to the ProjectRuntime.
 
+import { backgroundRunningText } from "../presentation/backgroundText.js";
 import { describeUiCommand, logRefusedCommand } from "../wire/intentTrace.js";
 import type { Server } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -746,6 +747,8 @@ function attachView(
     if (capture.requests.length > 0) lines.push(`${capture.requests.length} pending request(s)`);
     if (capture.queue.length > 0) lines.push(`${capture.queue.length} queued message(s)`);
     if (capture.queueNext.length > 0) lines.push(`${capture.queueNext.length} message(s) about to send`);
+    const background = backgroundRunningText(capture.background.length);
+    if (background !== undefined) lines.push(background);
     // The unsent-text line describes only the RECEIVING
     // connection's own draft; another tab's presence never appears here.
     if (draftOfChat(capture.chatId).kind === "present") lines.push("unsent text in this tab is retained privately");
@@ -893,7 +896,6 @@ function attachView(
     authorizedRuntime,
     pendingRuntime,
     entryOf,
-    draftOfChat,
     postAgents,
     postTurnHealthNow,
     postRecovery,
@@ -934,6 +936,9 @@ function attachView(
   const agentsDiscoveryHandlers = createAgentsDiscoveryHandlers({
     deps,
     agentsSession,
+    log,
+    titleOf: chatId => projections.headerOf(chatId)?.title,
+    viewportExtras,
     send,
     post,
     runSafely,

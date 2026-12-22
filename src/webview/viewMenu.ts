@@ -188,6 +188,13 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
   };
   const focusOutListener = (event: Event) => { onFocusOut(event); };
 
+  // An action item (not a mode choice) is done with the menu once it ran.
+  const onBodyClick = (event: Event): void => {
+    const item = (event.target as HTMLElement | null)?.closest?.("button") as HTMLElement | null | undefined;
+    if (item?.dataset.menuAction === "true") close(true);
+  };
+
+  body.addEventListener("click", onBodyClick);
   toggle.addEventListener("click", onToggleClick);
   toggle.addEventListener("keydown", toggleKeydownListener);
   toggle.addEventListener("focusout", focusOutListener);
@@ -203,6 +210,7 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
       if (disposed) return;
       disposed = true;
       detachOutside();
+      body.removeEventListener("click", onBodyClick);
       toggle.removeEventListener("click", onToggleClick);
       toggle.removeEventListener("keydown", toggleKeydownListener);
       toggle.removeEventListener("focusout", focusOutListener);

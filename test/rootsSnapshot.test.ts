@@ -127,7 +127,7 @@ function fakeRuntime(roots: readonly FakeRoot[], registryOnly: readonly FakeRoot
     agentName: root.agentName ?? "demo-agent",
     cwd: root.cwd ?? "/work",
     chat: {
-      state: () => ({
+      state: () => ({ background: [],
         lifecycle: root.lifecycle ?? { phase: "ready" },
         turn: root.turn ?? { phase: "idle" },
         creatingSession: root.creatingSession ?? false,

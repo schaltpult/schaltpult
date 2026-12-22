@@ -75,6 +75,7 @@ function makeHarness(withChange = true): Harness {
     sharedBudget: { current: () => 0, add: () => {} },
     watchdog: null,
     isDisposed: () => disposed,
+    childrenChanged: () => {},
     current: () => current,
     isOwned: (candidate) => current === candidate && !candidate.retired && !disposed,
     turnToken: () => 0,

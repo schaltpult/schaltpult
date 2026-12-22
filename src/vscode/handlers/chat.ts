@@ -12,12 +12,14 @@ import type { MessageCenter } from "../../messages/messageCenter.js";
 import type { PanelDeps } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
-import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, dismissTurnHealth, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, selectSessionOption, setChatAutoApprove } from "../../application/chatCommands.js";
+import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, rewindChat, selectSessionOption, setChatAutoApprove } from "../../application/chatCommands.js";
 import { clearFavoriteFailure, clearFieldFailures, clearOptionFailure, favoriteFailure } from "../../messages/optionFailures.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 
 export type ChatHandlerCtx = {
   answerOwner(): { childId: string | undefined };
+  /** Settle a finished open on its overview card and the view, unless the user moved on. */
+  completeActivation(chatId: string): void;
   closeChat(chatId: string): Promise<void>;
   confirmStopAndClose(chatId: string): Promise<void>;
   cancelCloseDecision(chatId: string): void;
@@ -34,6 +36,7 @@ export type ChatHandlerCtx = {
   repostFocusedInteractions(chatId: string): void;
   requestReconnectConsent(entry: CatalogEntry): Promise<boolean>;
   setPopupKey(on: boolean): void;
+  titleOf(chatId: string, agentName: string): string;
 };
 
 export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof CHAT_COMMANDS> {
@@ -49,6 +52,36 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
           return;
         }
         await cancel.accepted;
+        return;
+      },
+      "chat/fork": async (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry === undefined) return;
+        const result = await forkChat(ctx.deps.chatService, ctx.display, {
+          chatId: intent.chatId,
+          title: ctx.titleOf(intent.chatId, entry.agentName),
+          ...(intent.rowId !== undefined ? { rowId: intent.rowId } : {}),
+        });
+        if (!result.ok) {
+          // A failed open closed its chat: go back to the source, where the reason is shown.
+          if (ctx.deps.registry.get(ctx.focusedChatId()) === undefined && ctx.deps.registry.get(intent.chatId) !== undefined) {
+            ctx.focusChat(intent.chatId);
+          }
+          ctx.post(result.notice);
+          return;
+        }
+        ctx.completeActivation(result.chatId);
+        // Re-push the view so the prompt to edit renders.
+        if (result.draft !== undefined && ctx.focusedChatId() === result.chatId) ctx.focusChat(result.chatId);
+        return;
+      },
+      "chat/rewind": async (intent) => {
+        const { chatId, rowId } = intent;
+        const entry = ctx.deps.registry.get(chatId);
+        if (entry === undefined) return;
+        const result = await rewindChat(entry.chat, ctx.display, { chatId, rowId });
+        if (!result.ok) ctx.post(result.notice);
+        else if (ctx.focusedChatId() === chatId) ctx.post(result.frame);
         return;
       },
       "chat/dismiss-health": (intent) => {

@@ -150,4 +150,15 @@ describe("authorize allowedHosts and rebinding policy", () => {
     assert.equal(authorize(request({ host: allowedHost, cookie: "schaltpult_session=short" }), PORT, "session", auth, true, allowedHosts), 401);
     assert.equal(authorize(request({ host: allowedHost }), PORT, "session", auth, true, allowedHosts), 401);
   });
+
+  it("a server on port 80 accepts the port-less Host and Origin browsers send", () => {
+    for (const host of ["localhost", "127.0.0.1", "[::1]", "localhost:80"]) {
+      const headers = { host, origin: `http://${host}`, cookie };
+      assert.equal(authorize(request({ host }), 80, "public", auth), 200, host);
+      assert.equal(authorize(request(headers, { method: "POST" }), 80, "session", auth), 200, host);
+    }
+    assert.equal(authorize(request({ host: "localhost", origin: "http://evil.example", cookie }), 80, "session", auth), 403);
+    assert.equal(authorize(request({ host: "evil.example" }), 80, "public", auth), 403);
+    assert.equal(authorize(request({ host: "localhost" }), PORT, "public", auth), 403, "port-less means 80, not any port");
+  });
 });

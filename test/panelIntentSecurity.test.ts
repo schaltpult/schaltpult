@@ -73,7 +73,7 @@ function fakeChat(): FakeChat {
       chat.disposeCalls += 1;
       chat.lifecyclePhase = "closed";
     },
-    state: () => ({
+    state: () => ({ background: [],
       lifecycle: { phase: chat.lifecyclePhase },
       turn: { phase: chat.turnPhase },
       binding: {

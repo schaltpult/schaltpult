@@ -7,7 +7,8 @@ export type AgentInfoRecord = { name: string; version: string };
 
 export type AgentInfoStore = {
   get(agentName: string): AgentInfoRecord | undefined;
-  update(agentName: string, info: AgentInfoRecord): void;
+  /** `undefined` (a v1 agent that reports nothing) forgets the earlier record. */
+  update(agentName: string, info: AgentInfoRecord | undefined): void;
   snapshot(): Record<string, AgentInfoRecord>;
 };
 
@@ -18,6 +19,7 @@ export function createAgentInfoStore(): AgentInfoStore {
       return entries.get(agentName);
     },
     update(agentName, info) {
+      if (info === undefined) { entries.delete(agentName); return; }
       entries.set(agentName, { name: info.name, version: info.version });
     },
     snapshot() {

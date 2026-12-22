@@ -11,7 +11,7 @@ import { messageText } from "../src/messages/catalog.js";
 
 function fixture(queue: ReturnType<typeof createPromptQueue>, head: ReturnType<ReturnType<typeof createPromptQueue>["shift"]>) {
   const chat = {
-    state: () => ({ lifecycle: { phase: "ready" }, turn: { phase: "idle" } }),
+    state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle" } }),
     turnIdentity: () => ({ status: "absent" as const }),
     connectionIdentity: () => undefined,
     pendingInteractions: () => [],

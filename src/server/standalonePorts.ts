@@ -70,6 +70,7 @@ export function browserClientProfile(
     clientInfo: { name: BROWSER_CLIENT_NAME, version: clientVersion },
     clientCapabilities: {
       ...(support.form || support.url ? { elicitation } : {}),
+      session: { cursors: {}, rewind: {} },
       subagents: {},
     },
   };

@@ -116,7 +116,7 @@ test("one send shows Sending…, settles sent silently and forgets its action id
  * heading, or says only that failure. */
 const expectNoDeliverySentence = (page: Page) =>
   expect(statusLine(page).filter({
-    hasNotText: /^(Delivery|Failed to send|Not sent)(\b.*)?$|rejected the request\.$|^prompt failed: /,
+    hasNotText: /^(Delivery|Failed to send|Not sent)(\b.*)?$|rejected the request\.$|^prompt failed: |^Agent process exited unexpectedly$/,
   })).toHaveCount(0);
 
 const failedRows = (page: Page) => page.locator("#failed-work .failed-work-row");
@@ -271,7 +271,7 @@ test("an uncertain delivery keeps one row across a reconnect blip and never dupl
 
 test("two uncertain deliveries are two Failed to send rows", async ({ page }) => {
   test.setTimeout(120_000);
-  const ctx = await receiptServer();
+  const ctx = await receiptServer({ SMOKE_RESUME: "1" });
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   try {
@@ -279,7 +279,10 @@ test("two uncertain deliveries are two Failed to send rows", async ({ page }) =>
     await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
     await send(page, "vanish one");
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
-    // A vanished agent leaves the root presented; the next send is a new action.
+    // A vanished agent (exit code 0) leaves the root presented and recoverable.
+    await page.locator("#app [data-role='timeline'] .row.crash").getByRole("button", { name: "Reconnect" }).click();
+    await expect(composer(page)).toBeEnabled({ timeout: 30_000 });
+    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
     await send(page, "vanish two");
     await expect(failedRows(page)).toHaveCount(2, { timeout: 30_000 });
     await expect(failedRows(page).locator(".failed-work-outcome")).toHaveText(["Delivery uncertain", "Delivery uncertain"]);

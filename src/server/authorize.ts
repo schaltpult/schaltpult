@@ -10,6 +10,11 @@ function canonicalHostPort(value: string): string | undefined {
   return parsed === undefined ? undefined : `${parsed.host}:${parsed.port}`;
 }
 
+/** A `Host` value without a port means the http default, 80 (RFC 9110). */
+function parseHostHeader(value: string): { host: string; port: number } | undefined {
+  return parseAllowedHost(value) ?? parseAllowedHost(`${value}:80`);
+}
+
 export type Access = "public" | "bootstrap" | "session";
 export function authorize(req: IncomingMessage, port: number, access: Access, auth: ReturnType<typeof createRuntimeAuthorization>, networkExposed = false, allowedHosts?: readonly string[]): 200 | 401 | 403 {
   const headers = new Map<string, string[]>();
@@ -21,7 +26,7 @@ export function authorize(req: IncomingMessage, port: number, access: Access, au
   for (const key of ["host", "origin", "sec-fetch-site", "cookie"]) if ((headers.get(key)?.length ?? 0) > 1) return 403;
   const host = headers.get("host")?.[0];
   if (!host) return 403;
-  const parsedHost = parseAllowedHost(host);
+  const parsedHost = parseHostHeader(host);
   if (parsedHost === undefined) return 403;
   const canonicalHost = `${parsedHost.host}:${parsedHost.port}`;
   // Default bind is loopback-only, so the Host allowlist is exact. A
@@ -35,7 +40,9 @@ export function authorize(req: IncomingMessage, port: number, access: Access, au
       : parsedHost.port === port;
   if (!hostOk) return 403;
   const origin = headers.get("origin")?.[0];
-  if ((req.method !== "GET" && !origin) || (origin !== undefined && origin !== `http://${canonicalHost}`)) return 403;
+  // Browsers serialize an origin on port 80 without the port.
+  const sameOrigin = origin === `http://${canonicalHost}` || (parsedHost.port === 80 && origin === `http://${parsedHost.host}`);
+  if ((req.method !== "GET" && !origin) || (origin !== undefined && !sameOrigin)) return 403;
   const site = headers.get("sec-fetch-site")?.[0];
   // Address-bar navigation is matched by pathname, never by query string.
   const pathname = (req.url ?? "/").split("?")[0];

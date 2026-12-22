@@ -57,7 +57,7 @@ describe("v2 initialize (V4)", () => {
     assert.equal(request.protocolVersion, 2);
     assert.deepEqual(request.info, { name: "test-client", version: "9.9.9", title: "Schaltpult" });
     assert.deepEqual(request.capabilities, {
-      auth: { terminal: {} },
+      auth: { terminal: {} }, session: { rewind: {} },
       elicitation: { form: {}, url: {} },
     });
     assert.equal(JSON.stringify(request).includes("subagents"), false);
@@ -67,7 +67,7 @@ describe("v2 initialize (V4)", () => {
     const request = v2InitializeRequest(v2ClientProfile("browser", "1", { form: true, url: false }));
     assert.deepEqual(request.capabilities?.elicitation, { form: {} });
     const none = v2InitializeRequest(v2ClientProfile("browser", "1", { form: false, url: false }));
-    assert.deepEqual(none.capabilities, { auth: { terminal: {} } });
+    assert.deepEqual(none.capabilities, { auth: { terminal: {} }, session: { rewind: {} } });
   });
 
   it("maps capabilities by presence, with the session baseline implied", () => {

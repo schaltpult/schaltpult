@@ -14,6 +14,10 @@ export interface TimelineStamp {
   createdAtLabel?: string;
 }
 
+/** What forking at a message row offers: resend this prompt in a new chat, or
+ * continue from this reply in a new chat. */
+export type ForkAction = "edit" | "branch";
+
 export interface UserItem extends TimelineStamp {
   type: "user";
   id: string;
@@ -25,6 +29,10 @@ export interface UserItem extends TimelineStamp {
   /** Image attachments carry a host-validated inline preview
    * (validated result only — the raw base64 input is never persisted). */
   attachments?: UserEchoAttachment[];
+  /** Present while the agent offers a fork point for this row. */
+  forkAction?: ForkAction;
+  /** The conversation can go back to before this prompt, or is doing so now. */
+  rewind?: "offered" | "running";
 }
 /** A user-echo attachment entry. `image` is the send-time
  * input (raw base64 + declared mime) consumed by echoUser and stripped from
@@ -36,7 +44,7 @@ export interface UserEchoAttachment {
   image?: { data: string; mimeType: string };
   preview?: { src: string; width: number; height: number; size: number; hash: string; alt: string; title: string };
 }
-export interface AgentItem extends TimelineStamp { type: "agent"; id: string; text: string; html: string; messageId?: string; }
+export interface AgentItem extends TimelineStamp { type: "agent"; id: string; text: string; html: string; messageId?: string; forkAction?: ForkAction; }
 export interface ThoughtItem extends TimelineStamp {
   type: "thought"; id: string; text: string; html: string;
   messageId?: string;
@@ -275,6 +283,24 @@ export interface Envelope {
   op: TimelineOp | SessionMetaOp;
 }
 
+/** What the timeline knows about one listed background tool call. */
+export type BackgroundToolFacts = {
+  rowId: string;
+  title: string;
+  /** The agent's last status word, untranslated. */
+  status?: string;
+  canStop: boolean;
+};
+/** What the timeline knows about one listed background terminal. */
+export type BackgroundTerminalFacts = {
+  command?: string;
+  cwd?: string;
+  statusLabel: string;
+  rowId?: string;
+  /** Stop on `rowId` would reach exactly this terminal. */
+  canStop: boolean;
+};
+
 export interface TimelineReducer {
   /** There are two accepted shapes: a parsed v1 `session/update` payload
    * (adapted here) and a `NormalizedUpdate` (V4+ wires it directly). */
@@ -323,6 +349,22 @@ export interface TimelineReducer {
    *  state at send time (advertised marker AND not final). `undefined` means
    *  the row is gone or no item currently offers cancellation. */
   cancelTargetOf(toolRowId: string): { terminalId: string } | { toolCallId: string } | undefined;
+  /** v2: the tool calls the agent lists as background work. They are live
+   *  whatever the turn does: the local "unfinished means over" rules skip them,
+   *  and one those rules already closed is running again. */
+  setBackgroundTools(toolCallIds: readonly string[]): Envelope[];
+  backgroundTool(toolCallId: string): BackgroundToolFacts | undefined;
+  backgroundTerminal(terminalId: string): BackgroundTerminalFacts | undefined;
+  /** The live rows in order: no copy and no presentation flush. Read-only. */
+  rows(): readonly TimelineItem[];
+  /** The row showing an entity, by the cursor anchor's type and id. */
+  rowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
+  /** The first row of an entity shown as several rows, else `rowOfEntity`. */
+  firstRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
+  /** Set or clear a message row's fork and rewind actions; null when nothing changed. */
+  setRowActions(rowId: string, actions: Pick<UserItem, "forkAction" | "rewind">): TimelineOp | null;
+  /** Remove the rows a rewind to `index` ends, with everything held for them. */
+  rewindTo(index: number): TimelineOp[];
   snapshot(): TimelineItem[];
 }
 

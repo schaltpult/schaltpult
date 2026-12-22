@@ -31,7 +31,7 @@ import type {
   OverviewSnapshot,
   OverviewTurnHealth,
 } from "./contract.js";
-import { buildRootSnapshot, type RootFacts } from "./rootsProjection.js";
+import { buildRootSnapshot, cardConfirmationOf, type RootFacts } from "./rootsProjection.js";
 import { createExpansionState } from "./expansion.js";
 import { createIdleGroupExpansionState } from "./expansion.js";
 import { flattenSubagentRows, type SubagentTreeView } from "./treeProjection.js";
@@ -413,6 +413,7 @@ export function createOverviewCoordinator(
         // Host-computed queued count rides the card
         // projection (the aggregate owns every queue fact).
         queued: entry.chat.queuedProjection().count,
+        background: state.background.length,
         permittedActions: permittedActionsOf(entry),
         ...(stalledHealth.has(entry.chatId) ? { health: stalledHealth.get(entry.chatId) } : {}),
         ...(state.lastActivityAt !== undefined ? { lastActivityAt: state.lastActivityAt } : {}),
@@ -426,7 +427,7 @@ export function createOverviewCoordinator(
     });
     const confirmations: CardConfirmation[] =
       pendingCloseChatId !== undefined && deps.registry.get(pendingCloseChatId) !== undefined
-        ? [{ chatId: pendingCloseChatId, hasDraft: base.draftOf(pendingCloseChatId).length > 0 }]
+        ? [cardConfirmationOf(pendingCloseChatId, base.draftOf(pendingCloseChatId).length > 0, deps.registry.get(pendingCloseChatId)?.chat)]
         : [];
     return buildRootSnapshot({
       roots,
@@ -758,8 +759,8 @@ export function createOverviewCoordinator(
     const entry = deps.registry.get(chatId);
     if (entry === undefined) return "unknown";
     if (closing.has(chatId)) return "closing"; // §10.4: repeat destructive disabled while pending
-    const turn = entry.chat.state().turn.phase;
-    const busy = turn === "running" || turn === "waiting" || turn === "cancelRequested";
+    const { turn: { phase: turn }, background } = entry.chat.state();
+    const busy = turn === "running" || turn === "waiting" || turn === "cancelRequested" || background.length > 0;
     if (!busy && base.draftOf(chatId).length === 0) return "close-now";
     pendingCloseChatId = chatId;
     publish();

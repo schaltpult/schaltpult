@@ -125,6 +125,8 @@ export interface TimelineView {
   /** The browser-only first-unseen marker, placed before the
    * named row (re-applied on every re-render) or removed on null. */
   setUnseenMarker(itemId: string | null): void;
+  /** Unfold a row and the tool run holding it; undefined when the row is not shown. */
+  revealRow(id: string): HTMLElement | undefined;
   /** Re-render the guidance from the current session facts. */
   refreshEmpty(): void;
   /** First row at/under the viewport top, for anchor reporting. */
@@ -455,6 +457,17 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     const next = !env.prefs.isOpen(key);
     env.prefs.setExplicit(key, next);
     setToolRunOpen(group, next);
+  }
+  function revealRow(id: string): HTMLElement | undefined {
+    const row = el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
+    if (row == null) return undefined;
+    if (foldedRunMember(row)) {
+      const container = topLevelNode(row);
+      const group = container === undefined ? undefined : groupByContainer(container);
+      if (group !== undefined) toggleToolRun(group);
+    }
+    toolRows.open(id);
+    return row;
   }
   function runnableToolRow(node: HTMLElement): boolean {
     if (!node.classList.contains("tool") || !node.classList.contains("row")) return false;
@@ -1020,7 +1033,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   function buildRow(item: Item): HTMLElement | null {
     switch (item.type) {
       case "user":
-        return buildUserRow(item);
+        return buildUserRow(item, env);
       case "agent":
         return buildAgentRow(item, env, refreshed, decorateCodeBlocks);
       case "thought": {
@@ -1298,6 +1311,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     remove,
     apply,
     replaceSnapshot,
+    revealRow,
     copyOutcome(chatId, toolCallId, field, outcome) {
       return toolRows.copyOutcome(chatId, toolCallId, field, outcome);
     },

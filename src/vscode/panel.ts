@@ -51,6 +51,7 @@ import {
   type FlowTransition,
   type PanelFlowState,
 } from "../wire/panelState.js";
+import { restoreSubmission } from "../attachments/attachmentDraft.js";
 import { createAttachmentNoticeLedger } from "../messages/attachmentNoticeLedger.js";
 import { createOverviewCoordinator, type ActivationOrigin } from "../agentOverview/coordinator.js";
 import { carriesDisplayDefaults } from "../wire/visibilityMode.js";
@@ -519,14 +520,11 @@ export function createPanel(
     onQueuedDeliveryFailure: (chatId, failure) => {
       // The queued send already consumed the draft and cleared the
       // chips. Restore both so the user can shrink an attachment and retry.
-      const current = display.attachmentsOf(chatId);
-      const known = new Set(current.map((a) => a.id));
-      display.setAttachments(chatId, [
-        ...failure.attachments.filter((a) => !known.has(a.id)),
-        ...current,
-      ]);
-      const pending = display.draftOf(chatId);
-      const draft = pending.length === 0 ? failure.text : `${failure.text}\n${pending}`;
+      const { text: draft, attachments } = restoreSubmission(failure, {
+        text: display.draftOf(chatId),
+        attachments: display.attachmentsOf(chatId),
+      });
+      display.setAttachments(chatId, attachments);
       display.setDraft(chatId, draft);
       postAttachments(chatId);
       post({ t: "prompt-error", chatId, reason: failure.reason, draft });
@@ -723,6 +721,8 @@ export function createPanel(
     focusedChatId, liveChat, post, postTurnHealth, repostFocusedInteractions,
     requestReconnectConsent,
     setPopupKey,
+    completeActivation: chatId => coordinator.completeActivation(chatId),
+    titleOf: (chatId, agentName) => coordinator.titleOf(chatId, agentName),
   };
   const toolCtx: ToolHandlerCtx = { deps, ...toolGlue, displayedTarget };
   const childCtx: ChildHandlerCtx = { deps, coordinator, post };

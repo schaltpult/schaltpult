@@ -31,6 +31,8 @@ export type StopCapture = {
   queue: readonly string[];
   /** Sorted send-now next row identities (presence only). */
   queueNext: readonly string[];
+  /** Sorted identities of the work still running in the background. */
+  background: readonly string[];
   /** Presence only — the retained text is never part of a confirmation. */
   draft: "absent" | "present";
 };
@@ -43,6 +45,7 @@ export type StopCaptureInput = {
   requests: readonly string[];
   queue: readonly string[];
   queueNext?: readonly string[];
+  background?: readonly string[];
   draft: { kind: "absent" } | { kind: "present"; text: string };
 };
 
@@ -82,6 +85,7 @@ export function captureStop(input: StopCaptureInput): StopCapture {
     requests: [...input.requests].sort(),
     queue: [...input.queue].sort(),
     queueNext: [...(input.queueNext ?? [])].sort(),
+    background: [...(input.background ?? [])].sort(),
     draft: input.draft.kind === "present" && input.draft.text.length > 0 ? "present" : "absent",
   };
 }
@@ -109,6 +113,7 @@ export function captureChatStop(
       .map(card => card.interactionId),
     queue: queuedPromptIds(chat.queuedProjection().items),
     queueNext: nextPromptIds(chat.queuedProjection().items),
+    background: state.background.map(item => item.key),
     draft,
   });
 }
@@ -119,6 +124,7 @@ function normalize(capture: StopCapture): StopCapture {
     requests: [...capture.requests].sort(),
     queue: [...capture.queue].sort(),
     queueNext: [...capture.queueNext].sort(),
+    background: [...capture.background].sort(),
   };
 }
 
@@ -141,9 +147,17 @@ function sameSharedConsequences(a: StopCapture, b: StopCapture): boolean {
   return JSON.stringify(sharedOf(a)) === JSON.stringify(sharedOf(b));
 }
 
-/** Nothing at risk: no unsent text, live turn, pending request or waiting row. */
+/** Background work ends on its own at any time. Having less of it than was
+ * confirmed is no reason to ask again; anything new is. */
+function withFinishedBackground(confirmed: StopCapture, live: StopCapture): StopCapture {
+  return live.background.every(key => confirmed.background.includes(key))
+    ? { ...confirmed, background: live.background }
+    : confirmed;
+}
+
+/** Nothing at risk: no unsent text, live turn, pending request, waiting row or background work. */
 function hasNoWork(capture: StopCapture): boolean {
-  return capture.draft === "absent" && capture.turn.kind === "absent" && capture.requests.length === 0 && capture.queue.length === 0 && capture.queueNext.length === 0;
+  return capture.draft === "absent" && capture.turn.kind === "absent" && capture.requests.length === 0 && capture.queue.length === 0 && capture.queueNext.length === 0 && capture.background.length === 0;
 }
 
 export function createStopGuard(options?: { draft?: StopDraftPolicy }) {
@@ -171,7 +185,7 @@ export function createStopGuard(options?: { draft?: StopDraftPolicy }) {
       if (closing.has(capture.chatId)) return { kind: "closing", capture };
       const current = pending.get(capture.chatId);
       if (current === undefined) return { kind: "stale" };
-      if (!same(current, capture)) {
+      if (!same(withFinishedBackground(current, capture), capture)) {
         pending.set(capture.chatId, capture);
         return { kind: "renewed", capture };
       }

@@ -97,6 +97,19 @@ describe("initializeConnection", () => {
     assert.ok(conn.signal.aborted);
   });
 
+  it("accepts an absent or null agentInfo and rejects a malformed one", async () => {
+    for (const agentInfo of [undefined, null]) {
+      const { conn } = connect(createMockAgent({ initialize: { ...DEFAULT_INITIALIZE_RESPONSE, agentInfo } }));
+      const init = await initializeConnection(conn, { logLine: () => {} }, TEST_CLIENT_VERSION);
+      assert.equal(init.agentInfo, undefined);
+      conn.close();
+    }
+    const { conn } = connect(createMockAgent({
+      initialize: { ...DEFAULT_INITIALIZE_RESPONSE, agentInfo: { name: "x" } as unknown as { name: string; version: string } },
+    }));
+    await assert.rejects(initializeConnection(conn, { logLine: () => {} }, TEST_CLIENT_VERSION), Error);
+  });
+
   it("rejects (no silent hang) when the connection closes before a response", async () => {
     const { conn } = connect();
     const pending = initializeConnection(conn, { logLine: () => {} }, TEST_CLIENT_VERSION);

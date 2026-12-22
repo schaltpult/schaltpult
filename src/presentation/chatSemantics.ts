@@ -53,7 +53,12 @@ export function sendNowFactsOf(
   };
 }
 
-export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean }, stateWord: string | null) {
+/** The fork offer as frames carry it: absent while the agent never supported it. */
+export function forkFactOf(state: { forkOffered?: boolean } | undefined): { forkOffered?: boolean } {
+  return state?.forkOffered === undefined ? {} : { forkOffered: state.forkOffered };
+}
+
+export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean; forkOffered?: boolean }, stateWord: string | null) {
   // The captured-cancel identity rides the turn facts —
   // the renderer captures it at action construction, never re-derives it.
   const identity = state.turnIdentity?.status === "active"
@@ -67,6 +72,7 @@ export function projectTurn(chatId: string, state: { turn: { phase: TurnState["p
     stateWord,
     identity,
     ...sendNowFactsOf(undefined, state),
+    ...forkFactOf(state),
   };
 }
 

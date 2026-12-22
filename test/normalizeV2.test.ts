@@ -535,8 +535,19 @@ describe("normalizeV2Update", () => {
     assert.deepEqual(normalize({ sessionUpdate: "session_message", content: [] }), []);
   });
 
+  it("session_rewound becomes a rewind to its cursor; one without an id is dropped", () => {
+    assert.deepEqual(normalize({ sessionUpdate: "session_rewound", cursorId: "c1" }), [{ kind: "rewound", cursorId: "c1" }]);
+    assert.deepEqual(normalize({ sessionUpdate: "session_rewound" }), []);
+  });
+
+  it("cursor_update becomes a cursor with the raw update; one without an id is dropped", () => {
+    const update = { sessionUpdate: "cursor_update", cursorId: "c1", capabilities: { fork: {} } };
+    assert.deepEqual(normalize(update), [{ kind: "cursor", update }]);
+    assert.deepEqual(normalize({ sessionUpdate: "cursor_update" }), []);
+  });
+
   it("unknown and custom variants become the unknown variant with the raw update", () => {
-    for (const variant of ["mystery_variant", "_com.example/widget", "prompt_suggestions_update", "cursor_update"]) {
+    for (const variant of ["mystery_variant", "_com.example/widget", "prompt_suggestions_update"]) {
       const update = { sessionUpdate: variant, extra: 1 };
       assert.deepEqual(normalize(update), [{ kind: "unknown", variant, update }]);
     }

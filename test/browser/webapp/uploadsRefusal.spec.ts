@@ -147,7 +147,7 @@ test("an attachments-only send reaches a fully capable agent", async ({ page }) 
     await expect.poll(async () => {
       const lines = (await ctx.markerLines()).slice(markerFrom);
       return blocksOf(lines)?.map(block => block.type).join(",");
-    }, { timeout: 30_000 }).toBe("text,resource");
+    }, { timeout: 30_000 }).toBe("resource");
     await expect(chips(page)).toHaveCount(0, { timeout: 30_000 });
     await expect(page.locator("[data-role='message-bar'] .mbar-line .mbar-glyph[data-severity='error']")).toHaveCount(0);
 

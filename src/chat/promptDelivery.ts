@@ -58,6 +58,8 @@ export type PromptDeliveryCtx = {
   readonly deps: ChatAggregateDeps;
   readonly owns: (owner: GenerationOwner) => boolean;
   readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "echoUser" | "settleEcho" | "dropEcho" | "snapshot">;
+  /** `session/rewind` is under way: nothing may be sent until it ends. */
+  rewinding(): boolean;
   isDisposed(): boolean;
   current(): GenerationOwner | undefined;
   lifecycle(): LifecycleState;
@@ -484,6 +486,10 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     if (owner.operation) {
       trace.refusal = "send-in-progress";
       throw new Error("a first send is already in progress");
+    }
+    if (ctx.rewinding()) {
+      trace.refusal = "rewind-in-progress";
+      throw new Error("the chat is going back to an earlier message");
     }
     const op = { controller: new AbortController() }; owner.operation = op;
     const ownsOperation = () => ctx.owns(owner) && owner.operation === op;

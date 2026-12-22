@@ -112,6 +112,8 @@ const chatPanelIntent = projectBound<
   // v2: bounded row id; the shared validator owns the stored-row gate
   // and the aggregate re-reads the advertised capability at send time.
   | "tool/cancel-item"
+  | "chat/fork"
+  | "chat/rewind"
   | "chat/stop"
   | "chat/close-stop"
   | "chat/close-keep"
@@ -291,6 +293,8 @@ export const PANEL_INTENT_AUTHORIZERS = {
   "chat/send": chatPanelIntent,
   "tool/open-location": chatPanelIntent,
   "tool/cancel-item": chatPanelIntent,
+  "chat/fork": chatPanelIntent,
+  "chat/rewind": chatPanelIntent,
   "chat/stop": chatPanelIntent,
   "chat/close-stop": chatPanelIntent,
   "chat/close-keep": chatPanelIntent,

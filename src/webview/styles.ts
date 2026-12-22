@@ -524,6 +524,37 @@ export const PANEL_RULES = `
   .view-menu[hidden] { display: none; }
   .view-menu-groups { display: flex; flex-direction: column; gap: var(--ui-space-sm); min-width: 0; }
   .view-menu-group { display: flex; flex-direction: column; gap: 1px; }
+  .background-indicator { flex: none; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline dotted; text-underline-offset: 2px; cursor: pointer; }
+  .background-indicator:hover { color: var(--ui-text); }
+  .background-indicator:focus-visible { outline: 1px solid var(--ui-focus); outline-offset: 1px; }
+  .background-list { position: fixed; z-index: 30; box-sizing: border-box; width: min(380px, calc(100vw - 16px)); overflow-y: auto; padding: var(--ui-space-sm); border: 1px solid var(--ui-border-strong); border-radius: var(--ui-radius-card); background: var(--ui-surface-menu); color: var(--ui-text); box-shadow: var(--ui-elevation-popup); }
+  .background-list:focus { outline: none; }
+  .background-list-heading { padding: var(--ui-space-xs) var(--ui-space-sm); color: var(--ui-text-muted); font-size: var(--ui-text-xs); font-weight: 600; }
+  .background-list-items { margin: 0; padding: 0; list-style: none; }
+  .background-list-note { padding: 0 var(--ui-space-sm); color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+  .background-item { display: flex; align-items: center; gap: var(--ui-space-sm); }
+  .background-item-main { display: flex; flex: 1 1 auto; flex-direction: column; gap: 1px; min-width: 0; padding: var(--ui-space-xs) var(--ui-space-sm); border: 1px solid transparent; border-radius: var(--ui-radius-control); background: transparent; color: var(--ui-text); font: inherit; font-size: var(--ui-text-sm); text-align: start; }
+  button.background-item-main { cursor: pointer; }
+  button.background-item-main:hover { background: var(--ui-hover); }
+  button.background-item-main:focus-visible { border-color: var(--ui-focus); outline: none; }
+  .background-item-label, .background-item-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .background-item-meta { color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+  .background-list .background-item-stop { flex: none; padding: var(--ui-space-xxs) var(--ui-space-sm); min-height: 24px; font-size: var(--ui-text-xs); }
+  .row-actions { display: flex; width: fit-content; margin-block-start: var(--ui-space-xs); user-select: none; }
+  .row-actions[hidden] { display: none; }
+  .row-action, .row-action-status { display: flex; align-items: center; gap: var(--ui-space-xs); min-height: 24px; padding: 0 var(--ui-space-xs); color: var(--ui-text-muted); font-size: var(--ui-text-xs); white-space: nowrap; }
+  .row-action:hover, .row-action:focus-visible { color: var(--ui-text); }
+  /* Beside the prompt bubble, outside its box: the buttons must not size the message. */
+  .row.user:has(> .row-actions) { position: relative; }
+  .row.user > .row-actions { position: absolute; inset-block-end: var(--ui-space-xs); inset-inline-end: calc(100% + var(--ui-space-xs)); margin: 0; }
+  .row.user > .row-actions .row-action-label { display: none; }
+  /* One label at a time: a wide bubble leaves a fifth of the column. */
+  @media (min-width: 900px) {
+    .row.user > .row-actions > .row-action:is(:hover, :focus-visible) > .row-action-label { display: inline; }
+  }
+  .row-rewind-confirm { margin-block-start: var(--ui-space-sm); padding-block-start: var(--ui-space-sm); border-block-start: 1px solid var(--ui-border); white-space: normal; }
+  .row-rewind-text { margin: 0 0 var(--ui-space-sm); font-size: var(--ui-text-sm); }
+  .row-rewind-buttons { display: flex; flex-wrap: wrap; gap: var(--ui-space-xs); }
   .view-menu-group-label { padding: var(--ui-space-xs) var(--ui-space-sm) var(--ui-space-xxs); color: var(--ui-text-muted); font-size: var(--ui-text-xs); font-weight: 600; }
   .view-menu-item { display: flex; align-items: center; gap: var(--ui-space-xs); width: 100%; min-height: 28px; padding: 0 var(--ui-space-sm); border: 1px solid transparent; border-radius: var(--ui-radius-control); background: transparent; color: var(--ui-text); font: inherit; font-size: var(--ui-text-sm); text-align: start; cursor: pointer; }
   .view-menu-item::before { content: ""; display: inline-block; width: 1em; flex: none; color: var(--ui-accent-text); }

@@ -16,6 +16,7 @@ import type {
   CardPrimaryState,
 } from "../agentOverview/contract.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { backgroundRunningText, backgroundTaskText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { relativeTime } from "../util/format.js";
 import { h, setText, toggleHidden } from "./dom.js";
@@ -185,6 +186,7 @@ export function createOverview(opts: {
     if (card.health && healthVisible) parts.push("possibly stalled");
     if (card.unread) parts.push("new activity");
     if (card.draft) parts.push("draft");
+    if ((card.background ?? 0) > 0) parts.push(backgroundTaskText(card.background ?? 0));
     if (selected) parts.push("current conversation");
     return parts.join(", ");
   }
@@ -364,9 +366,11 @@ export function createOverview(opts: {
     }
     const box = h("div", "card-confirm");
     const text = h("div", "card-confirm-text");
-    text.textContent = conf.hasDraft
+    const running = backgroundRunningText(conf.background ?? 0);
+    text.textContent = (conf.hasDraft
       ? `Stop ${card.title} (${card.agentDisplayName})? The unsent draft will be lost.`
-      : `Stop ${card.title} (${card.agentDisplayName})? The agent process will be terminated.`;
+      : `Stop ${card.title} (${card.agentDisplayName})? The agent process will be terminated.`)
+      + (running !== undefined ? ` ${running}.` : "");
     const stop = h("button", "card-confirm-stop") as HTMLButtonElement;
     stop.type = "button";
     stop.textContent = "Stop and close";
@@ -539,6 +543,8 @@ export function createOverview(opts: {
         const queuedLabel = queuedBadgeLabel(card.queued ?? 0);
         setText(els.queuedText, queuedLabel ?? "");
         toggleHidden(els.queuedText, queuedLabel === undefined);
+        setText(els.backgroundText, backgroundTaskText(card.background ?? 0));
+        toggleHidden(els.backgroundText, (card.background ?? 0) === 0);
         setText(els.descSummary, card.descendantSummary ?? "");
         toggleHidden(els.descSummary, !card.descendantSummary);
         // The full counts ride the accessible

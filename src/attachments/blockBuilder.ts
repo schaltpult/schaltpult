@@ -257,7 +257,10 @@ export async function buildBlocks(input: {
   read?: (fsPath: string) => Promise<Uint8Array>;
 }): Promise<BuildResult> {
   const read = input.read ?? ((fsPath: string) => readFile(fsPath));
-  const blocks: ContentBlock[] = [{ type: "text", text: input.text }];
+  // An attachments-only message carries no text block: some model APIs refuse empty text.
+  const blocks: ContentBlock[] = input.text.length === 0 && input.attachments.length > 0
+    ? []
+    : [{ type: "text", text: input.text }];
   const outcomes: AttachmentOutcome[] = [];
   const notices: AttachmentNotice[] = [];
   let embeddedTotal = 0;

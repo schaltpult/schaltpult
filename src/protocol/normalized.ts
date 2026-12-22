@@ -194,6 +194,8 @@ export type NormalizedUpdate =
   | { kind: "replayComplete" }
   | { kind: "subagent"; update: unknown }
   | { kind: "sessionMessage"; update: unknown }
+  | { kind: "cursor"; update: unknown }
+  | { kind: "rewound"; cursorId: string }
   | { kind: "unknown"; variant: string; update: unknown };
 
 /** Shape discriminator for the reducer seam: v1 wire updates always carry a

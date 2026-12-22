@@ -1,0 +1,289 @@
+// `session/rewind` and `session_rewound`: which prompts offer it, what leaves the
+// chat, and what may not happen while the agent cuts the history.
+
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { createChatAggregate } from "../src/chat/chatAggregate.js";
+import type { ChatAggregate, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
+import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
+import type { PromptResult, RewindSessionParams } from "../src/protocol/peer.js";
+import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { noopLog } from "../src/util/log.js";
+import { DEFAULT_INITIALIZE_RESPONSE, type MockAgent } from "./mocks/agent.js";
+import { deferred } from "./support/deferred.js";
+import { fakePeer } from "./support/fakePeer.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { minimalContext, loadWebviewModule, type Element } from "./support/fakeDom.js";
+import { loadHostPanel, startChatted, waitFor } from "./support/panelHostHarness.js";
+import { settle } from "./support/ticks.js";
+
+const cursor = (cursorId: string, type: string, id: string, position: string, capabilities: unknown = { fork: {}, rewind: {} }) => ({
+  sessionUpdate: "cursor_update", cursorId, capabilities,
+  anchor: { type, position, [type === "tool_call" ? "toolCallId" : "messageId"]: id },
+});
+const chunk = (role: "user" | "agent", messageId: string, text: string) => ({
+  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "text", text },
+});
+const rewound = (cursorId: string) => ({ sessionUpdate: "session_rewound", cursorId });
+const HISTORY = [
+  cursor("c1", "user_message", "m1", "before", { fork: {} }), chunk("user", "m1", "first"),
+  chunk("agent", "m2", "reply one"), cursor("e1", "agent_message", "m2", "after", { fork: {} }),
+  chunk("user", "m3", "second"), cursor("c2", "user_message", "m3", "before"),
+  { sessionUpdate: "tool_call", toolCallId: "t1", title: "Run", status: "completed" },
+  chunk("agent", "m4", "reply two"), cursor("e2", "agent_message", "m4", "after", { fork: {} }),
+];
+
+describe("chat aggregate rewind", () => {
+  const open: ChatAggregate[] = [];
+  afterEach(async () => { while (open.length > 0) await open.pop()!.dispose(); });
+
+  function chatWith(options: {
+    rewind?: (params: RewindSessionParams, update: (value: unknown) => void) => Promise<void>;
+    prompt?: () => Promise<PromptResult>;
+    capabilities?: Partial<PeerCapabilities>;
+    replay?: readonly unknown[];
+  } = {}) {
+    const rewinds: RewindSessionParams[] = [];
+    const prompts: string[] = [];
+    const cancels: string[] = [];
+    const envelopes: OutEnvelope[] = [];
+    let hooks!: ChatHooks;
+    const update = (value: unknown) => hooks.onUpdate({ sessionId: "s1", update: value });
+    const peer = fakePeer(1, {
+      rewindSession: (params) => {
+        rewinds.push(params);
+        if (options.rewind !== undefined) return options.rewind(params, update);
+        update(rewound(params.cursorId));
+        return Promise.resolve();
+      },
+      openSession: async () => { for (const item of options.replay ?? HISTORY) update(item); return {}; },
+      cancel: async (id) => { cancels.push(id); },
+      prompt: async (params) => {
+        prompts.push((params.prompt[0] as { text: string }).text);
+        return options.prompt?.() ?? { accepted: {}, completion: "response", stopReason: "end_turn" };
+      },
+    }, options.capabilities ?? { sessionFork: true });
+    const chat = createChatAggregate({
+      agentDefinition: { command: "fake", protocol: "v1" }, cwd: "/ws", chatId: "c1",
+      deps: {
+        spawnAgent: () => fakeSpawned(),
+        createConnection: (_child, h) => { hooks = h; return { peer, close: () => {} }; },
+        initialize: (p) => p.initialize(),
+        isAuthIntent: () => false, isAuthRequired: () => false, log: noopLog,
+        emit: (env) => envelopes.push(env), onStateChange: () => {},
+      },
+    });
+    open.push(chat);
+    return { chat, rewinds, prompts, cancels, envelopes, update };
+  }
+  const texts = (chat: ChatAggregate) => chat.snapshot().items.map((item) =>
+    item.type === "tool" ? `tool:${item.toolCallId}` : "text" in item ? item.text : item.type);
+  const offers = (chat: ChatAggregate) => chat.snapshot().items.flatMap((item) => item.type === "user" ? [[item.text, item.rewind]] : []);
+  const rowOf = (chat: ChatAggregate, text: string) =>
+    chat.snapshot().items.find((item) => item.type === "user" && item.text === text)!.id;
+
+  it("offers only prompts whose cursor says rewind, also without fork support", async () => {
+    const f = chatWith({ capabilities: { sessionFork: false } });
+    await f.chat.loadExisting("s1");
+    assert.deepEqual(offers(f.chat), [["first", undefined], ["second", "offered"]]);
+    assert.equal((await f.chat.rewindSession(rowOf(f.chat, "first"))).ok, false);
+    assert.equal(f.rewinds.length, 0);
+  });
+
+  it("removes the prompt and everything after it, newest first, and ends their cursors", async () => {
+    const f = chatWith();
+    await f.chat.loadExisting("s1");
+    const rows = f.chat.snapshot().items.map((item) => item.id);
+    assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "second")), { ok: true, promptText: "second" });
+    const { signal, ...params } = f.rewinds[0]!;
+    assert.ok(signal);
+    assert.deepEqual(params, { sessionId: "s1", cursorId: "c2" });
+    assert.deepEqual(texts(f.chat), ["first", "reply one"]);
+    assert.deepEqual(f.envelopes.flatMap(({ op }) => op.kind === "remove" ? [op.id] : []), rows.slice(2).reverse());
+    await f.chat.forkSession();
+    f.update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "failed" });
+    assert.deepEqual(texts(f.chat), ["first", "reply one"], "a late v1 tool update brings nothing back");
+  });
+
+  it("applies a rewind the agent made on its own, once", async () => {
+    const f = chatWith();
+    await f.chat.loadExisting("s1");
+    f.update(rewound("c2"));
+    f.update(rewound("c2"));
+    assert.deepEqual(texts(f.chat), ["first", "reply one"]);
+    // The same id announced again names a new position.
+    f.update(chunk("user", "m5", "third"));
+    f.update(cursor("c2", "user_message", "m5", "before"));
+    assert.deepEqual(offers(f.chat).at(-1), ["third", "offered"]);
+    f.update(rewound("c2"));
+    assert.deepEqual(texts(f.chat), ["first", "reply one"]);
+  });
+
+  it("says so when the removed position is not in the chat", async () => {
+    const f = chatWith();
+    await f.chat.loadExisting("s1");
+    f.update(rewound("unknown"));
+    assert.equal(texts(f.chat).length, 6);
+    assert.match(texts(f.chat).at(-1)!, /Reopen the chat/);
+  });
+
+  it("removes the history when the agent answers without the update", async () => {
+    const f = chatWith({ rewind: async () => {} });
+    await f.chat.loadExisting("s1");
+    assert.equal((await f.chat.rewindSession(rowOf(f.chat, "second"))).ok, true);
+    assert.deepEqual(texts(f.chat), ["first", "reply one"]);
+  });
+
+  it("removes a live v1 prompt after its neighbour, with the rows of the stopped turn", async () => {
+    const turn = deferred<PromptResult>();
+    const f = chatWith({
+      prompt: () => turn.promise,
+      rewind: async (params, update) => {
+        turn.resolve({ accepted: {}, completion: "response", stopReason: "cancelled" });
+        await settle();
+        update(rewound(params.cursorId));
+      },
+      replay: [chunk("user", "m1", "first"), chunk("agent", "m2", "reply one"), cursor("n", "agent_message", "m2", "after")],
+    });
+    await f.chat.loadExisting("s1");
+    const sent = f.chat.prompt("live");
+    await settle();
+    f.update({ sessionUpdate: "tool_call", toolCallId: "t9", title: "Run", status: "in_progress" });
+    f.chat.enqueuePrompt("waiting");
+    assert.deepEqual(offers(f.chat).at(-1), ["live", "offered"]);
+    assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "live")), { ok: true, promptText: "live" });
+    await sent;
+    await settle();
+    assert.deepEqual(f.cancels, ["s1"]);
+    assert.deepEqual(texts(f.chat), ["first", "reply one"], "no cancelled notice is left behind");
+    assert.equal(f.chat.state().turn.phase, "idle");
+    assert.deepEqual(f.prompts, ["live"], "the queued prompt waits for the user");
+  });
+
+  it("holds sends until the agent answers, and refuses a second rewind", async () => {
+    const gate = deferred<void>();
+    const f = chatWith({ rewind: async (params, update) => { await gate.promise; update(rewound(params.cursorId)); } });
+    await f.chat.loadExisting("s1");
+    const row = rowOf(f.chat, "second");
+    const first = f.chat.rewindSession(row);
+    assert.equal(offers(f.chat).at(-1)![1], "running");
+    assert.equal((await f.chat.rewindSession(row)).ok, false);
+    assert.equal(f.chat.busyForSend(), true);
+    await assert.rejects(f.chat.prompt("direct"), /going back/);
+    f.chat.enqueuePrompt("next");
+    await settle();
+    assert.deepEqual(f.prompts, []);
+    gate.resolve();
+    assert.equal((await first).ok, true);
+    await settle();
+    assert.deepEqual(f.prompts, ["next"]);
+    assert.deepEqual(texts(f.chat), ["first", "reply one", "next"]);
+    assert.equal(f.rewinds.length, 1);
+  });
+
+  it("keeps the chat on a failure, and stops offering only a rejected position", async () => {
+    let code = -32603;
+    const f = chatWith({ rewind: async () => { throw Object.assign(new Error("not now"), { code }); } });
+    await f.chat.loadExisting("s1");
+    const row = rowOf(f.chat, "second");
+    assert.deepEqual(await f.chat.rewindSession(row), { ok: false, reason: "not now" });
+    assert.deepEqual(offers(f.chat).at(-1), ["second", "offered"]);
+    code = -32602;
+    await f.chat.rewindSession(row);
+    assert.equal(texts(f.chat).length, 5);
+    const item = f.chat.snapshot().items.find((candidate) => candidate.id === row);
+    assert.ok(item?.type === "user" && item.rewind === undefined && item.forkAction === "edit", "it can still be forked");
+  });
+});
+
+describe("timeline rewind", () => {
+  it("frees the image budget and terminals of removed rows and keeps the agent's plan", () => {
+    let used = 0;
+    const reducer = createTimelineReducer("c1", { budget: { current: () => used, add: (delta) => { used += delta; } } });
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    reducer.echoUser("keep");
+    reducer.settleEcho();
+    reducer.echoUser("drop", [{ name: "a.png", kind: "image", image: { data: png, mimeType: "image/png" } }], { bindByMessageId: true });
+    assert.ok(used > 0);
+    reducer.apply({ kind: "plan", plan: { planId: "p", agentOwned: true, entries: { kind: "set", value: [] }, markdown: { kind: "keep" } } });
+    const removed = reducer.rewindTo(1);
+    assert.equal(removed.length, 1);
+    assert.equal(used, 0);
+    assert.deepEqual(reducer.snapshot().map((item) => item.type), ["user", "plan"]);
+    // The removed echo claims nothing any more.
+    reducer.bindEcho("late");
+    assert.equal(reducer.rowOfEntity("user_message", "late"), undefined);
+    assert.deepEqual(reducer.rewindTo(9), []);
+  });
+
+  it("starts at the first row of a prompt streamed as several rows", () => {
+    const reducer = createTimelineReducer("c1");
+    reducer.apply(chunk("user", "m1", "one"));
+    reducer.apply({ sessionUpdate: "user_message_chunk", messageId: "m1", content: { type: "resource_link", uri: "file:///a", name: "a" } });
+    reducer.apply(chunk("user", "m1", "two"));
+    const [first] = reducer.snapshot();
+    assert.equal(reducer.snapshot().length, 3);
+    assert.equal(reducer.firstRowOfEntity("user_message", "m1"), first!.id);
+    assert.notEqual(reducer.rowOfEntity("user_message", "m1"), first!.id);
+  });
+});
+
+describe("chat/rewind in the VS Code panel", () => {
+  it("removes the prompt in place and puts it into the composer", async () => {
+    let agent: MockAgent | undefined;
+    const h = loadHostPanel((getMock) => ({
+      initialize: DEFAULT_INITIALIZE_RESPONSE,
+      prompt: (params) => {
+        const mock = agent = getMock();
+        const n = mock.received.prompt.length;
+        mock.emitSessionUpdate(params.sessionId, chunk("agent", `r${n}`, "answer") as never);
+        mock.emitSessionUpdate(params.sessionId, cursor(`c${n}`, "agent_message", `r${n}`, "after") as never);
+        return { stopReason: "end_turn" as const };
+      },
+      rewindSession: (params) => { getMock().emitSessionUpdate(params.sessionId, rewound(params.cursorId) as never); },
+    }));
+    try {
+      const chatId = await startChatted(h);
+      const chat = h.registry.get(chatId)!.chat;
+      await waitFor(() => chat.snapshot().items.some((item) => item.type === "agent") || undefined);
+      await waitFor(() => chat.state().turn.phase === "idle" || undefined);
+      await h.receive({ command: "chat/send", chatId, text: "second" });
+      const row = await waitFor(() => chat.snapshot().items
+        .find((item) => item.type === "user" && item.text === "second" && item.rewind === "offered"));
+      await h.receive({ command: "chat/rewind", chatId, rowId: row.id });
+      await waitFor(() => h.posts.find((post) => post.t === "draft-recovered" && post.text === "second" && post.chatId === chatId));
+      assert.deepEqual(agent!.received.rewind.map((entry) => entry.cursorId), ["c1"]);
+      assert.equal(h.registry.all().length, 1);
+      assert.equal(chat.snapshot().items.some((item) => item.type === "user" && item.text === "second"), false);
+    } finally {
+      h.dispose();
+    }
+  });
+});
+
+describe("rewind controls", () => {
+  it("asks in the row before it emits, and shows a running rewind", () => {
+    const ctx = minimalContext();
+    const { appendRowActions } = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/timelineRows/rowActions.js")) as {
+      appendRowActions(row: Element, item: unknown, env: unknown): void;
+    };
+    const emitted: unknown[] = [];
+    const env = { chatId: () => "c1", emit: (command: string, extra: unknown) => emitted.push([command, extra]) };
+    const row = ctx.mountPoint("row");
+    appendRowActions(row, { type: "user", id: "u1", rewind: "offered", attachments: [{ name: "a" }] }, env);
+    const button = row.querySelector("[data-role='row-rewind']")!;
+    const box = () => row.querySelector("[data-role='row-rewind-confirm']");
+    button.click();
+    assert.match(box()!.querySelector(".row-rewind-text")!.textContent, /can't be undone.*attachments/);
+    box()!.querySelector("[data-role='row-rewind-cancel']")!.click();
+    assert.ok(!box());
+    assert.deepEqual(emitted, []);
+    button.click();
+    box()!.querySelector("[data-role='row-rewind-accept']")!.click();
+    assert.equal(JSON.stringify(emitted), JSON.stringify([["chat/rewind", { chatId: "c1", rowId: "u1" }]]));
+    const busy = ctx.mountPoint("busy");
+    appendRowActions(busy, { type: "user", id: "u1", rewind: "running", forkAction: "edit" }, env);
+    assert.equal(busy.querySelector("[role='status']")!.textContent, "Going back…");
+    assert.ok(!busy.querySelector("[data-role='row-fork']"));
+  });
+});

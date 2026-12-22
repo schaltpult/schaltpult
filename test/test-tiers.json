@@ -8,7 +8,7 @@
   ],
   "counts": {
     "P": 1877,
-    "E": 6410,
+    "E": 6486,
     "R": 394
   },
   "defaulted": [],
@@ -721,7 +721,7 @@
     "test/attachments.test.ts": {
       "attach end-to-end against the mock agent (ATT-01 tracer) > a cancelled dialog adds nothing": "E",
       "attach end-to-end against the mock agent (ATT-01 tracer) > a send with one forged id keeps the valid attachments and notices the skip": "P",
-      "attach end-to-end against the mock agent (ATT-01 tracer) > a text-empty send with attachment ids reaches the agent as text:\"\" + links": "E",
+      "attach end-to-end against the mock agent (ATT-01 tracer) > a text-empty send with attachment ids reaches the agent as links only": "E",
       "attach end-to-end against the mock agent (ATT-01 tracer) > chat/attach → dialog → draft → chat/send → resource_link blocks on the wire": "P",
       "attach end-to-end against the mock agent (ATT-01 tracer) > picking past the per-chat cap truncates with a visible notice": "E",
       "attachment send-path gating end-to-end (09-03) > a deleted file yields a per-attachment error, no frame, retained draft": "P",
@@ -954,6 +954,7 @@
       "authorize allowedHosts and rebinding policy > a loopback bind ignores allowedHosts and accepts only exact loopback names": "P",
       "authorize allowedHosts and rebinding policy > a network bind with allowedHosts accepts only listed hosts plus loopback names on every access kind": "P",
       "authorize allowedHosts and rebinding policy > a network bind without allowedHosts keeps the port-only Host match (documented residual risk)": "P",
+      "authorize allowedHosts and rebinding policy > a server on port 80 accepts the port-less Host and Origin browsers send": "E",
       "authorize allowedHosts and rebinding policy > canonicalizes configured and incoming Host names (case and compressed IPv6)": "E",
       "authorize allowedHosts and rebinding policy > rejects a Host that URL parsing refuses with 403 instead of throwing": "P",
       "authorize allowedHosts and rebinding policy > rejects a rebound Host with matching Origin with 403 on every access kind": "P",
@@ -998,6 +999,20 @@
       "background visibility > old-document inbound messages after replacement are inert (T-07-01)": "P",
       "background visibility > overview hide, disposal and recreation release the Escape context; a replaced document's late disposal changes nothing (CR-01, T-07-01)": "E",
       "background visibility > pending form edits, draft, anchor, options and usage survive A→B→A navigation without leakage (UI-11/CHAT-07)": "E"
+    },
+    "test/backgroundWork.test.ts": {
+      "background popover > follows live updates while open and closes with the last item": "E",
+      "background popover > opens from either indicator, stops a row and opens a subagent": "E",
+      "background popover > says so when the row is not shown in the conversation": "E",
+      "background tool calls in the timeline > are running again when the list arrives after the local close, unless the agent ended them": "E",
+      "background tool calls in the timeline > offers Stop only for the terminal the row's Stop would reach": "E",
+      "background tool calls in the timeline > stay live and stoppable when unfinished calls are closed or marked for cancel": "E",
+      "background work and closing a chat > asks first, and asks again only for work that is new": "E",
+      "background work and closing a chat > puts the count on the overview card only while there is work": "E",
+      "background work and closing a chat > says what is still running": "E",
+      "background work and closing a chat > still renews when something else changed while work finished": "E",
+      "background work projection > keeps a row for work the chat has not seen": "E",
+      "background work projection > names every listed entry, known or not, in the agent's order": "E"
     },
     "test/bannerComposer.test.ts": {
       "banner + composer resize (UI-09) > renderer: banner structure (06.1 D-11 compact header) > live session-meta updates the banner title in place": "E",
@@ -1408,6 +1423,9 @@
       "failed fixture setup immediately terminates the owned server": "E",
       "public assets omit bootstrap secrets and hostile inline scripts are blocked": "E",
       "session survives refresh and new tabs, then logout revokes access": "E"
+    },
+    "test/browser/webapp/backgroundTasks.spec.ts": {
+      "background tasks are listed, warned about on close, and stopped one by one": "E"
     },
     "test/browser/webapp/bannerState.spec.ts": {
       "the banner state follows the rail card after the first turn completes": "E",
@@ -2003,6 +2021,9 @@
       "slash: the popup completes a command through the normal send path": "E",
       "usage: the footer reports Context unavailable before the first report and never invents a percentage": "E",
       "write failure: a rejected durable write shows Favorite not saved and leaves the star and selection unchanged": "E"
+    },
+    "test/browser/webapp/sessionFork.spec.ts": {
+      "Fork chat opens a replayed copy, and Edit in new chat carries the prompt into the composer; Edit here goes back in place": "E"
     },
     "test/browser/webapp/settings.spec.ts": {
       "Allow-all never answers an elicitation form": "E",
@@ -2753,6 +2774,9 @@
       "ChatRegistry (D-05) > two-chat isolation (SESS-01, T-2-01) > registering creates no session/new until the first prompt (SESS-02)": "E",
       "ChatRegistry (D-05) > two-chat isolation (SESS-01, T-2-01) > two chats stream independently; an update carrying chat A's session id is never applied to chat B": "P"
     },
+    "test/chatRestoreCancel.test.ts": {
+      "cancelled reconnect restore > keeps the retained session retryable, and the next retry establishes it": "E"
+    },
     "test/chatService.test.ts": {
       "chatService (06.2-21, A08/R02) > current agent definition reconnect (42-02) > a current tuple without consent refuses as consent-required and spawns nothing": "P",
       "chatService (06.2-21, A08/R02) > current agent definition reconnect (42-02) > a refused reconnect logs its reason once at error": "E",
@@ -2785,6 +2809,7 @@
       "chatService (06.2-21, A08/R02) > submission uncertainty (49-06) > a transport close after the prompt RPC settles uncertain with exactly one prompt request": "P",
       "chatService (06.2-21, A08/R02) > submission uncertainty (49-06) > an agent internal error after the prompt RPC keeps the user echo as the record": "E",
       "chatService (06.2-21, A08/R02) > submission uncertainty (49-06) > an uncertain action id replays without a second prompt request": "P",
+      "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > a queued first prompt records the session when it is sent, not when its turn ends": "E",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > a rejected prompt is a failed outcome — the failure is a host-aggregate timeline row": "E",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > close during pending setup tears the chat down; a retry may reserve the same triple again": "P",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > submit/close of an unknown chat are explicit unknown outcomes, never throws": "E",
@@ -2874,6 +2899,7 @@
       "v2 prompt delivery rules (V9) > sends the next queued prompt only after the turn settles on v2": "E"
     },
     "test/chatV2Terminals.test.ts": {
+      "v2 display terminals and item cancel (V6) > lists background work with names, stops one item at a time, and ends empty": "E",
       "v2 display terminals and item cancel (V6) > refuses an unknown row without sending anything": "E",
       "v2 display terminals and item cancel (V6) > stops a cancellable terminal and waits for the agent's signal report": "E",
       "v2 display terminals and item cancel (V6) > stops one advertised tool call without touching the turn": "E",
@@ -3543,6 +3569,10 @@
       "composer height persistence (G-04-4, UI-09) > validation: ui/composer-height (T-4-12) > rejects non-number and non-finite px without state change": "E",
       "composer height persistence (G-04-4, UI-09) > validation: ui/composer-height (T-4-12) > rejects the intent outside the chat view": "E"
     },
+    "test/composerInFlight.test.ts": {
+      "composer during an in-flight send > a failed send brings its chips and text back in front of what was added meanwhile": "E",
+      "composer during an in-flight send > keeps a file attached during the turn when the turn ends": "E"
+    },
     "test/composerLifecycle.test.ts": {
       "R03/A06: switch-safe composer/slash lifecycle (06.2-24) > an open slash popup dies with the switch: host key synced, old rows inert": "E",
       "R03/A06: switch-safe composer/slash lifecycle (06.2-24) > host-initiated switching steals no focus (no unsolicited composer focus)": "E",
@@ -3618,6 +3648,7 @@
       "confirmationState (8C) > starts with no recovery confirmation and no removal": "E"
     },
     "test/connection.test.ts": {
+      "initializeConnection > accepts an absent or null agentInfo and rejects a malformed one": "E",
       "initializeConnection > advertises auth.terminal without filesystem or terminal services (T-2-12)": "P",
       "initializeConnection > captures advertised authMethods from the initialize response": "E",
       "initializeConnection > maps capabilities per §2.4": "E",
@@ -4549,6 +4580,8 @@
       "agentsDiscovery handlers (8E3) > agents/copy-result echoes the page's row outcome": "E",
       "agentsDiscovery handlers (8E3) > agents/forget-session runs the metadata forget through runSafely": "E",
       "agentsDiscovery handlers (8E3) > agents/open-session clears the row status before opening": "P",
+      "agentsDiscovery handlers (8E3) > chat/fork presents the copy, keeps its overlay label and restores the prompt to edit": "E",
+      "agentsDiscovery handlers (8E3) > chat/rewind puts the removed prompt above the draft, and reports a refusal": "E",
       "agentsDiscovery handlers (8E3) > dispatches the six slot operations through the per-connection session": "P",
       "agentsDiscovery handlers (8E3) > openSavedSession opens with the planned label and carries it on the load overlay": "E",
       "agentsDiscovery handlers (8E3) > openSavedSession raises the list-only message when the service answers unsupported": "P",
@@ -4607,6 +4640,7 @@
       "8E2 chatTurnRecovery handlers > chat/dismiss-health dismisses and posts the current fact; unknown chat is inert": "E",
       "8E2 chatTurnRecovery handlers > chat/reconnect posts one notice on refusal and stays silent on success": "E",
       "8E2 chatTurnRecovery handlers > confirm answers stale once, suppresses a duplicate warning and resets the lease flag": "P",
+      "8E2 chatTurnRecovery handlers > moves the draft as it is when the new chat started, and keeps text already in the new chat": "E",
       "8E2 chatTurnRecovery handlers > overview/cancel-turn acts only on an active turn": "E",
       "8E2 chatTurnRecovery handlers > overview/restart-request refuses unknown chats, launch refusals and ineligible leases": "P",
       "8E2 chatTurnRecovery handlers > recovery/new-session-confirm opens the consent card when launch consent is required": "E",
@@ -5010,6 +5044,9 @@
       "keyNav site characterisation — agents rowKeys > a row outside the visible order moves Down to the first row and ignores Up": "E"
     },
     "test/launchStartId.test.ts": {
+      "a launch never takes over a view the user chose > a same-agent session opened elsewhere never replaces the launched chat": "E",
+      "a launch never takes over a view the user chose > delayed launch: the chat opened meanwhile stays presented and accepts a send": "E",
+      "a launch never takes over a view the user chose > failing launch: the chat opened meanwhile stays presented and accepts a send": "E",
       "launcher startId echo > echoes startId on the consent path and the direct-grant path, but not on overview/activate": "E",
       "launcher startId echo > echoes startId when a completed launch is presented on resume": "E"
     },
@@ -5488,11 +5525,13 @@
     "test/normalizeV1.test.ts": {
       "normalizeV1Update > Patch<T> never uses T | null: keep/clear/set are the only states": "E",
       "normalizeV1Update > commands are a full-list set": "E",
+      "normalizeV1Update > cursor_update becomes a cursor with the raw update; one without an id is dropped": "E",
       "normalizeV1Update > drops malformed message chunks and non-update payloads": "E",
       "normalizeV1Update > maps the three message chunk variants to typed message chunks": "P",
       "normalizeV1Update > modes and config options both map to the options variant": "E",
       "normalizeV1Update > plan maps to a plan upsert keyed by the caller's per-turn id": "E",
       "normalizeV1Update > session info patches only concrete values": "E",
+      "normalizeV1Update > session_rewound becomes a rewind to its cursor; one without an id is dropped": "E",
       "normalizeV1Update > tool fields keep v1 semantics: null means unchanged, concrete replaces": "P",
       "normalizeV1Update > tool_call creates; tool_call_update never does": "E",
       "normalizeV1Update > unknown and v2-only tags become the unknown variant with their tag": "E",
@@ -5502,6 +5541,7 @@
       "normalizeV2Update > applies set → chunk → set in receive order ([A]+B=[A,B]; [C]=[C])": "E",
       "normalizeV2Update > available_commands_update keeps every well-formed type and marks non-command ones": "E",
       "normalizeV2Update > config_option_update replaces the option list and never invents modes": "E",
+      "normalizeV2Update > cursor_update becomes a cursor with the raw update; one without an id is dropped": "E",
       "normalizeV2Update > drops a malformed known variant": "E",
       "normalizeV2Update > filters malformed content blocks and treats an empty result as clear": "E",
       "normalizeV2Update > maps the three chunk variants; messageId is required": "E",
@@ -5511,6 +5551,7 @@
       "normalizeV2Update > plans are keyed by planId; items and markdown replace the whole plan": "E",
       "normalizeV2Update > replay_complete becomes its own signal": "E",
       "normalizeV2Update > session info fields patch individually": "E",
+      "normalizeV2Update > session_rewound becomes a rewind to its cursor; one without an id is dropped": "E",
       "normalizeV2Update > state_update is foreground state; stop reasons are read leniently": "E",
       "normalizeV2Update > terminal updates patch; output stays raw base64 and chunks are not decoded": "E",
       "normalizeV2Update > tool_call_content_chunk appends one content item": "E",
@@ -5812,6 +5853,7 @@
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery notices > recovery/restart-confirm posts the stale warning once when the turn settled before confirm": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery notices > recovery/retry posts the retry-failed notice on a failed retry": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/new-session-confirm > a confirm after the binding recovered is refused: nothing is created, a warning notice and a log say so": "E",
+      "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/new-session-confirm > a draft edited while the replacement starts moves in its edited form": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/new-session-confirm > an armed chat that still needs recovery starts the replacement session": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/restart-request > a definition whose consent was withdrawn arms nothing and shows one error": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/restart-request > an agent definition gone from the effective catalog arms nothing and shows one error": "E",
@@ -6075,7 +6117,7 @@
       "composer paste capture (webview, fakeDom) > a named copied file rides the intent with its fileName": "E",
       "composer paste capture (webview, fakeDom) > a text-only paste emits NO paste intent and keeps default textarea behavior": "E",
       "composer paste capture (webview, fakeDom) > an image item in clipboardData triggers exactly one paste intent and no default text insert": "E",
-      "paste → chip → send end-to-end against the image-capable mock (ATT-01-PI tracer) > paste intent then chat/send emits exactly one session/prompt with text + image blocks; chips clear": "P",
+      "paste → chip → send end-to-end against the image-capable mock (ATT-01-PI tracer) > paste intent then chat/send emits exactly one session/prompt with only the image block; chips clear": "P",
       "paste → chip → send end-to-end against the image-capable mock (ATT-01-PI tracer) > promptImage:false connection aborts the turn with a per-attachment error, zero prompt frames, chips retained": "E",
       "pasteImage host acceptance (T-9.1-01/T-9.1-02) > a copied named file keeps the sanitized original name instead of pasted-image-N": "E",
       "pasteImage host acceptance (T-9.1-01/T-9.1-02) > accepts a PNG into an empty draft: host-minted id, pasted-image name, sniffed mime, bytes held host-side": "E",
@@ -6124,7 +6166,8 @@
       "auto-approve > a chat-toggle-only auto-approval records source: chat (UXR-02b)": "E",
       "auto-approve > a project-layer Settings auto-approval names that layer (SET-03)": "E",
       "auto-approve > a settings change after registration never settles a pending card (D-05, SET-03)": "E",
-      "auto-approve > allowAll auto-settles a new request with the first allow_* in agent order and keeps an audit record (D-05/D-07)": "E",
+      "auto-approve > allowAll auto-settles a new request with allow_once and keeps an audit record (D-05/D-07)": "E",
+      "auto-approve > allowAll prefers allow_once over an earlier allow_always, and falls back to allow_always": "E",
       "auto-approve > an auto-approved request never publishes the waiting turn state (36-WR-05)": "E",
       "auto-approve > explicit and cancelled settles carry no auto-approval source (UXR-02b)": "E",
       "auto-approve > options with no allow_* kind never auto-answer — the card stays pending (visible fallback, 05-03)": "E",
@@ -6542,12 +6585,14 @@
       "V1 AcpPeer wire calls > cancel is a session/cancel notification": "E",
       "V1 AcpPeer wire calls > closeSession sends session/close": "E",
       "V1 AcpPeer wire calls > exposes the underlying signal/closed and forwards close": "E",
+      "V1 AcpPeer wire calls > forkSession sends session/fork, with a cursor only when one is given": "E",
       "V1 AcpPeer wire calls > initialize sends protocolVersion 1 with the configured client profile": "P",
       "V1 AcpPeer wire calls > listSessions sends cwd plus the cursor only when present": "E",
       "V1 AcpPeer wire calls > newSession sends session/new with cwd and an empty mcpServers list": "E",
       "V1 AcpPeer wire calls > openSession(load) sends session/load with mcpServers: []": "E",
       "V1 AcpPeer wire calls > openSession(resume) sends session/resume with mcpServers: []": "P",
       "V1 AcpPeer wire calls > prompt sends session/prompt with the blocks and the cancellation signal": "P",
+      "V1 AcpPeer wire calls > rewindSession sends session/rewind with the cursor": "E",
       "V1 AcpPeer wire calls > setConfigOption sends configId/value with the cancellation signal": "E",
       "V1 AcpPeer wire calls > setMode sends the legacy session/set_mode params": "E",
       "V1 AcpPeer wire calls > setTitle sends session/set_title and returns the stored title": "E"
@@ -6555,12 +6600,14 @@
     "test/protocolPeerV2.test.ts": {
       "v2 AcpPeer (V4) > authenticate and logout use the auth/ methods": "E",
       "v2 AcpPeer (V4) > cancel is a session/cancel notification": "E",
+      "v2 AcpPeer (V4) > forkSession sends session/fork without mcpServers": "E",
       "v2 AcpPeer (V4) > lists with an optional cursor and closes sessions": "E",
       "v2 AcpPeer (V4) > maps session.title only when it is an object": "E",
       "v2 AcpPeer (V4) > offers session/delete only after the agent advertises it": "E",
       "v2 AcpPeer (V4) > openSession maps resume to a plain resume and load to replayFrom start": "E",
       "v2 AcpPeer (V4) > prompt resolves at insertion with completion state, never waiting for idle": "P",
       "v2 AcpPeer (V4) > reports protocol 2 and has no modes path": "E",
+      "v2 AcpPeer (V4) > rewindSession sends session/rewind with the cursor": "E",
       "v2 AcpPeer (V4) > session/new sends only cwd (D12: no mcpServers)": "P",
       "v2 AcpPeer (V4) > setTitle sends session/set_title and returns the stored title": "E",
       "v2 AcpPeer (V4) > set_config_option carries the option's table discriminator": "E"
@@ -7419,6 +7466,7 @@
       "server hiddenOptions > hides the legacy mode selector with the mode id and refuses a forged mode select": "E"
     },
     "test/serverHistoryPersistence.test.ts": {
+      "serverHistoryPersistence: a real chat survives a server restart (HIST-01) > a chat whose first turn is still running is recorded, and shutdown persists it with its last activity": "E",
       "serverHistoryPersistence: a real chat survives a server restart (HIST-01) > persists history, capabilities and options; a second server reads them back": "E",
       "serverHistoryPersistence: a real chat survives a server restart (HIST-01) > shutdown flushes the pending debounced history write (HIST-05)": "E"
     },
@@ -7932,6 +7980,26 @@
       "session discovery refresh loop (G-06-2, 06-05 Task 1) > observational reads alone never start discovery work": "P",
       "session discovery refresh loop (G-06-2, 06-05 Task 1) > one explicit expansion yields one spawn/initialize/list/greeting and a quiescent readback queue": "P"
     },
+    "test/sessionFork.test.ts": {
+      "chat aggregate fork > a cursor shows no diagnostic row and forks at the end of the chat": "E",
+      "chat aggregate fork > a live v1 prompt is editable through the cursor after the reply before it": "E",
+      "chat aggregate fork > creates one fork for a double click": "E",
+      "chat aggregate fork > forks without a cursor when the agent announced none": "E",
+      "chat aggregate fork > offers nothing without fork support or without a replay": "E",
+      "chat aggregate fork > places replayed cursors once the session is open and returns the prompt to edit": "E",
+      "chat aggregate fork > stops offering a cursor the agent rejects as invalid": "E",
+      "chat/fork command > puts the prompt into the new composer and keeps text typed there": "E",
+      "chat/fork command > reports a refusal and a failed open on the source chat": "E",
+      "chat/fork command > the VS Code panel opens the fork as a second chat with the prompt to edit": "E",
+      "fork controls > a message row emits chat/fork for itself only while it has an action": "E",
+      "fork controls > the view menu shows Fork chat while it is offered and closes on use": "E",
+      "fork cursors > finds the end cursor behind trailing host rows, never an earlier one": "E",
+      "fork cursors > never places a cursor whose anchor it does not hold or know": "E",
+      "fork cursors > offers edit before a prompt and branch after a reply": "E",
+      "fork cursors > offers edit on the prompt after its neighbour on v1 only, past host rows": "E",
+      "fork cursors > patches capabilities as a whole and keeps the first anchor": "E",
+      "fork cursors > restores the previous cursors when a replay fails": "E"
+    },
     "test/sessionHistory.e2e.test.ts": {
       "discovery listing (06-03, D-00/D-07/D-10) > D-00 zero-new-sessions cycle: spawn → initialize → paginate → close → re-list asserts ZERO new sessions on a compliant agent": "E",
       "discovery listing (06-03, D-00/D-07/D-10) > auth-required on session/list keeps the connection for tree-scoped authenticate; a plain error closes it": "E",
@@ -8084,6 +8152,20 @@
       "session options peer wire shape > v2 session/new initial configOptions carry type id and keep entry order": "E",
       "session options peer wire shape > v2 session/new without initial values stays byte-identical": "E",
       "session options peer wire shape > v2 session/options sends cwd only with the cancellation signal": "E"
+    },
+    "test/sessionRewind.test.ts": {
+      "chat aggregate rewind > applies a rewind the agent made on its own, once": "E",
+      "chat aggregate rewind > holds sends until the agent answers, and refuses a second rewind": "E",
+      "chat aggregate rewind > keeps the chat on a failure, and stops offering only a rejected position": "E",
+      "chat aggregate rewind > offers only prompts whose cursor says rewind, also without fork support": "E",
+      "chat aggregate rewind > removes a live v1 prompt after its neighbour, with the rows of the stopped turn": "E",
+      "chat aggregate rewind > removes the history when the agent answers without the update": "E",
+      "chat aggregate rewind > removes the prompt and everything after it, newest first, and ends their cursors": "E",
+      "chat aggregate rewind > says so when the removed position is not in the chat": "E",
+      "chat/rewind in the VS Code panel > removes the prompt in place and puts it into the composer": "E",
+      "rewind controls > asks in the row before it emits, and shows a running rewind": "E",
+      "timeline rewind > frees the image budget and terminals of removed rows and keeps the agent's plan": "E",
+      "timeline rewind > starts at the first row of a prompt streamed as several rows": "E"
     },
     "test/sessionStartOptions.test.ts": {
       "option-error forwarding (Quick 261007-h2w, task 2) > chatService forwards onOptionError to the attached view, detach-guarded": "E",
@@ -8380,6 +8462,7 @@
       "splitter geometry > steps the rail split and resets to 50/50": "E"
     },
     "test/shutdown.test.ts": {
+      "extension shutdown: history > activity recorded while the chats close is saved before shutdown completes": "E",
       "shutdownAll (CON-09) > A02: duplicate and reentrant shutdown return one completion with exactly one kill": "P",
       "shutdownAll (CON-09) > A02: retired callbacks lose authority before teardown dismissals execute": "E",
       "shutdownAll (CON-09) > A02: retirement stays tracked after the registry entry is gone (kill settles later)": "E",
@@ -8409,6 +8492,7 @@
     },
     "test/slashPopup.test.ts": {
       "slash popup > Escape closes the popup AND is consumed (preventDefault + stopPropagation, CROSS-03)": "P",
+      "slash popup > Shift+Enter is a newline: it never completes or sends, and a newline closes the popup": "E",
       "slash popup > Tab and Enter complete; a command with input inserts '/name ' + hint placeholder, focus stays in composer": "P",
       "slash popup > an IME-composing Enter leaves the popup and input untouched; a plain Enter completes": "E",
       "slash popup > an input-less command sends immediately via chat/send as ordinary prompt text": "P",
@@ -8645,7 +8729,7 @@
       "stderr lifecycle > holds the intentional kill until a delayed child has installed its TERM handler": "E",
       "stderr lifecycle > intentional kill() through the real path suppresses crash on both signal and numeric exits": "E",
       "stderr lifecycle > marks intentional termination before a synchronous backend callback reaches completion": "E",
-      "stderr lifecycle > numeric nonzero exit is a crash; clean exit (code 0, no signal) is not": "E",
+      "stderr lifecycle > numeric nonzero exit is a crash; clean exit (code 0, no signal) is not, but the chat still offers Reconnect": "E",
       "stderr lifecycle > preserves one split UTF-8 stderr line through the production listener, aggregate and renderer": "E",
       "stderr lifecycle > rejects the readiness handshake when the child exits before acknowledging": "E",
       "stderr lifecycle > unexpected signal exit (SIGKILL) with stderr produces one crash, lifecycle crash op and a renderer Reconnect button": "E",
@@ -8839,7 +8923,7 @@
       "strict unknown-key policy over every command (FIX-25) > agentsView agents/retry: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentsView agents/toggle-expand: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > chat/option-favorite: the four-key payload is recognized and a forged key is named": "E",
-      "strict unknown-key policy over every command (FIX-25) > covers every command of every surface (93 rows)": "E",
+      "strict unknown-key policy over every command (FIX-25) > covers every command of every surface (95 rows)": "E",
       "strict unknown-key policy over every command (FIX-25) > known-key control: the same payloads without the forged key never fail on an unexpected-field reason": "P",
       "strict unknown-key policy over every command (FIX-25) > panel agent-form/back: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel agent-form/override-accept: an extra unknown key rejects naming the key": "E",
@@ -8861,6 +8945,7 @@
       "strict unknown-key policy over every command (FIX-25) > panel chat/dismiss-health: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/draft: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/elicitation-answer: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/fork: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/open-inactivity-settings: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/option-favorite: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/option-select: an extra unknown key rejects naming the key": "E",
@@ -8872,6 +8957,7 @@
       "strict unknown-key policy over every command (FIX-25) > panel chat/queue-show: an extra unknown key rejects naming the key": "P",
       "strict unknown-key policy over every command (FIX-25) > panel chat/reconnect: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/replacement-dismiss: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/rewind: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/send: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/stop: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/url-open: an extra unknown key rejects naming the key": "E",
@@ -9040,6 +9126,7 @@
       "subagents/childNode directories & titles (19-04) > CHILD-04 table: inheritance, own value, return-to-inheritance, explicit none, invalid diagnosed": "E",
       "subagents/childNode directories & titles (19-04) > CHILD-05: tool receipt contexts snapshot the effective cwd and are retarget-proof": "E",
       "subagents/childNode directories & titles (19-04) > CHILD-06: missing usage stays unreported even when a root has values; commands stay node-local records": "E",
+      "subagents/childNode directories & titles (19-04) > a later parent directory change reaches an inheriting child, never an own value": "E",
       "subagents/childNode op emission (31-04, POST-01) > a directed upsert emits one append; a chunk of that message emits exactly one patch with the same id and no duplicate row": "P",
       "subagents/childNode op emission (31-04, POST-01) > directed-message integrity diagnostics are logged at warn level": "P",
       "subagents/childNode op emission (31-04, POST-01) > every emitted op carries a rev strictly greater than the previous emitted rev": "E",
@@ -9382,6 +9469,7 @@
     },
     "test/terminalTranscript.test.ts": {
       "terminal transcript (V6) > CRLF becomes LF and a lone CR rewrites the progress line": "E",
+      "terminal transcript (V6) > a CR alone, repeated or followed by a colour code never erases the line": "E",
       "terminal transcript (V6) > a snapshot replaces held bytes and resets decoder and stripper state": "E",
       "terminal transcript (V6) > a snapshot that ends mid-codepoint keeps the decoder for the next chunk": "E",
       "terminal transcript (V6) > caps the transcript, keeps the tail and marks the truncation": "P",
@@ -10144,7 +10232,8 @@
       "watchdog contract gaps (32 gap audit) > C-2: a changed announcement description resets the budget": "E",
       "watchdog contract gaps (32 gap audit) > C-4: an identical repeated child directed upsert buys no fresh budget": "E",
       "watchdog contract gaps (32 gap audit) > C-7: child activity keeps exactly one shared timer": "E",
-      "watchdog contract gaps (32 gap audit) > C-7: two watchdogs have independent single timers": "E"
+      "watchdog contract gaps (32 gap audit) > C-7: two watchdogs have independent single timers": "E",
+      "watchdog contract gaps (32 gap audit) > changed structured tool output resets the budget; an identical repeat does not": "E"
     },
     "test/watchdog.subagent.e2e.test.ts": {
       "watchdog: accepted announcements (32-03, C-2) > a rejected association never resets the budget": "E",
@@ -10290,6 +10379,7 @@
     },
     "test/windowsForce.test.ts": {
       "Windows force control > B14: bridge Executable probes name.exe when the given name already has a non-.exe extension": "E",
+      "Windows force control > a large prompt frame is split below the helper's JSON line limit": "E",
       "Windows force control > bridge force owns an independent one-shot and stop close runs on the input worker": "E",
       "Windows force control > force after stop retires the job immediately instead of scheduling another grace": "E",
       "Windows force control > force before readiness retires through the helper lifetime fallback immediately": "E",

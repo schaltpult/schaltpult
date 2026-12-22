@@ -54,6 +54,7 @@ function statusBarCallbacks() {
     onToggleFavorite: (configId: string, value: string, favorite: boolean) =>
       emitFavoriteIntent(configId, value, favorite),
     onOpenOptions: () => openOptionsPanel(),
+    onOpenBackground: (opener: HTMLElement) => header.toggleBackgroundList(opener),
     markerFor: (field: FieldRef) => messages.markerFor(field),
   };
 }

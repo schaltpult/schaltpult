@@ -14,7 +14,7 @@ import { PANEL_COMMANDS } from "../protocol/intentSurface.js";
 import type { DisplayModeKind, VisibilityMode } from "./visibilityMode.js";
 import { welcomeClick, welcomeChangeFolder, welcomeLauncherCancel, welcomeAddAgent, welcomeRemoveChoice } from "./intentRules/welcome.js";
 import { consentAnswer, uiComposerHeight, uiDisplayMode, childCancelWork, childSelect, webviewReady, messageDismiss, messageAction, directedOpen } from "./intentRules/misc.js";
-import { chatSend, chatCancelTurnOrStop, chatDismissHealth, chatQueueEdit, chatCancelLoad, chatReplacementDismiss, chatReconnect, chatCloseChoice, chatDraft, chatAttach, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState, chatOpenInactivitySettings } from "./intentRules/chat.js";
+import { chatSend, chatCancelTurnOrStop, chatDismissHealth, chatQueueEdit, chatCancelLoad, chatReplacementDismiss, chatReconnect, chatFork, chatRewind, chatCloseChoice, chatDraft, chatAttach, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState, chatOpenInactivitySettings } from "./intentRules/chat.js";
 import { toolOpenLocation, toolReviewDiff, toolCopyRaw, toolCancelItem } from "./intentRules/tool.js";
 import { recoveryRetry, recoveryNewSession, recoveryNewSessionChoice, recoveryRestartRequest, recoveryRestartChoice } from "./intentRules/recovery.js";
 import { agentFormSubmitArgv, agentFormOverrideAccept, agentFormBack } from "./intentRules/agentForm.js";
@@ -49,6 +49,8 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/stop": ["chatId"],
   "chat/replacement-dismiss": ["chatId"],
   "chat/reconnect": ["chatId"],
+  "chat/fork": ["chatId", "rowId"],
+  "chat/rewind": ["chatId", "rowId"],
   "chat/close-stop": ["chatId"],
   "chat/close-keep": ["chatId"],
   "chat/draft": ["chatId", "text"],
@@ -114,6 +116,8 @@ export type IntentCommand =
   | "chat/stop"
   | "chat/replacement-dismiss"
   | "chat/reconnect"
+  | "chat/fork"
+  | "chat/rewind"
   | "chat/close-stop"
   | "chat/close-keep"
   | "chat/draft"
@@ -286,6 +290,8 @@ export type PanelIntent =
   | { command: "chat/queue-show"; chatId: string; id: string }
   | { command: "chat/cancel-load"; chatId: string }
   | { command: "chat/reconnect"; chatId: string }
+  | { command: "chat/fork"; chatId: string; rowId?: string }
+  | { command: "chat/rewind"; chatId: string; rowId: string }
   | { command: "chat/close-stop" | "chat/close-keep"; chatId: string }
   | { command: "chat/draft"; chatId: string; text: string }
   | { command: "chat/attach"; chatId: string }
@@ -362,6 +368,8 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/cancel-load": chatCancelLoad,
   "chat/replacement-dismiss": chatReplacementDismiss,
   "chat/reconnect": chatReconnect,
+  "chat/fork": chatFork,
+  "chat/rewind": chatRewind,
   "chat/close-stop": chatCloseChoice,
   "chat/close-keep": chatCloseChoice,
   "chat/draft": chatDraft,

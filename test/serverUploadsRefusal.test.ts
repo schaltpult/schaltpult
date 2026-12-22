@@ -247,7 +247,7 @@ describe("55-02 whole-send refusal (real server, real agent)", () => {
         "prompt delivered",
       );
       const blocks = blocksOf((await server.markerLines()).slice(markerFrom));
-      assert.deepEqual(blocks?.map(block => block.type), ["text", "resource"]);
+      assert.deepEqual(blocks?.map(block => block.type), ["resource"]);
     } finally {
       for (const client of clients) client.ws.terminate();
       await server.dispose();

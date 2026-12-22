@@ -387,7 +387,7 @@ describe("traffic authorization", () => {
     try {
       const conn = makeClient({ name: "sentinel-test" }).connect(connectTransport(child.child, channels.tap));
       const init = await initializeConnection(conn, { logLine: (l) => channels.log.info(l) }, TEST_CLIENT_VERSION);
-      assert.strictEqual(init.agentInfo.name, "child-mock");
+      assert.strictEqual(init.agentInfo?.name, "child-mock");
       conn.close();
     } finally {
       await child.kill().catch(() => {});

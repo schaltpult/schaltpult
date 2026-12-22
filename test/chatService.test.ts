@@ -395,9 +395,27 @@ describe("chatService (06.2-21, A08/R02)", () => {
       assert.strictEqual(news.length, 1, "session/new recorded exactly once");
       assert.strictEqual(news[0].extra, "hello world");
       assert.ok(f.history.calls.every((c) => c.agentName === "demo-agent" && c.cwd === "/w"));
-      // One from the second prompt, one from the first send's options commit
-      // (onSessionInfo → applyHistoryMeta records activity for every meta push).
-      assert.strictEqual(f.history.calls.filter((c) => c.kind === "activity").length, 2);
+      // The end of the first turn, the second prompt's send and end, and the
+      // first send's options commit (onSessionInfo → applyHistoryMeta records
+      // activity for every meta push).
+      assert.strictEqual(f.history.calls.filter((c) => c.kind === "activity").length, 4);
+    });
+
+    it("a queued first prompt records the session when it is sent, not when its turn ends", async () => {
+      let sent!: () => void;
+      const reachedAgent = new Promise<void>((resolve) => { sent = resolve; });
+      const f = serviceFixture({
+        agentOverrides: { prompt: () => { sent(); return new Promise<never>(() => {}); } },
+      });
+      const { chatId } = await f.service.startConversation(ENTRY) as { chatId: string };
+      const chat = f.registry.get(chatId)!.chat;
+      chat.enqueuePrompt("queued first", []);
+      await reachedAgent;
+      assert.deepStrictEqual(
+        f.history.calls.filter((c) => c.kind === "new").map((c) => c.extra),
+        ["queued first"],
+      );
+      await chat.close();
     });
 
     it("a rejected prompt is a failed outcome — the failure is a host-aggregate timeline row", async () => {

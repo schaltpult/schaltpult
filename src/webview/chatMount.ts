@@ -263,7 +263,11 @@ function emit(command: string, extra?: Record<string, unknown>): void {
 }
 
 const cards = createChatCards({ root, viewState, capabilities, byId, emit, composerUpdate });
-const header = createChatHeader({ viewState, capabilities, byId, refreshStatusBar: () => refreshStatusBar() });
+const header = createChatHeader({
+  viewState, capabilities, byId, emit,
+  refreshStatusBar: () => refreshStatusBar(),
+  scrollToRow: (rowId) => messageRecords.scrollToRow(rowId),
+});
 
 // --- Mounted renderer components ---------------------------
 // Per-chat ephemeral disclosure preferences — view-only, never persisted.
@@ -662,7 +666,8 @@ const UPDATE_HANDLERS = {
           stateEl.title = msg.stateWord;
         }
       }
-      if (typeof msg.backgroundText === "string") header.applyBackgroundText(msg.backgroundText);
+      if (typeof msg.backgroundText === "string") header.applyBackground(msg.backgroundText, msg.backgroundItems);
+      if (typeof msg.forkOffered === "boolean") viewState.handles.visibilityControls?.setForkOffered(msg.forkOffered);
       if (typeof msg.ready === "boolean") {
         const readyChanged = viewState.session.sessionReady !== msg.ready;
         viewState.session.crashed = !msg.ready;
@@ -685,7 +690,7 @@ const UPDATE_HANDLERS = {
     },
     "background": (msg) => {
       if (msg.chatId !== viewState.session.currentChatId) return;
-      header.applyBackgroundText(msg.text);
+      header.applyBackground(msg.text, msg.items);
       return;
     },
     "prompt-error": (msg) => {

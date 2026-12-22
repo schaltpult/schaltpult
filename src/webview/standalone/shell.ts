@@ -569,7 +569,7 @@ export const SHELL_STYLES = `
   #running-region .card-main { gap: var(--acp-1); }
   #running-region .card-menu { padding: var(--acp-1) var(--acp-2); min-height: 24px; min-width: 24px; }
   #running-region .card-disclosure { min-height: 24px; min-width: 24px; }
-  #running-region .card-draft, #running-region .card-queued { font-size: 12px; }
+  #running-region .card-draft, #running-region .card-queued, #running-region .card-background { font-size: 12px; }
   #running-region .overview-start { padding: var(--acp-1) var(--acp-3); min-height: 24px; }
   #running-region .overview-next-input { font-size: 12px; }
   #running-region .overview-counts { font-size: 12px; }
@@ -642,7 +642,7 @@ export const SHELL_STYLES = `
   @media (forced-colors: active) {
     .card.selected, .agents-row.focused, .child-row.selected, .child-breadcrumb .crumb[aria-current="true"] { outline: 2px solid Highlight;
       outline-offset: -2px; }
-    [data-badge], .card-draft, .card-queued, .configuration-scope-badge {
+    [data-badge], .card-draft, .card-queued, .card-background, .configuration-scope-badge {
       border: 1px solid CanvasText; forced-color-adjust: auto; }
     .settings-row, .settings-section + .settings-section, .settings-scope-switch { border-color: CanvasText; }
     .settings-scope-option[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; forced-color-adjust: auto; }
@@ -839,7 +839,7 @@ export const REFRESH_SHELL = `
     .card-state[data-primary="cancelling"]::before {
       animation: acp-dot-pulse 1.4s var(--acp-ease) infinite;
     }
-    .card-draft, .card-queued {
+    .card-draft, .card-queued, .card-background {
       min-height: 20px; padding: 0 var(--acp-2);
       border-radius: var(--acp-radius-pill);
       background: var(--acp-surface-2); color: var(--acp-text-2);

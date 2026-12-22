@@ -117,6 +117,25 @@ describe("Windows force control", () => {
     }
   });
 
+  it("a large prompt frame is split below the helper's JSON line limit", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "acpgui-winforce-"));
+    const trace = join(dir, "trace");
+    const agent = launch("normal", trace);
+    const total = 3 * 1024 * 1024 + 7;
+    const values = (all: string[], prefix: string): number[] =>
+      all.filter((e) => e.startsWith(prefix)).map((e) => Number(e.slice(prefix.length)));
+    const sum = (all: string[]): number => values(all, "bytes:").reduce((a, b) => a + b, 0);
+    try {
+      await new Promise<void>((done, fail) => agent.child.stdin!.write(Buffer.alloc(total, 1), (e) => (e ? fail(e) : done())));
+      const all = await waitFor(trace, (seen) => sum(seen) >= total);
+      assert.equal(sum(all), total);
+      assert.ok(values(all, "input:").every((length) => length < 2_097_152));
+    } finally {
+      await dispose(agent);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("ordinary stop keeps its 5000 ms grace until force escalates", async () => {
     const dir = mkdtempSync(join(tmpdir(), "acpgui-winforce-"));
     const trace = join(dir, "trace");

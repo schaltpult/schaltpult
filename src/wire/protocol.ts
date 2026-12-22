@@ -262,6 +262,30 @@ export type ChatHeaderView = {
   stateWord: string;
   /** v2: host-built "N background tasks" text; absent = no indicator. */
   backgroundText?: string;
+  /** The listed work behind `backgroundText`; travels with it. */
+  backgroundItems?: readonly BackgroundItemView[];
+  /** The whole chat can be forked now; absent = the agent does not support it. */
+  forkOffered?: boolean;
+};
+
+/** One entry of the agent's background-work list (v2), joined with what the
+ * chat knows about it. Host-computed strings; ids only for navigation. */
+export type BackgroundItemView = {
+  /** Stable identity of the listed work. */
+  key: string;
+  kind: "terminal" | "tool" | "subagent" | "other";
+  label: string;
+  status: string;
+  /** The terminal's working directory. */
+  detail?: string;
+  /** The terminal block inside that row. */
+  terminalId?: string;
+  /** The timeline row that shows it; also the target of Stop. */
+  rowId?: string;
+  /** The subagent's conversation. */
+  childId?: string;
+  /** The agent offers to cancel exactly this item. */
+  canStop?: true;
 };
 
 /** One receipt's presence-only wire shape — identity, the
@@ -493,6 +517,7 @@ export type HostMessage =
       stateWord?: string | null;
       /** v2: host-built "N background tasks"; empty/absent = none. */
       backgroundText?: string | null;
+      backgroundItems?: readonly BackgroundItemView[];
       /** The live turn's captured-cancel identity; null when
        * no live turn — the renderer echoes it verbatim on cancel, never a
        * fabricated target. */
@@ -501,9 +526,11 @@ export type HostMessage =
       sendNowOffered?: boolean;
       /** Host fact: Enter's busy-send mode is send-now while the control is offered. */
       sendNowDefault?: boolean;
+      /** Host fact: the whole chat can be forked now; absent = never supported. */
+      forkOffered?: boolean;
     }
   /** v2: a background-work count change that does not move the turn. */
-  | { t: "background"; chatId: string; text: string }
+  | { t: "background"; chatId: string; text: string; items?: readonly BackgroundItemView[] }
   /** Prompt rejection feedback: reason to display + the dropped draft to restore. */
   | { t: "prompt-error"; chatId: string; reason: string; draft: string }
   /** `supported` — true/false = the connection's own prompt-capability
@@ -535,7 +562,7 @@ export type HostMessage =
       notices?: { id: string; name: string; text: string }[];
     }
   /** Inline chat-scoped Stop/Keep card for the named chat (never a modal). */
-  | { t: "close/confirm"; chatId: string }
+  | { t: "close/confirm"; chatId: string; /** Host-built reason; absent = the renderer's own sentence. */ text?: string }
   /** Inline auth card state for the named chat ("none" dismisses). */
   | AuthCardMessage
   /** One host sentence, typed by its catalog `code` (src/messages/noticeFrames.ts builds

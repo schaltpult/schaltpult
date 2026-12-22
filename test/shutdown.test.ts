@@ -20,6 +20,8 @@ import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides }
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { createHistoryStore, HISTORY_STORAGE_KEY } from "../src/chat/historyStore.js";
+import { createShutdown, resetShutdownCompletion } from "../src/vscode/shutdown.js";
 
 type KillHandle = { killCount: number };
 
@@ -407,5 +409,41 @@ describe("shutdownAll policy (FIX-15)", () => {
     assert.ok(captured !== undefined, "numeric policy scheduled its budget");
     assert.strictEqual(captured.hasRef(), true, "referenced while pending");
     assert.strictEqual((captured as unknown as { _destroyed?: boolean })._destroyed, true, "cleared once the sweep won");
+  });
+});
+
+describe("extension shutdown: history", () => {
+  it("activity recorded while the chats close is saved before shutdown completes", async () => {
+    const saved = new Map<string, unknown>();
+    const historyStore = createHistoryStore(
+      { get: (key) => saved.get(key), update: (key, value) => { saved.set(key, value); } },
+      { flushMs: 60_000 },
+    );
+    const flushed = { flush: async () => {} };
+    resetShutdownCompletion();
+    try {
+      await createShutdown({
+        ownership: { killAll() {}, forceAll() {}, size: () => 0, settled: async () => {} } as never,
+        discovery: { dispose: async () => {} },
+        registry: {
+          shutdownAll: async () => {
+            await settle();
+            historyStore.upsert({ agentName: "mock", cwd: "/ws", sessionId: "late" });
+          },
+        },
+        historyStore,
+        capabilityCache: flushed,
+        optionsCache: flushed,
+        modelFavorites: flushed,
+        commandsCache: flushed,
+        consent: flushed,
+        panel: { flushMessageDismissals: async () => {} },
+        log: noopLog,
+      })();
+    } finally {
+      resetShutdownCompletion();
+    }
+    const stored = saved.get(HISTORY_STORAGE_KEY) as { entries: { sessionId: string }[] } | undefined;
+    assert.deepStrictEqual(stored?.entries.map((entry) => entry.sessionId), ["late"]);
   });
 });

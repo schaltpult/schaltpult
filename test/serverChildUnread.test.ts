@@ -436,7 +436,7 @@ function fakeRuntime(root: FakeRoot) {
     agentName: "demo-agent",
     cwd: "/work",
     chat: {
-      state: () => ({ lifecycle: { phase: "ready" }, turn: { phase: "idle" }, creatingSession: false }),
+      state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle" }, creatingSession: false }),
       queuedProjection: () => ({ count: 0 }),
       pendingInteractions: () => [],
       connectionIdentity: () => undefined,

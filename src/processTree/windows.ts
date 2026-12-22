@@ -19,6 +19,10 @@ export function windowsBridgePath(): string {
 /** Concrete backend type; force is the required immediate job retirement. */
 export type WindowsOwnedProcess = OwnedProcess;
 
+/** Raw bytes per `input` request. The helper's JSON parser rejects lines over
+ * 2,097,152 characters, and one prompt frame can carry several megabytes. */
+const INPUT_CHUNK_BYTES = 512 * 1024;
+
 export type WindowsHelper = {
   command: string;
   args(pipeName: string): string[];
@@ -70,7 +74,15 @@ export function launchWindows(
   const stdin = new Writable({
     write(chunk: Buffer, _encoding, callback) {
       void ready.then(() => {
-        control!.write(JSON.stringify({ type: "input", data: chunk.toString("base64") }) + "\n", callback);
+        const socket = control!;
+        let offset = 0;
+        const next = (error?: Error | null): void => {
+          if (error || offset >= chunk.length) { callback(error); return; }
+          const part = chunk.subarray(offset, offset + INPUT_CHUNK_BYTES);
+          offset += part.length;
+          socket.write(JSON.stringify({ type: "input", data: part.toString("base64") }) + "\n", next);
+        };
+        next();
       }).catch(callback);
     },
     final(callback) {

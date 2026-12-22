@@ -99,7 +99,7 @@ describe("R2-1 truthful small fixes (F3, F4)", () => {
             favorites: {},
             ...state,
           },
-          { onSelect: () => {}, onToggleFavorite: () => {}, onOpenOptions: () => {} },
+          { onSelect: () => {}, onToggleFavorite: () => {}, onOpenBackground: () => {}, onOpenOptions: () => {} },
         ) as unknown as FakeElement;
       } finally {
         g.document = saved;

@@ -132,7 +132,7 @@ describe("blockBuilder image branch (T-9.1-05)", () => {
 describe("paste → chip → send end-to-end against the image-capable mock (ATT-01-PI tracer)", () => {
   beforeEach(() => resetPasteCounterForTests());
 
-  it("paste intent then chat/send emits exactly one session/prompt with text + image blocks; chips clear", async () => {
+  it("paste intent then chat/send emits exactly one session/prompt with only the image block; chips clear", async () => {
     const h = loadHostPanel(() => ({
       initialize: {
         ...DEFAULT_INITIALIZE_RESPONSE,
@@ -160,11 +160,9 @@ describe("paste → chip → send end-to-end against the image-capable mock (ATT
     await flushTwice();
     assert.equal(tools.mock.received.prompt.length, 1, "exactly one session/prompt frame");
     const blocks = tools.mock.received.prompt[0]!.prompt as { type: string; data?: string; mimeType?: string; text?: string }[];
-    assert.equal(blocks.length, 2);
-    assert.equal(blocks[0]!.type, "text");
-    assert.equal(blocks[1]!.type, "image");
-    assert.equal(blocks[1]!.mimeType, "image/png");
-    assert.deepEqual(Buffer.from(blocks[1]!.data!, "base64"), PNG_1X1);
+    assert.deepEqual(blocks.map((block) => block.type), ["image"], "the message had no text, so no text block");
+    assert.equal(blocks[0]!.mimeType, "image/png");
+    assert.deepEqual(Buffer.from(blocks[0]!.data!, "base64"), PNG_1X1);
     assert.ok(h.rpcCount() > rpcBefore);
     assert.deepEqual(lastAttachments(h, chatId).attachments, [], "draft/chips clear on accepted send");
   });

@@ -43,6 +43,9 @@ export type SpawnedAgent = {
   onStderrLine(callback: (line: string) => void): void;
   /** Fires when the process dies unexpectedly (non-zero exit or signal), with flushed stderr. */
   onCrash(callback: (info: CrashInfo) => void): void;
+  /** Fires when the process ends by itself with code 0, after stderr drained.
+   * Not a crash, but the connection is gone. Optional for hand-built doubles. */
+  onCleanExit?(callback: () => void): void;
 };
 
 export type OwnedProcess = Pick<SpawnedAgent, "child" | "exited" | "kill" | "forceKill">;

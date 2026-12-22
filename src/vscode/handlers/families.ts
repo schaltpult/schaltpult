@@ -60,6 +60,8 @@ export const CHAT_COMMANDS = [
   "chat/open-inactivity-settings",
   "chat/replacement-dismiss",
   "chat/reconnect",
+  "chat/fork",
+  "chat/rewind",
 ] as const satisfies readonly IntentCommand[];
 
 export const TOOL_COMMANDS = [

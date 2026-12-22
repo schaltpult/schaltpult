@@ -119,6 +119,9 @@ export interface CatalogParams {
   "session.gone-restore": undefined;
   "session.restore-failed": { reason: string };
   "session.title-not-stored": { reason: string };
+  "session.fork-failed": { reason: string };
+  "session.rewind-failed": { reason: string };
+  "session.rewound-unplaced": undefined;
   "session.restore-cancelled": undefined;
   "session.restore-unsupported": undefined;
   "session.reopen-unsupported-v1": undefined;
@@ -669,6 +672,18 @@ export const CATALOG: Catalog = {
   "session.restore-failed": {
     severity: "error", lifetime: "record", dismissible: false,
     text: ({ reason }) => `Couldn't restore the previous session: ${reason}. The previous transcript is intact.`,
+  },
+  "session.fork-failed": {
+    severity: "error", lifetime: "record", dismissible: true,
+    text: ({ reason }) => `Could not fork this chat: ${reason}.`,
+  },
+  "session.rewind-failed": {
+    severity: "error", lifetime: "record", dismissible: true,
+    text: ({ reason }) => `Could not go back to this message: ${reason}.`,
+  },
+  "session.rewound-unplaced": {
+    severity: "warning", lifetime: "record", dismissible: false,
+    text: () => "The agent removed the end of this conversation, but which messages is not known here. Reopen the chat to see what is left.",
   },
   "session.title-not-stored": {
     severity: "warning", lifetime: "record", dismissible: false,

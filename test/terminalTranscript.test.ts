@@ -51,6 +51,19 @@ describe("terminal transcript (V6)", () => {
     assert.equal(t.text(), "line one\ndone\n", "the partial progress line never piles up");
   });
 
+  it("a CR alone, repeated or followed by a colour code never erases the line", () => {
+    for (const [input, expected] of [
+      ["foo\r\r\nbar", "foo\nbar"],
+      ["foo\r\u001b[0m\nbar", "foo\nbar"],
+      ["50%\r\u001b[32m99%\n", "99%\n"],
+      ["50%\r\u001b[K\ndone", "\ndone"],
+    ] as const) {
+      const t = transcript();
+      t.appendBase64(b64(input));
+      assert.equal(t.text(), expected, JSON.stringify(input));
+    }
+  });
+
   it("decides a trailing lone CR with the next chunk's first character", () => {
     const t = transcript();
     t.appendBase64(b64("stale\r"));

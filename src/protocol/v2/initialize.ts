@@ -46,10 +46,11 @@ export function v2InitializeRequest(profile: V2ClientProfile): InitializeRequest
       version: profile.clientInfo.version,
       ...(profile.clientInfo.title !== undefined ? { title: profile.clientInfo.title } : {}),
     },
-    // Terminal auth plus exactly the handled elicitation modes;
+    // Terminal auth, applying `session_rewound`, and exactly the handled elicitation modes;
     // no subagents marker in v2.
     capabilities: {
       auth: { terminal: {} },
+      session: { rewind: {} },
       ...(form || url
         ? { elicitation: { ...(form ? { form: {} } : {}), ...(url ? { url: {} } : {}) } }
         : {}),
@@ -101,6 +102,7 @@ export function mapV2Capabilities(raw: unknown): PeerCapabilities {
     promptEmbeddedContext: prompt !== undefined && isObject(prompt.embeddedContext),
     sessionDelete: session !== undefined && isObject(session.delete),
     sessionTitle: session !== undefined && isObject(session.title),
+    sessionFork: session !== undefined && isObject(session.fork),
     sessionOptions: session !== undefined && isObject(session.options),
     additionalDirectories: session !== undefined && isObject(session.additionalDirectories),
     mcpStdio: mcp !== undefined && isObject(mcp.stdio),

@@ -6,6 +6,7 @@
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { projectPendingStrip } from "../../agentOverview/pendingStrip.js";
 import { PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
+import { backgroundTaskText } from "../../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../../presentation/queueText.js";
 import { matchSummary, searchOverview, type SearchHit } from "../../agentOverview/search.js";
 import type { EscapeStack } from "../escapeStack.js";
@@ -121,6 +122,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
       if (card.draft) badges.append(chip("Draft"));
       const queuedLabel = queuedBadgeLabel(card.queued ?? 0);
       if (queuedLabel !== undefined) badges.append(chip(queuedLabel));
+      if ((card.background ?? 0) > 0) badges.append(chip(backgroundTaskText(card.background ?? 0)));
     }
     button.append(title, meta, state, badges);
     button.addEventListener("click", () => activateSearchHit(hit));

@@ -106,7 +106,8 @@ type Sink = { text(segment: string): void; resetLine(): void };
 /** One persistent stripping pass; state survives across chunks by design. */
 class AnsiStripper {
   private mode: StripMode = "ground";
-  /** A lone CR decided by the next character (CRLF becomes LF). */
+  /** The cursor is at line start after a CR. LF keeps the line (CRLF becomes
+   *  LF); the next printable character or an erase replaces it. */
   private crPending = false;
 
   reset(): void {
@@ -124,23 +125,17 @@ class AnsiStripper {
     for (let i = 0; i < input.length; i += 1) {
       const ch = input.charCodeAt(i);
       if (this.mode !== "ground") {
+        // CSI K (erase in line) at line start clears the held line.
+        if (this.mode === "csi" && ch === 0x4b && this.crPending) {
+          this.crPending = false;
+          sink.resetLine();
+        }
         const next = this.sequence(ch);
         if (next === "reprocess") {
           this.mode = "ground";
           i -= 1;
         }
         continue;
-      }
-      if (this.crPending) {
-        this.crPending = false;
-        if (ch === 0x0a) {
-          flush(i);
-          sink.text("\n");
-          continue;
-        }
-        // "return to line start": drop the partial line, keep the new text.
-        flush(i);
-        sink.resetLine();
       }
       if (ch === 0x1b) {
         flush(i);
@@ -154,17 +149,18 @@ class AnsiStripper {
       }
       if (ch === 0x0a) {
         flush(i);
+        this.crPending = false;
         sink.text("\n");
         continue;
       }
-      if (ch === 0x09) {
-        if (start < 0) start = i;
-        continue;
-      }
       // C0 (except \n and \t), DEL and C1 are stripped.
-      if (ch < 0x20 || ch === 0x7f || (ch >= 0x80 && ch <= 0x9f)) {
+      if ((ch < 0x20 && ch !== 0x09) || ch === 0x7f || (ch >= 0x80 && ch <= 0x9f)) {
         flush(i);
         continue;
+      }
+      if (this.crPending) {
+        this.crPending = false;
+        sink.resetLine();
       }
       if (start < 0) start = i;
     }

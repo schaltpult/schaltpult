@@ -48,7 +48,7 @@ function makeChat(): FakeChat {
     binding: provisionalBinding() as SessionBinding,
   };
   return completeChat(Object.assign(chat, {
-    state: () => ({
+    state: () => ({ background: [],
       lifecycle: { phase: chat.lifecycle } as LifecycleState,
       turn: { phase: chat.turn } as TurnState,
       binding: chat.binding,

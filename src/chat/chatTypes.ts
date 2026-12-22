@@ -36,6 +36,7 @@ import type { RegisterPendingInteraction } from "../connection/agentRequestTypes
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import type { AnsweredElicitation, AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
 import type { Log } from "../util/log.js";
+import type { BackgroundItemView } from "../wire/protocol.js";
 
 export type OutEnvelope = { chatId: string; rev: number; op: TimelineOp };
 export type UpdateParams = { sessionId?: unknown; update?: unknown };
@@ -119,7 +120,7 @@ export type ChatAggregateDeps = {
   messages?: ChatMessagePort;
   log: Log;
   emit(envelope: OutEnvelope): void;
-  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work count; 0 = none/not reported. */ background?: number; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean }): void;
+  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work; empty = none/not reported. */ background?: readonly BackgroundItemView[]; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean; /** Host fact: the whole chat can be forked now. */ forkOffered?: boolean }): void;
   /** Per-chat inactivity watchdog factory — the composition root
    * injects clock/timer/policy; absent = no watchdog (pure observation is
    * optional and never operational). */
@@ -135,9 +136,10 @@ export type ChatAggregateDeps = {
   presentationPorts?: PresentationPorts;
   /** The queued-prompt projection changed (full-state push). */
   onQueuedChange?(projection: QueuedPromptProjection): void;
-  /** A queued item was DELIVERED — the service
-   * records the first-prompt history/title effects aggregate-internal
-   * delivery would otherwise miss. */
+  /** A queued item goes on the wire — the service records the first-prompt
+   * history effects aggregate-internal delivery would otherwise miss. */
+  onQueuedSent?(delivery: { text: string; firstPrompt: boolean; sessionId: string }): void;
+  /** A queued item was DELIVERED (on v1: its whole turn ended). */
   onQueuedDelivery?(delivery: { text: string; firstPrompt: boolean; sessionId: string }): void;
   /** A queued item was rejected whole (e.g. the frame budget) — hand
    * it back so presentation restores the consumed draft and chips. */
@@ -200,6 +202,14 @@ export type PromptSendOptions = {
   /** Diagnostic only (debug log): the prompt came off the host queue. */
   origin?: "queued";
 };
+export type ForkSessionOutcome =
+  /** `promptText`: the prompt to edit and resend, for a fork before a prompt. */
+  | { ok: true; sessionId: string; promptText?: string }
+  | { ok: false; reason: string };
+export type RewindSessionOutcome =
+  /** `promptText`: the removed prompt, to edit and resend. */
+  | { ok: true; promptText: string }
+  | { ok: false; reason: string };
 export type ChatAggregate = {
   start(): Promise<void>;
   /** Reopen an existing session with transcript replay. */
@@ -222,6 +232,16 @@ export type ChatAggregate = {
    *  live entity state here; a withdrawn one is refused with a notice and
    *  nothing is sent. The item's own state changes only from agent updates. */
   cancelItem(toolRowId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Fork the session (`session/fork`): at the cursor a message row offers, or the
+   * whole chat without a row. The new session is released on this connection, so the
+   * caller can open it in a chat of its own. */
+  forkSession(rowId?: string): Promise<ForkSessionOutcome>;
+  /** Go back to before a prompt (`session/rewind`): running work stops, and the prompt
+   * and everything after it leave the session for good. */
+  rewindSession(rowId: string): Promise<RewindSessionOutcome>;
+  /** Host fact: the whole chat can be forked now. Undefined while no connection of
+   * this chat ever supported it. */
+  forkOffered(): boolean | undefined;
   authenticate(methodId: string): Promise<void>;
   /** Close under a retirement reason — the registry passes "shutdown"
    * (skip the optional session/close, start the kill synchronously). */
@@ -299,12 +319,14 @@ export type ChatAggregate = {
     /** Newest of the agent's session `updatedAt` and this host's own
      * observed live activity. Absent when neither exists. */
     lastActivityAt?: number;
-    /** v2: the latest reported background-work count. */
-    background: number;
+    /** v2: the latest reported background work, in the agent's order. */
+    background: readonly BackgroundItemView[];
     /** Host fact: the Send now control is offered. */
     sendNowOffered: boolean;
     /** Host fact: the Send now control starts pressed. */
     sendNowDefault: boolean;
+    /** Host fact: see `forkOffered()`. */
+    forkOffered?: boolean;
     /** The captured-cancel identity of the live turn. */
     turnIdentity: TurnIdentity;
   };
@@ -384,6 +406,8 @@ export type GenerationOwner = {
   /** Launch-secret redactor of THIS generation's process (see `launchRedactor`). */
   redact?: (text: string) => string;
   process?: SpawnedAgent;
+  /** The process ended with code 0 before initialize settled. */
+  exitedEarly?: true;
   connection?: ChatConnection;
   sessionId?: string;
   pendingUpdates: UpdateParams[];

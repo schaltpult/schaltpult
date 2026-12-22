@@ -49,6 +49,7 @@ const baseCapabilities = (): PeerCapabilities => ({
   promptEmbeddedContext: true,
   sessionDelete: false,
   sessionTitle: false,
+  sessionFork: false,
   sessionOptions: false,
   additionalDirectories: true,
   mcpStdio: true,

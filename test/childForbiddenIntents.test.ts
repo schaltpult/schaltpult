@@ -191,6 +191,8 @@ const ROOT_ENVELOPES: Record<string, Entry> = {
     rootOnly: true,
   },
   "chat/reconnect": { envelope: { chatId: "c1" }, rootOnly: false },
+  "chat/fork": { envelope: { chatId: "c1", rowId: "user-1" }, rootOnly: true },
+  "chat/rewind": { envelope: { chatId: "c1", rowId: "user-1" }, rootOnly: true },
   "recovery/retry": { envelope: { chatId: "c1" }, rootOnly: false },
   "recovery/new-session": { envelope: { chatId: "c1" }, rootOnly: false },
   "recovery/new-session-confirm": { envelope: { chatId: "c1" }, rootOnly: false },

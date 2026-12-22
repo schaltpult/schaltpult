@@ -28,6 +28,7 @@ function root(overrides: Partial<RootFacts> = {}): RootFacts {
     unread: false,
     hasDraft: false,
     queued: 0,
+    background: 0,
     ...overrides,
   };
 }

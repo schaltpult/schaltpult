@@ -134,6 +134,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
         // Only the per-connection boolean crosses this boundary.
         hasDraft: deps.hasDraft?.(entry.chatId) ?? false,
         queued: entry.chat.queuedProjection().count,
+        background: state.background.length,
         ...(facts.health?.state === "possibly-stalled"
           ? {
               health: {

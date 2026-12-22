@@ -23,7 +23,8 @@ import { noticeFrame, type NoticeFrame } from "../messages/noticeFrames.js";
 import { parseUrlView } from "../protocol/elicitationRequest.js";
 import type { CancelActivation } from "../subagents/cancellation.js";
 import { errorMessage } from "../util/errorMessage.js";
-import type { ReconnectConsentOutcome, StartOutcome } from "./chatService.js";
+import type { ChatService, ReconnectConsentOutcome, StartOutcome } from "./chatService.js";
+import type { ChatDisplayStore } from "../wire/panelState.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { AnsweredPermission } from "../wire/interactionTypes.js";
 import { optionFailure, type FieldFailure } from "../messages/optionFailures.js";
@@ -518,6 +519,89 @@ export async function startReplacementSession(
     case "cancelled":
     case "stale": return { kind: "not-started" };
   }
+}
+
+/** Moves the unsent draft to the started replacement. The draft is read now, not
+ * when the start began, so an edit made meanwhile moves too; text already in the
+ * new chat stays, below it. Undefined = there was nothing to move. */
+export function moveReplacementDraft(
+  drafts: Pick<ChatDisplayStore, "draftOf" | "setDraft">,
+  fromChatId: string,
+  toChatId: string,
+): string | undefined {
+  const draft = drafts.draftOf(fromChatId);
+  if (draft.length === 0) return undefined;
+  const existing = drafts.draftOf(toChatId);
+  const moved = existing.length === 0 ? draft : `${draft}\n${existing}`;
+  drafts.setDraft(toChatId, moved);
+  drafts.setDraft(fromChatId, "");
+  return moved;
+}
+
+export type ForkChatResult =
+  | { ok: true; chatId: string; /** The prompt now in the new chat's composer. */ draft?: string }
+  | { ok: false; notice: NoticeFrame };
+
+/** `chat/fork`: fork a chat (at a message row, or as a whole) and open the copy. A fork
+ * before a prompt puts that prompt into the new composer, unless something is there already. */
+export async function forkChat(
+  service: Pick<ChatService, "forkConversation">,
+  drafts: Pick<ChatDisplayStore, "draftOf" | "setDraft">,
+  source: { chatId: string; title: string; rowId?: string },
+  hooks: { onRegistered?(chatId: string, label: string): void; onOverlay?(chatId: string, up: boolean, label: string): void } = {},
+): Promise<ForkChatResult> {
+  const label = `Fork of ${source.title}`;
+  const failed = (reason: string): ForkChatResult =>
+    ({ ok: false, notice: noticeFrame("session.fork-failed", { reason }, { chatId: source.chatId, tone: "error" }) });
+  const outcome = await service.forkConversation(source.chatId, {
+    label,
+    ...(source.rowId !== undefined ? { rowId: source.rowId } : {}),
+    onRegistered: (chatId) => hooks.onRegistered?.(chatId, label),
+    onOverlay: (chatId, up) => hooks.onOverlay?.(chatId, up, label),
+  });
+  if (outcome.status === "refused") return failed(outcome.reason);
+  const { open, promptText } = outcome;
+  switch (open.status) {
+    case "opened":
+    case "focused":
+    case "kept": {
+      if (promptText === undefined || drafts.draftOf(open.chatId).length > 0) return { ok: true, chatId: open.chatId };
+      drafts.setDraft(open.chatId, promptText);
+      return { ok: true, chatId: open.chatId, draft: promptText };
+    }
+    case "failed":
+      return failed(`the new session was created but could not be opened (${errorMessage(open.error)})`);
+    case "consent-required":
+      return failed("the new session was created, but the agent needs launch consent before it can be opened");
+    case "unknown-agent":
+    case "unsupported":
+      return failed("the new session was created, but this agent can no longer open it");
+  }
+}
+
+export type RewindChatResult =
+  /** The composer text now: the removed prompt, above anything typed there. The frame
+   * replaces what the composer shows, typed text included. */
+  | { ok: true; frame: Extract<HostMessage, { t: "draft-recovered" }> }
+  | { ok: false; notice: NoticeFrame };
+
+/** `chat/rewind`: go back to before a prompt in the same chat and put that prompt into the
+ * composer. The prompt is gone from the conversation, so its text is never dropped. */
+export async function rewindChat(
+  chat: Pick<ChatAggregate, "rewindSession">,
+  drafts: Pick<ChatDisplayStore, "draftOf" | "setDraft">,
+  target: { chatId: string; rowId: string },
+): Promise<RewindChatResult> {
+  const outcome = await chat.rewindSession(target.rowId);
+  if (!outcome.ok) {
+    return {
+      ok: false,
+      notice: noticeFrame("session.rewind-failed", { reason: outcome.reason }, { chatId: target.chatId, tone: "error" }),
+    };
+  }
+  const draft = [outcome.promptText, drafts.draftOf(target.chatId)].filter((text) => text.length > 0).join("\n");
+  drafts.setDraft(target.chatId, draft);
+  return { ok: true, frame: { t: "draft-recovered", chatId: target.chatId, text: draft, source: "recovery" } };
 }
 
 // ---------------------------------------------------------------------------

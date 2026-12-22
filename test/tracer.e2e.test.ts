@@ -44,7 +44,7 @@ describe("tracer e2e (real child process)", () => {
       const logLines: string[] = [];
       const init = await initializeConnection(conn, { logLine: (l) => logLines.push(l) }, TEST_CLIENT_VERSION);
       assert.strictEqual(init.protocolVersion, 1);
-      assert.strictEqual(init.agentInfo.name, "child-mock");
+      assert.strictEqual(init.agentInfo?.name, "child-mock");
       assert.deepStrictEqual(logLines, ["child-mock 0"]);
 
       const session = (await conn.agent.request(methods.agent.session.new, {

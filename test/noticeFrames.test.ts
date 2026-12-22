@@ -88,6 +88,8 @@ const NOTICE_SENTENCES: { [C in MessageCode]?: { params: CatalogParams[C]; text:
     params: { reason: "boom" },
     text: "Could not start a new session: boom. Your unsent message is still in this chat.",
   },
+  "session.fork-failed": { params: { reason: "boom" }, text: "Could not fork this chat: boom." },
+  "session.rewind-failed": { params: { reason: "boom" }, text: "Could not go back to this message: boom." },
   "section.delivery": { params: undefined, text: "Delivery" },
   "section.rejected-work": { params: undefined, text: "Not sent" },
   "section.failed-work": { params: undefined, text: "Failed to send" },
@@ -127,6 +129,8 @@ const ROW_NOTICE_CODES: { code: MessageCode; tone: "error" | "warning" }[] = [
   { code: "recovery.retry-failed", tone: "error" },
   { code: "recovery.restart-refused", tone: "error" },
   { code: "recovery.new-session-failed", tone: "error" },
+  { code: "session.fork-failed", tone: "error" },
+  { code: "session.rewind-failed", tone: "error" },
   { code: "recovery.restart-stale", tone: "warning" },
   { code: "recovery.new-session-stale", tone: "warning" },
 ];

@@ -161,6 +161,22 @@ describe("V1 AcpPeer wire calls", () => {
     }]);
   });
 
+  it("rewindSession sends session/rewind with the cursor", async () => {
+    const { conn, calls } = recordingConnection(() => ({}));
+    await makePeer(conn).rewindSession({ sessionId: "s1", cursorId: "cur" });
+    assert.deepEqual(calls.map((call) => [call.method, call.params]), [["session/rewind", { sessionId: "s1", cursorId: "cur" }]]);
+  });
+
+  it("forkSession sends session/fork, with a cursor only when one is given", async () => {
+    const { conn, calls } = recordingConnection(() => ({ sessionId: "s2" }));
+    assert.equal(await makePeer(conn).forkSession({ sessionId: "s1", cwd: "/ws", cursorId: "cur" }), "s2");
+    await makePeer(conn).forkSession({ sessionId: "s1", cwd: "/ws" });
+    assert.deepEqual(calls.map((call) => [call.method, call.params]), [
+      ["session/fork", { sessionId: "s1", cwd: "/ws", mcpServers: [], cursorId: "cur" }],
+      ["session/fork", { sessionId: "s1", cwd: "/ws", mcpServers: [] }],
+    ]);
+  });
+
   it("cancel is a session/cancel notification", async () => {
     const { conn, calls } = recordingConnection();
     await makePeer(conn).cancel("s1");

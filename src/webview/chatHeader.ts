@@ -2,12 +2,14 @@
 // background indicator text, the header patch and the child-recovery banner.
 // Two closure lets live here; no reset is added (matching the mount).
 
-import type { ChatHeaderView, ChildRecoveryView } from "../wire/protocol.js";
+import type { BackgroundItemView, ChatHeaderView, ChildRecoveryView } from "../wire/protocol.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { isBadStateWord, isWarnStateWord } from "./stateWord.js";
+import { cssEscape } from "./cssEscape.js";
 import { h } from "./dom.js";
 import { El } from "./chatElements.js";
+import { backgroundIndicator, createBackgroundList } from "./backgroundList.js";
 
 export type ChatHeaderPort = {
   readonly viewState: ChatViewState;
@@ -15,11 +17,14 @@ export type ChatHeaderPort = {
   byId(id: string): HTMLElement | null;
   /** Late-bound: the options controller that owns the status bar is created after this module. */
   refreshStatusBar(): void;
+  emit(command: string, payload: Record<string, unknown>): void;
+  scrollToRow(rowId: string): void;
 };
 
 export type ChatHeaderHandle = {
   patchHeader(header: ChatHeaderView): void;
-  applyBackgroundText(text: string | undefined): void;
+  applyBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void;
+  toggleBackgroundList(opener: HTMLElement): void;
   backgroundText(): string;
   disposeChildRecovery(): void;
   applyChildRecovery(m: ChildRecoveryView): void;
@@ -44,8 +49,23 @@ function stateSpanClass(word: string): string {
   return "state";
 }
 
-/** v2: the background count sits next to the state word as text. */
-function applyBackgroundText(text: string | undefined): void {
+const backgroundList = createBackgroundList({
+  host: () => byId(El.App),
+  revealRow: (rowId, terminalId) => {
+    const row = viewState.handles.timelineView?.revealRow(rowId);
+    if (row === undefined) return false;
+    port.scrollToRow(rowId);
+    // An unfolded row can be taller than the view: aim at the terminal itself.
+    if (terminalId !== undefined) row.querySelector(`[data-terminal-id="${cssEscape(terminalId)}"]`)?.scrollIntoView({ block: "center" });
+    return true;
+  },
+  openChild: (childId) => port.emit("child/select", { chatId: viewState.session.currentChatId, childId }),
+  stop: (rowId) => port.emit("tool/cancel-item", { chatId: viewState.session.currentChatId, toolRowId: rowId }),
+  openerFor: (role) => byId(role),
+});
+
+/** v2: the background count sits next to the state word and opens the list. */
+function applyBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void {
   const value = text ?? "";
   const previous = chatBackgroundText;
   chatBackgroundText = value;
@@ -54,17 +74,12 @@ function applyBackgroundText(text: string | undefined): void {
   const current = byId("banner-background");
   if (value.length === 0) {
     current?.remove();
+    backgroundList.update([]);
     return;
   }
-  const state = byId("banner-state");
-  if (state === null) return;
-  let span = current;
-  if (span == null) {
-    span = h("span", "banner-background");
-    span.dataset.role = "banner-background";
-    state.after(span);
-  }
-  span.textContent = value;
+  if (current != null) current.textContent = value;
+  else byId("banner-state")?.after(backgroundIndicator("banner-background", value, backgroundList.toggle));
+  backgroundList.update(items ?? []);
 }
 
 /** Patch the mounted header's projection text in place. */
@@ -95,7 +110,8 @@ function patchHeader(header: ChatHeaderView): void {
     state.textContent = header.stateWord;
     state.title = header.stateWord;
   }
-  applyBackgroundText(header.backgroundText);
+  applyBackground(header.backgroundText, header.backgroundItems);
+  if (header.forkOffered !== undefined) viewState.handles.visibilityControls?.setForkOffered(header.forkOffered);
 }
 
 /** The restricted child
@@ -138,7 +154,8 @@ function applyChildRecovery(m: ChildRecoveryView): void {
 
   return {
     patchHeader,
-    applyBackgroundText,
+    applyBackground,
+    toggleBackgroundList: backgroundList.toggle,
     backgroundText: () => chatBackgroundText,
     disposeChildRecovery,
     applyChildRecovery,

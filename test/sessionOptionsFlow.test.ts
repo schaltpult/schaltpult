@@ -50,6 +50,7 @@ function capabilitiesFor(sessionOptions: boolean): PeerCapabilities {
     promptEmbeddedContext: true,
     sessionDelete: false,
     sessionTitle: false,
+    sessionFork: false,
     sessionOptions,
     additionalDirectories: true,
     mcpStdio: true,
@@ -172,6 +173,8 @@ function make(options: FixtureOptions = {}): Fixture {
     },
     listSessions: async () => ({ sessions: [] }),
     closeSession: async () => {},
+    forkSession: async () => "s1-fork",
+    rewindSession: async () => {},
     setTitle: async (_sessionId, title) => title,
     prompt: async (params): Promise<PromptResult> => {
       promptCalls.push(params);

@@ -67,7 +67,7 @@ export const OVERVIEW_RULES = `
 .card-state[data-primary="open-failed"],
 .card-state[data-primary="restore-failed"] { color: var(--ui-error-marker); }
 .card-time { color: var(--ui-text-muted); font-size: 0.9em; font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
-.card-draft, .card-queued { color: var(--ui-text-badge); background: var(--ui-surface-badge);
+.card-draft, .card-queued, .card-background { color: var(--ui-text-badge); background: var(--ui-surface-badge);
   border-radius: var(--ui-radius-md); padding: 0 var(--ui-space-xs); font-size: 0.85em; flex: none; }
 .unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--vscode-activityBarBadge-background, var(--ui-focus)); flex: none; }
 .card-menu { all: unset; cursor: pointer; padding: var(--ui-space-xxs) var(--ui-space-sm); flex: none; color: var(--ui-text); }

@@ -8,6 +8,8 @@ import type { AgentsIntent } from "../../agentsView/contract.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
+import { forkChat, rewindChat } from "../../application/chatCommands.js";
+import type { Log } from "../../util/log.js";
 import type { AgentsSession } from "../agentsSession.js";
 import { AGENTS_STATUS_TEXT } from "../agentsCopy.js";
 import { hostStatusSink } from "../../messages/deliveryMessages.js";
@@ -30,6 +32,9 @@ export const AGENTS_DISCOVERY_COMMANDS = [
   "agents/copy-result",
   "agents/forget-session",
   "agents/open-session",
+  // Not an Agents row, but the same open flow: overlay, presentation, activation.
+  "chat/fork",
+  "chat/rewind",
 ] as const;
 
 export type AgentsDiscoveryCommand = (typeof AGENTS_DISCOVERY_COMMANDS)[number];
@@ -43,6 +48,9 @@ export type AgentsDiscoveryHandlersCtx = {
     readonly projects: ProjectRuntimes;
   };
   readonly agentsSession: AgentsSession;
+  readonly log: Log;
+  /** The title this tab shows for a chat (a rename outranks the session title). */
+  titleOf(chatId: string): string | undefined;
   readonly send: (message: unknown) => void;
   readonly post: (message: HostMessage) => void;
   readonly loadOverlays: Map<string, string>;
@@ -54,8 +62,8 @@ export type AgentsDiscoveryHandlersCtx = {
   activationPorts(runtime: ProjectRuntime): ActivationPorts;
   ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
   ensureAuthSubscribed(runtime: ProjectRuntime): void;
-  readonly state: Pick<ConnectionState, "view" | "focusedChatId">;
-} & Pick<ConnectionAccess, "runSafely" | "centerOf">;
+  readonly state: Pick<ConnectionState, "view" | "focusedChatId" | "viewContext" | "lease">;
+} & Pick<ConnectionAccess, "runSafely" | "centerOf" | "viewportExtras">;
 
 export type AgentsDiscoveryHandlers = {
   handle(authorized: AgentsDiscoveryAuthorized): void;
@@ -170,8 +178,77 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
     }
   }
 
+  async function forkLiveChat(projectId: string, chatId: string, rowId: string | undefined): Promise<void> {
+    const runtime = ctx.deps.projects.get(projectId);
+    const application = runtime?.application();
+    const entry = application?.registry.get(chatId);
+    if (runtime === undefined || application === undefined || entry === undefined) {
+      ctx.log.warn("channel: chat/fork for an unknown chat");
+      return;
+    }
+    const drafts = ctx.state.viewContext.displayStore;
+    const result = await forkChat(application.service, drafts, {
+      chatId,
+      title: ctx.titleOf(chatId) ?? entry.chat.sessionTitle() ?? entry.agentName,
+      ...(rowId !== undefined ? { rowId } : {}),
+    }, {
+      onRegistered: (opened, label) => {
+        ctx.loadOverlays.set(opened, label);
+        if (ctx.state.lease === "active") ctx.presentLiveChat(runtime, application, opened);
+      },
+      onOverlay: (opened, up, label) => {
+        if (up) ctx.loadOverlays.set(opened, label);
+        else {
+          ctx.loadOverlays.delete(opened);
+          ctx.seenOpenInFlight.delete(opened);
+        }
+        ctx.post({ t: "load/overlay", chatId: opened, up, label: up ? label : null });
+      },
+    });
+    if (ctx.state.lease !== "active") return;
+    if (!result.ok) {
+      // A failed open closed its chat: go back to the source, where the reason is shown.
+      if (application.registry.get(ctx.state.focusedChatId) === undefined && application.registry.get(chatId) !== undefined) {
+        ctx.presentLiveChat(runtime, application, chatId);
+      }
+      ctx.send(result.notice);
+      ctx.postAgents();
+      return;
+    }
+    if (result.draft !== undefined && ctx.state.view === "show-chat" && ctx.state.focusedChatId === result.chatId) {
+      ctx.send({
+        t: "tab/restore", chatId: result.chatId, draft: result.draft,
+        draftRevision: drafts.draftRevisionOf(result.chatId), ...ctx.viewportExtras(result.chatId),
+      });
+    }
+    ctx.postAgents();
+  }
+
+  async function rewindLiveChat(projectId: string, chatId: string, rowId: string): Promise<void> {
+    const entry = ctx.deps.projects.get(projectId)?.application()?.registry.get(chatId);
+    if (entry === undefined) {
+      ctx.log.warn("channel: chat/rewind for an unknown chat");
+      return;
+    }
+    const drafts = ctx.state.viewContext.displayStore;
+    const result = await rewindChat(entry.chat, drafts, { chatId, rowId });
+    if (ctx.state.lease !== "active") return;
+    if (!result.ok) ctx.send(result.notice);
+    else if (ctx.state.view === "show-chat" && ctx.state.focusedChatId === chatId) ctx.send(result.frame);
+  }
+
   function handle(authorized: AgentsDiscoveryAuthorized): void {
     switch (authorized.command) {
+      case "chat/rewind": {
+        const { projectId, chatId } = authorized.target;
+        ctx.runSafely("chat/rewind", rewindLiveChat(projectId, chatId, authorized.intent.rowId));
+        return;
+      }
+      case "chat/fork": {
+        const { projectId, chatId } = authorized.target;
+        ctx.runSafely("chat/fork", forkLiveChat(projectId, chatId, authorized.intent.rowId));
+        return;
+      }
       case "agents/toggle-expand":
       case "agents/refresh":
       case "agents/load-more":

@@ -39,6 +39,7 @@ const CAPABILITIES: PeerCapabilities = {
   promptEmbeddedContext: true,
   sessionDelete: false,
   sessionTitle: false,
+  sessionFork: false,
   sessionOptions: false,
   additionalDirectories: true,
   mcpStdio: true,
@@ -73,6 +74,8 @@ function makeFixture(version: ProtocolVersion): Fixture {
     openSession: async () => ({}),
     listSessions: async () => ({ sessions: [] }),
     closeSession: async () => {},
+    forkSession: async () => "s1-fork",
+    rewindSession: async () => {},
     setTitle: async (_sessionId, title) => title,
     prompt: (params) => {
       const pending = deferred<PromptResult>();

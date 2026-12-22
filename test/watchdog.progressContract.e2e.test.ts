@@ -175,4 +175,29 @@ describe("watchdog contract gaps (32 gap audit)", () => {
       await f.dispose();
     }
   });
+
+  it("changed structured tool output resets the budget; an identical repeat does not", async () => {
+    const { f, ports, health } = fixture("gap-tool-output");
+    const update = (rawOutput: unknown): void => f.mock.sendChildUpdate("s1", {
+      sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress", rawOutput,
+    } as SessionUpdate);
+    try {
+      await startRunning(f);
+      f.mock.sendChildUpdate("s1", { sessionUpdate: "tool_call", toolCallId: "t1", title: "T", status: "in_progress" } as SessionUpdate);
+      await flushFrames();
+      update({ lines: 1 });
+      await flushFrames();
+      ports.advance(THRESHOLD_MS - 1_000);
+      update({ lines: 2 });
+      await flushFrames();
+      ports.advance(THRESHOLD_MS - 1_000);
+      assert.equal(stalled(health), 0, "new output is progress");
+      update({ lines: 2 });
+      await flushFrames();
+      ports.advance(1_000);
+      assert.equal(stalled(health), 1, "a repeat is not");
+    } finally {
+      await f.dispose();
+    }
+  });
 });

@@ -20,6 +20,10 @@ export const PANEL_COMMANDS = [
   "chat/stop",
   "chat/replacement-dismiss",
   "chat/reconnect",
+  // Fork the session into a new chat: the whole chat, or at one message row.
+  "chat/fork",
+  // Go back to before one prompt in the same session.
+  "chat/rewind",
   "chat/close-stop",
   "chat/close-keep",
   "chat/draft",

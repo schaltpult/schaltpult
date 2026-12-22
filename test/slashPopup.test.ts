@@ -118,6 +118,18 @@ describe("slash popup", () => {
     assert.equal(popup(r), undefined, "popup closed after completion");
   });
 
+  it("Shift+Enter is a newline: it never completes or sends, and a newline closes the popup", () => {
+    const r = renderer(false);
+    chat(r);
+    const el = type(r, "/run");
+    const prevented = el.dispatch("keydown", { key: "Enter", shiftKey: true });
+    assert.equal(prevented, false, "the browser inserts the newline");
+    assert.equal(el.value, "/run");
+    assert.ok(!r.sent.some((m) => m.command === "chat/send"));
+    type(r, "/run\nmore");
+    assert.equal(popup(r), undefined);
+  });
+
   it("an input-less command sends immediately via chat/send as ordinary prompt text", () => {
     const r = renderer(false);
     chat(r);

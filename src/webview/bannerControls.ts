@@ -30,6 +30,8 @@ export type VisibilityModeSelect = (kind: DisplayModeKind, mode: VisibilityMode)
 
 export type VisibilityControls = {
   span: HTMLElement;
+  /** Show or remove the "Fork chat" item. */
+  setForkOffered(offered: boolean): void;
   refresh(): void;
   dispose(): void;
 };
@@ -40,6 +42,7 @@ export function buildVisibilityGroups(
   key: () => VisibilityKey,
   chatVisibility: ChatVisibility = defaultVisibility,
   onSelect?: VisibilityModeSelect,
+  onFork?: () => void,
 ): VisibilityControls {
   const element = h("div", "view-menu-groups");
   const entries: { kind: DisplayModeKind; mode: VisibilityMode; button: HTMLButtonElement }[] = [];
@@ -86,6 +89,29 @@ export function buildVisibilityGroups(
     element.appendChild(groupEl);
   }
 
+  // The item leaves the DOM when it is not offered: the menu's focus chain is its buttons.
+  let forkGroup: HTMLElement | undefined;
+  function setForkOffered(offered: boolean): void {
+    if (!offered || onFork === undefined) {
+      forkGroup?.remove();
+      forkGroup = undefined;
+      return;
+    }
+    if (forkGroup !== undefined) return;
+    forkGroup = h("div", "view-menu-group");
+    const button = h("button", "view-menu-item") as HTMLButtonElement;
+    button.type = "button";
+    button.setAttribute("role", "menuitem");
+    button.setAttribute("tabindex", "-1");
+    button.dataset.role = "fork-chat";
+    button.dataset.menuAction = "true";
+    button.textContent = "Fork chat";
+    button.title = "Copy this conversation into a new chat";
+    button.addEventListener("click", onFork);
+    forkGroup.appendChild(button);
+    element.appendChild(forkGroup);
+  }
+
   function refresh(): void {
     const k = key();
     const current: Record<DisplayModeKind, VisibilityMode> = {
@@ -108,6 +134,7 @@ export function buildVisibilityGroups(
 
   return {
     span: element,
+    setForkOffered,
     refresh,
     dispose: () => { unsubscribe(); },
   };
@@ -119,6 +146,7 @@ export function buildVisibilityControls(
   key: () => VisibilityKey,
   chatVisibility: ChatVisibility = defaultVisibility,
   onSelect?: VisibilityModeSelect,
+  onFork?: () => void,
 ): VisibilityControls {
   const span = h("span", "banner-controls view-menu-controls");
   const toggle = h("button", "view-menu-toggle") as HTMLButtonElement;
@@ -136,7 +164,7 @@ export function buildVisibilityControls(
   menu.setAttribute("aria-label", "View options");
   menu.hidden = true;
   const body = h("div", "view-menu-body");
-  const groups = buildVisibilityGroups(key, chatVisibility, onSelect);
+  const groups = buildVisibilityGroups(key, chatVisibility, onSelect, onFork);
   body.appendChild(groups.span);
   menu.appendChild(body);
   span.append(toggle, menu);
@@ -145,6 +173,7 @@ export function buildVisibilityControls(
   });
   return {
     span,
+    setForkOffered: groups.setForkOffered,
     refresh: groups.refresh,
     dispose: () => {
       controller?.dispose();

@@ -151,3 +151,16 @@ export function markSendErrors(
     return hit === undefined && a.sendError === undefined ? a : { ...a, sendError: hit?.reason };
   });
 }
+
+/** The composer content after a failed delivery: the failed submission comes
+ * back in front of whatever was typed or attached while it was in flight. */
+export function restoreSubmission(
+  failed: { text: string; attachments: readonly AttachmentDraft[] },
+  current: { text: string; attachments: readonly AttachmentDraft[] },
+): { text: string; attachments: AttachmentDraft[] } {
+  const known = new Set(current.attachments.map((a) => a.id));
+  return {
+    text: current.text.length === 0 ? failed.text : `${failed.text}\n${current.text}`,
+    attachments: [...failed.attachments.filter((a) => !known.has(a.id)), ...current.attachments],
+  };
+}

@@ -17,6 +17,7 @@ import type { ProjectRuntimes } from "../src/server/projects.js";
 import type { ActivationPorts } from "../src/server/projectTypes.js";
 import type { ProjectRuntime } from "../src/server/projectTypes.js";
 import { createFakeProject, createFakeProjects, type FakeProject } from "./support/fakeRootChannel.js";
+import { createChatDisplayStore } from "../src/wire/panelState.js";
 import { noopLog } from "../src/util/log.js";
 
 type AgentsAuthorized = Extract<AuthorizedCommand, { command: AgentsAuthorityCommand }>;
@@ -42,7 +43,7 @@ type Harness = {
 
 const CATALOG: CatalogEntry[] = [{ name: "agent", agentDefinition: { command: "agent", args: [] } }];
 
-function harness(options: { projects?: ProjectRuntimes; project?: FakeProject } = {}): Harness {
+function harness(options: { projects?: ProjectRuntimes; project?: FakeProject; state?: AgentsDiscoveryHandlersCtx["state"] } = {}): Harness {
   const project = options.project ?? createFakeProject("p1", [{ chatId: "chat-1" }]);
   const calls: string[] = [];
   const statuses: Harness["statuses"] = [];
@@ -92,7 +93,10 @@ function harness(options: { projects?: ProjectRuntimes; project?: FakeProject } 
     activationPorts: (): ActivationPorts => ({ catalog: () => [], createHostDeps: () => { throw new Error("unused host deps"); }, log: noopLog }),
     ensureFactsSubscribed: () => {},
     ensureAuthSubscribed: () => {},
-    state: { view: "welcome", focusedChatId: "" },
+    log: noopLog,
+    titleOf: () => undefined,
+    viewportExtras: () => ({}),
+    state: options.state ?? { view: "welcome", focusedChatId: "", lease: "active", viewContext: undefined as never },
   } satisfies AgentsDiscoveryHandlersCtx;
   return {
     project,
@@ -267,6 +271,75 @@ describe("agentsDiscovery handlers (8E3)", () => {
     assert.deepEqual(h.statuses, [{ agentName: "agent", text: AGENTS_STATUS_TEXT.openUnsupported }]);
     assert.deepEqual(h.sends, []);
     assert.ok(h.snapshots >= 1);
+  });
+
+  it("chat/fork presents the copy, keeps its overlay label and restores the prompt to edit", async () => {
+    const project = createFakeProject("p1", [{ chatId: "chat-1" }]);
+    const application = project.runtime.application()!;
+    const displayStore = createChatDisplayStore();
+    const state = { view: "show-chat", focusedChatId: "chat-1", lease: "active", viewContext: { displayStore } } as unknown as AgentsDiscoveryHandlersCtx["state"];
+    const requested: Array<{ chatId: string; rowId?: string; label: string }> = [];
+    let refuse = false;
+    Object.assign(application.service, {
+      forkConversation: async (chatId, { rowId, label, onRegistered, onOverlay }) => {
+        requested.push({ chatId, rowId, label });
+        if (refuse) return { status: "refused", reason: "busy" };
+        onRegistered?.("chat-fork");
+        onOverlay?.("chat-fork", true);
+        Object.assign(state, { focusedChatId: "chat-fork" });
+        onOverlay?.("chat-fork", false);
+        return { status: "forked", open: { status: "opened", chatId: "chat-fork" }, promptText: "edit me" };
+      },
+    } satisfies Pick<ChatService, "forkConversation">);
+    const h = harness({ project, state });
+    const fork = (rowId?: string) => h.handle({
+      command: "chat/fork", target: { kind: "chat", projectId: "p1", chatId: "chat-1" },
+      intent: { command: "chat/fork", chatId: "chat-1", ...(rowId !== undefined ? { rowId } : {}) },
+    } as never);
+    fork("user-1");
+    await h.flush();
+    assert.equal(requested[0]?.rowId, "user-1");
+    assert.match(requested[0]!.label, /^Fork of /);
+    assert.deepEqual(h.presented, ["chat-fork"]);
+    assert.equal(h.overlays.size, 0);
+    assert.equal(displayStore.draftOf("chat-fork"), "edit me");
+    assert.deepEqual(h.sends.map((m) => (m as { t: string; draft?: string }).t + ":" + (m as { draft?: string }).draft), ["tab/restore:edit me"]);
+    refuse = true;
+    fork();
+    await h.flush();
+    assert.equal((h.sends[1] as { code?: string; chatId?: string }).code, "session.fork-failed");
+    assert.equal((h.sends[1] as { chatId?: string }).chatId, "chat-1");
+  });
+
+  it("chat/rewind puts the removed prompt above the draft, and reports a refusal", async () => {
+    const project = createFakeProject("p1", [{ chatId: "chat-1" }]);
+    const displayStore = createChatDisplayStore();
+    displayStore.setDraft("chat-1", "typed");
+    const state = { view: "show-chat", focusedChatId: "chat-1", lease: "active", viewContext: { displayStore } } as unknown as AgentsDiscoveryHandlersCtx["state"];
+    const requested: string[] = [];
+    let refuse = false;
+    const chat = {
+      rewindSession: async (rowId: string) => {
+        requested.push(rowId);
+        return refuse ? { ok: false, reason: "busy" } : { ok: true, promptText: "edit me" };
+      },
+    };
+    Object.assign(project.runtime.application()!.registry, { get: () => ({ chat }) });
+    const h = harness({ project, state });
+    const rewind = () => h.handle({
+      command: "chat/rewind", target: { kind: "chat", projectId: "p1", chatId: "chat-1" },
+      intent: { command: "chat/rewind", chatId: "chat-1", rowId: "user-1" },
+    } as never);
+    rewind();
+    await h.flush();
+    assert.deepEqual(requested, ["user-1"]);
+    assert.deepEqual(h.sends[0], { t: "draft-recovered", chatId: "chat-1", text: "edit me\ntyped", source: "recovery" });
+    assert.equal(displayStore.draftOf("chat-1"), "edit me\ntyped");
+    refuse = true;
+    rewind();
+    await h.flush();
+    assert.equal((h.sends[1] as { code?: string }).code, "session.rewind-failed");
+    assert.equal(displayStore.draftOf("chat-1"), "edit me\ntyped");
   });
 
   it("openSavedSession opens with the planned label and carries it on the load overlay", async () => {

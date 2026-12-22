@@ -133,4 +133,37 @@ describe("serverHistoryPersistence: a real chat survives a server restart (HIST-
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("a chat whose first turn is still running is recorded, and shutdown persists it with its last activity", async () => {
+    const root = await mkdtemp(join(tmpdir(), "acp-history-running-"));
+    let server: UploadServer | undefined;
+    try {
+      server = await startUploadServer({
+        agentScript: AGENT_SCRIPT,
+        root,
+        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_PROMPT_HANG: "1" },
+      });
+      const client = await server.connect();
+      const { chatId } = await server.launch(client);
+      const project = server.project;
+      await server.waitForCapabilities();
+      client.send({ command: "chat/send", projectId: project.projectId, chatId, text: PROMPT });
+      await server.waitForMarker((lines) => lines.some((line) => line.startsWith("prompt-text ")), "prompt");
+      const entries = () => server!.runtime.server.historyDocuments
+        .forProject(project.projectId).history.entriesFor(AGENT, project.canonicalDir);
+      assert.equal(entries()[0]?.firstPrompt, PROMPT, "recorded while the first turn runs");
+
+      await server.runtime.server.shutdown();
+      const persisted = JSON.parse(await readFile(join(root, "state", "history.json"), "utf8")) as {
+        projects: Record<string, { agents: Record<string, Array<Record<string, unknown>>> }>;
+      };
+      const saved = persisted.projects[project.projectId]!.agents[AGENT]!;
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0]!.firstPrompt, PROMPT);
+      assert.equal(saved[0]!.lastActiveAt, entries()[0]!.lastActiveAt, "nothing recorded while closing is left unsaved");
+    } finally {
+      await server?.dispose().catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

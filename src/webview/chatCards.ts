@@ -126,12 +126,12 @@ function renderLoadOverlay(): void {
 
 /** Inline chat-scoped Stop/Keep card anchored above the composer —
  * never a VS Code modal. */
-function renderCloseConfirm(m: { chatId: string }): void {
+function renderCloseConfirm(m: { chatId: string; text?: string }): void {
   root.querySelectorAll(".close-confirm").forEach((el) => el.remove());
   const card = h("div", "consent close-confirm");
   card.dataset.chatId = m.chatId;
   const text = h("div");
-  text.textContent = "This chat has a running turn or an unsent draft.";
+  text.textContent = m.text ?? "This chat has a running turn or an unsent draft.";
   const actions = h("div", "btn-row");
   const stopBtn = h("button", "btn-secondary");
   stopBtn.textContent = "Stop & close";

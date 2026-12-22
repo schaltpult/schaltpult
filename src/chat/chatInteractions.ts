@@ -200,7 +200,8 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
    * below. */
   function autoApprovePick(card: Extract<PendingInteraction, { kind: "permission" }>): PermissionOptionView | undefined {
     if (card.policy?.mode !== "allowAll") return undefined;
-    return card.options.find((o) => o.kind === "allow_once" || o.kind === "allow_always");
+    // The narrowest grant wins: a permanent one only when nothing else is offered.
+    return card.options.find((o) => o.kind === "allow_once") ?? card.options.find((o) => o.kind === "allow_always");
   }
   /** Registration-time decision — a request pending when the toggle
    * flips was never registered under it, so it is never auto-answered. */

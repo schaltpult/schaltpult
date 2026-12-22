@@ -2,7 +2,8 @@
 // Moved out of webview/statusBar.ts so host code does not import a DOM
 // component for two strings; the status bar imports them from here.
 
-import type { UsageView } from "../wire/protocol.js";
+import type { StopCapture } from "../application/stopGuard.js";
+import type { BackgroundItemView, UsageView } from "../wire/protocol.js";
 import { getOwnValue } from "../storage/dictionary.js";
 
 /** No Intl dependency — a small hard-coded symbol map with the
@@ -31,4 +32,24 @@ export function childCostLine(u: UsageView): string {
  *  latest state_update reported no background work (or none at all). */
 export function backgroundTaskText(count: number): string {
   return count > 0 ? `${count} background task${count === 1 ? "" : "s"}` : "";
+}
+
+/** The indicator fact of one chat; `backgroundText` is empty without background work. */
+export function backgroundFactOf(items: readonly BackgroundItemView[] | undefined): { backgroundText: string; backgroundItems: readonly BackgroundItemView[] } {
+  const list = items ?? [];
+  return { backgroundText: backgroundTaskText(list.length), backgroundItems: list };
+}
+
+/** `2 background tasks are still running`; undefined without any. */
+export function backgroundRunningText(count: number): string | undefined {
+  return count > 0 ? `${backgroundTaskText(count)} ${count === 1 ? "is" : "are"} still running` : undefined;
+}
+
+/** The close card's reason; undefined = the card's own sentence covers it. */
+export function closeWarningText(capture: StopCapture): string | undefined {
+  const running = backgroundRunningText(capture.background.length);
+  if (running === undefined) return undefined;
+  const unfinished = capture.turn.kind === "present" || capture.draft === "present"
+    || capture.requests.length > 0 || capture.queue.length > 0 || capture.queueNext.length > 0;
+  return unfinished ? `This chat has a running turn or an unsent draft. ${running}.` : `${running} in this chat.`;
 }

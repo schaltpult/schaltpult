@@ -127,6 +127,8 @@ export type CardSummary = {
   /** Host-computed queued-prompt count;
    * 0 = badge hidden. Never a webview-side map. */
   queued?: number;
+  /** Background tasks still running; absent = none. */
+  background?: number;
   permittedActions: readonly OverviewPermittedAction[];
   /** Present only while the watchdog reports the turn possibly
    * stalled; absence is explicit health (never a sentinel value). */
@@ -149,6 +151,8 @@ export type CardSummary = {
 export type CardConfirmation = {
   chatId: string;
   hasDraft: boolean;
+  /** Background tasks still running; absent = none. */
+  background?: number;
 };
 
 /** Explicit selection state — a conversation or none. */

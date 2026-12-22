@@ -92,11 +92,21 @@ export function createTimelineReducer(
   type ActiveText = { type: "closed" } | { type: "text"; identity: Identity; item: AgentItem | UserItem | ThoughtItem };
   let active: ActiveText = { type: "closed" };
   const byToolCallId = new Map<string, ToolItem>();
+  /** The agent's last status word per tool call: the row status is coarser. */
+  const agentToolStatus = new Map<string, string>();
+  let backgroundTools: ReadonlySet<string> = new Set();
   /** Keyed message entities (v2 entity rule: unique per role + messageId).
    * v1 chunk merging stays gated by `active` so interleaved same-id chunks
    * keep producing the rows they produced before the normalized model; the
    * index is what whole-message upserts (V5) address. */
   const messages = new Map<string, AgentItem | UserItem | ThoughtItem>();
+  /** The first row of a user message v1 streams as several rows. */
+  const firstUserRows = new Map<string, string>();
+  function bindUserMessage(messageId: string, item: UserItem): void {
+    const key = messageKey("user", messageId);
+    if (!firstUserRows.has(key)) firstUserRows.set(key, item.id);
+    messages.set(key, item);
+  }
   /** Keyed plan entities; v1's per-user-turn id makes the old reset natural. */
   const plans = new Map<string, PlanItem>();
   /** v2 display terminal state (not a timeline row). */
@@ -128,6 +138,13 @@ export function createTimelineReducer(
     if (budget !== undefined) budget.add(delta);
     else imageBudgetUsed += delta;
   };
+
+  /** What a row counts against the image budget. User-echo previews count identically
+   * to agent images: a restored heavy timeline rejects the same echo a live one would. */
+  const imageBytesOf = (item: TimelineItem): number =>
+    item.type === "image" ? item.size
+      : item.type === "user" ? (item.attachments ?? []).reduce((sum, entry) => sum + (entry.preview?.size ?? 0), 0)
+        : 0;
 
   const nextId = (prefix: string) => `${prefix}-${++seq}`;
   const envelope = (op: TimelineOp | SessionMetaOp): Envelope => ({ chatId, rev: ++rev, op });
@@ -269,7 +286,7 @@ export function createTimelineReducer(
       echoChunkSeen = true;
       if (identity.type === "explicit") {
         if (echoBindsById) echoIdentity = messageKey(kind, identity.value);
-        messages.set(messageKey(kind, identity.value), item);
+        bindUserMessage(identity.value, item);
       }
       active = { type: "text", identity, item };
       return envelope({ kind: "patch", id: item.id, patch: { ...item } });
@@ -347,7 +364,10 @@ export function createTimelineReducer(
           ? { type: "user" as const, id: nextId("user"), text: chunkText }
           : { type: "thought" as const, id: nextId("thought"), text: chunkText, html: render(closeUnclosedFences(chunkText)) };
     active = { type: "text", identity, item };
-    if (identity.type === "explicit") messages.set(messageKey(kind, identity.value), item);
+    if (identity.type === "explicit") {
+      if (item.type === "user") bindUserMessage(identity.value, item);
+      else messages.set(messageKey(kind, identity.value), item);
+    }
     return append(item);
   }
 
@@ -460,18 +480,20 @@ export function createTimelineReducer(
     return entry;
   }
 
+  function terminalStatusLabel(entry: TerminalEntry): string {
+    const exit = entry.transcript.exitStatus();
+    if (exit === undefined) return "Running";
+    const signal = exit.signal ?? null;
+    if (signal !== null) return `Exited with signal ${signal}`;
+    const code = exit.exitCode ?? null;
+    return code !== null ? `Exited with code ${code}` : "Exited";
+  }
+
   /** Host-computed terminal block for one held entity. */
   function terminalView(entry: TerminalEntry, terminalId: string): ToolTerminalView {
     const exit = entry.transcript.exitStatus();
     const code = exit?.exitCode ?? null;
     const signal = exit?.signal ?? null;
-    const statusLabel = exit === undefined
-      ? "Running"
-      : signal !== null
-        ? `Exited with signal ${signal}`
-        : code !== null
-          ? `Exited with code ${code}`
-          : "Exited";
     return {
       terminalId,
       ...(entry.command !== undefined ? { command: entry.command } : {}),
@@ -479,7 +501,7 @@ export function createTimelineReducer(
       text: entry.transcript.text(),
       truncated: entry.transcript.truncated(),
       status: exit === undefined ? "running" : "exited",
-      statusLabel,
+      statusLabel: terminalStatusLabel(entry),
       ...(code !== null ? { exitCode: code } : {}),
       ...(signal !== null ? { signal } : {}),
       // The protocol says to stop advertising once exited; an exited terminal
@@ -522,8 +544,13 @@ export function createTimelineReducer(
   /** Apply a normalized tool upsert to an existing or fresh row. Cleared
    * fields fall back to the creation vocabulary (v2 only; v1 never clears). */
   function applyToolFields(item: ToolItem, fields: NormalizedToolFields, creating: boolean, v2Semantics: boolean): void {
-    if (fields.status.kind === "set") item.status = toolStatus(fields.status.value);
-    else if (fields.status.kind === "clear") item.status = "running";
+    if (fields.status.kind === "set") {
+      item.status = toolStatus(fields.status.value);
+      agentToolStatus.set(item.toolCallId, fields.status.value);
+    } else if (fields.status.kind === "clear") {
+      item.status = "running";
+      agentToolStatus.delete(item.toolCallId);
+    }
     if (fields.title.kind === "set") item.title = fields.title.value;
     else if (fields.title.kind === "clear") item.title = "";
     if (fields.kind.kind === "set") item.kind = fields.kind.value;
@@ -568,6 +595,17 @@ export function createTimelineReducer(
       else delete item.cancelAdvertised;
     }
     if (v2Semantics) syncTerminals(item);
+  }
+
+  function cancelTargetOf(toolRowId: string): { terminalId: string } | { toolCallId: string } | undefined {
+    const item = items.find((candidate): candidate is ToolItem =>
+      candidate.type === "tool" && candidate.id === toolRowId);
+    if (item === undefined) return undefined;
+    const terminal = item.terminals?.find((view) => view.canCancel);
+    if (terminal !== undefined) return { terminalId: terminal.terminalId };
+    return item.canCancel === true && item.status === "running"
+      ? { toolCallId: item.toolCallId }
+      : undefined;
   }
 
   function applyTool(update: NormalizedTool): Envelope | null {
@@ -792,6 +830,8 @@ export function createTimelineReducer(
       case "replayComplete":
       case "subagent":
       case "sessionMessage":
+      case "cursor":
+      case "rewound":
         return null;
     }
   }
@@ -827,6 +867,17 @@ export function createTimelineReducer(
     });
   }
 
+  function rowOfEntity(type: Parameters<TimelineReducer["rowOfEntity"]>[0], id: string): string | undefined {
+    switch (type) {
+      case "user_message": return messages.get(messageKey("user", id))?.id;
+      case "agent_message": return messages.get(messageKey("agent", id))?.id;
+      case "agent_thought": return messages.get(messageKey("thought", id))?.id;
+      case "tool_call": return byToolCallId.get(id)?.id;
+      case "session_message":
+        return items.find((item) => item.type === "sessionMessage" && item.messageId === id)?.id;
+    }
+  }
+
   return {
     apply(input: unknown): Envelope | null {
       // v2 seam: the remaining flag selects the event-model branches.
@@ -849,15 +900,11 @@ export function createTimelineReducer(
       scheduler?.invalidate();
       // Computed BEFORE items is cleared — the old items ARE the
       // prior contribution being refunded.
-      const priorContribution = budget !== undefined
-        ? items.reduce((sum, item) => sum + (item.type === "image" ? item.size : 0)
-            + (item.type === "user" && Array.isArray(item.attachments)
-              ? item.attachments.reduce((s, e) => s + (e.preview?.size ?? 0), 0)
-              : 0), 0)
-        : 0;
+      const priorContribution = budget !== undefined ? items.reduce((sum, item) => sum + imageBytesOf(item), 0) : 0;
       items.length = 0;
       byToolCallId.clear();
       messages.clear();
+      firstUserRows.clear();
       plans.clear();
       terminals.clear();
       // Recount the budget from the restored items so
@@ -885,13 +932,7 @@ export function createTimelineReducer(
           && typeof item.messageId === "string") {
           messages.set(messageKey(item.type, item.messageId), item);
         }
-        if (item.type === "image") recount += item.size;
-        // User-echo previews count identically to agent
-        // images — a restored heavy timeline rejects the same echo a live
-        // one would.
-        if (item.type === "user" && Array.isArray(item.attachments)) {
-          for (const entry of item.attachments) recount += entry.preview?.size ?? 0;
-        }
+        recount += imageBytesOf(item);
       }
       if (budget !== undefined) budget.add(recount - priorContribution);
       else imageBudgetUsed = recount;
@@ -902,7 +943,7 @@ export function createTimelineReducer(
       flushPresentation();
       const patches: Envelope[] = [];
       for (const item of byToolCallId.values()) {
-        if (item.status !== "running") continue;
+        if (item.status !== "running" || backgroundTools.has(item.toolCallId)) continue;
         item.status = "done";
         syncTerminals(item);
         patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
@@ -1009,22 +1050,106 @@ export function createTimelineReducer(
     markToolsCancelRequested(): Envelope[] {
       const patches: Envelope[] = [];
       for (const item of byToolCallId.values()) {
-        if (item.status !== "running") continue;
+        if (item.status !== "running" || backgroundTools.has(item.toolCallId)) continue;
         item.status = "cancel-requested";
         syncTerminals(item);
         patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
       }
       return patches;
     },
-    cancelTargetOf(toolRowId) {
-      const item = items.find((candidate): candidate is ToolItem =>
-        candidate.type === "tool" && candidate.id === toolRowId);
+    cancelTargetOf,
+    setBackgroundTools(toolCallIds) {
+      backgroundTools = new Set(toolCallIds);
+      const patches: Envelope[] = [];
+      for (const id of backgroundTools) {
+        const item = byToolCallId.get(id);
+        // A final word from the agent stands, even while it still lists the call.
+        if (item === undefined || item.status === "running" || toolStatus(agentToolStatus.get(id)) !== "running") continue;
+        item.status = "running";
+        syncTerminals(item);
+        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+      }
+      return patches;
+    },
+    backgroundTool(toolCallId) {
+      const item = byToolCallId.get(toolCallId);
       if (item === undefined) return undefined;
-      const terminal = item.terminals?.find((view) => view.canCancel);
-      if (terminal !== undefined) return { terminalId: terminal.terminalId };
-      return item.canCancel === true && item.status === "running"
-        ? { toolCallId: item.toolCallId }
-        : undefined;
+      const status = agentToolStatus.get(toolCallId);
+      const target = cancelTargetOf(item.id);
+      return {
+        rowId: item.id,
+        title: item.title,
+        ...(status !== undefined ? { status } : {}),
+        canStop: target !== undefined && "toolCallId" in target,
+      };
+    },
+    backgroundTerminal(terminalId) {
+      const entry = terminals.get(terminalId);
+      if (entry === undefined) return undefined;
+      const rows = items.filter((item): item is ToolItem => item.type === "tool" && (item.terminalRefs ?? []).includes(terminalId));
+      const stops = (item: ToolItem): boolean => {
+        const target = cancelTargetOf(item.id);
+        return target !== undefined && "terminalId" in target && target.terminalId === terminalId;
+      };
+      const stoppable = rows.find(stops);
+      const row = stoppable ?? rows[0];
+      return {
+        ...(entry.command !== undefined ? { command: entry.command } : {}),
+        ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
+        statusLabel: terminalStatusLabel(entry),
+        ...(row !== undefined ? { rowId: row.id } : {}),
+        canStop: stoppable !== undefined,
+      };
+    },
+    rows: () => items,
+    firstRowOfEntity(type, id) {
+      return (type === "user_message" ? firstUserRows.get(messageKey("user", id)) : undefined) ?? rowOfEntity(type, id);
+    },
+    rowOfEntity,
+    setRowActions(rowId, { forkAction, rewind }) {
+      const item = items.find((candidate) => candidate.id === rowId);
+      if (item === undefined || (item.type !== "user" && item.type !== "agent")) return null;
+      if (item.forkAction === forkAction && (item.type === "agent" || item.rewind === rewind)) return null;
+      if (forkAction === undefined) delete item.forkAction;
+      else item.forkAction = forkAction;
+      if (item.type === "user") {
+        if (rewind === undefined) delete item.rewind;
+        else item.rewind = rewind;
+      }
+      return { kind: "patch", id: item.id, patch: { ...item } };
+    },
+    rewindTo(index) {
+      boundary();
+      // The agent's keyed plan is session state, not history: it stays until the agent changes it.
+      const removed = items.slice(index).filter((item) => item.type !== "plan" || item.planId === undefined);
+      if (removed.length === 0) return [];
+      const gone = new Set<TimelineItem>(removed);
+      const kept = items.filter((item) => !gone.has(item));
+      items.length = 0;
+      items.push(...kept);
+      const forget = <K, V extends TimelineItem>(map: Map<K, V>): void => {
+        for (const [key, item] of map) if (gone.has(item)) map.delete(key);
+      };
+      forget(messages);
+      forget(plans);
+      for (const key of firstUserRows.keys()) if (!messages.has(key)) firstUserRows.delete(key);
+      const keptTerminals = new Set(kept.flatMap((item) => item.type === "tool" ? item.terminalRefs ?? [] : []));
+      let imageBytes = 0;
+      for (const item of removed) {
+        imageBytes += imageBytesOf(item);
+        if (item.type !== "tool") continue;
+        byToolCallId.delete(item.toolCallId);
+        agentToolStatus.delete(item.toolCallId);
+        for (const id of item.terminalRefs ?? []) if (!keptTerminals.has(id)) terminals.delete(id);
+      }
+      budgetAdd(-imageBytes);
+      // The removed prompt must not claim the next one's echo or plan.
+      if (echoItem !== null && gone.has(echoItem)) echoItem = null;
+      if (echoIdentity !== null && !messages.has(echoIdentity)) echoIdentity = null;
+      beginUserTurn();
+      turnUserIdentity = undefined;
+      // From the end, so every step in between is a shorter version of the chat.
+      return removed.reverse().map((item) => ({ kind: "remove", id: item.id }));
     },
     snapshot(): TimelineItem[] {
       // A snapshot always reads current authoritative text with the

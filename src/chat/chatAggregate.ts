@@ -1,3 +1,6 @@
+import type { BackgroundItemView } from "../wire/protocol.js";
+import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
+import { backgroundToolIds, projectBackgroundWork } from "./backgroundWork.js";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import {
   isNormalizedUpdate,
@@ -25,6 +28,8 @@ import { createSessionOptionsState } from "./sessionOptionsCache.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { createPromptDelivery } from "./promptDelivery.js";
 import { createSessionTitleSync } from "./sessionTitle.js";
+import { createForkCursors, cursorUpdateOf, rewoundCursorOf, type CursorTimeline } from "./forkCursors.js";
+import { canReplay } from "../protocol/peer.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { createChatHealth } from "./chatHealth.js";
 import { createChatInteractions } from "./chatInteractions.js";
@@ -83,7 +88,7 @@ function isSessionMessageChunkOps(v: unknown): v is SessionMessageChunkOps {
 }
 
 /** Is this ACCEPTED wire frame meaningful owning-turn progress?
- * Agent message/thought chunks, tool calls/updates, plan entries and usage
+ * Agent message/thought chunks, tool calls/updates, tool output, plan entries and usage
  * changes count; duplicate no-op status/usage is suppressed by the watchdog's
  * (key,value) memory. Titles, options/commands, user chunks, stderr, traffic
  * and typing never reach here as progress. */
@@ -98,8 +103,13 @@ function classifyProgress(update: unknown): ProgressSignal | undefined {
         return {
           kind: "tool",
           key: update.toolCallId,
-          value: canonicalValue(update.fields.status),
+          value: canonicalValue([update.fields.status, update.fields.content, update.fields.rawOutput]),
         };
+      // Streamed output is always new work, even when a chunk repeats.
+      case "toolContentChunk":
+        return { kind: "output", key: update.toolCallId };
+      case "terminalChunk":
+        return { kind: "output", key: update.terminalId };
       case "plan":
         return { kind: "plan", key: update.plan.planId, value: canonicalValue(update.plan.entries) };
       case "usage":
@@ -119,7 +129,7 @@ function classifyProgress(update: unknown): ProgressSignal | undefined {
       return {
         kind: "tool",
         key: String(update.toolCallId ?? ""),
-        value: `${String(update.status ?? "")}|${String(update.rawOutput ?? "")}`,
+        value: canonicalValue([update.status ?? null, update.content ?? null, update.rawOutput ?? null]),
       };
     case "plan":
       return { kind: "plan", key: "plan", value: JSON.stringify(update.entries ?? null) };
@@ -161,6 +171,9 @@ function announcementValue(record: ChildRecord): string {
   });
 }
 
+/** JSON-RPC "Invalid params": how an agent rejects a cursor it no longer accepts. */
+const INVALID_PARAMS = -32602;
+
 export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputDeps }: ChatAggregateArgs): ChatAggregate {
   // Fill the defaults on the caller's deps object: callers mutate it after
   // construction to install late seams.
@@ -186,6 +199,16 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     scheduler: presentation,
     onPresent: (env) => emitOp(env.op),
   });
+  const forkCursors = createForkCursors();
+  const cursorTimeline = (): CursorTimeline => ({ rows: reducer.rows(), rowOf: reducer.rowOfEntity, firstRowOf: reducer.firstRowOfEntity });
+  /** Some connection of this chat supported fork: the offer is a fact from then on. */
+  let forkSeen = false;
+  let forkInFlight: GenerationOwner | undefined;
+  /** The rewind request under way. Sends queue and the queue holds until it ends. */
+  let rewindInFlight: { owner: GenerationOwner; rowId: string } | undefined;
+  const rewinding = (): boolean => rewindInFlight !== undefined && owns(rewindInFlight.owner);
+  /** The cursor of the last applied rewind: the update may follow the response. */
+  let lastRewound: string | undefined;
   let latestUsage: UsageInfo | undefined;
   let sessionTitle: string | undefined;
   /** The agent's own session `updatedAt` (epoch ms) — session_info_update. */
@@ -226,6 +249,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     sharedBudget,
     watchdog,
     isDisposed: () => lc.isDisposed(),
+    childrenChanged: () => syncBackground(),
     current: () => lc.current(),
     isOwned: (owner) => owns(owner),
     turnToken: () => turnToken,
@@ -294,6 +318,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     deps,
     owns,
     reducer,
+    rewinding,
     isDisposed: () => lc.isDisposed(),
     current: () => lc.current(),
     lifecycle: () => lc.lifecycle(),
@@ -326,6 +351,89 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     // the wire type (OutEnvelope) timeline-only and narrows for deps.emit.
     if (op.kind === "usage" || op.kind === "meta" || op.kind === "commands" || op.kind === "options") return;
     deps.emit({ chatId, rev: ++rev, op });
+    // A new prompt can take the position after its neighbour.
+    if (op.kind === "append" && op.item.type === "user") syncForkActions();
+  }
+  /** The background rows as last published, to publish again only on a visible change. */
+  let publishedBackground = "[]";
+  function backgroundItems(): BackgroundItemView[] {
+    const list = lc.background();
+    if (list.length === 0) return [];
+    const children = flattenSubagentRows(subagents.subagentTree());
+    return projectBackgroundWork(list, {
+      tool: reducer.backgroundTool,
+      terminal: reducer.backgroundTerminal,
+      subagent: (sessionId) => children.find((row) => row.sessionId === sessionId),
+    });
+  }
+  /** A listed item's own title or status changed without a new list. */
+  function syncBackground(): void {
+    if (lc.background().length === 0) return;
+    if (JSON.stringify(backgroundItems()) !== publishedBackground) lc.publishState();
+  }
+  function forkSupported(owner: GenerationOwner | undefined): owner is GenerationOwner {
+    // Without a replay the new chat could not show the copied history.
+    return owner !== undefined && owns(owner) && owner.capabilities?.sessionFork === true && canReplay(owner.capabilities);
+  }
+  function forkOffered(): boolean | undefined {
+    const supported = forkSupported(lc.current());
+    if (supported) forkSeen = true;
+    if (!forkSeen) return undefined;
+    return supported && lc.lifecycle().phase === "ready" && lc.binding().state === "established" && lc.turn().phase === "idle";
+  }
+  function forkPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
+    return forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: protocolVersionOf(owner) === 1 });
+  }
+  /** The prompts the conversation can go back to. Needs no replay: the chat stays open. */
+  function rewindPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
+    const points = forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: protocolVersionOf(owner) === 1, capability: "rewind" });
+    for (const [rowId, point] of points) if (point.action !== "edit") points.delete(rowId);
+    return points;
+  }
+  /** `session_rewound`: the history after the cursor is gone from the session. */
+  function applyRewound(owner: GenerationOwner, cursorId: string): void {
+    if (cursorId === lastRewound) return;
+    lastRewound = cursorId;
+    const timeline = cursorTimeline();
+    const index = forkCursors.rewindIndex(timeline, cursorId);
+    if (index === undefined) {
+      forkCursors.rewound(timeline, cursorId, new Set());
+      deps.log.warn(`[chat=${chatId}] chatAggregate: session_rewound names a position this chat does not hold`);
+      emitRecord({ code: "session.rewound-unplaced", params: undefined });
+      return;
+    }
+    const previous = index > 0 ? timeline.rows[index - 1]!.id : null;
+    forkCursors.rewound(timeline, cursorId, new Set(timeline.rows.slice(index).map((row) => row.id)));
+    const ops = reducer.rewindTo(index);
+    const removed = new Set(ops.flatMap((op) => op.kind === "remove" ? [op.id] : []));
+    for (const op of ops) emitOp(op);
+    // Settled cards of the removed history go with it; an open one still needs its answer.
+    const stays = (card: { afterItemId?: string | null }): boolean =>
+      typeof card.afterItemId !== "string" || !removed.has(card.afterItemId);
+    const cards = owner.interactions.length + owner.answered.length + owner.answeredElicitations.length;
+    owner.answered = owner.answered.filter(stays);
+    owner.answeredElicitations = owner.answeredElicitations.filter(stays);
+    for (const card of owner.interactions) if (!stays(card)) card.afterItemId = previous;
+    if (cards > 0) publishInteractions(owner);
+    clearRecordMessages();
+    syncForkActions();
+    syncBackground();
+  }
+  /** Bring every message row's fork and rewind actions in line with the cursors. A replay is
+   * placed once, when its session is established. */
+  function syncForkActions(replayDone = false): void {
+    const owner = lc.current();
+    if (owner === undefined || !owns(owner) || (!replayDone && lc.restoreInFlight())) return;
+    const points = forkSupported(owner) ? forkPoints(owner) : undefined;
+    const rewinds = rewindPoints(owner);
+    for (const row of reducer.rows()) {
+      if (row.type !== "user" && row.type !== "agent") continue;
+      const op = reducer.setRowActions(row.id, {
+        forkAction: points?.get(row.id)?.action,
+        rewind: rewinding() && rewindInFlight?.rowId === row.id ? "running" : rewinds.has(row.id) ? "offered" : undefined,
+      });
+      if (op !== null) emitOp(op);
+    }
   }
   /** Agent-authored text only: stderr lines, crash output, error detail. */
   function redactAgentText(text: string): string {
@@ -591,9 +699,11 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     owner.foregroundSeen = true;
     // The list is a snapshot: omitted/null means "not reported". The count
     // clears so the indicator disappears rather than claiming a quiet session.
-    const backgroundChanged = lc.noteBackground(update.background !== undefined ? update.background.length : 0);
+    const background = update.background ?? [];
+    const backgroundChanged = lc.noteBackground(background);
+    for (const patch of reducer.setBackgroundTools(backgroundToolIds(background))) emitOp(patch.op);
     // A repeated state_update is idempotent for the turn but still carries the
-    // current background snapshot, so a count change must publish even
+    // current background snapshot, so a changed list must publish even
     // when the transition itself is a no-op.
     const publishRepeatedBackground = (): void => {
       if (!backgroundChanged || !owns(owner)) return;
@@ -650,9 +760,23 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     if (messageId !== undefined) reducer.bindEcho(messageId);
     else reducer.settleEcho();
     for (const buffered of echo.buffered) applyUpdate(owner, buffered.update);
+    syncForkActions(); // the prompt row has its message id now
   }
   function applyUpdate(owner: GenerationOwner, update: unknown): boolean {
     if (!owns(owner) || lc.lifecycle().phase === "crashed") return false;
+    const cursor = cursorUpdateOf(update);
+    if (cursor !== undefined) {
+      // A position in the history, never a row of its own.
+      if (cursor.cursorId === lastRewound) lastRewound = undefined;
+      forkCursors.apply(cursor);
+      syncForkActions();
+      return false;
+    }
+    const rewound = rewoundCursorOf(update);
+    if (rewound !== undefined) {
+      applyRewound(owner, rewound);
+      return false;
+    }
     if (isNormalizedUpdate(update)) {
       // V9 (D6a): a v2 user-message update may arrive before the response
       // names the inserted id. Buffer it; the response then decides which
@@ -733,6 +857,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     // replay reaches this same seam but is history, not activity.
     observeActivity();
     emitOp(envelope.op);
+    // Output never changes what the background list shows.
+    if (!isNormalizedUpdate(update) || update.kind !== "terminalChunk") syncBackground();
     return true;
   }
   function handleUpdate(owner: GenerationOwner, params: unknown): void {
@@ -938,6 +1064,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   function rollbackRootStaging(pre: TimelineItem[]): void {
     const staging = rootStaging;
     rootStaging = undefined;
+    forkCursors.rollbackReplay();
     if (staging !== undefined && !staging.replace) return;
     reducer.restore(pre);
     subagents.rootDirected.restore(pre);
@@ -959,6 +1086,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     // holds until ready and establish() arms it, so nothing is refused.
     return lc.lifecycle().phase === "connecting"
       || lc.turn().phase !== "idle"
+      || rewinding()
       || lc.current()?.operation !== undefined
       || promptDelivery.waitingCount() > 0;
   }
@@ -1007,7 +1135,18 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       latestUsage = meta.usage;
       sessionUpdatedAt = meta.updatedAt;
     },
-    onSessionEstablished: () => titleSync.flush(),
+    onSessionEstablished: () => {
+      forkCursors.commitReplay();
+      syncForkActions(true);
+      titleSync.flush();
+    },
+    beginCursorReplay: () => forkCursors.beginReplay(),
+    forkOffered,
+    backgroundItems: () => {
+      const items = backgroundItems();
+      publishedBackground = JSON.stringify(items);
+      return items;
+    },
     onDispose: () => titleSync.dispose(),
     sendNowOffered: liveSendNowOffered,
     sendNowDefault: liveSendNowDefault,
@@ -1120,6 +1259,94 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       }
       return { ok: true };
     },
+    forkOffered,
+    async forkSession(rowId) {
+      const owner = lc.current();
+      if (!forkSupported(owner) || owner.connection === undefined || owner.sessionId === undefined || lc.binding().state !== "established") {
+        return { ok: false, reason: "this chat has no live session that can be forked" };
+      }
+      if (forkInFlight !== undefined && owns(forkInFlight)) return { ok: false, reason: "a fork of this chat is already being created" };
+      // The offer is re-read here; the click is never the authority.
+      const point = rowId === undefined ? undefined : forkPoints(owner).get(rowId);
+      if (rowId !== undefined && point === undefined) {
+        return { ok: false, reason: "the agent no longer offers a fork at this message" };
+      }
+      if (rowId === undefined && forkOffered() !== true) return { ok: false, reason: "the agent is still working" };
+      const cursorId = point?.cursorId ?? (rowId === undefined ? forkCursors.endCursor(cursorTimeline()) : undefined);
+      const row = point?.action === "edit" ? reducer.rows().find((item) => item.id === rowId) : undefined;
+      const promptText = row?.type === "user" ? row.text : undefined;
+      const { peer } = owner.connection;
+      forkInFlight = owner;
+      try {
+        const sessionId = await peer.forkSession({
+          sessionId: owner.sessionId,
+          cwd,
+          ...(cursorId !== undefined ? { cursorId } : {}),
+          signal: owner.cancellation.signal,
+        });
+        // The fork is active on this connection, but its chat gets a process of its own.
+        if (owner.capabilities?.sessionClose === true && owns(owner)) {
+          try {
+            await peer.closeSession(sessionId);
+          } catch (error) {
+            deps.log.warn(`[chat=${chatId}] chatAggregate: closing the forked session on its source connection failed: ${redactAgentText(errorMessage(error))}`);
+          }
+        }
+        return { ok: true, sessionId, ...(promptText !== undefined ? { promptText } : {}) };
+      } catch (error) {
+        const reason = redactAgentText(errorMessage(error));
+        deps.log.warn(`[chat=${chatId}] chatAggregate: session/fork failed: ${reason}`);
+        if (cursorId !== undefined && owns(owner) && (error as { code?: unknown } | null)?.code === INVALID_PARAMS) {
+          forkCursors.drop(cursorId);
+          syncForkActions();
+        }
+        return { ok: false, reason };
+      } finally {
+        if (forkInFlight === owner) forkInFlight = undefined;
+      }
+    },
+    async rewindSession(rowId) {
+      const owner = lc.current();
+      if (owner === undefined || !owns(owner) || owner.connection === undefined || owner.sessionId === undefined || lc.binding().state !== "established") {
+        return { ok: false, reason: "this chat has no live session" };
+      }
+      if (rewinding()) return { ok: false, reason: "this chat is already going back to an earlier message" };
+      if (lc.restoreInFlight()) return { ok: false, reason: "the conversation is still loading" };
+      // The offer is re-read here; the click is never the authority.
+      const cursorId = rewindPoints(owner).get(rowId)?.cursorId;
+      const row = reducer.rows().find((item) => item.id === rowId);
+      if (cursorId === undefined || row?.type !== "user") {
+        return { ok: false, reason: "the agent no longer offers this" };
+      }
+      const promptText = row.text;
+      const inFlight = { owner, rowId };
+      rewindInFlight = inFlight;
+      try {
+        // The agent cancels running work itself; stopping it here as well answers open
+        // questions and pauses the queue, so no waiting prompt runs on the shorter chat.
+        const { phase } = lc.turn();
+        if (phase === "running" || phase === "waiting") applyTurn(owner, { type: "stopRequested" });
+        else promptDelivery.pauseQueueOnStop(owner);
+        syncForkActions();
+        lc.publishState();
+        await owner.connection.peer.rewindSession({ sessionId: owner.sessionId, cursorId, signal: owner.cancellation.signal });
+        // An agent that answered without the update still removed the history.
+        if (owns(owner) && forkCursors.has(cursorId)) applyRewound(owner, cursorId);
+        return { ok: true, promptText };
+      } catch (error) {
+        const reason = redactAgentText(errorMessage(error));
+        deps.log.warn(`[chat=${chatId}] chatAggregate: session/rewind failed: ${reason}`);
+        if ((error as { code?: unknown } | null)?.code === INVALID_PARAMS) forkCursors.drop(cursorId, "rewind");
+        return { ok: false, reason };
+      } finally {
+        if (rewindInFlight === inFlight) rewindInFlight = undefined;
+        if (owns(owner)) {
+          syncForkActions();
+          lc.publishState();
+          promptDelivery.scheduleQueueDrain(owner);
+        }
+      }
+    },
     async authenticate(methodId) {
       const owner = lc.current();
       if (!owner || !owns(owner) || !owner.connection) throw new Error("chat disposed or not started");
@@ -1190,14 +1417,16 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     state: () => {
       const activity = lastActivityAt();
       const sessionId = lc.current()?.sessionId;
+      const offered = forkOffered();
       return {
         lifecycle: lc.lifecycle(),
         turn: lc.turn(),
         binding: lc.binding(),
         turnIdentity: lc.liveTurnIdentity(),
-        background: lc.background(),
+        background: backgroundItems(),
         sendNowOffered: liveSendNowOffered(),
         sendNowDefault: liveSendNowDefault(),
+        ...(offered !== undefined ? { forkOffered: offered } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(activity !== undefined ? { lastActivityAt: activity } : {}),
       };

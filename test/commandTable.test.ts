@@ -47,8 +47,8 @@ const commandsWithSurface = (surface: "browser" | "both"): string[] =>
 
 describe("command table shape (7C1)", () => {
   it("declares exactly the authority commands, once each", () => {
-    assert.equal(AUTHORITY_COMMAND_NAMES.length, 104);
-    assert.equal(new Set(AUTHORITY_COMMAND_NAMES).size, 104);
+    assert.equal(AUTHORITY_COMMAND_NAMES.length, 106);
+    assert.equal(new Set(AUTHORITY_COMMAND_NAMES).size, 106);
     assert.deepEqual(sorted(AUTHORITY_COMMAND_NAMES), sorted(AUTHORITY_COMMANDS));
     for (const name of AUTHORITY_COMMAND_NAMES) {
       assert.equal(commandSpecOf(name)?.target, COMMAND_TABLE[name].target);

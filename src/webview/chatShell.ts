@@ -125,10 +125,12 @@ function chatShell(
     // shell owns the slider toggle and re-parents the groups into its View menu.
     const key = (): VisibilityKey => ({ chatId: ctx.viewState.session.currentChatId, scope: "root" });
     const onSelect: VisibilityModeSelect = (kind, mode) => ctx.emit("ui/display-mode", { kind, mode });
+    const onFork = (): void => ctx.emit("chat/fork", { chatId });
     const controls = ctx.capabilities.externalViewMenu === true
-      ? buildVisibilityGroups(key, ctx.chatVisibility, onSelect)
-      : buildVisibilityControls(key, ctx.chatVisibility, onSelect);
+      ? buildVisibilityGroups(key, ctx.chatVisibility, onSelect, onFork)
+      : buildVisibilityControls(key, ctx.chatVisibility, onSelect, onFork);
     ctx.viewState.handles.visibilityControls = controls;
+    controls.setForkOffered(header?.forkOffered === true);
     controls.span.dataset.role = "banner-controls";
     line1.appendChild(controls.span);
     const line2 = h("div", "banner-sub");
@@ -160,7 +162,7 @@ function chatShell(
     app.appendChild(banner); // Cwd visible before first send
     // v1 keeps exactly three parts; the v2 indicator is additive only when the
     // host actually reported background work. This also feeds the status bar.
-    ctx.header.applyBackgroundText(header?.backgroundText);
+    ctx.header.applyBackground(header?.backgroundText, header?.backgroundItems);
     // New conversation lives in the overview view title + the
     // unified launcher + the palette command — never in the Chat view.
   }

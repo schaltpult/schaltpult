@@ -6,6 +6,7 @@
 // facts they read and write are the shared `ConnectionState` (`ctx.conn`), the
 // subscription handles are one `FactsSubscriptionState`. No module-scope mutable state.
 
+import { cardConfirmationOf } from "../agentOverview/rootsProjection.js";
 import type { ProjectRuntimes } from "./projects.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import type { ReceiptView } from "../application/submissionReceipts.js";
@@ -286,7 +287,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         confirmations: () => {
           const pending = pendingStopChatIdOf(ctx.conn.stopFlow);
           return pending !== undefined
-            ? [{ chatId: pending, hasDraft: ctx.port.draftOfChat(pending).kind === "present" }]
+            ? [cardConfirmationOf(pending, ctx.port.draftOfChat(pending).kind === "present", runtime.application()?.registry.get(pending)?.chat)]
             : [];
         },
       });
@@ -325,7 +326,9 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       // root and an empty selection all stay exactly as they are — a project
       // level registration never decides another connection's presentation.
       const launch = ctx.conn.context?.launch;
-      if (launch !== undefined && launch.agentName === event.agentName) {
+      // A launch registers exactly one root; a later same-agent registration
+      // (a saved session opened by any tab) belongs to someone else.
+      if (launch !== undefined && launch.chatId === undefined && launch.outcome === undefined && launch.agentName === event.agentName) {
         launch.chatId = event.chatId;
         ctx.conn.launchingChatId = event.chatId;
         // An inactive closure records only the launch outcome;
@@ -566,9 +569,9 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       // Background work can change while the turn stays idle, so
       // it rides its own live frame rather than only the next header push.
       // A v1 chat never sees the frame.
-      const backgroundText = ctx.port.projections.backgroundTextOf(event.chatId);
+      const background = ctx.port.projections.backgroundOf(event.chatId);
       if (ctx.hadBackground.has(event.chatId)) {
-        ctx.post({ t: "background", chatId: event.chatId, text: backgroundText });
+        ctx.post({ t: "background", chatId: event.chatId, text: background.backgroundText, items: background.backgroundItems });
       }
       // The recovery card and restart offer follow the binding/turn.
       ctx.port.projections.postRecovery(event.chatId);

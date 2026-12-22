@@ -70,6 +70,22 @@ export function createV1Peer(
     closeSession: async (sessionId) => {
       await conn.agent.request(methods.agent.session.close, { sessionId });
     },
+    forkSession: async (params) => {
+      const response = await conn.agent.request(
+        methods.agent.session.fork,
+        {
+          sessionId: params.sessionId,
+          cwd: params.cwd,
+          mcpServers: [],
+          ...(params.cursorId !== undefined ? { cursorId: params.cursorId } : {}),
+        },
+        { cancellationSignal: params.signal },
+      );
+      return response.sessionId;
+    },
+    rewindSession: async ({ sessionId, cursorId, signal }) => {
+      await conn.agent.request(methods.agent.session.rewind, { sessionId, cursorId }, { cancellationSignal: signal });
+    },
     setTitle: async (sessionId, title, signal) => {
       const response = await conn.agent.request(
         methods.agent.session.setTitle,

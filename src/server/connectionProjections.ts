@@ -3,7 +3,8 @@
 // connection state stays in `ConnectionState` (`ctx.conn`).
 
 import { hiddenOptionsForAgent } from "../discovery/catalog.js";
-import { backgroundTaskText } from "../presentation/backgroundText.js";
+import { forkFactOf } from "../presentation/chatSemantics.js";
+import { backgroundFactOf } from "../presentation/backgroundText.js";
 import { projectPanelHostState, rowChildIdsByChat } from "../application/panelHostState.js";
 import { parentKeyOf, projectChildRows } from "../agentOverview/childRows.js";
 import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
@@ -215,19 +216,20 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
     return entry === undefined ? "" : `${entry.agentName} · ${shortCwd(entry.cwd)}`;
   }
 
-  /** The shared header projection + the live background count. */
-  function backgroundTextOf(chatId: string): string {
+  /** The live background work of a chat: the indicator text and the listed items. */
+  function backgroundOf(chatId: string): ReturnType<typeof backgroundFactOf> {
     const application = conn.boundProjectId !== undefined ? deps.projects.get(conn.boundProjectId)?.application() : undefined;
-    const text = backgroundTaskText(application?.registry.get(chatId)?.chat.state().background ?? 0);
-    if (text.length > 0) hadBackground.add(chatId);
-    return text;
+    const fact = backgroundFactOf(application?.registry.get(chatId)?.chat.state().background);
+    if (fact.backgroundText.length > 0) hadBackground.add(chatId);
+    return fact;
   }
 
   function headerOf(chatId: string): ChatHeaderView | null {
     const header = conn.rootsPresentation?.headerOf(chatId) ?? null;
     if (header === null) return null;
-    const backgroundText = backgroundTextOf(chatId);
-    return backgroundText.length > 0 ? { ...header, backgroundText } : header;
+    const background = backgroundOf(chatId);
+    const fork = forkFactOf(entryOf(chatId)?.chat.state());
+    return { ...header, ...(background.backgroundText.length > 0 ? background : {}), ...fork };
   }
 
   /** The host-owned messages this tab shows, whole: on bind (also a reconnect,
@@ -242,7 +244,7 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
 
   return {
     favoritesFor, cachedOptionsFor, hiddenOptionsOf, cachedCommandsFor, postWelcome, childRowsOf,
-    childIdsByChatOf, postRestart, postRecovery, hostState, openInFlight, openLabelOf, backgroundTextOf,
+    childIdsByChatOf, postRestart, postRecovery, hostState, openInFlight, openLabelOf, backgroundOf,
     headerOf, postMessagesSnapshot,
   };
 }

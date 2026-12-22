@@ -10,6 +10,7 @@ import type {
   OverviewSnapshot,
 } from "../agentOverview/contract.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { createActionMenu, type ActionMenu } from "./actionMenu.js";
 import { icon } from "./icons.js";
@@ -42,6 +43,8 @@ export type CardEls = {
   draftText: HTMLElement;
   /** "N queued" badge; empty/hidden at 0. */
   queuedText: HTMLElement;
+  /** "N background tasks" badge; empty/hidden at 0. */
+  backgroundText: HTMLElement;
   menuButton: HTMLButtonElement;
   /** The card-level disclosure chevron — only when children exist. */
   disclosure?: HTMLButtonElement;
@@ -171,7 +174,10 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const queuedLabel = queuedBadgeLabel(card.queued ?? 0);
     queuedText.textContent = queuedLabel ?? "";
     toggleHidden(queuedText, queuedLabel === undefined);
-    statusRow.append(unreadDot, unreadText, state, draftText, queuedText);
+    const backgroundText = h("span", "card-background");
+    backgroundText.textContent = backgroundTaskText(card.background ?? 0);
+    toggleHidden(backgroundText, (card.background ?? 0) === 0);
+    statusRow.append(unreadDot, unreadText, state, draftText, queuedText, backgroundText);
     const detail = h("span", "card-detail");
     detail.textContent = card.detail ?? "";
     toggleHidden(detail, !(card.detail ?? ""));
@@ -246,7 +252,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
 
     return {
       item, head, children, childrenId, button, title, agentLine, statusRow, state, unreadDot, detail, health,
-      unreadText, draftText, queuedText, menuButton, disclosure, descSummary, alert, alertDismiss,
+      unreadText, draftText, queuedText, backgroundText, menuButton, disclosure, descSummary, alert, alertDismiss,
       childRows: new Map(), local,
     };
   }

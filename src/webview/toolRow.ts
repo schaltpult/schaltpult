@@ -184,11 +184,11 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
     if (mode === "collapsed") return false;
     return env.prefs.isOpen(toolKey());
   };
-  toggle.addEventListener("click", () => {
-    const open = resolveOpen();
-    env.prefs.setExplicit(toolKey(), !open);
-    applyOpen(!open);
-  });
+  const chooseOpen = (open: boolean): void => {
+    env.prefs.setExplicit(toolKey(), open);
+    applyOpen(open);
+  };
+  toggle.addEventListener("click", () => chooseOpen(!resolveOpen()));
 
   root.append(toggle, body);
 
@@ -426,6 +426,7 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
       syncTerminalZone();
       renderDyn();
     },
+    open() { chooseOpen(true); },
     reResolve() {
       if (disposed) return;
       applyOpen(resolveOpen());
@@ -459,6 +460,7 @@ export function createToolRowHost(env: ToolRowEnv): {
   update(id: string, item: ToolRowItem): boolean;
   /** Re-resolve every mounted row's openness from the current display mode
    * (the timeline's visibility seam) — never a rebuilt row. */
+  open(id: string): void;
   reResolveAll(): void;
   /** Dispose one keyed handle — the hide path unmounts tool
    * rows individually and must release their disclosure timers with them. */
@@ -491,6 +493,9 @@ export function createToolRowHost(env: ToolRowEnv): {
       if (handle === undefined) return false;
       handle.update(item);
       return true;
+    },
+    open(id) {
+      handles.get(id)?.open();
     },
     reResolveAll() {
       for (const handle of handles.values()) handle.reResolve();

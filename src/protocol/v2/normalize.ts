@@ -533,6 +533,12 @@ export function normalizeV2Update(raw: unknown): NormalizedUpdate[] {
     case "session_message_chunk":
       return sessionMessage(update);
 
+    case "cursor_update":
+      return typeof update.cursorId === "string" ? [{ kind: "cursor", update }] : [];
+
+    case "session_rewound":
+      return typeof update.cursorId === "string" ? [{ kind: "rewound", cursorId: update.cursorId }] : [];
+
     default:
       // Unknown and custom (`_`-prefixed) variants: preserved for diagnostics
       // and for a later stage that may understand them.

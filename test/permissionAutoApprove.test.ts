@@ -44,7 +44,7 @@ const MIXED: PermissionOption[] = [
 ];
 
 describe("auto-approve", () => {
-  it("allowAll auto-settles a new request with the first allow_* in agent order and keeps an audit record (D-05/D-07)", async () => {
+  it("allowAll auto-settles a new request with allow_once and keeps an audit record (D-05/D-07)", async () => {
     const script = permitOnPrompt(MIXED);
     const h = loadHostPanel((getMock) => script.overrides(getMock), undefined, {
       autoApproveSetting: () => ({ mode: "allowAll", layer: "global" }),
@@ -54,7 +54,7 @@ describe("auto-approve", () => {
       await h.receive({ command: "chat/send", chatId, text: "hi" });
       await waitFor(() => script.answers.length === 1, "auto-approval");
       assert.deepStrictEqual(script.answers[0], { outcome: { outcome: "selected", optionId: "allow" } },
-        "first allow_once/allow_always in array order wins");
+        "the one-time grant is picked");
       await waitFor(() => pending(h).length === 0, "pending card cleared");
       const settled = lastInteractions(h).settled ?? [];
       assert.equal(settled.length, 1, "audit record retained");
@@ -64,6 +64,26 @@ describe("auto-approve", () => {
       assert.strictEqual(script.answers.length, 1, "answered exactly once");
     } finally {
       await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
+    }
+  });
+
+  it("allowAll prefers allow_once over an earlier allow_always, and falls back to allow_always", async () => {
+    for (const [options, expected] of [
+      [[MIXED[2]!, MIXED[1]!], "allow"],
+      [[MIXED[0]!, MIXED[2]!], "always"],
+    ] as const) {
+      const script = permitOnPrompt([...options]);
+      const h = loadHostPanel((getMock) => script.overrides(getMock), undefined, {
+        autoApproveSetting: () => ({ mode: "allowAll", layer: "global" }),
+      });
+      try {
+        const chatId = await startChat(h);
+        await h.receive({ command: "chat/send", chatId, text: "hi" });
+        await waitFor(() => script.answers.length === 1, "auto-approval");
+        assert.deepStrictEqual(script.answers[0], { outcome: { outcome: "selected", optionId: expected } });
+      } finally {
+        await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
+      }
     }
   });
 

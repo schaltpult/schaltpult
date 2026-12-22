@@ -4,6 +4,7 @@
 // the service never consults webview visibility or view state — pane
 // disposal does not cancel application intent; close does.
 
+import type { BackgroundItemView } from "../wire/protocol.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { ChatAggregateDepsInput, LaunchAgentDefinitionResolution, OutEnvelope } from "../chat/chatTypes.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
@@ -39,12 +40,14 @@ export type AggregateViewSeams = {
     creatingSession: boolean;
     /** The live turn's captured-cancel identity. */
     turnIdentity: TurnIdentity;
-    /** v2: latest background work count. */
-    background?: number;
+    /** v2: the latest reported background work. */
+    background?: readonly BackgroundItemView[];
     /** Host fact: Send now is offered (live v2 connection and busy for send). */
     sendNowOffered?: boolean;
     /** Host fact: the Send now control starts pressed (busy-send default). */
     sendNowDefault?: boolean;
+    /** Host fact: the whole chat can be forked now. */
+    forkOffered?: boolean;
   }): void;
   onSessionInfo(info: { usage?: unknown; title?: string; updatedAt?: number; meta?: boolean }): void;
   onInteractionsChange(): void;
@@ -138,6 +141,12 @@ export type OpenSessionOutcome =
   | { status: "kept"; chatId: string; reason: "authentication-required" | "established" }
   | { status: "failed"; chatId?: string; error: unknown; reason?: "gone" | "unsupported" };
 
+export type ForkConversationOutcome =
+  /** No new session exists. */
+  | { status: "refused"; reason: string }
+  /** The session exists; `open` says how opening it as a chat went. */
+  | { status: "forked"; open: OpenSessionOutcome; promptText?: string };
+
 export type StartOutcome =
   | { status: "started"; chatId: string }
   | { status: "consent-required"; entry: CatalogEntry }
@@ -179,6 +188,11 @@ export type ChatService = {
     opts?: { cwdDir?: string; guard?(): boolean },
   ): Promise<StartOutcome>;
   openSession(ref: SessionRef): Promise<OpenSessionOutcome>;
+  /** Fork a live chat's session and open the copy as a chat of its own. */
+  forkConversation(
+    chatId: string,
+    options: { rowId?: string; label: string } & Pick<SessionRef, "onRegistered" | "onOverlay">,
+  ): Promise<ForkConversationOutcome>;
   submitPrompt: SubmitPrompt;
   /** The browser's only restart entry point. Delegates to
    * the guarded reconnect — current effective agent definition, existing consent, a
@@ -357,13 +371,14 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       // Aggregate-internal queued delivery bypasses
       // submitPrompt — record the first-prompt history effects here so a
       // queued-first-prompt chat still gets onSessionNew.
-      onQueuedDelivery: (info) => {
+      onQueuedSent: (info) => {
         if (info.firstPrompt) {
           deps.history?.onSessionNew(agentName, cwd, info.sessionId, info.text);
         } else {
           deps.history?.onActivity(agentName, cwd, info.sessionId);
         }
       },
+      onQueuedDelivery: (info) => deps.history?.onActivity(agentName, cwd, info.sessionId),
       onSessionInfo: (info) => {
         // Host-side application effects run regardless of presentation
         // liveness (same policy as onRpcError/onSessionGone) — only the
@@ -573,6 +588,24 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
 
 
 
+  async function forkConversation(
+    chatId: string,
+    { rowId, ...open }: Parameters<ChatService["forkConversation"]>[1],
+  ): Promise<ForkConversationOutcome> {
+    const entry = deps.registry.get(chatId);
+    if (entry === undefined) return { status: "refused", reason: "this chat is no longer live" };
+    const fork = await entry.chat.forkSession(rowId);
+    if (!fork.ok) return { status: "refused", reason: fork.reason };
+    const { agentName, cwd } = entry;
+    // Recorded before it is opened: a failed open leaves a session the user can still find.
+    deps.history?.onSessionNew(agentName, cwd, fork.sessionId, open.label);
+    return {
+      status: "forked",
+      open: await openSession({ agentName, cwd, sessionId: fork.sessionId, via: "load", ...open }),
+      ...(fork.promptText !== undefined ? { promptText: fork.promptText } : {}),
+    };
+  }
+
   async function closeConversation(
     chatId: string,
   ): Promise<CloseConversationOutcome> {
@@ -643,6 +676,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     reconnect: reconnectGuarded,
     acceptSubmission: flow.acceptSubmission,
     cancelItem,
+    forkConversation,
     renameChat,
     acceptance: () => flow.acceptance(),
     isQueuedSubmission: flow.isQueuedSubmission,

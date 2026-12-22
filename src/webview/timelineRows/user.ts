@@ -2,10 +2,11 @@
 // parameters carry.
 
 import { h } from "../dom.js";
-import type { Item } from "../timelineView.js";
+import type { Item, TimelineEnv } from "../timelineView.js";
+import { appendRowActions } from "./rowActions.js";
 
 /** A user message row: plain text, an attachment summary and validated image previews. */
-export function buildUserRow(item: Item): HTMLElement {
+export function buildUserRow(item: Item, env: Pick<TimelineEnv, "chatId" | "emit">): HTMLElement {
   const id = typeof item.id === "string" ? item.id : "";
   const row = h("div", "row user");
   row.dataset.id = id;
@@ -39,5 +40,6 @@ export function buildUserRow(item: Item): HTMLElement {
     img.setAttribute("decoding", "async");
     row.appendChild(img);
   }
+  appendRowActions(row, item, env);
   return row;
 }

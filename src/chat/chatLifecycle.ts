@@ -9,6 +9,7 @@
 // the pre-extraction text; only the closure access to the aggregate's own facts
 // became `ctx.*`. No module-scope mutable state anywhere in this family.
 
+import type { BackgroundItemView } from "../wire/protocol.js";
 import { canReplay } from "../protocol/peer.js";
 import type { ProtocolVersion, NegotiatedProtocol } from "../domain/agentProtocol.js";
 import { negotiateProtocol, type NegotiateAttempt } from "../protocol/negotiate.js";
@@ -61,7 +62,7 @@ export type ChatLifecycleCtx = {
   readonly deps: ChatAggregateDeps;
   readonly reducer: Pick<
     ReturnType<typeof createTimelineReducer>,
-    "boundary" | "snapshot" | "closeOpenRuns" | "restore" | "settleEcho" | "invalidatePresentation" | "markToolsCancelRequested"
+    "boundary" | "snapshot" | "closeOpenRuns" | "restore" | "settleEcho" | "invalidatePresentation" | "markToolsCancelRequested" | "setBackgroundTools"
   >;
   readonly watchdog: TurnWatchdog | null;
   readonly health: Pick<
@@ -125,14 +126,20 @@ export type ChatLifecycleCtx = {
   sendNowOffered(): boolean;
   /** Host fact: the Send now control starts pressed. */
   sendNowDefault(): boolean;
+  /** Host fact: the whole chat can be forked now; undefined = never supported. */
+  forkOffered(): boolean | undefined;
+  /** The reported background work, joined with the live rows. */
+  backgroundItems(): readonly BackgroundItemView[];
+  /** A full replay is about to rebuild the session's cursors. */
+  beginCursorReplay(): void;
 };
 
 export type ChatLifecycle = {
   lifecycle(): LifecycleState;
   turn(): TurnState;
   binding(): SessionBinding;
-  /** v2: the latest reported background-work count; 0 = none/not reported. */
-  background(): number;
+  /** v2: the latest reported background-work list, as sent; empty = none/not reported. */
+  background(): readonly unknown[];
   current(): GenerationOwner | undefined;
   isDisposed(): boolean;
   /** True while a load/resume RPC is in flight (the restoration staging window). */
@@ -146,8 +153,8 @@ export type ChatLifecycle = {
   setState(nextLifecycle: LifecycleState, nextTurn: TurnState): void;
   setBinding(next: SessionBinding): void;
   setCreatingSession(next: boolean): void;
-  /** Record the agent's background snapshot; true when the count changed. */
-  noteBackground(count: number): boolean;
+  /** Record the agent's background snapshot; true when the list changed. */
+  noteBackground(list: readonly unknown[]): boolean;
   /** `replay_complete` ends the restore window; true when one was open. */
   endRestoreInFlight(): boolean;
   teardown(cancel?: boolean, reason?: RetirementReason): Promise<void>;
@@ -183,8 +190,8 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   const { replayingSessions, replayCompletedSessions, rootMessageIds } = ctx;
   const { endStallEpisode, raiseCrashMessage, clearCrashMessage, syncRecoveryCardMessage } = ctx.health;
   let lifecycle: LifecycleState = { phase: "initial" };
-  /** v2: latest reported background-work count; omitted/null resets it. */
-  let backgroundCount = 0;
+  /** v2: latest reported background-work list; omitted/null resets it. */
+  let background: readonly unknown[] = [];
   let turn: TurnState = { phase: "idle" };
   let current: GenerationOwner | undefined;
   let generation = 0;
@@ -229,15 +236,17 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   }
   /** The ONE state-publication payload; every field is read at call time. */
   function publishState(): void {
+    const forkOffered = ctx.forkOffered();
     deps.onStateChange({
       lifecycle,
       turn,
       binding,
       creatingSession,
       turnIdentity: liveTurnIdentity(),
-      background: backgroundCount,
+      background: ctx.backgroundItems(),
       sendNowOffered: ctx.sendNowOffered(),
       sendNowDefault: ctx.sendNowDefault(),
+      ...(forkOffered !== undefined ? { forkOffered } : {}),
     });
   }
   function setState(nextLifecycle: LifecycleState, nextTurn: TurnState): void {
@@ -247,7 +256,10 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     lifecycle = nextLifecycle; turn = nextTurn;
     if (lifecycle.phase !== "crashed") clearCrashMessage();
     // A dead connection's background snapshot is no longer a report.
-    if (lifecycle.phase === "crashed" || lifecycle.phase === "error" || lifecycle.phase === "closed") backgroundCount = 0;
+    if (lifecycle.phase === "crashed" || lifecycle.phase === "error" || lifecycle.phase === "closed") {
+      background = [];
+      reducer.setBackgroundTools([]);
+    }
     publishState();
   }
   function setBinding(next: SessionBinding): void {
@@ -296,6 +308,15 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     raiseCrashMessage(crashRowId, crashText);
     agentErrorEvent(deps, owner, stderr);
     void retire(owner, "crash").catch((error) => diagnostic(owner, "cleanup failure", String(error)));
+  }
+  /** The agent ended by itself with code 0. The connection is as dead as after a
+   * crash, so the chat takes the same recoverable state (Reconnect). */
+  function handleCleanExit(owner: GenerationOwner): void {
+    if (owns(owner) && lifecycle.phase === "connecting") {
+      owner.exitedEarly = true; // initialize normally rejects; establish() re-checks
+      return;
+    }
+    handleCrash(owner, "The agent ended by itself (exit code 0).", { code: 0, signal: null });
   }
 
   /** A restore failure is an error line unless it was cancelled, needs sign-in or was superseded. */
@@ -407,6 +428,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
           emitHostRow({ type: "stderr", id: nextRowId("stderr"), text });
         });
         process.onCrash((info) => handleCrash(owner, info.stderr, info));
+        process.onCleanExit?.(() => { if (owner.process === process) handleCleanExit(owner); });
         if (!owns(owner)) {
           void process.kill();
           throw new Error("chat retired before connect");
@@ -445,7 +467,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       }
       const init = negotiated.init;
       const agent = init.agentInfo;
-      // Hand-built initialize seams may omit agentInfo; a real agent always sends it.
+      // A v1 agent may omit agentInfo.
       const shown = (text: string | undefined): string => redactAgentText(oneLine(text ?? "?")).slice(0, 80);
       chatLog(
         deps,
@@ -463,6 +485,10 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       owner.capabilities = init.capabilities;
       deps.telemetry?.event("connect_end", { durationMs: chatNow(deps) - startedAt });
       setState(lifecycleEvent(lifecycle, { type: "connectionEstablished" }, deps), turn);
+      if (owner.exitedEarly === true) {
+        handleCleanExit(owner);
+        return;
+      }
       // establish() also arms the drain so items enqueued
       // BEFORE start() (or before a reconnect) deliver on readiness — a
       // no-op when the queue is empty.
@@ -565,6 +591,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     drainPending(owner);
     const preReplay = reducer.snapshot();
     subagents.beginChildStaging(mode === "load"); // Per-child pre-RPC capture
+    if (mode === "load") ctx.beginCursorReplay();
     const op = { controller: new AbortController() }; owner.operation = op;
     const ownsOperation = () => owns(owner) && owner.operation === op;
     // The restore staging window — replayed child frames
@@ -749,6 +776,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       // success, so the retained transcript is replaced, never duplicated
       // (same-messageId chunks would otherwise append onto retained rows).
       reducer.restore([]);
+      ctx.beginCursorReplay();
       subagents.rootDirected.restore([]);
       rootMessageIds.clear();
     }
@@ -808,9 +836,11 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       deps.onSessionInfo?.({ meta: true });
       const cancelled = cancelledEarly;
       if (cancelled) {
-        // Restoration stays required — a later reconnect can retry it.
+        // An explicit failed restore, so the recovery card offers Retry and
+        // New session; an unsettled binding here would block every action.
         owner.sessionId = undefined;
         owner.pendingUpdates = [];
+        setBinding({ state: "failed-open", sessionId, reason: "error", intent: { kind: "reconnect-restore" } });
         emitHostRow({ type: "notice", id: nextRowId("notice"), text: messageText("session.restore-cancelled") });
         return;
       }
@@ -1007,7 +1037,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     lifecycle: () => lifecycle,
     turn: () => turn,
     binding: () => binding,
-    background: () => backgroundCount,
+    background: () => background,
     current: () => current,
     isDisposed: () => disposed,
     restoreInFlight: () => restoreInFlight,
@@ -1019,10 +1049,10 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     setState,
     setBinding,
     setCreatingSession,
-    noteBackground: (count) => {
-      const previousBackground = backgroundCount;
-      backgroundCount = count;
-      return backgroundCount !== previousBackground;
+    noteBackground: (list) => {
+      const previous = background;
+      background = list;
+      return JSON.stringify(list) !== JSON.stringify(previous);
     },
     endRestoreInFlight: () => {
       if (!restoreInFlight) return false;

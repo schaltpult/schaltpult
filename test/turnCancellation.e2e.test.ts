@@ -61,7 +61,7 @@ function fixture() {
       prompt: [],
       cancel: [],
       authenticate: [],
-      close: [],
+      close: [], fork: [], rewind: [],
       setMode: [],
       setConfigOption: [],
       sessionOptions: [],

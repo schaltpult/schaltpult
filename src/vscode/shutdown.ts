@@ -81,7 +81,12 @@ export function createShutdown(ctx: ShutdownCtx): () => Promise<void> {
       registry.shutdownAll({ kind: "await-retirement" }),
       storeFlushes,
       drain(),
-    ]).then(() => undefined);
+    ]).then(async () => {
+      // Chats still record activity while they close, after the flush above;
+      // a clean store writes nothing.
+      await historyStore.dispose().catch((error) =>
+        log.error(`workspaceState flush failed: ${String(error)}`));
+    });
     void Promise.race([all, deadline.completion]).then(
       () => {
         deadline.cancel(); // early ordinary completion releases the budget timer

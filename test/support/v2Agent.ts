@@ -13,6 +13,7 @@
 //   "diffs"              modify patch + delete + binary diffs
 //   "replace"            whole-message replacement after streamed chunks
 //   "background"         idle state carrying a non-empty background list
+//   "background-list"    idle with a stoppable terminal and a waiting tool call
 //   "terminal"           display terminal: command, chunks, exit 0
 //   "terminal-cancel"    cancellable terminal; exits by signal on terminal/cancel
 //   "tool-cancel"        cancellable tool call; final cancelled on tool_call/cancel
@@ -105,6 +106,8 @@ export type V2AgentOptions = {
   /** `drop-response` transport loss. Default: exit the child process. */
   onDropResponse?: () => void;
   /** Advertise `session.options` and serve `session/options`. */
+  /** Advertise `session.fork`, answer it and `session/rewind`, and replay cursors. */
+  fork?: boolean;
   sessionOptionsCapability?: boolean;
   sessionOptions?: (params: SessionOptionsRequest) => SessionOptionsResponse | Promise<SessionOptionsResponse>;
 };
@@ -155,6 +158,7 @@ function scenarioOf(text: string): string {
   if (value.includes("plans")) return "plans";
   if (value.includes("diffs")) return "diffs";
   if (value.includes("replace")) return "replace";
+  if (value.includes("background-list")) return "background-list";
   if (value.includes("background")) return "background";
   if (value.includes("tools")) return "tools";
   if (value.includes("error-after")) return "error-after";
@@ -175,6 +179,12 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
   const terminalWaiters = new Map<string, (signal: string) => void>();
   const toolWaiters = new Map<string, () => void>();
   const retainedUserMessage = new Map<string, string>();
+  let forkSeq = 0;
+  const forkCursor = (client: AgentContext, sessionId: string, type: string, messageId: string, position: string): Promise<void> =>
+    send(client, sessionId, {
+      sessionUpdate: "cursor_update", cursorId: `${position}-${messageId}`,
+      capabilities: { fork: {}, ...(position === "before" ? { rewind: {} } : {}) }, anchor: { type, messageId, position },
+    } as unknown as SessionUpdate);
   const children = new Map<string, V2ChildRecord>();
   const work = new Map<string, Work>();
   /** V9 (D6): prompts the agent holds while foreground work is active. */
@@ -691,6 +701,40 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       }, 2000);
       return;
     }
+    if (scenario === "background-list") {
+      const watch = { type: "tool_call", toolCallId: "bg-watch" };
+      await stateUpdate(client, sessionId, "running");
+      await send(client, sessionId, {
+        sessionUpdate: "tool_call_update", toolCallId: "bg-server", title: "Start the dev server", kind: "execute",
+        status: "completed", content: [{ type: "terminal", terminalId: "bg-term" }],
+      } as unknown as SessionUpdate);
+      await send(client, sessionId, {
+        sessionUpdate: "terminal_update", terminalId: "bg-term", command: "npm run dev", cwd: "/workspace/project",
+        capabilities: { cancel: {} },
+      } as unknown as SessionUpdate);
+      await send(client, sessionId, {
+        sessionUpdate: "tool_call_update", toolCallId: "bg-watch", title: "Watch deploy logs", kind: "other",
+        status: "pending", capabilities: { cancel: {} },
+      } as unknown as SessionUpdate);
+      await agentChunk(client, sessionId, `agent-${messageSeq}`, "The dev server is up.");
+      const terminalStopped = new Promise<string>((resolve) => { terminalWaiters.set("bg-term", resolve); });
+      const toolStopped = new Promise<void>((resolve) => { toolWaiters.set("bg-watch", resolve); });
+      await stateUpdate(client, sessionId, "idle", "end_turn", undefined, [{ type: "terminal", terminalId: "bg-term" }, watch]);
+      endWork(sessionId, entry);
+      void (async () => {
+        const signal = await terminalStopped;
+        await send(client, sessionId, {
+          sessionUpdate: "terminal_update", terminalId: "bg-term", capabilities: null, exitStatus: { signal },
+        } as unknown as SessionUpdate);
+        await stateUpdate(client, sessionId, "idle", "end_turn", undefined, [watch]);
+        await toolStopped;
+        await send(client, sessionId, {
+          sessionUpdate: "tool_call_update", toolCallId: "bg-watch", capabilities: null, status: "cancelled",
+        } as unknown as SessionUpdate);
+        await stateUpdate(client, sessionId, "idle", "end_turn", undefined, []);
+      })().catch(() => {});
+      return;
+    }
     if (scenario === "terminal") {
       await stateUpdate(client, sessionId, "running");
       await send(client, sessionId, {
@@ -859,6 +903,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
               _meta: { "dev.schaltpult/heldPromptCancel": {} },
             },
             delete: {},
+            ...(options.fork === true ? { fork: {} } : {}),
             additionalDirectories: {},
             ...(options.sessionOptionsCapability === true ? { options: {} } : {}),
           },
@@ -926,6 +971,16 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
         ],
       };
     })
+    .onRequest(methods.agent.session.fork, async ({ params }) => {
+      if (options.fork !== true) throw RequestError.methodNotFound("session/fork");
+      forkSeq += 1;
+      return { sessionId: `${params.sessionId}-fork-${forkSeq}` };
+    })
+    .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
+      if (options.fork !== true) throw RequestError.methodNotFound("session/rewind");
+      await send(client, params.sessionId, { sessionUpdate: "session_rewound", cursorId: params.cursorId } as unknown as SessionUpdate);
+      return {};
+    })
     .onRequest(methods.agent.session.resume, async ({ params, client }) => {
       received.resume.push(params);
       const request = params as { sessionId: string; cwd: string; replayFrom?: { type?: string } };
@@ -945,7 +1000,9 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
           messageId: "history-user-1",
           content: { type: "text", text: retained },
         } as unknown as SessionUpdate);
+        if (options.fork === true) await forkCursor(client, request.sessionId, "user_message", "history-user-1", "before");
         await agentChunk(client, request.sessionId, "history-agent-1", "Replayed answer");
+        if (options.fork === true) await forkCursor(client, request.sessionId, "agent_message", "history-agent-1", "after");
         // Per-session replay: the child's announcement + history are replayed
         // under its own replay_complete; the parent's boundary says nothing
         // about it (SDK header).
@@ -1193,7 +1250,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
 
 /** Child mode: NDJSON over stdio, indistinguishable from a real agent. */
 export function startChild(): AgentConnection {
-  const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1" });
+  const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1", fork: process.env.V2_AGENT_FORK === "1" });
   const stream = ndJsonStream(
     Writable.toWeb(process.stdout) as unknown as WritableStream<Uint8Array>,
     Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,

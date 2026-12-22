@@ -10,6 +10,7 @@ import {
   replacementOutcomeNotice,
   restartConfirmNotice,
   retryFailedNotice,
+  moveReplacementDraft,
   startReplacementSession,
 } from "../../application/chatCommands.js";
 import { RECOVERY_COMMANDS } from "./families.js";
@@ -93,7 +94,6 @@ export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<
         }
         // The unsent draft transfers ONLY after successful creation — a
         // failure preserves the original tab and its draft untouched.
-        const draft = ctx.display.draftOf(intent.chatId);
         const outcome = await startReplacementSession(ctx.deps.chatService, cat, {
           chatId: intent.chatId,
           cwd: entry.cwd,
@@ -110,9 +110,7 @@ export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<
         // The draft transfers only after the new chat exists and holds the view.
         const created =
           ctx.ui().view === "show-chat" && ctx.deps.registry.get(newId) !== undefined;
-        if (created && draft.length > 0) {
-          ctx.display.setDraft(newId, draft);
-          ctx.display.setDraft(intent.chatId, "");
+        if (created && moveReplacementDraft(ctx.display, intent.chatId, newId) !== undefined) {
           ctx.focusChat(newId); // re-push the view so the transferred draft renders
         }
         return;

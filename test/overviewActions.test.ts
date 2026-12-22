@@ -602,7 +602,7 @@ describe("browser per-root action hints (52-04, HEALTH-02)", () => {
       agentName: "demo-agent",
       cwd: "/w",
       chat: {
-        state: () => ({ lifecycle: { phase: "ready" }, turn: root.turn }),
+        state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: root.turn }),
         queuedProjection: () => ({ count: 0 }),
         pendingInteractions: () => [],
         connectionIdentity: () => undefined,

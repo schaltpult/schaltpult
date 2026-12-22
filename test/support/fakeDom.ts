@@ -677,8 +677,12 @@ export function renderer(
       },
       getElementById: (id: string) => find(app, id),
       querySelectorAll: (selector: string) => app.querySelectorAll(selector),
+      addEventListener: () => {},
+      removeEventListener: () => {},
     },
     window: {
+      innerWidth: 1000,
+      innerHeight: 800,
       addEventListener: (type: string, handler: typeof receive) => { if (type === "message") receive = handler; },
       matchMedia: (query: string) => ({
         matches: query.includes("prefers-reduced-motion") && motion.media,

@@ -82,6 +82,7 @@ export function mapPeerCapabilities(raw: unknown): PeerCapabilities {
     ...mapAgentCapabilities(raw),
     sessionDelete: isObject(sessionCaps.delete),
     sessionTitle: isObject(sessionCaps.title),
+    sessionFork: isObject(sessionCaps.fork),
     sessionOptions: isObject(sessionCaps.options),
     additionalDirectories: isObject(sessionCaps.additionalDirectories),
     mcpStdio: true,
@@ -286,7 +287,7 @@ export async function initializeConnection(
   deps: InitializeDeps,
   clientVersion: string,
   profile: ClientProfile = {
-    clientCapabilities: { auth: { terminal: true }, elicitation: { form: {}, url: {} }, subagents: {} },
+    clientCapabilities: { auth: { terminal: true }, elicitation: { form: {}, url: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
     clientInfo: { name: "vscode-schaltpult", version: clientVersion },
   },
 ): Promise<InitializeResult> {
@@ -310,18 +311,19 @@ export async function initializeConnection(
     throw err;
   }
 
-  const info = init.agentInfo;
-  if (!isObject(info) || typeof info.name !== "string" || typeof info.version !== "string") {
-    const err = new MalformedInitializeResponseError("agentInfo.name/version missing");
+  // Optional and nullable in the v1 schema; a present value must be complete.
+  const info = init.agentInfo ?? undefined;
+  if (info !== undefined && (!isObject(info) || typeof info.name !== "string" || typeof info.version !== "string")) {
+    const err = new MalformedInitializeResponseError("agentInfo.name/version malformed");
     conn.close(err);
     throw err;
   }
 
-  deps.logLine?.(`${info.name} ${info.version}`);
+  if (info !== undefined) deps.logLine?.(`${info.name} ${info.version}`);
 
   return {
     protocolVersion: init.protocolVersion,
-    agentInfo: { name: info.name, version: info.version },
+    ...(info !== undefined ? { agentInfo: { name: info.name, version: info.version } } : {}),
     capabilities: mapPeerCapabilities(init.agentCapabilities),
     authMethods: parseAuthMethods(init.authMethods),
   };

@@ -16,11 +16,11 @@ import {
   replacementOutcomeNotice,
   restartConfirmNotice,
   retryFailedNotice,
+  moveReplacementDraft,
   startReplacementSession,
 } from "../../application/chatCommands.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
-import type { RetainedDraft } from "../../application/stoppedWork.js";
 import type { CatalogEntry } from "../../discovery/catalog.js";
 import type { ConversationRecovery } from "../../host/conversationRecovery.js";
 import { errorMessage } from "../../util/errorMessage.js";
@@ -80,7 +80,6 @@ export type ChatTurnRecoveryHandlersCtx = {
   readonly log: Log;
   readonly recoveryCtl: ConversationRecovery;
   readonly loadOverlays: ReadonlyMap<string, string>;
-  draftOfChat(chatId: string): RetainedDraft;
   postAgents(force?: boolean): void;
   postTurnHealthNow(chatId: string): void;
   postRecovery(chatId: string): void;
@@ -141,7 +140,6 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
       ctx.postRecovery(chatId);
       return;
     }
-    const draft = ctx.draftOfChat(chatId);
     ctx.runSafely("recovery/new-session-confirm", (async () => {
       if (!runtime.beginLaunch(agentDefinition.name)) {
         if (ctx.state.lease !== "active") return;
@@ -171,11 +169,11 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
         if (ctx.state.lease !== "active") return;
         const started = outcome.chatId;
         const created = ctx.state.view === "show-chat" && ctx.state.focusedChatId === started && activated.registry.get(started) !== undefined;
-        if (!created || draft.kind !== "present") return;
+        if (!created) return;
         // Transfer exactly once, after the host confirmed the new chat.
-        ctx.state.viewContext.displayStore.setDraft(started, draft.text);
-        ctx.state.viewContext.displayStore.setDraft(chatId, "");
-        ctx.send({ t: "tab/restore", chatId: started, draft: draft.text, draftRevision: ctx.state.viewContext.displayStore.draftRevisionOf(started), ...ctx.viewportExtras(started) });
+        const draft = moveReplacementDraft(ctx.state.viewContext.displayStore, chatId, started);
+        if (draft === undefined) return;
+        ctx.send({ t: "tab/restore", chatId: started, draft, draftRevision: ctx.state.viewContext.displayStore.draftRevisionOf(started), ...ctx.viewportExtras(started) });
       } catch (error) {
         if (ctx.state.lease === "active") {
           ctx.send(noticeFrame("recovery.new-session-failed", { reason: errorMessage(error) }, { chatId, tone: "error" }));
