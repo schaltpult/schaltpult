@@ -89,3 +89,8 @@ configuration, troubleshooting and the security model live at
 - [Configuration](https://schaltpult.github.io/reference/configuration/)
 - [Security and sandboxing](https://schaltpult.github.io/security/)
 - [Troubleshooting](https://schaltpult.github.io/guides/troubleshooting/)
+
+## Links
+
+- [Repository](https://github.com/schaltpult/schaltpult)
+- [Website](https://schaltpult.github.io/)

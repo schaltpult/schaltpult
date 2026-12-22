@@ -7,8 +7,9 @@
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
-    "url": "https://example.invalid/schaltpult"
+    "url": "https://github.com/schaltpult/schaltpult"
   },
+  "homepage": "https://schaltpult.github.io/",
   "private": true,
   "devEngines": {
     "runtime": {
