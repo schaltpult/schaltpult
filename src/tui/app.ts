@@ -64,6 +64,7 @@ const RESTART_TIMEOUT_MS = 20_000;
 const FAILURE_LINES = 12;
 const CURRENT_DIRECTORY = "current-directory";
 const OTHER_DIRECTORY = "other-directory";
+const ADD_PROJECT = "add-project";
 /** Never an agent's key. */
 const OTHER_PROJECT = "\u0000other-project";
 
@@ -383,36 +384,54 @@ export function createApp(options: AppOptions): App {
       { id: OTHER_DIRECTORY, label: "Open another directory…", detail: local ? "On this computer" : "On the server" },
     ]);
     const back = cameFrom;
-    goBack = back === undefined ? undefined : () => {
-      newChatNext = false;
-      run(async () => { await leaving; if (!over) showChat(at, back); });
-    };
+    goBack = back === undefined ? undefined : () => returnTo(at, back);
     show(page("Schaltpult", new VStack([
       { component: new TextBlock(() => [problem !== undefined ? theme.error(problem) : local && !own ? theme.dim(`Using the server that already runs at ${at.origin}`) : ""]), shrink: 0 },
       { component: list, basis: 0, grow: 1 },
     ])), list);
   }
 
+  /** Back to the project that was left for a choice. */
+  function returnTo(at: ServerLink, project: Project): void {
+    newChatNext = false;
+    run(async () => { await leaving; if (!over) showChat(at, project); });
+  }
+
   function askDirectory(at: ServerLink, projects: readonly ListedProject[]): void {
     goBack = () => showProjects(at, projects);
+    askPath("Schaltpult", undefined, value => enterProject(at, () => openDirectory(at, value), projects));
+  }
+
+  /** A directory becomes a saved project when it is opened. */
+  function askNewProject(at: ServerLink, back: Project, problem?: string): void {
+    goBack = () => returnTo(at, back);
+    askPath("Add a project", problem, value => enterProject(at, () => openDirectory(at, value), undefined, reason => askNewProject(at, back, reason)));
+  }
+
+  function askPath(heading: string, problem: string | undefined, enter: (directory: string) => Promise<void>): void {
     prompt.ask({
       intro: [local ? "Which directory on this computer?" : "Which directory on the server?"],
       label: "Absolute path",
+      ...(problem === undefined ? {} : { problem }),
       answer: value => {
         showWait("Opening the project…");
-        run(() => enterProject(at, () => openDirectory(at, value.trim()), projects));
+        run(() => enter(value.trim()));
       },
     });
-    show(page("Schaltpult", prompt), prompt);
+    show(page(heading, prompt), prompt);
   }
 
-  async function enterProject(at: ServerLink, open: () => Promise<Project>, listed?: readonly ListedProject[]): Promise<void> {
+  /** `refused` says where to go on when the project cannot be opened; without
+   * it that is the list of projects. */
+  async function enterProject(at: ServerLink, open: () => Promise<Project>, listed?: readonly ListedProject[], refused?: (reason: string) => void): Promise<void> {
     let project: Project;
     try {
       project = await open();
     } catch (error) {
       if (over) return;
-      return showProjects(at, listed ?? await listProjects(at), cleanLine(errorMessage(error)));
+      const reason = cleanLine(errorMessage(error));
+      if (refused !== undefined) return refused(reason);
+      return showProjects(at, listed ?? await listProjects(at), reason);
     }
     if (over) return;
     // Coming back while the server still counts the old connection would begin
@@ -828,9 +847,19 @@ export function createApp(options: AppOptions): App {
             run: () => { if (projectId !== client.project.projectId) switchProject(at, { projectId }); },
           };
         }),
+        { id: ADD_PROJECT, label: "Add project…", run: () => addProject(client) },
         { id: OTHER_DIRECTORY, label: "Another directory…", run: () => showOtherProjects(false) },
       ],
     }]);
+  }
+
+  function addProject(client: TuiClient): void {
+    if (chat === undefined || link === undefined) return;
+    const at = link;
+    cameFrom = client.project;
+    newChatNext = false;
+    leaveChat();
+    askNewProject(at, client.project);
   }
 
   function showOtherProjects(newChat: boolean): void {

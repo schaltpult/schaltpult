@@ -373,7 +373,7 @@ export const TUTORIALS = {
         title: "See the agents of all projects",
         image: "Chats of two projects",
         body:
-          "To work in a second project, press <Kbd>F3</Kbd>, choose **Another directory…** and enter its path. The chat list then has a header for every project with a running chat, and the **Agents** pane has one for every saved project. A chat that waits for your answer says so, in whatever project it is.",
+          "To add a second project, press <Kbd>F3</Kbd>, choose **Add project…** and enter the full path of its directory. The client saves the project and goes to it. The chat list then has a header for every project with a running chat, and the **Agents** pane has one for every saved project. A chat that waits for your answer says so, in whatever project it is.",
       },
       {
         id: "16-switch-project",

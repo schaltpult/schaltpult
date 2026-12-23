@@ -249,6 +249,37 @@ describe("terminal client: several projects", function () {
     assert.equal(terminal.written().includes("\x1b[31mtop"), false, "a branch name cannot control the terminal");
   });
 
+  it("adds a project from the list of projects, asks again for a wrong path, and Esc goes back", async () => {
+    const added = join(server.runtime.root, "added-place");
+    await mkdir(added);
+    tui = joinTui(server, { rows: 30, columns: 120 });
+    const { terminal } = tui;
+    const here = `${basename(server.projectDir)} ▾`;
+    const add = async (): Promise<void> => {
+      await terminal.waitForText("▸ other-place");
+      terminal.press(KEYS.f3);
+      await terminal.waitForText("Add project…");
+      await terminal.click("Add project…");
+      await terminal.waitForText(/Add a project[\s\S]*Absolute path/);
+    };
+    await add();
+    terminal.press(KEYS.escape);
+    await terminal.waitForText(here);
+    await terminal.waitForText("Connected");
+    await add();
+    terminal.type(join(added, "nowhere"));
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Add a project[\s\S]*This directory does not exist\.[\s\S]*Absolute path/);
+    terminal.type(added);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/^added-place ▾[\s\S]*Connected/);
+    terminal.press(KEYS.f3);
+    await terminal.waitForText("Add project…");
+    await terminal.click(server.projectDir);
+    await terminal.waitForText(here);
+    await terminal.waitForText("▾ added-place");
+  });
+
   it("says that a chat elsewhere waits, and goes there from the menu", async () => {
     await server.startChat("here");
     const { tab, chatId, projectId } = await chatElsewhere();

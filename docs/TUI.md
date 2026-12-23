@@ -91,7 +91,9 @@ tunnel or a VPN; the rules in `docs/WEBAPP.md` (**Authorization**) apply.
 
 The client lists the server's saved projects and offers the current directory
 and another path. In a project, `F3` or a click on the top line opens the list of
-projects below that line; "Another directory…" leads back to the start page, from
+projects below that line. "Add project…" there asks for the path of a directory,
+saves it as a project and opens it; a refused path is asked again, and `Esc`
+returns to the project you came from. "Another directory…" leads back to the start page, from
 where `Esc` returns to the project. Chats keep running. One client shows one project at a time. Coming back to a
 project shows the chat and the drafts you left there, as long as the client and
 the server run. A draft that the server no longer has is among the unsent texts.

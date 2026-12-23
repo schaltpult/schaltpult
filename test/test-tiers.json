@@ -8,7 +8,7 @@
   ],
   "counts": {
     "P": 1966,
-    "E": 6917,
+    "E": 6918,
     "R": 388
   },
   "defaulted": [],
@@ -10568,6 +10568,7 @@
     },
     "test/tuiProjects.test.ts": {
       "terminal client: several projects > F7 goes from a chat that waits to the one of the other project, and back": "E",
+      "terminal client: several projects > adds a project from the list of projects, asks again for a wrong path, and Esc goes back": "E",
       "terminal client: several projects > comes back to the same chat with its draft, and keeps no second copy of the draft": "E",
       "terminal client: several projects > counts the subagents of another project, or lists them all": "E",
       "terminal client: several projects > does not start the agent chosen for a project that was left before it was there": "E",

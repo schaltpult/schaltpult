@@ -112,10 +112,8 @@ export async function openOtherProject(session: TuiGallerySession): Promise<void
   const directory = join(session.root, OTHER_PROJECT_NAME);
   await writeDemoProject(directory);
   press(KEYS.f3);
-  await waitFor("Another directory…");
-  await click("Another directory…");
-  await waitFor("Open another directory…");
-  await click("Open another directory…");
+  await waitFor("Add project…");
+  await click("Add project…");
   await waitFor("Absolute path");
   await type(directory, 0);
   press(KEYS.enter);
