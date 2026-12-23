@@ -2,7 +2,7 @@
 // (webapp.shot.ts, mobile.shot.ts): a temp demo project, agent catalog,
 // state dir and an authorized browser context with the theme preset and a
 // frozen clock. Run through `npm run screenshots:*`.
-import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Cookie, type Page } from "@playwright/test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,9 +39,48 @@ export type WebappGallerySession = {
   page: Page;
   root: string;
   project: string;
+  stateDir: string;
   url: string;
   dispose(): Promise<void>;
 };
+
+type PageOptions = Omit<WebappGalleryOptions, "demoEnv">;
+
+/** A browser context with the theme preset, on `url`. */
+async function openPage(browser: Browser, url: string, options: PageOptions, cookies: Cookie[] = []): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({
+    viewport: options.viewport,
+    ...(options.deviceScaleFactor !== undefined ? { deviceScaleFactor: options.deviceScaleFactor } : {}),
+    ...(options.isMobile ? { isMobile: true } : {}),
+    ...(options.hasTouch ? { hasTouch: true } : {}),
+    colorScheme: options.scheme,
+    locale: "en-US",
+    timezoneId: "UTC",
+  });
+  try {
+    await context.addCookies(cookies);
+    await context.addInitScript(theme => {
+      try { localStorage.setItem("schaltpult.theme", theme); } catch { /* about:blank */ }
+    }, THEME[options.scheme]);
+    await context.clock.install({ time: CLOCK_START });
+    const page = await context.newPage();
+    await page.goto(url);
+    if (options.viewportMeta !== undefined) {
+      await page.evaluate(meta => document.querySelector('meta[name="viewport"]')?.setAttribute("content", meta), options.viewportMeta);
+    }
+    return { context, page };
+  } catch (error) {
+    await context.close().catch(() => {});
+    throw error;
+  }
+}
+
+/** Another device on the server of `session`, signed in with the same session. */
+export async function joinWebappGallery(browser: Browser, session: WebappGallerySession, options: PageOptions): Promise<{ context: BrowserContext; page: Page }> {
+  const joined = await openPage(browser, new URL(session.url).origin, options, await session.context.cookies());
+  await expect(joined.page.locator("#app")).toHaveAttribute("data-state", "authorized");
+  return joined;
+}
 
 /** Start the demo server and open an authorized, theme-preset page at `viewport`. */
 export async function openWebappGallery(browser: Browser, options: WebappGalleryOptions): Promise<WebappGallerySession> {
@@ -71,30 +110,14 @@ export async function openWebappGallery(browser: Browser, options: WebappGallery
     await rm(root, { recursive: true, force: true });
   };
   try {
-    context = await browser.newContext({
-      viewport: options.viewport,
-      ...(options.deviceScaleFactor !== undefined ? { deviceScaleFactor: options.deviceScaleFactor } : {}),
-      ...(options.isMobile ? { isMobile: true } : {}),
-      ...(options.hasTouch ? { hasTouch: true } : {}),
-      colorScheme: options.scheme,
-      locale: "en-US",
-      timezoneId: "UTC",
-    });
-    await context.addInitScript(theme => {
-      try { localStorage.setItem("schaltpult.theme", theme); } catch { /* about:blank */ }
-    }, THEME[options.scheme]);
-    await context.clock.install({ time: CLOCK_START });
-    const page = await context.newPage();
-    await page.goto(server.url);
-    if (options.viewportMeta !== undefined) {
-      await page.evaluate(meta => document.querySelector('meta[name="viewport"]')?.setAttribute("content", meta), options.viewportMeta);
-    }
+    let page: Page;
+    ({ context, page } = await openPage(browser, server.url, options));
     if (options.freezeClock !== false) await context.clock.pauseAt(CLOCK_PAUSED);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(page.locator("[data-role='chat-empty-recent']")).toHaveCount(1);
     // No project yet, so the running-agents list never loads: drop its placeholder line.
     await page.locator(".overview-empty").evaluateAll(nodes => nodes.forEach(node => { node.textContent = ""; }));
-    return { context, page, root, project, url: server.url, dispose };
+    return { context, page, root, project, stateDir, url: server.url, dispose };
   } catch (error) {
     await dispose();
     throw error;

@@ -282,7 +282,7 @@ export function createApp(root: HTMLElement): WebappApp {
       onRestore,
     }),
     composer: {
-      text: () => presentedComposer()?.value,
+      text: chatId => chatId === session.currentChatId ? presentedComposer()?.value : undefined,
       focusEnd: () => {
         const input = presentedComposer();
         if (input === null) return;
@@ -799,7 +799,10 @@ export function createApp(root: HTMLElement): WebappApp {
     sessionStorage,
     bootFragment: () => location.hash.slice(1),
     clearBootFragment: () => history.replaceState(null, "", location.pathname + location.search),
-    setConnection: state => shell.setConnection(state),
+    setConnection: state => {
+      shell.setConnection(state);
+      chatView?.setConnectionLive(state === "live");
+    },
     agentManagementOpen: () => shell.drawerKey() === "agent-management",
     localStatus,
     localDraft,

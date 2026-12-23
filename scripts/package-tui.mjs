@@ -1,5 +1,6 @@
 // Package the terminal client together with the server it starts into a tarball
-// in artifacts/. Run `npm run package:tui` (builds first). Linux only.
+// in artifacts/. Run `npm run package:tui` (builds first). The bundle is
+// plain JavaScript, so one tarball serves every platform.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,8 @@ exec node "$(dirname "$(readlink -f "$0")")/../tui/main.js" "$@"
 
 const README = `# Schaltpult in the terminal
 
-Needs Linux and Node 24 or newer. Start it with \`bin/schaltpult-tui\`;
+Needs Node 24 or newer. Tested on Linux; macOS is expected to work but is
+untested; on Windows use WSL2. Start it with \`bin/schaltpult-tui\`;
 \`--help\` lists the options and F1 shows the keys.
 
 It uses the Schaltpult server that already runs on this computer, or starts its
@@ -29,7 +31,7 @@ for (const file of ["dist/tui/main.js", "dist/server/main.js", "dist/webapp/main
 const name = `schaltpult-tui-${buildVersion(root)}`;
 const artifacts = resolve(root, "artifacts");
 mkdirSync(artifacts, { recursive: true });
-const out = join(artifacts, `${name}-linux.tar.gz`);
+const out = join(artifacts, `${name}.tar.gz`);
 const stage = mkdtempSync(join(tmpdir(), "schaltpult-tui-"));
 try {
   for (const part of ["tui", "server", "webapp"]) cpSync(resolve(root, "dist", part), join(stage, name, part), { recursive: true });

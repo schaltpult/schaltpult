@@ -20,7 +20,7 @@ const MOVE_MS_PER_PX = 0.9;
 /** Touch taps have no pointer glide, so give each one a readable beat. */
 const TAP_DELAY_MS = 450;
 
-export type VideoSurface = "webapp" | "mobile" | "vscode" | "tui";
+export type VideoSurface = "tour" | "webapp" | "mobile" | "vscode" | "tui";
 
 /** One clip per surface and colour scheme; the website hero plays the clip
  * that matches the site theme. */
@@ -85,13 +85,20 @@ const MOBILE_METRICS: OverlayMetrics = {
   ripple: { size: 16 },
 };
 
+export type ClickOptions = {
+  /** Where the target appears in the recorded page, when it lives on another page. */
+  at?: { x: number; y: number };
+  /** Tap: a larger ripple and no pointer. Defaults to the recorded surface. */
+  touch?: boolean;
+};
+
 export type Video = {
   readonly path: string;
   /** Replace the visible lower-third caption. */
   caption(text: string, options?: { side?: "left" | "right" }): Promise<void>;
   pause(ms: number): Promise<void>;
   /** Glide the pointer to the locator (desktop) or tap it (mobile) and show a ripple. */
-  click(locator: Locator): Promise<void>;
+  click(locator: Locator, options?: ClickOptions): Promise<void>;
   /** Glide the pointer to `from`, press, drag to `to` and release. */
   drag(from: { x: number; y: number }, to: { x: number; y: number }): Promise<void>;
   /** Fade in the closing card, hold it, and leave it on the last frame. */
@@ -174,6 +181,13 @@ async function moveCursorTo(page: Page, x: number, y: number): Promise<void> {
     cursor.style.transform = `translate(${x}px, ${y}px)`;
     animation.cancel();
   }, { id: OVERLAY_ID, x, y, duration });
+}
+
+async function hideCursor(page: Page): Promise<void> {
+  await page.evaluate(id => {
+    const cursor = document.querySelector<HTMLElement>(`#${id} [data-sp-cursor]`);
+    if (cursor !== null) cursor.style.visibility = "hidden";
+  }, OVERLAY_ID);
 }
 
 async function setCursorPosition(page: Page, x: number, y: number): Promise<void> {
@@ -268,16 +282,20 @@ export async function startVideo(page: Page, surface: VideoSurface, scheme: Sche
     pause(ms: number): Promise<void> {
       return page.waitForTimeout(ms);
     },
-    async click(locator: Locator): Promise<void> {
+    async click(locator: Locator, options = {}): Promise<void> {
+      const touch = options.touch ?? metrics.touch;
       await locator.scrollIntoViewIfNeeded();
       const box = await locator.boundingBox();
       if (box === null) throw new Error("click target has no bounding box");
-      const x = Math.round(box.x + box.width / 2);
-      const y = Math.round(box.y + box.height / 2);
-      if (!metrics.touch) await moveCursorTo(locator.page(), x, y);
+      const x = Math.round(options.at?.x ?? box.x + box.width / 2);
+      const y = Math.round(options.at?.y ?? box.y + box.height / 2);
+      if (!touch) await moveCursorTo(page, x, y);
+      else await hideCursor(page);
+      // A tap on a phone within a larger picture needs a larger ripple to be seen.
+      const ripple = clickRipple(page, x, y, touch && !metrics.touch ? 36 : metrics.ripple.size);
       await locator.click();
-      await clickRipple(locator.page(), x, y, metrics.ripple.size);
-      if (metrics.touch) await page.waitForTimeout(TAP_DELAY_MS);
+      await ripple;
+      if (touch) await page.waitForTimeout(TAP_DELAY_MS);
     },
     async drag(from, to): Promise<void> {
       await moveCursorTo(page, from.x, from.y);

@@ -88,13 +88,13 @@ async function writeIfChanged(page: Page, path: string, shot: Buffer, label: str
 }
 
 /** Thumbnail aspect (width / height) of the focus crop; the gallery cards are 16:10. */
-const FOCUS_ASPECT = 1.6;
+export const FOCUS_ASPECT = 1.6;
 const FOCUS_PADDING = 28;
 /** Crops stay readable at ~370px card width: wider or taller targets are cut, not scaled down. */
 const FOCUS_MAX_WIDTH = 1120;
 const FOCUS_MAX_HEIGHT = FOCUS_MAX_WIDTH / FOCUS_ASPECT;
 
-type Box = { x: number; y: number; width: number; height: number };
+export type Box = { x: number; y: number; width: number; height: number };
 
 /** Union box of the targets, padded. A target wider than FOCUS_MAX_WIDTH keeps its left edge, one taller
  * than FOCUS_MAX_HEIGHT its top edge; the result is grown to the thumbnail aspect inside the viewport. */
@@ -139,8 +139,13 @@ export async function saveShot(page: Page, surface: Surface, scheme: Scheme, id:
     console.log(`[${collection}] ${surface}/${scheme}/${id}: focus region not found, thumbnail skipped`);
     return;
   }
+  await saveFocus(page, surface, scheme, id, collection, clip);
+}
+
+/** Write the thumbnail `<id>.focus.png`: the part `clip` of the page. */
+export async function saveFocus(page: Page, surface: Surface, scheme: Scheme, id: string, collection: ShotCollection, clip: Box): Promise<void> {
   const crop = await page.screenshot({ animations: "disabled", caret: "hide", clip });
-  await writeIfChanged(page, path.replace(/\.png$/, ".focus.png"), crop, `[${collection}] ${surface}/${scheme}/${id}.focus`);
+  await writeIfChanged(page, shotPath(surface, scheme, id, collection).replace(/\.png$/, ".focus.png"), crop, `[${collection}] ${surface}/${scheme}/${id}.focus`);
 }
 
 /** A small, realistic project for the agent to "work" on. */

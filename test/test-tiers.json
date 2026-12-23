@@ -8,7 +8,7 @@
   ],
   "counts": {
     "P": 1967,
-    "E": 6776,
+    "E": 6806,
     "R": 388
   },
   "defaulted": [],
@@ -2588,6 +2588,7 @@
     },
     "test/chatComforts.test.ts": {
       "a chat as Markdown > offers nothing without a message, and a name every file system takes": "P",
+      "a chat as Markdown > starts a new list under a heading when a row between tools had no text": "E",
       "a chat as Markdown > writes both sides and one line per tool, without output, logs or reasoning": "P",
       "a message in an editor tab > keeps the text in the tab when the box cannot take it": "P",
       "a message in an editor tab > puts the saved text into the box without the editor's last line break": "P",
@@ -6775,6 +6776,12 @@
       "promptQueue next rows (queue-steer §5.3/§7.1) > projects handoff, then next rows, then queued rows; count is queued only": "E",
       "promptQueue next rows (queue-steer §5.3/§7.1) > remove accepts next ids with the next-removed delta and keeps Clear all queued-only": "E"
     },
+    "test/promptSearchPanel.test.ts": {
+      "search earlier messages panel > keeps working where there is no connection attribute (VS Code)": "E",
+      "search earlier messages panel > leaves a shown answer usable when the connection is lost": "E",
+      "search earlier messages panel > says the connection is gone while waiting and asks again when it returns": "E",
+      "waiting banner over the transcript panels > shows the same banner in both panels while an answer is pending": "E"
+    },
     "test/protocol.test.ts": {
       "captured-body protocol frames (54-02) > carries exactly the bounded inert answer facts (diff and raw variants)": "E"
     },
@@ -6931,6 +6938,11 @@
     "test/readingPositionReplay.test.ts": {
       "reading position across a snapshot replay (UI refresh stage 4) > native: the shipped row-top restore is untouched": "E",
       "reading position across a snapshot replay (UI refresh stage 4) > refreshed: a replay keeps the reader's exact intra-row offset": "P"
+    },
+    "test/receiptsChatText.test.ts": {
+      "receipts feature: the send's own chat text > accepts an unchanged send in another chat whose box is not displayed": "E",
+      "receipts feature: the send's own chat text > does not accept a changed text in the send's chat because another chat holds the old text": "E",
+      "receipts feature: the send's own chat text > keeps the displayed chat's comparison unchanged": "E"
     },
     "test/receiptsFeature.test.ts": {
       "receipts feature: resume push settles the pending composer send > a receipt for another action or chat changes nothing": "E",
@@ -10317,6 +10329,12 @@
       "terminal client > signs in by password without showing it, and opens a chat that is also open in the browser": "E",
       "terminal client > stays usable from 40 to 200 columns, and says so when it is too small": "E"
     },
+    "test/tuiBox.test.ts": {
+      "keeps the frame at exactly the requested width for a cut plain title": "E",
+      "keeps the frame at exactly the requested width for a cut wide title": "E",
+      "keeps the frame at exactly the requested width for a plain title": "E",
+      "keeps the frame at exactly the requested width for a wide title": "E"
+    },
     "test/tuiChat.test.ts": {
       "terminal client: chats > asks before it stops a working chat, and keeps it by default": "E",
       "terminal client: chats > asks for permission without taking the keyboard, and records the answer": "E",
@@ -10355,6 +10373,13 @@
       "terminal client: comforts > stops saving messages and removes the saved ones": "E",
       "terminal client: comforts > writes the message in the editor, and keeps the text when the editor fails": "E"
     },
+    "test/tuiComposerSettlement.test.ts": {
+      "terminal composer: settling a send of a chat left behind > keeps a refused text, shows it on return and brings the server draft up to date": "E",
+      "terminal composer: settling a send of a chat left behind > keeps a stored text when its chat stopped while away": "E",
+      "terminal composer: settling a send of a chat left behind > keeps an unconfirmed text when the connection was lost while away": "E",
+      "terminal composer: settling a send of a chat left behind > removes the stored text when it was accepted while away and does not bring it back": "E",
+      "terminal composer: settling a send of a chat left behind > shows the server's draft on return instead of the stored text": "E"
+    },
     "test/tuiGuards.test.ts": {
       "terminal client guards > a click cannot answer a question that has just appeared, also without the focus": "P",
       "terminal client guards > an undelivered message is asked for once after a reconnect, and a gone chat is named": "P",
@@ -10390,6 +10415,13 @@
       "terminal client: menu and mouse > takes the clipboard image from the terminal where no desktop is": "E",
       "terminal client: menu and mouse > tells the terminal what the agents do": "E",
       "terminal client: menu and mouse > two clients do not lose each other's kept texts": "E"
+    },
+    "test/tuiOfflineCommands.test.ts": {
+      "terminal client: offline commands and pending picks > clears a pending pick when the connection stops being live": "E",
+      "terminal client: offline commands and pending picks > keeps the composer text when its chat ended while the tab was away": "E",
+      "terminal client: offline commands and pending picks > says nothing changed for a chosen offline command, keeps background edits silent, and keeps the send refusal": "E",
+      "terminal client: offline commands and pending picks > sends once the connection is live again and does not tell": "E",
+      "terminal client: offline commands and pending picks > tells for an offline project command too": "E"
     },
     "test/tuiOptions.test.ts": {
       "terminal client options > connects to a named server and leaves its paths alone": "P",
@@ -10458,6 +10490,12 @@
       "shared client rules > finds code blocks in lists, with longer fences and while they are written": "P",
       "shared client rules > names agents by their display name and says what they run": "E",
       "shared client rules > text to decide on shows what would be invisible": "E"
+    },
+    "test/tuiStoredFiles.test.ts": {
+      "terminal client: stored view settings and unsent texts > does not lose another client's view choice": "E",
+      "terminal client: stored view settings and unsent texts > reads only the changed field from what is on disk": "E",
+      "terminal client: stored view settings and unsent texts > still saves kept texts after the file was damaged": "E",
+      "terminal client: stored view settings and unsent texts > still saves view settings after the file was damaged": "E"
     },
     "test/turnCancellation.e2e.test.ts": {
       "turn cancellation e2e > crash during cancelRequested releases UI and pending requests without false cancellation; Reconnect isolates late results": "P",
@@ -10581,6 +10619,9 @@
     "test/usageNewSession.test.ts": {
       "usage_update during a new session's live turn (panel-level) > posts session-meta with the usage while the turn runs": "E",
       "usage_update in a new session's first turn > reaches latestUsage and onSessionInfo": "E"
+    },
+    "test/usageText.test.ts": {
+      "usage text > reads the borders around a thousand and a million as one value": "E"
     },
     "test/verifyVsixRoute.test.ts": {
       "installed VSIX route helper > prints quoted isolated commands and an unperformed result": "E",
@@ -10772,6 +10813,10 @@
       "webapp login feature (compiled module via shared fakeDom) > posts strict JSON to the password route with the typed credentials": "E",
       "webapp login feature (compiled module via shared fakeDom) > textOf keeps the form copy local (no catalog lookup) and the submit control names Sign in": "E"
     },
+    "test/webappOfflinePicks.test.ts": {
+      "web app option picks and connection state > clears a pending pick when the connection stops being live": "E",
+      "web app option picks and connection state > does not emit or show a pending pick while the connection is not live": "E"
+    },
     "test/webappPasswordAuthApp.test.ts": {
       "webapp password sign-in app flow (compiled createApp via shared fakeDom) > 401 carrying password login shows the login surface, keeps data-state unauthorized, suppresses the line and focuses the username": "E",
       "webapp password sign-in app flow (compiled createApp via shared fakeDom) > 401 without password login keeps today's empty surface and not-authorized line (empty loginMethods)": "E",
@@ -10813,6 +10858,7 @@
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a socket drop during a settings save clears the pending status and in-flight key so saving works again": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a socket drop during launcher Start reopens the pre-start launcher without replaying the start": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > an offline welcome/click releases its start locally and the re-presented old chat gets no first message": "P",
+      "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > an open prompt search says the connection is gone and asks again once it is live": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > connection loss releases the pending request so the reconnected host-chosen show-chat is accepted": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > ending a chat drops its page-side tool records and changed-file marks": "E"
     },

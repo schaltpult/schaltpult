@@ -8,6 +8,7 @@ import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
 import { mountDiffRow, type DiffSurface } from "./toolDiff.js";
 import type { ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
+import { createWaitingBanner, type WaitingBanner } from "./waitingBanner.js";
 
 /** More files than this start folded. */
 const OPEN_FILES = 5;
@@ -43,7 +44,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
   let root: HTMLElement | undefined;
   let waiting = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let refs: { summary: HTMLElement; banner: HTMLElement; list: HTMLElement; failed: HTMLElement } | undefined;
+  let refs: { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement } | undefined;
   /** What the user chose, by file; it outlives closing the panel. */
   const choices = new Map<string, boolean>();
   let sections = new Map<string, Section>();
@@ -135,7 +136,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     refs.summary.textContent = review.files.length === 0 ? "" : reviewSummary(review);
     refs.failed.textContent = failedEditsText(review.failed);
     refs.failed.hidden = review.failed === 0;
-    refs.banner.hidden = !waiting;
+    refs.banner.setWaiting(waiting);
     const next = new Map<string, Section>();
     for (const file of review.files) {
       const signature = JSON.stringify([file.kind, file.edits]);
@@ -172,10 +173,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     back.textContent = REVIEW_COPY.back;
     back.addEventListener("click", close);
     head.append(title, summary, back);
-    const banner = h("p", "review-waiting");
-    banner.dataset.role = "review-waiting";
-    banner.setAttribute("role", "status");
-    banner.textContent = REVIEW_COPY.waiting;
+    const banner = createWaitingBanner(waiting);
     const scope = h("p", "review-note");
     scope.textContent = REVIEW_COPY.scope;
     const failed = h("p", "review-note");
@@ -184,7 +182,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     empty.textContent = REVIEW_COPY.empty;
     const scroller = h("div", "review-scroll");
     scroller.append(scope, failed, empty, list);
-    el.append(head, banner, scroller);
+    el.append(head, banner.el, scroller);
     el.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -230,7 +228,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     },
     setWaiting(next) {
       waiting = next;
-      if (refs !== undefined) refs.banner.hidden = !waiting;
+      refs?.banner.setWaiting(waiting);
     },
     dispose: unmount,
   };

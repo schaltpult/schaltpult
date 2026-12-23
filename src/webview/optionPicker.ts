@@ -32,7 +32,8 @@ const STAR_CLASS = "model-picker-star";
 const FAVORITES_GROUP = "Favorites";
 
 interface OptionPickerIntents {
-  select(configId: string, value: string): void;
+  /** Returns false when the choice did not go out, so the label stays. */
+  select(configId: string, value: string): boolean | void;
 }
 
 /** Present only when the picker offers favorites; absence disables stars,
@@ -343,7 +344,10 @@ function selectText(input: HTMLInputElement): void {
 }
 
 function commit(inst: OptionPickerInstance, value: PickerValue): void {
-  inst.intents.select(inst.picker.id, value.value);
+  if (inst.intents.select(inst.picker.id, value.value) === false) {
+    closeList(inst);
+    return;
+  }
   inst.input.value = value.label;
   closeList(inst, true);
 }

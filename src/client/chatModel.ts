@@ -387,6 +387,12 @@ export function applyOptionError(model: ChatModel, frame: HostFrame<"option-erro
   return true;
 }
 
+/** The connection stopped being live: a pick whose answer was lost is not
+ * pending any more. */
+export function clearPendingPicks(model: ChatModel): void {
+  model.session.pendingPicks = {};
+}
+
 export function applyLoadOverlay(model: ChatModel, frame: HostFrame<"load/overlay">): boolean {
   if (!showsChat(model, frame.chatId)) return false;
   model.session.loadOverlay = { up: frame.up === true, label: frame.label ?? "" };

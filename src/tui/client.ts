@@ -5,6 +5,7 @@
 import type { CardSummary, OverviewSnapshot } from "../agentOverview/contract.js";
 import type { ChatDisplay } from "../client/ackGate.js";
 import { createChatFeed, type ChatFeed } from "../client/chatFeed.js";
+import { clearPendingPicks } from "../client/chatModel.js";
 import type { TranscriptChange } from "../client/transcript.js";
 import { childKey, createChildFrameClassifier } from "../client/childFrames.js";
 import { createCommandBridge } from "../client/commandBridge.js";
@@ -70,6 +71,10 @@ export type TuiClientOptions = {
 /** The message box of the displayed chat. */
 export type ComposerPort = {
   text(): string;
+  /** The text this client holds for one chat, displayed or stored aside. */
+  textOf?(chatId: string): string;
+  /** Take the stored text of a chat that is not displayed. */
+  takeStored?(chatId: string): string;
   focus(): void;
   /** Every frame, after the chat facts took it. */
   onFrame(frame: HostMessage): void;
@@ -95,7 +100,7 @@ export type TuiClient = {
   emptyText(): string | undefined;
   openChat(chatId: string): void;
   /** Send a command about the displayed chat. */
-  command(command: string, extra?: Readonly<Record<string, unknown>>): void;
+  command(command: string, extra?: Readonly<Record<string, unknown>>): boolean;
   /** Start a chat; the server answers with a consent question or the chat. */
   startChat(agentKey: string): void;
   starting(): boolean;
@@ -111,7 +116,7 @@ export type TuiClient = {
   /** Saved sessions of the project's agents, once the server listed them. */
   history(): AgentsSnapshot | undefined;
   /** A command about the project or this connection, not the displayed chat. */
-  projectCommand(command: string, extra?: Readonly<Record<string, unknown>>): void;
+  projectCommand(command: string, extra?: Readonly<Record<string, unknown>>): boolean;
   dismiss(message: UserMessage): void;
   /** Draw again: something outside the frames changed. */
   refresh(): void;
@@ -136,6 +141,11 @@ export type TuiClient = {
 const PROMPT_SETTING = "promptHistory";
 /** Long enough for pi-tui to have written the frame that shows a revision. */
 const PAINT_MS = 50;
+/** Commands this client sends by itself; they never speak while offline. */
+const SILENT_OFFLINE_COMMANDS: ReadonlySet<string> = new Set([
+  "chat/draft", "chat/partial-form", "roots/ack", "chat/anchor", "child/viewport",
+]);
+const OFFLINE_COMMAND_NOTICE = "Not connected to the server. Nothing was changed.";
 
 export function createTuiClient(options: TuiClientOptions): TuiClient {
   const { link, project, timers } = options;
@@ -213,10 +223,17 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       };
     },
     composer: {
-      text: () => feed.surface() === "chat" ? options.composer.text() : undefined,
+      text: chatId => options.composer.textOf !== undefined
+        ? options.composer.textOf(chatId)
+        : feed.surface() === "chat" && session.currentChatId === chatId ? options.composer.text() : undefined,
       focusEnd: options.composer.focus,
     },
-    showEnded: title => { emptyText = `"${title}" has ended.`; return noop; },
+    showEnded: title => {
+      const kept = options.composer.text();
+      if (kept !== "") options.keep(title, kept);
+      emptyText = `"${title}" has ended.`;
+      return noop;
+    },
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
     setDisplay,
     setSelectionTitle: noop,
@@ -270,7 +287,10 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   const tab = createTabLifecycleFeature({
     http: link.http, timers, sessionStorage: storage, localStatus, localDraft, session,
     bootFragment: () => "", clearBootFragment: noop,
-    setConnection: () => changed(),
+    setConnection: state => {
+      if (state !== "live") clearPendingPicks(feed.model);
+      changed();
+    },
     agentManagementOpen: () => false,
     // The project is chosen before this client exists; nothing is restored.
     bootProjectHint: project.projectId,
@@ -356,9 +376,17 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       return;
     }
     const chatId = typeof frame.chatId === "string" && frame.chatId !== "" ? frame.chatId : session.currentChatId;
+    const title = connection.lastOverviewSnapshot?.cards.find(card => card.chatId === chatId)?.title ?? "Stopped chat";
+    if (chatId !== undefined && session.currentChatId !== undefined && chatId !== session.currentChatId) {
+      // Another chat stopped while this one is displayed: keep its stored text.
+      const stored = options.composer.takeStored?.(chatId) ?? "";
+      if (stored !== "") options.keep(title, stored);
+      receipts.endOwner(chatId);
+      changed();
+      return;
+    }
     // The server also keeps the text, but this client has it already.
     const kept = options.composer.text();
-    const title = connection.lastOverviewSnapshot?.cards.find(card => card.chatId === chatId)?.title ?? "Stopped chat";
     if (kept !== "") options.keep(title, kept);
     closeChat();
     emptyText = `This conversation was stopped.${kept === "" ? "" : " Its unsent text is kept: see Unsent texts in the menu."}`;
@@ -520,6 +548,16 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     return connection.reconnect?.state() ?? "connecting";
   }
 
+  /** A command that cannot go out while the connection is not live: a send
+   * keeps its own offline refusal, background edits stay silent, and every
+   * other user choice says nothing changed. True when the connection refused it. */
+  function refusedOffline(command: string, post: () => void): boolean {
+    if (connectionState() === "live") return false;
+    if (command === "chat/send" || SILENT_OFFLINE_COMMANDS.has(command)) post();
+    else options.tell(OFFLINE_COMMAND_NOTICE);
+    return true;
+  }
+
   function openChat(chatId: string): void {
     navigation.request(chatId);
     const fromChild = feed.model.session.childSelection?.chatId === chatId;
@@ -539,7 +577,12 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     command(command, extra = {}) {
       // A consent question stands in front of the chat it was asked from.
       const chatId = feed.prompts.consent?.chatId ?? session.currentChatId;
-      if (chatId !== undefined) commands.postToHost({ command, chatId, ...extra });
+      const post = (): void => {
+        if (chatId !== undefined) commands.postToHost({ command, chatId, ...extra });
+      };
+      if (refusedOffline(command, post)) return false;
+      post();
+      return true;
     },
     startChat(agentKey) {
       starting = true;
@@ -566,7 +609,12 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       commands.postToHost({ command: "overview/select-child", chatId, childId });
     },
     history: () => history,
-    projectCommand: (command, extra = {}) => commands.postToHost({ command, ...extra }),
+    projectCommand: (command, extra = {}) => {
+      const post = (): void => { commands.postToHost({ command, ...extra }); };
+      if (refusedOffline(command, post)) return false;
+      post();
+      return true;
+    },
     dismiss(message) {
       if (message.owner === "host") commands.postToHost({ command: "message/dismiss", key: message.key, ...(message.episode === undefined ? {} : { episode: message.episode }) });
       messages.clear(message.key);

@@ -479,6 +479,37 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     assert.equal(h.byId("settings-status")?.dataset.result, "pending");
   });
 
+  it("an open prompt search says the connection is gone and asks again once it is live", async () => {
+    const h = createHarness();
+    const socket = await h.authSocket();
+    socket.emitMessage(showChat("c1"));
+    await settle();
+    const chatMount = h.find(el => el.dataset.role === "chat-mount");
+    assert.ok(chatMount, "the chat mount is present");
+    chatMount!.dispatch("keydown", { altKey: true, code: "KeyR", key: "r" });
+    await settle();
+    assert.ok(h.find(el => el.dataset.role === "prompt-search"), "the prompt search panel opened");
+    const note = (): string => textOf(h.find(el => el.dataset.role === "prompt-search-note")!);
+    assert.equal(note(), "Loading…");
+    assert.equal(h.sentCommands(socket).filter(frame => frame.command === "chat/prompts").length, 1);
+
+    socket.emitClose(1006);
+    await settle();
+    assert.equal(h.env.root.dataset.connection, "reconnecting");
+    assert.equal(note(), "Not connected to the server.");
+
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await until(() => h.sockets.length === 2, "the reconnect socket");
+    const next = h.sockets[1]!;
+    next.emitMessage({ type: "session/status", status: "authorized" });
+    await settle();
+    next.emitMessage({ t: "snapshot", chatId: "c1", rev: 1, items: [] });
+    await settle();
+    assert.equal(h.env.root.dataset.connection, "live");
+    assert.equal(note(), "Loading…");
+    assert.equal(h.sentCommands(next).filter(frame => frame.command === "chat/prompts").length, 1);
+  });
+
   it("ending a chat drops its page-side tool records and changed-file marks", async () => {
     const h = createHarness();
     const socket = await h.authSocket();

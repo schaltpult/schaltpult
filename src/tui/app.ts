@@ -413,6 +413,8 @@ export function createApp(options: AppOptions): App {
       chatVisible: () => chat !== undefined && terminalFocused && overlay === undefined && !tooSmall(),
       composer: {
         text: () => holder.composer?.text() ?? "",
+        textOf: chatId => holder.composer?.textOf(chatId) ?? "",
+        takeStored: chatId => holder.composer?.takeStored(chatId) ?? "",
         focus: () => holder.composer?.focus(),
         onFrame: frame => holder.composer?.onFrame(frame),
         remember: text => holder.composer?.remember(text),

@@ -5,7 +5,7 @@ import { costString } from "./backgroundText.js";
 
 /** Human-readable token counts: 950 → "950", 42000 → "42k", 1500000 → "1.5m". */
 function abbrevTokens(n: number): string {
-  if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}m`;
+  if (n >= 999500) return `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}m`;
   return n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`;
 }
 

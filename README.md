@@ -45,7 +45,7 @@ The same agent chats in a browser instead of a webview panel: a local server
 serves the app over loopback HTTP + WebSocket and spawns the same agent child
 processes. Full specification: `docs/WEBAPP.md`.
 
-The same server also has a terminal client for Linux (`npm run build:tui`, then
+The same server also has a terminal client (`npm run build:tui`, then
 `npm run start:tui`). Full specification: `docs/TUI.md`.
 
 > **Run it sandboxed.** The server spawns real agent processes under its user

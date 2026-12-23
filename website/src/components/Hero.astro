@@ -28,9 +28,9 @@ const landing = Astro.url.pathname === '/';
     </div>
     {landing && (
       <div class="stage">
-        <svg class="strokes" aria-hidden="true" viewBox="0 0 1280 620" preserveAspectRatio="xMidYMid slice" fill="none" stroke="var(--sp-accent)" stroke-width="58">
-          <path d="M-900 90H2200M-900 320H1000M-900 550H1180"></path>
-          <circle cx="1130" cy="320" r="102"></circle>
+        <svg class="strokes" aria-hidden="true" viewBox="0 0 1280 620" preserveAspectRatio="xMidYMid slice" fill="none" stroke="var(--sp-accent)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M-900 60H1170a60 60 0 0 1 60 60V480a60 60 0 0 1-60 60H290L200 618V540H-900M-900 210H1010M-900 390H1130"></path>
+          <circle cx="1090" cy="210" r="66"></circle>
         </svg>
         <div class="desktop">
           <ThemedShot surface="webapp" id="07-permission" alt="Web app with an agent waiting for permission" sizes="(min-width: 76rem) 64rem, 87vw" eager />
@@ -100,6 +100,8 @@ const landing = Astro.url.pathname === '/';
     width: 100vw;
     height: 100%;
     transform: translateX(-50%);
+    /* The tail of the bubble hangs below the stage. */
+    overflow: visible;
   }
   .stage :global(img) {
     width: 100%;

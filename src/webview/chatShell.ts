@@ -44,7 +44,7 @@ export type ChatShellCtx = {
   formsUpdate(): void;
   renderLoadOverlay(): void;
   renderStatusBarDom(): HTMLElement;
-  applyOptimisticPick(configId: string, value: string): void;
+  applyOptimisticPick(configId: string, value: string): boolean;
   emitFavoriteIntent(configId: string, value: string, favorite: boolean): void;
   closeOptionsPanel(): void;
   mountOptionsPanel(): void;

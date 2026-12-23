@@ -19,7 +19,8 @@ especially for untrusted repositories or agents.
 ## Baseline
 
 - **Node ≥ 24**, as for the server.
-- **Linux only.** macOS and Windows are neither supported nor tested.
+- **Platforms.** The package is the same for every platform. Only Linux is
+  tested. macOS is expected to work but is untested; on Windows use WSL2.
 - An interactive terminal of at least 40 columns by 10 rows. Below that the
   client asks for a larger window. The chat list is docked from 90 columns;
   in a narrower terminal `F2` opens it in a window of its own, and `F8` the
@@ -36,7 +37,7 @@ especially for untrusted repositories or agents.
 npm ci
 npm run build:tui      # server + terminal client
 npm run start:tui      # same as: node dist/tui/main.js
-npm run package:tui    # artifacts/schaltpult-tui-<version>-linux.tar.gz
+npm run package:tui    # artifacts/schaltpult-tui-<version>.tar.gz
 ```
 
 The tarball holds the client, the server, the web app that the server serves,
@@ -319,7 +320,7 @@ commands, addresses and permission requests they are written out instead (for
 example `\u001b`), so that nothing you decide on is hidden.
 
 Links are opened only for allowed address types, after you choose them, with
-`xdg-open` on a local desktop; otherwise the address is shown.
+`xdg-open` (`open` on macOS) on a local desktop; otherwise the address is shown.
 
 ## Status for the terminal
 

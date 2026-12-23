@@ -29,8 +29,10 @@ for (const surface of ["webapp", "mobile", "vscode", "tui"]) {
   execSync(`npm run screenshots:${surface}`, { stdio: "inherit" });
 }
 
-for (const surface of ["webapp", "mobile", "vscode", "tui"]) {
-  const videos = ["dark", "light"].map(scheme => join(SITE, "assets/videos", scheme, `${surface}.webm`));
+for (const surface of ["tour", "webapp", "mobile", "vscode", "tui"]) {
+  // The tour also has the picture that the player shows before a clip loads.
+  const files = surface === "tour" ? ["tour.webm", "tour.png"] : [`${surface}.webm`];
+  const videos = ["dark", "light"].flatMap(scheme => files.map(file => join(SITE, "assets/videos", scheme, file)));
   if (videos.every(video => existsSync(video))) {
     console.log(`[videos] ${surface}: present, kept as is (refresh manually: npm run videos:${surface})`);
     continue;

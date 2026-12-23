@@ -49,7 +49,10 @@ export function chatMarkdown(items: readonly object[], about: { title: string; a
   let lastWasTool = false;
   const say = (who: string, text: string, tool = false): void => {
     if (text.trim() === "") return;
-    if (who !== speaker) parts.push(`## ${who}`);
+    if (who !== speaker) {
+      parts.push(`## ${who}`);
+      lastWasTool = false; // a heading starts a new section, not part of the tool list
+    }
     speaker = who;
     if (tool && lastWasTool) parts[parts.length - 1] += `\n${text}`;
     else parts.push(text.replace(/^\n+|\s+$/g, ""));

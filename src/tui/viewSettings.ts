@@ -1,9 +1,8 @@
 // What the user chose about this client's own screen, kept on this computer.
 
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { parseDisplayModes, type DisplayModeChoice } from "../wire/displayModes.js";
 import { fieldsOf } from "../util/guards.js";
+import { openJsonFile } from "../util/jsonFile.js";
 
 export type ViewSettings = DisplayModeChoice & {
   readonly agentsHidden: boolean;
@@ -32,6 +31,20 @@ function parseLast(raw: unknown): LastPlace | undefined {
   return { directory, ...(typeof server === "string" ? { server } : {}), ...(typeof chatId === "string" ? { chatId } : {}) };
 }
 
+function parse(raw: unknown): ViewSettings {
+  const { agentsHidden, columnWidth, agentsHeight, quiet, askProject, last } = fieldsOf(raw);
+  const place = parseLast(last);
+  return {
+    ...parseDisplayModes(raw),
+    agentsHidden: agentsHidden === true,
+    ...(isSize(columnWidth) ? { columnWidth } : {}),
+    ...(isSize(agentsHeight) ? { agentsHeight } : {}),
+    ...(quiet === true ? { quiet } : {}),
+    ...(askProject === true ? { askProject } : {}),
+    ...(place === undefined ? {} : { last: place }),
+  };
+}
+
 export type ViewSettingsStore = {
   current(): ViewSettings;
   /** `save` false: for now, as during a drag. */
@@ -43,44 +56,20 @@ export type ViewSettingsStore = {
 
 /** `path` undefined: kept as long as the process. */
 export async function openViewSettings(path?: string, failed: (error: unknown) => void = () => {}): Promise<ViewSettingsStore> {
-  let settings = DEFAULTS;
-  let writing: Promise<void> = Promise.resolve();
-  if (path !== undefined) {
-    try {
-      const raw: unknown = JSON.parse(await readFile(path, "utf8"));
-      const { agentsHidden, columnWidth, agentsHeight, quiet, askProject, last } = fieldsOf(raw);
-      const place = parseLast(last);
-      settings = {
-        ...parseDisplayModes(raw),
-        agentsHidden: agentsHidden === true,
-        ...(isSize(columnWidth) ? { columnWidth } : {}),
-        ...(isSize(agentsHeight) ? { agentsHeight } : {}),
-        ...(quiet === true ? { quiet } : {}),
-        ...(askProject === true ? { askProject } : {}),
-        ...(place === undefined ? {} : { last: place }),
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") failed(error);
-    }
-  }
-  const store = (step: (file: string) => Promise<void>): void => {
-    if (path !== undefined) writing = writing.then(() => step(path)).catch(failed);
-  };
+  const file = await openJsonFile<ViewSettings>({
+    path,
+    empty: () => DEFAULTS,
+    parse,
+    failed,
+  });
   return {
-    current: () => settings,
+    current: () => file.current(),
     set(change, save = true) {
-      const next = { ...settings, ...change };
-      settings = next;
-      if (!save) return;
-      store(async file => {
-        await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-        await writeFile(file, JSON.stringify(next), { mode: 0o600 });
-      });
+      file.change(current => ({ ...current, ...change }), save);
     },
     clear() {
-      settings = DEFAULTS;
-      store(file => rm(file, { force: true }));
+      file.change(() => undefined);
     },
-    saved: () => writing,
+    saved: () => file.saved(),
   };
 }

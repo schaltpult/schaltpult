@@ -39,8 +39,9 @@ export type ReceiptViews = {
 
 /** The presented chat's composer. */
 export type ReceiptComposer = {
-  /** Undefined while no composer is presented. */
-  text(): string | undefined;
+  /** The composer text of `chatId`; undefined while another chat (or none)
+   * is presented. */
+  text(chatId: string): string | undefined;
   /** Focus it with the caret behind the text. */
   focusEnd(): void;
 };
@@ -242,7 +243,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       receiptViews.clearRestoring();
       return;
     }
-    if (composerText().length > 0) {
+    if (composerText(chatId).length > 0) {
       receiptViews.clearRestoring();
       announceLocalRestore("restore.refused-draft");
       return;
@@ -310,10 +311,10 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     }
   }
 
-  /** The presented composer's current text — the only fact a resumed
-   * acceptance may compare against the captured submission. */
-  function composerText(): string {
-    return ctx.composer.text() ?? "";
+  /** The text of the send's own chat — the only fact a resumed acceptance
+   * may compare against the captured submission. */
+  function composerText(chatId: string): string {
+    return ctx.composer.text(chatId) ?? "";
   }
 
   /** Settle the pending composer without a reservation: accepted only when
@@ -326,7 +327,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     ctx.deliverLocal({
       t: "submission-state",
       chatId: pending.chatId,
-      state: composerText() === pending.text ? "accepted" : "refused",
+      state: composerText(pending.chatId) === pending.text ? "accepted" : "refused",
     });
     return true;
   }
@@ -349,7 +350,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       }
       return true;
     }
-    const unchanged = composerText() === pending.text;
+    const unchanged = composerText(chatId) === pending.text;
     ctx.deliverLocal({ t: "submission-state", chatId, state: unchanged ? "accepted" : "refused" });
     // The host confirmed a round trip this tab had reported as lost. Only
     // this tab knows the composer still holds the exact text (4C).

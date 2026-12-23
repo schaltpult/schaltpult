@@ -1,16 +1,36 @@
 ---
-// Demo video player: plays the generated web app / VS Code demo clips with
-// a surface switcher. Videos are generated (gitignored) into src/assets/videos;
+// Demo video player: plays the generated demo clips with a surface switcher.
+// Nothing is downloaded before the player is in view; until then it shows the
+// picture that belongs to the first clip. Videos are generated (gitignored) into src/assets/videos;
 // missing files simply drop their tab.
 // One clip per scheme (videos/<dark|light>/<surface>.webm); the player picks the
 // one matching the site theme and falls back to the other when one is missing.
+import { getImage } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
 const modules = import.meta.glob('/src/assets/videos/*/*.webm', {
   eager: true,
   query: '?url',
   import: 'default',
 }) as Record<string, string>;
 
+const posters = import.meta.glob<{ default: ImageMetadata }>('/src/assets/videos/*/tour.png', { eager: true });
+const poster = async (scheme: 'dark' | 'light') => {
+  const picture = posters[`/src/assets/videos/${scheme}/tour.png`]?.default;
+  return picture && (await getImage({ src: picture, width: 1440, format: 'webp' })).src;
+};
+const posterDark = await poster('dark');
+const posterLight = await poster('light');
+
 const candidates = [
+  {
+    id: 'tour',
+    label: 'All in one',
+    dark: modules['/src/assets/videos/dark/tour.webm'] ?? modules['/src/assets/videos/light/tour.webm'],
+    light: modules['/src/assets/videos/light/tour.webm'] ?? modules['/src/assets/videos/dark/tour.webm'],
+    description: 'One Schaltpult chat, started in the browser, approved on a phone and finished in the terminal',
+    orientation: 'landscape',
+  },
   {
     id: 'webapp',
     label: 'Web app',
@@ -65,16 +85,18 @@ const initial = sources[0];
           >{source.label}</button>
         ))}
       </div>
-      <button type="button" class="demo-video-toggle" data-video-toggle aria-label="Pause video">Pause</button>
+      <button type="button" class="demo-video-toggle" data-video-toggle aria-label="Play video">Play</button>
     </div>
     <div class="demo-video-frame" data-video-frame data-orientation={initial.orientation}>
       <video
         data-demo-player
-        src={initial.dark}
+        poster={initial.id === 'tour' ? posterDark : undefined}
+        data-poster-dark={initial.id === 'tour' ? posterDark : undefined}
+        data-poster-light={initial.id === 'tour' ? posterLight : undefined}
         muted
         loop
         playsinline
-        preload="metadata"
+        preload="none"
         aria-label={initial.description}
       ></video>
     </div>
@@ -174,6 +196,7 @@ const initial = sources[0];
 
     video.muted = true;
     let userPaused = reducedMotion;
+    let visible = false;
 
     const syncToggle = () => {
       const playing = !video.paused && !video.ended;
@@ -182,23 +205,32 @@ const initial = sources[0];
     };
 
     const play = () => {
-      if (userPaused) return;
+      if (userPaused || !visible) return;
+      load();
       video.play().catch(() => syncToggle());
     };
 
     const scheme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
     let current = tabs.find((tab) => tab.getAttribute('aria-pressed') === 'true') ?? tabs[0];
 
-    const select = (tab) => {
-      current = tab;
-      for (const candidate of tabs) {
-        candidate.setAttribute('aria-pressed', String(candidate === tab));
-      }
-      const src = scheme() === 'light' ? tab.dataset.srcLight : tab.dataset.srcDark;
+    const load = () => {
+      const src = scheme() === 'light' ? current.dataset.srcLight : current.dataset.srcDark;
       if (src && video.getAttribute('src') !== src) {
         video.src = src;
         video.load();
       }
+    };
+
+    const select = (tab) => {
+      // The picture shows the first clip only.
+      const picture = tab === tabs[0] && (scheme() === 'light' ? video.dataset.posterLight : video.dataset.posterDark);
+      if (picture) video.poster = picture;
+      else video.removeAttribute('poster');
+      current = tab;
+      for (const candidate of tabs) {
+        candidate.setAttribute('aria-pressed', String(candidate === tab));
+      }
+      if (video.hasAttribute('src')) load();
       const label = tab.dataset.label;
       if (label) video.setAttribute('aria-label', label);
       if (frame instanceof HTMLElement && tab.dataset.orientation) {
@@ -208,7 +240,10 @@ const initial = sources[0];
     };
 
     for (const tab of tabs) {
-      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('click', () => {
+        select(tab);
+        load();
+      });
     }
 
     toggle.addEventListener('click', () => {
@@ -234,6 +269,10 @@ const initial = sources[0];
     // Follow the site theme: on load and whenever Starlight's picker changes it.
     select(current);
     new MutationObserver(() => select(current)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    if (!reducedMotion) play();
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible) play();
+      else video.pause();
+    }, { threshold: 0.3 }).observe(video);
   }
 </script>

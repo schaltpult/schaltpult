@@ -6,10 +6,12 @@ import type { EarlierPrompt } from "../wire/protocol.js";
 import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
 import { stepIndex } from "./keyNav.js";
+import { createWaitingBanner, type WaitingBanner } from "./waitingBanner.js";
 
 /** More rows than this help nobody; typing narrows them. */
 const MAX_ROWS = 100;
 const MAX_SHOWN_TEXT = 400;
+const NOT_CONNECTED = "Not connected to the server.";
 
 export type PromptSearchEnv = {
   /** Ask the host; it answers through `show`. False when there is no connection. */
@@ -24,13 +26,17 @@ export type PromptSearchPanel = {
   close(): void;
   isOpen(): boolean;
   show(answer: { prompts: readonly EarlierPrompt[]; saving: boolean }): void;
+  setConnectionLive(live: boolean): void;
+  /** The transcript behind the panel holds an unanswered question. */
+  setWaiting(waiting: boolean): void;
   dispose(): void;
 };
 
 export function createPromptSearchPanel(container: HTMLElement, env: PromptSearchEnv): PromptSearchPanel {
   let root: HTMLElement | undefined;
-  let refs: { input: HTMLInputElement; list: HTMLElement; note: HTMLElement } | undefined;
+  let refs: { input: HTMLInputElement; list: HTMLElement; note: HTMLElement; banner: WaitingBanner } | undefined;
   let answer: { prompts: readonly EarlierPrompt[]; saving: boolean } | undefined;
+  let waiting = false;
   let rows: { prompt: EarlierPrompt; el: HTMLElement }[] = [];
   let active = 0;
 
@@ -68,6 +74,11 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
     return el;
   }
 
+  function ask(): void {
+    if (refs === undefined) return;
+    refs.note.textContent = env.request() ? PROMPT_SEARCH_COPY.loading : NOT_CONNECTED;
+  }
+
   function render(): void {
     if (refs === undefined) return;
     refs.list.textContent = "";
@@ -96,6 +107,7 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
     back.textContent = "Back to chat";
     back.addEventListener("click", close);
     head.append(title, back);
+    const banner = createWaitingBanner(waiting);
     const input = h("input", "prompt-search-input") as HTMLInputElement;
     const list = h("div", "prompt-rows");
     list.id = allocateDomId("prompt-rows");
@@ -128,14 +140,14 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
     note.setAttribute("role", "status");
     const scroller = h("div", "review-scroll");
     scroller.append(list);
-    el.append(head, input, note, scroller);
+    el.append(head, banner.el, input, note, scroller);
     el.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation(); // not also "stop the agent"
       close();
     });
-    refs = { input, list, note };
+    refs = { input, list, note, banner };
     return el;
   }
 
@@ -145,7 +157,7 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
       root = build();
       container.append(root);
       env.transcript.setAttribute("inert", "");
-      refs!.note.textContent = env.request() ? PROMPT_SEARCH_COPY.loading : "Not connected to the server.";
+      ask();
     }
     refs?.input.focus();
   }
@@ -173,6 +185,15 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
       if (root === undefined) return;
       answer = next;
       render();
+    },
+    setConnectionLive(live) {
+      if (root === undefined || answer !== undefined) return;
+      if (live) ask();
+      else refs!.note.textContent = NOT_CONNECTED;
+    },
+    setWaiting(next) {
+      waiting = next;
+      refs?.banner.setWaiting(waiting);
     },
     dispose: unmount,
   };

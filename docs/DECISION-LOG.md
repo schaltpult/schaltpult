@@ -453,12 +453,13 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   `tui-unsent.json`, mode `0600`, the newest 50 texts, removed by a reset.
   *(Why: server-side drafts belong to one connection and end with it.) Source:
   2026-12-23 terminal client plan.*
-- **D-59 — Terminal client scope: own tarball with the server, Linux only, HTTP
-  only.** Settings, agent definitions, diagnostics, appearance, tab duplication
+- **D-59 — Terminal client scope: own tarball with the server, HTTP only.** Settings, agent definitions, diagnostics, appearance, tab duplication
   and the command palette stay in the web app. The client reports only chat
   counts to the terminal (OSC 7501); clipboard access through the terminal (OSC
   5522) came later, see D-68. *(Why: cover daily chat work first; test only what is
-  claimed.) Source: 2026-12-23 terminal client plan.*
+  claimed.) Source: 2026-12-23 terminal client plan.* The original limit to
+  Linux is dropped: one tarball for every platform, tested on Linux only.
+  *(User decision 2026-12-23.)*
 - **D-60 — The terminal client docks an Agents pane above the chat list.** Like
   the VS Code side bar: agents, their saved sessions and "New chat". Shown by
   default; `F8` hides it. Its borders drag with the mouse. Visibility and sizes

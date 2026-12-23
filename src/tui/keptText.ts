@@ -3,9 +3,8 @@
 // They stay on this computer, in a file only the user can read.
 
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
+import { openJsonFile } from "../util/jsonFile.js";
 
 const MAX_TEXTS = 50;
 
@@ -27,51 +26,42 @@ export type KeptTexts = {
   saved(): Promise<void>;
 };
 
-function parse(raw: string): KeptText[] {
-  const { texts } = fieldsOf(JSON.parse(raw));
-  if (!Array.isArray(texts)) return [];
-  return texts.filter((entry: unknown): entry is KeptText => isPlainObject(entry)
-    && typeof entry.id === "string" && typeof entry.project === "string" && typeof entry.title === "string"
-    && typeof entry.text === "string" && typeof entry.at === "number");
+type KeptFile = { texts: KeptText[] };
+
+function parse(raw: unknown): KeptFile {
+  const { texts } = fieldsOf(raw);
+  if (!Array.isArray(texts)) return { texts: [] };
+  return {
+    texts: texts.filter((entry: unknown): entry is KeptText => isPlainObject(entry)
+      && typeof entry.id === "string" && typeof entry.project === "string" && typeof entry.title === "string"
+      && typeof entry.text === "string" && typeof entry.at === "number"),
+  };
 }
 
 /** `path` undefined: kept as long as the process. */
 export async function openKeptTexts(path?: string, failed: (error: unknown) => void = () => {}): Promise<KeptTexts> {
-  let writing: Promise<void> = Promise.resolve();
-  const read = async (): Promise<KeptText[]> => {
-    if (path === undefined) return [];
-    try {
-      return parse(await readFile(path, "utf8"));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") failed(error);
-      return [];
-    }
-  };
-  let texts = await read();
-
-  /** Another client may have written since: apply the change to its list. */
-  function change(apply: (list: KeptText[]) => KeptText[]): void {
-    texts = apply(texts).slice(-MAX_TEXTS);
-    if (path === undefined) return;
-    writing = writing.then(async () => {
-      const next = apply(await read()).slice(-MAX_TEXTS);
-      if (next.length === 0) return rm(path, { force: true });
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-      await writeFile(temporary, JSON.stringify({ texts: next }), { mode: 0o600 });
-      await rename(temporary, path);
-    }).catch(failed);
-  }
-
+  const file = await openJsonFile<KeptFile>({
+    path,
+    empty: () => ({ texts: [] }),
+    parse,
+    failed,
+  });
   return {
-    list: project => texts.filter(entry => entry.project === project).reverse(),
+    list: project => file.current().texts.filter(entry => entry.project === project).reverse(),
     keep(entry) {
       if (entry.text.trim() === "") return;
       const kept: KeptText = { ...entry, id: randomBytes(8).toString("hex"), at: Date.now() };
-      change(list => [...list.filter(other => other.project !== kept.project || other.text !== kept.text), kept]);
+      file.change(({ texts }) => ({
+        texts: [...texts.filter(other => other.project !== kept.project || other.text !== kept.text), kept].slice(-MAX_TEXTS),
+      }));
     },
-    remove: id => change(list => list.filter(entry => entry.id !== id)),
-    clear: () => change(() => []),
-    saved: () => writing,
+    remove(id) {
+      file.change(({ texts }) => {
+        const next = texts.filter(entry => entry.id !== id).slice(-MAX_TEXTS);
+        return next.length === 0 ? undefined : { texts: next };
+      });
+    },
+    clear: () => file.change(() => undefined),
+    saved: () => file.saved(),
   };
 }

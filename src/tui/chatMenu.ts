@@ -131,8 +131,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
         ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
         run: () => {
           if (value.value === picker()?.currentValue) return;
+          if (!client.command("chat/option-select", { configId: id, value: value.value })) return;
           feed.model.session.pendingPicks[id] = value.value;
-          client.command("chat/option-select", { configId: id, value: value.value });
         },
       })),
     };
@@ -408,7 +408,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const { childSelection } = feed.model.session;
     if (child === undefined || childSelection === null) return [];
     const { chatId, childId } = childSelection;
-    const stopIt = (): void => client.projectCommand("child/cancel-work", { chatId, childId });
+    const stopIt = (): void => { client.projectCommand("child/cancel-work", { chatId, childId }); };
     const { cancelConfirmation: question } = child;
     return [
       ...child.breadcrumb.slice(0, -1).map((crumb, index) => ({

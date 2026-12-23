@@ -106,6 +106,15 @@ describe("a chat as Markdown", () => {
     assert.equal(markdownFileName("../Fix: a/b  ü?"), "Fix-a-b-ü.md");
     assert.equal(markdownFileName("///"), "chat.md");
   });
+
+  it("starts a new list under a heading when a row between tools had no text", () => {
+    const text = chatMarkdown([
+      { type: "tool", title: "a" },
+      { type: "user", text: "" },
+      { type: "tool", title: "b" },
+    ], { title: "t", agent: "A" });
+    assert.equal(text, "# t\n\n## A\n\n- `a`\n\n## A\n\n- `b`\n");
+  });
 });
 
 describe("pinned sessions", () => {

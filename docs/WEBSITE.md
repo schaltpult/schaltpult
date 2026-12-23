@@ -10,10 +10,11 @@ npm run screenshots:vscode   # VS Code only
 npm run screenshots:tui      # terminal client only
 ```
 
-The demo videos on the gallery page are generated from the same real product runs, also not committed:
+The demo videos on the landing page and the gallery page are generated from the same real product runs, also not committed:
 
 ```sh
 npm run videos          # every demo video
+npm run videos:tour     # one live chat in the browser, on a phone and in the terminal
 npm run videos:webapp   # desktop web app clip only
 npm run videos:mobile   # phone-sized web app clip only
 npm run videos:vscode   # VS Code clip only

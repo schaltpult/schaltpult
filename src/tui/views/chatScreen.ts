@@ -159,7 +159,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const [chatId = "", childId] = id.split(SEPARATOR);
     if (childId === undefined) return options.onOpen(chatId);
     const group = client.cards().find(card => card.chatId === chatId)?.children?.find(child => child.childId === childId);
-    if (group?.idleGroup !== undefined) return client.projectCommand("overview/toggle-idle-group", { chatId, childId });
+    if (group?.idleGroup !== undefined) { client.projectCommand("overview/toggle-idle-group", { chatId, childId }); return; }
     options.onOpen(chatId, childId);
   }
 

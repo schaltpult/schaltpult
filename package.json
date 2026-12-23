@@ -2,8 +2,9 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "publisher": "schaltpult-dev",
+  "icon": "media/marketplace-icon.png",
   "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
@@ -45,6 +46,7 @@
     "screenshots:vscode": "npm run build:vscode && playwright test --config config/playwright.screenshots.config.ts vscode.shot.ts",
     "screenshots:tui": "npm run build:tui && playwright test --config config/playwright.screenshots.config.ts tui.shot.ts",
     "videos": "npm run build:vscode && npm run build:webapp && npm run build:tui && playwright test --config config/playwright.videos.config.ts",
+    "videos:tour": "npm run build:webapp && npm run build:tui && playwright test --config config/playwright.videos.config.ts tour.video.ts",
     "videos:webapp": "npm run build:webapp && playwright test --config config/playwright.videos.config.ts webapp.video.ts",
     "videos:mobile": "npm run build:webapp && playwright test --config config/playwright.videos.config.ts mobile.video.ts",
     "videos:vscode": "npm run build:vscode && playwright test --config config/playwright.videos.config.ts vscode.video.ts",

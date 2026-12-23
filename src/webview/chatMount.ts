@@ -13,6 +13,7 @@ import {
   applyTurn,
   applyTurnHealth,
   applyUrlOpenResult,
+  clearPendingPicks,
   dropForeignRecovery,
   frameInScope,
 } from "../client/chatModel.js";
@@ -169,8 +170,9 @@ void everyHostTagClassified;
 void noUnknownTag;
 void noOverlap;
 
-export function mountChatView({ root, bridge, capabilities = {}, pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; flushAnchor(): void; retire(): void; dispose(): void } {
+export function mountChatView({ root, bridge, capabilities = {}, pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
   let disposed = false;
+  let connectionLive = true;
   const viewState = createChatViewState();
   root.classList.add("chat-mount");
   /** Bounded per-mount pending store, pruned on every terminal
@@ -236,6 +238,7 @@ function composerSnapshot(): ComposerState {
 /** The shell's `#app[data-connection]` fact. A mount with
  * no such attribute (the native VSIX webview) is never treated as not-live. */
 function chatConnectionLive(): boolean {
+  if (!connectionLive) return false;
   const connection = root.closest<HTMLElement>("#app")?.dataset.connection;
   return connection === undefined || connection === "live";
 }
@@ -375,7 +378,9 @@ function renderSettledCards(): void {
 
 /** Patch the mounted interaction-forms component to the current host state. */
 function formsUpdate(): void {
-  viewState.handles.reviewPanel?.setWaiting(viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length > 0);
+  const waiting = viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length > 0;
+  viewState.handles.reviewPanel?.setWaiting(waiting);
+  viewState.handles.promptSearch?.setWaiting(waiting);
   viewState.interactions.forms?.update({ permissionPending: viewState.interactions.permissionPending, pendingElicitations: viewState.interactions.pendingElicitations, urlOpenFailures: viewState.interactions.urlOpenFailures, autoApprove: viewState.interactions.autoApprove, partialForms: viewState.interactions.partialForms });
 }
 
@@ -423,6 +428,7 @@ const {
   findIdOr,
   getFavorites: () => modelFavorites,
   header,
+  connectionLive: chatConnectionLive,
 });
 
 // --- Message dispatch ---
@@ -1026,6 +1032,16 @@ bridge.ready();
 return { update,
   /** The shell's bar changed: re-place the picker markers in this view (web app). */
   refreshMarkers(): void { refreshFieldMarkers(); },
+  /** The browser shell's connection changed; the VS Code webview has none. */
+  setConnectionLive(live: boolean): void {
+    connectionLive = live;
+    if (disposed) return;
+    viewState.handles.promptSearch?.setConnectionLive(live);
+    if (live) return;
+    clearPendingPicks(viewState);
+    refreshStatusBar();
+    if (viewState.session.optionsPanelOpen) updateOptionsView();
+  },
   /** The Duplicate action flushes the pending viewport first. */
   flushAnchor(): void { viewState.handles.anchorReporter?.flush(); },
   /** The host retired the displayed chat: cancel its pending viewport report

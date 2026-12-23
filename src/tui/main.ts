@@ -41,9 +41,11 @@ function editFile(path: string): Promise<void> {
 
 const readClipboardImage = (): Promise<Buffer | undefined> => readDesktopImage(desktopClipboardProgram(process.env), MAX_CLIENT_IMAGE_BYTES);
 
-/** `xdg-open`, when this terminal is on the user's own desktop. */
+/** The desktop's link opener, when this terminal is on the user's own desktop. */
 function desktopOpener(env: NodeJS.ProcessEnv): string | undefined {
-  if (env.SSH_CONNECTION || !(env.WAYLAND_DISPLAY || env.DISPLAY)) return undefined;
+  if (env.SSH_CONNECTION) return undefined;
+  if (process.platform === "darwin") return "/usr/bin/open";
+  if (!(env.WAYLAND_DISPLAY || env.DISPLAY)) return undefined;
   return (env.PATH ?? "").split(delimiter).filter(isAbsolute).map(directory => join(directory, "xdg-open")).find(existsSync);
 }
 
@@ -111,7 +113,7 @@ function main(): void {
     ...(opener === undefined ? {} : {
       openBrowser: url => {
         const child = spawn(opener, [url], { detached: true, stdio: "ignore" });
-        child.on("error", error => log(`xdg-open: ${format(error)}`));
+        child.on("error", error => log(`${opener}: ${format(error)}`));
         child.unref();
       },
     }),

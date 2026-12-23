@@ -442,8 +442,8 @@ site-search dialog {
 }
 
 /* The gallery overview has no table of contents and uses the free width. */
-.content-panel:has(.demo-video) .sl-container,
-.content-panel:has(+ .content-panel .demo-video) .sl-container {
+:root:not([data-has-hero]) .content-panel:has(.demo-video) .sl-container,
+:root:not([data-has-hero]) .content-panel:has(+ .content-panel .demo-video) .sl-container {
   max-width: 68.75rem;
 }
 

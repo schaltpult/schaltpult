@@ -74,6 +74,17 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   }
 
   text(): string { return this.editor.getExpandedText().slice(0, MESSAGE_CAP); }
+  /** The text this client holds for `chatId`: the displayed box or a stored one. */
+  textOf(chatId: string): string {
+    return chatId === this.chatId ? this.text() : this.drafts.get(chatId) ?? "";
+  }
+  /** Take the stored text of a chat that is not displayed. */
+  takeStored(chatId: string): string {
+    if (chatId === this.chatId) return "";
+    const stored = this.drafts.get(chatId) ?? "";
+    this.drafts.delete(chatId);
+    return stored;
+  }
   focus(): void { this.options.focus(); }
 
   private setText(text: string): void {
@@ -153,7 +164,11 @@ export class ComposerView implements Component, Focusable, ComposerPort {
       if (frame.view === "show-chat") this.present(frame.chatId, frame.draft ?? "");
       return;
     }
-    if (this.chatId === undefined || !("chatId" in frame) || frame.chatId !== this.chatId) return;
+    if (!("chatId" in frame) || typeof frame.chatId !== "string") return;
+    if (frame.chatId !== this.chatId) {
+      if (frame.t === "submission-state" && frame.state === "accepted") this.drafts.delete(frame.chatId);
+      return;
+    }
     switch (frame.t) {
       case "snapshot": this.loadHistory(); return;
       case "submission-state": {
@@ -185,7 +200,13 @@ export class ComposerView implements Component, Focusable, ComposerPort {
       this.chatId = chatId;
       this.edited = false;
       this.historyLoaded = false;
-      this.setText(draft);
+      const stored = draft === "" ? this.drafts.get(chatId) : undefined;
+      this.drafts.delete(chatId);
+      this.setText(stored ?? draft);
+      if (stored !== undefined && stored !== "") {
+        this.edited = true;
+        this.options.command("chat/draft", { text: stored });
+      }
     } else if (this.edited || this.submission.state() !== "idle") {
       if (this.edited && this.submission.state() === "idle" && this.text() !== draft) this.options.command("chat/draft", { text: this.text() });
     } else if (this.text() !== draft) {

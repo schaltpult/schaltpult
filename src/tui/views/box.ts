@@ -1,6 +1,6 @@
 // A framed overlay: the frame is what separates it from the text behind it.
 
-import { truncateToWidth, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { Theme } from "../theme.js";
 
 export class BoxedOverlay implements Component, Focusable {
@@ -22,7 +22,7 @@ export class BoxedOverlay implements Component, Focusable {
   render(width: number): string[] {
     const inner = Math.max(1, width - 4);
     const title = this.title === "" ? "" : truncateToWidth(` ${this.title} `, inner);
-    const top = `┌${title}${"─".repeat(Math.max(0, width - 2 - title.length))}┐`;
+    const top = `┌${title}${"─".repeat(Math.max(0, width - 2 - visibleWidth(title)))}┐`;
     const side = this.theme.dim("│");
     return [
       this.theme.dim(top),

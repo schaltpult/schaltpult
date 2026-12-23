@@ -20,12 +20,14 @@ export type ChatOptionsControllerPort = {
   /** Live closure lets, read through getters (never copied at construction). */
   getFavorites(): Record<string, readonly string[]>;
   header: ChatHeaderHandle;
+  /** The shell's connection fact; an intent is only optimistic while live. */
+  connectionLive(): boolean;
 };
 
 export function createChatOptionsController(port: ChatOptionsControllerPort) {
   const {
     viewState, capabilities, messages, ownBar, emit, composerUpdate, findIdOr,
-    getFavorites, header,
+    getFavorites, header, connectionLive,
   } = port;
 
 function statusBarState(): StatusBarState {
@@ -61,6 +63,7 @@ function statusBarCallbacks() {
 /** A new favorite intent from this chat re-emits the render before the host
  * answers; the host clears the prior failure on the same intent (4B). */
 function emitFavoriteIntent(configId: string, value: string, favorite: boolean): void {
+  if (!connectionLive()) return;
   refreshStatusBar();
   if (viewState.session.optionsPanelOpen) updateOptionsView();
   emit("chat/option-favorite", { chatId: viewState.session.currentChatId, configId, value, favorite });
@@ -68,11 +71,13 @@ function emitFavoriteIntent(configId: string, value: string, favorite: boolean):
 
 /** Optimistic apply — host stays authoritative; option-error clears the picks
  * and rolls the view back (existing path). */
-function applyOptimisticPick(configId: string, value: string): void {
+function applyOptimisticPick(configId: string, value: string): boolean {
+  if (!connectionLive()) return false;
   viewState.session.pendingPicks[configId] = value;
   emit("chat/option-select", { chatId: viewState.session.currentChatId, configId, value });
   refreshStatusBar();
   if (viewState.session.optionsPanelOpen) updateOptionsView();
+  return true;
 }
 
 /** Patch the bar in place: picker identity, focus and open lists survive

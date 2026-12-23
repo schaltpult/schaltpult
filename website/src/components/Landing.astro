@@ -1,6 +1,7 @@
 ---
-// The landing page below the hero: seats, agents, start, safety, footer.
+// The landing page below the hero: demo video, seats, agents, start, safety, footer.
 import { LinkButton } from '@astrojs/starlight/components';
+import DemoVideo from './DemoVideo.astro';
 import StoreLinks from './StoreLinks.astro';
 import ThemedShot from './ThemedShot.astro';
 import { RELEASES } from '../lib/links';
@@ -9,6 +10,16 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
 ---
 
 <div class="landing not-content">
+  <section class="demo" id="demo">
+    <div class="inner">
+      <div class="intro">
+        <h2>One chat, three screens</h2>
+        <p>This is a single live chat on a single server. The phone answers for the browser, and the terminal picks up where both left off.</p>
+      </div>
+      <DemoVideo />
+    </div>
+  </section>
+
   <section class="seats">
     <div class="inner">
       <div class="intro">
@@ -39,7 +50,7 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
       <div class="seat">
         <div class="text">
           <h3>Terminal</h3>
-          <p>The same live chats as the browser, by keyboard and mouse. Joins the running server or starts one. Linux only.</p>
+          <p>The same live chats as the browser, by keyboard and mouse. Joins the running server or starts one.</p>
           <p class="how">Extract the tarball and run this in its folder:</p>
           <code class="command">bin/schaltpult-tui</code>
           <div><LinkButton href={RELEASES} variant="secondary">Download from GitHub</LinkButton></div>
@@ -140,6 +151,16 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
   }
   a:not(:global(.sl-link-button)):hover {
     color: var(--site-heading);
+  }
+
+  .demo .inner {
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+    padding-block: 0 clamp(64px, 8vw, 104px);
+  }
+  .demo {
+    scroll-margin-top: var(--sl-nav-height);
   }
 
   .seats {

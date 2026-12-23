@@ -197,6 +197,7 @@ const app = agent({ name: 'demo' })
       await pause(PACE * 0.5);
       const rejected = answer.outcome.outcome !== 'selected'
         || ('optionId' in answer.outcome && answer.outcome.optionId === 'reject');
+      if (PACE > 0) await update({ sessionUpdate: 'tool_call_update', toolCallId: 'demo-update-test', status: rejected ? 'failed' : 'completed' });
       await sendText(rejected ? 'Okay, I left the test as it is.' : 'Updating the test now.');
       return { stopReason: 'end_turn' };
     }
