@@ -5,10 +5,10 @@
 import assert from "node:assert/strict";
 import { messageText } from "../src/messages/catalog.js";
 import type { StatusSink } from "../src/messages/deliveryMessages.js";
-import { createCommandBridge, type CommandBridgeCtx, type CommandSocket } from "../src/webapp/features/commandBridge.js";
-import type { PendingAuthority } from "../src/webapp/features/attentionFeature.js";
-import type { ProjectSelection, ViewSessionState } from "../src/webapp/viewSessionState.js";
-import { pendingActions } from "../src/webapp/resumeToken.js";
+import { createCommandBridge, type CommandBridgeCtx, type CommandSocket } from "../src/client/commandBridge.js";
+import type { PendingAuthority } from "../src/client/answerAuthority.js";
+import type { ProjectSelection, ViewSessionState } from "../src/client/viewSessionState.js";
+import { pendingActions } from "../src/client/resumeToken.js";
 
 
 function memoryStorage(): Storage {

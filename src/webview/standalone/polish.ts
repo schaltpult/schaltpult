@@ -15,11 +15,12 @@ export const REFRESH_POLISH = `
 
   /* 7.1/7.2: the Appearance section of the Settings drawer. Client-only
      presentation state, so it is not part of #settings-list. */
-  #appearance-panel {
+  .notifications-choice { display: flex; align-items: center; gap: var(--acp-2); font-size: var(--acp-text-md); }
+  #appearance-panel, #notifications-panel {
     display: flex; flex-direction: column; gap: var(--acp-2);
     padding: var(--acp-3) var(--acp-4) var(--acp-4); border-top: 1px solid var(--acp-border);
   }
-  #appearance-panel h3 {
+  #appearance-panel h3, #notifications-panel h3 {
     margin: 0; font-size: var(--acp-text-lg); font-weight: 600;
     line-height: var(--acp-leading-tight); color: var(--acp-text);
   }
@@ -107,7 +108,7 @@ export const REFRESH_POLISH = `
   }
 
   @media (forced-colors: active) {
-    #appearance-panel { border-color: CanvasText; }
+    #appearance-panel, #notifications-panel { border-color: CanvasText; }
     .appearance-choice { border-color: CanvasText; forced-color-adjust: auto; }
     .appearance-choice[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
     .palette { border-color: CanvasText; }

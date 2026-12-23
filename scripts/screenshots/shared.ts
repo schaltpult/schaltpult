@@ -1,5 +1,5 @@
 // Shared pieces of the website screenshot generators (webapp.shot.ts,
-// mobile.shot.ts, vscode.shot.ts): output layout, manifest writer and the demo project.
+// mobile.shot.ts, vscode.shot.ts, tui.shot.ts): output layout, manifest writer and the demo project.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Frame, Locator, Page } from "@playwright/test";
@@ -14,7 +14,7 @@ export const PROJECT_NAME = "demo-project";
 export const FIRST_PROMPT = "Harden the retry logic in the http client";
 export const SECOND_PROMPT = "Yes, update the test";
 
-export type Surface = "webapp" | "mobile" | "vscode";
+export type Surface = "webapp" | "mobile" | "vscode" | "tui";
 export type Scheme = "dark" | "light";
 export type ShotCollection = "screenshots" | "tutorials";
 /** `focus` lists CSS selectors whose union box is cropped into `<id>.focus.png`

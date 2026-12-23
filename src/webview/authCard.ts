@@ -4,7 +4,8 @@
 import type { HostMessage } from "../wire/protocol.js";
 import type { Composer } from "./composer.js";
 import { h } from "./dom.js";
-import { messageText } from "../messages/catalog.js";
+import { authChoices, authGuidance, authHeadline, authManualGuidance } from "../presentation/authChoices.js";
+import type { PromptChoice } from "../presentation/promptChoice.js";
 
 export type AuthCardCtx = {
   byId(id: string): HTMLElement | null;
@@ -26,34 +27,24 @@ export type AuthCard = {
 // values stay out of the DOM and accessibility tree until the user expands.
 
 const AUTH_MANUAL_HEADING = "Manual sign-in";
-const AUTH_MANUAL_GUIDANCE = "The browser cannot run or observe this process. Run the command in an external terminal, then retry.";
-const AUTH_MANUAL_WAITING_GUIDANCE = "The browser cannot run or observe this process. Run the command in an external terminal, then retry establishment.";
-const AUTH_NO_METHOD_GUIDANCE = "This agent lists no sign-in method that works here. Sign in with the agent's own command-line tool on the machine that runs it, then reconnect. Reconnecting stops an answer that is still running.";
-const AUTH_AGENT_FAILURE_GUIDANCE = "The agent did not confirm a successful sign-in. Retry sign-in to try again, or cancel.";
-const AUTH_ESTABLISHMENT_FAILURE_GUIDANCE = "Sign-in may have completed in the terminal, but the browser cannot observe the external process. The next establishment attempt is the only confirmation.";
-const AUTH_NO_RETENTION_GUIDANCE = "No establishment is retained, so there is nothing to retry. Sign in again from the agent's request, or dismiss this card.";
 const AUTH_ENV_CAPTION = "Effective launch environment only — method values override the agent definition's values.";
 const AUTH_STATUS_COPIED = "Instructions copied.";
 const AUTH_STATUS_COPY_FAILED = "Copy failed — select the instructions and copy them manually.";
 const AUTH_STATUS_COPY_UNAVAILABLE = "Copy is unavailable in this host — select the instructions and copy them manually.";
 
-/** The card's headline, also the message bar's entry for it. Empty for a state
- * that shows no card ("none"). */
-function authCardHeadline(m: Pick<Extract<HostMessage, { t: "auth" }>, "state" | "failure">): string {
-  return messageText("auth.card", { state: m.state, ...(m.failure !== undefined ? { failure: m.failure } : {}) });
-}
-
 export function createAuthCard(ctx: AuthCardCtx): AuthCard {
-  function authMethodLabel(method: { name: string; description?: string }): string {
-    return method.description !== undefined ? `${method.name} — ${method.description}` : method.name;
-  }
-
   function authButton(label: string, primary = false): HTMLButtonElement {
     const btn = h("button", primary ? "btn-primary" : "btn-secondary");
     btn.type = "button";
     btn.textContent = label;
     return btn;
   }
+
+  const choiceButton = (chatId: string, choice: PromptChoice): HTMLButtonElement => {
+    const btn = authButton(choice.label, choice.primary === true);
+    btn.addEventListener("click", () => ctx.emit(choice.command, { chatId, ...choice.extra }));
+    return btn;
+  };
 
   /** One disclosure: real button + aria state; content is built on first expand. */
   function authDisclosure(
@@ -111,7 +102,7 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
       block.appendChild(desc);
     }
     const guidance = h("div", "auth-manual-guidance");
-    guidance.textContent = AUTH_MANUAL_GUIDANCE;
+    guidance.textContent = authManualGuidance("The browser");
     block.appendChild(guidance);
 
     const { button, region } = authDisclosure(
@@ -218,14 +209,8 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
       const card = h("div", "consent");
       card.dataset.role = "auth-card";
       const title = h("div");
-      title.textContent = authCardHeadline(m);
-      const back = h("button", "btn-secondary");
-      back.textContent = "Return to chat";
-      back.addEventListener("click", () => ctx.emit("chat/auth-return", { chatId: m.chatId }));
-      const cancel = h("button", "btn-secondary");
-      cancel.textContent = "Cancel sign-in";
-      cancel.addEventListener("click", () => ctx.emit("chat/auth-cancel", { chatId: m.chatId }));
-      card.append(title, back, cancel);
+      title.textContent = authHeadline(m);
+      card.append(title, ...authChoices(m).actions.map(choice => choiceButton(m.chatId, choice)));
       mount(card);
       restoreFocus();
       return;
@@ -235,10 +220,8 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
       const row = h("div");
       row.dataset.role = "auth-required-row";
       const text = h("span");
-      text.textContent = authCardHeadline(m);
-      const signIn = authButton("Sign in");
-      signIn.addEventListener("click", () => ctx.emit("chat/auth-open", { chatId: m.chatId }));
-      row.append(text, signIn);
+      text.textContent = authHeadline(m);
+      row.append(text, ...authChoices(m).actions.map(choice => choiceButton(m.chatId, choice)));
       mount(row);
       restoreFocus();
       return;
@@ -251,7 +234,7 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
     card.setAttribute("aria-labelledby", "auth-card-title");
     const title = h("div", failing ? "auth-title auth-title-failure" : "auth-title");
     title.id = "auth-card-title";
-    title.textContent = authCardHeadline(m);
+    title.textContent = authHeadline(m);
     card.appendChild(title);
 
     const status = h("p");
@@ -266,23 +249,15 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
       status.removeAttribute("hidden");
     };
 
-    if (m.state === "manual-waiting" || m.state === "auth-failed") {
+    const guidanceText = authGuidance(m, "The browser");
+    if (guidanceText !== undefined) {
       const guidance = h("div", failing ? "auth-guidance auth-guidance-failure" : "auth-guidance");
-      guidance.textContent = m.state === "manual-waiting"
-        ? (m.manualMethods ?? []).length === 0 ? AUTH_NO_METHOD_GUIDANCE : AUTH_MANUAL_WAITING_GUIDANCE
-        : m.failure === "establishment-failed"
-          ? (m.retainedEstablishment === true ? AUTH_ESTABLISHMENT_FAILURE_GUIDANCE : AUTH_NO_RETENTION_GUIDANCE)
-          : AUTH_AGENT_FAILURE_GUIDANCE;
+      guidance.textContent = guidanceText;
       card.appendChild(guidance);
     }
 
-    if (m.state === "waiting-pick") {
-      for (const method of m.methods) {
-        const btn = authButton(authMethodLabel(method));
-        btn.addEventListener("click", () => ctx.emit("chat/auth-pick", { chatId: m.chatId, methodId: method.id }));
-        card.appendChild(btn);
-      }
-    }
+    const choices = authChoices(m);
+    card.append(...choices.picks.map(choice => choiceButton(m.chatId, choice)));
 
     const manualMethods = m.manualMethods ?? [];
     if (manualMethods.length > 0 && m.state !== "agent-running") {
@@ -295,73 +270,7 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
     }
     card.appendChild(status);
 
-    if (m.state === "waiting-pick" || m.state === "agent-running" || m.state === "setup-failed") {
-      const cancel = authButton("Cancel sign-in");
-      cancel.addEventListener("click", () => ctx.emit("chat/auth-cancel", { chatId: m.chatId }));
-      if (m.state === "waiting-pick" || m.state === "agent-running") {
-        card.appendChild(cancel);
-      } else {
-        const retries = m.methods.length === 0
-          ? [] : m.methods.length === 1
-            ? [(() => {
-                const retry = authButton("Retry sign-in", true);
-                retry.addEventListener("click", () => ctx.emit("chat/auth-pick", { chatId: m.chatId, methodId: m.methods[0].id }));
-                return retry;
-              })()]
-            : m.methods.map((method) => {
-                const btn = authButton(authMethodLabel(method));
-                btn.addEventListener("click", () => ctx.emit("chat/auth-pick", { chatId: m.chatId, methodId: method.id }));
-                return btn;
-              });
-        card.append(...retries, cancel);
-      }
-    } else if (m.state === "manual-waiting") {
-      if (m.retainedEstablishment === true && manualMethods.length > 0) {
-        const retry = authButton("Retry establishment");
-        retry.addEventListener("click", () => ctx.emit("chat/auth-retry", { chatId: m.chatId }));
-        card.appendChild(retry);
-      } else if (manualMethods.length === 0) {
-        const reconnect = authButton("Reconnect", true);
-        reconnect.addEventListener("click", () => ctx.emit("chat/reconnect", { chatId: m.chatId }));
-        card.appendChild(reconnect);
-      }
-      const dismiss = authButton("Dismiss sign-in");
-      dismiss.addEventListener("click", () => ctx.emit("chat/auth-dismiss", { chatId: m.chatId }));
-      card.appendChild(dismiss);
-    } else if (m.state === "auth-failed") {
-      const establishmentFailure = m.failure === "establishment-failed";
-      const retries: HTMLButtonElement[] = [];
-      if (!establishmentFailure && m.methods.length > 0) {
-        if (m.methods.length === 1) {
-          const retry = authButton("Retry sign-in", true);
-          retry.addEventListener("click", () => ctx.emit("chat/auth-pick", { chatId: m.chatId, methodId: m.methods[0].id }));
-          retries.push(retry);
-        } else {
-          for (const method of m.methods) {
-            const btn = authButton(authMethodLabel(method));
-            btn.addEventListener("click", () => ctx.emit("chat/auth-pick", { chatId: m.chatId, methodId: method.id }));
-            retries.push(btn);
-          }
-        }
-      }
-      if (m.retainedEstablishment === true) {
-        const retry = authButton("Retry establishment");
-        retry.addEventListener("click", () => ctx.emit("chat/auth-retry", { chatId: m.chatId }));
-        retries.push(retry);
-      }
-      if (retries.length === 0) {
-        const dismiss = authButton("Dismiss sign-in");
-        dismiss.addEventListener("click", () => ctx.emit("chat/auth-dismiss", { chatId: m.chatId }));
-        card.appendChild(dismiss);
-      } else {
-        card.append(...retries);
-      }
-      if (m.methods.length > 0) {
-        const cancel = authButton("Cancel sign-in");
-        cancel.addEventListener("click", () => ctx.emit("chat/auth-cancel", { chatId: m.chatId }));
-        card.appendChild(cancel);
-      }
-    }
+    card.append(...choices.actions.map(choice => choiceButton(m.chatId, choice)));
 
     mount(card);
     restoreFocus();

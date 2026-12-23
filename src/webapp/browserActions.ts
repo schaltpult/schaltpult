@@ -25,6 +25,8 @@ export interface BrowserActionEnv {
 export interface BrowserActions {
   copyText(text: string): Promise<CopyOutcome>;
   openSafeLink(url: string): OpenOutcome;
+  /** Hand a text to the browser as a download. */
+  saveText(name: string, text: string): void;
 }
 
 const OPENABLE_SCHEMES = new Set(["http:", "https:"]);
@@ -99,6 +101,15 @@ export function createBrowserActions(env: BrowserActionEnv = {}): BrowserActions
       } catch {
         return "copy-failed";
       }
+    },
+
+    saveText(name, text) {
+      const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000); // the download reads it after the click
     },
 
     openSafeLink(url: string): OpenOutcome {

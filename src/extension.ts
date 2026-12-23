@@ -12,7 +12,11 @@ import { randomBytes } from "node:crypto";
 import type { ConnectionIdentity } from "./domain/connectionIdentity.js";
 import { spawnAgent, captureShellEnv, warmShellEnv } from "./connection/spawn.js";
 import { secretRedactor } from "./util/secretRedactor.js";
-import { createAttentionPort, createConfirmPort, createDialogPort, createModalErrorPort, createNativeMessagePort } from "./vscode/nativeMessages.js";
+import { errorMessage } from "./util/errorMessage.js";
+import { createMessageFiles, MESSAGE_FILE_SCHEME } from "./vscode/messageFiles.js";
+import { CHAT_EVENT_TEXT, createChatEventWatcher } from "./presentation/chatEvents.js";
+import { MESSAGE_CAP } from "./client/composerSubmission.js";
+import { createAttentionPort, createConfirmPort, createDialogPort, createModalErrorPort, createNativeMessagePort, OPEN_CHAT_LABEL } from "./vscode/nativeMessages.js";
 import { isPlainObject } from "./util/guards.js";
 import { runBoundary } from "./messages/boundary.js";
 import type { BoundarySink } from "./messages/boundary.js";
@@ -40,6 +44,8 @@ import { createAgentInfoStore } from "./discovery/agentInfoStore.js";
 import { createHistoryStore, createHistoryRecorder } from "./chat/historyStore.js";
 import { createCapabilityCache } from "./discovery/capabilityCache.js";
 import { createOptionsCache } from "./chat/optionsCache.js";
+import { createPromptHistory } from "./chat/promptHistory.js";
+import { normalizePromptHistory } from "./domain/promptHistoryMode.js";
 import { createModelFavorites } from "./chat/modelFavorites.js";
 import { createCommandsCache } from "./discovery/commandsCache.js";
 import { createDisplayModeState } from "./vscode/displayModeState.js";
@@ -211,7 +217,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const agents = config().get("agents");
     channels.log.debug(
       `settings: agents=${JSON.stringify(isPlainObject(agents) ? Object.keys(agents) : [])}, defaultWorkingDirectory=${setting("defaultWorkingDirectory")}, `
-      + ["defaultChatLocation", "autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
+      + ["defaultChatLocation", "autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "promptHistory", "notifyWhenFinished", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
         .map((key) => `${key}=${setting(key)}`).join(", "),
     );
   };
@@ -337,6 +343,10 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   // Agent-scoped model favorites — host-authoritative, flushed
   // alongside the other versioned stores on deactivate.
+  const promptHistory = createPromptHistory(context.workspaceState, {
+    enabled: () => normalizePromptHistory(config().get("promptHistory")).value === "save", log: channels.log,
+  });
+  promptHistory.settingChanged();
   const modelFavorites = createModelFavorites(context.workspaceState, { log: channels.log });
   // Last-advertised slash commands per agent — seeds '/'
   // completion in fresh chats; refreshed on every live commands op.
@@ -820,6 +830,9 @@ export function activate(context: vscode.ExtensionContext): void {
       refreshSessionTree();
     },
     // Rung 3: read-only persisted-title lookup (no tree refresh).
+    onPin: (agentName: string, cwd: string, sessionId: string, pinned: boolean) => historyStore.pin(agentName, cwd, sessionId, pinned),
+    isPinned: (agentName: string, cwd: string, sessionId: string) => historyStore.entryFor(agentName, cwd, sessionId)?.pinned === true,
+    onPrompt: (agentName: string, cwd: string, sessionId: string, text: string) => promptHistory.record({ agentName, cwd, sessionId, text }),
     titleOf: (agentName: string, cwd: string, sessionId: string) =>
       historyStore.entryFor(agentName, cwd, sessionId)?.title,
   };
@@ -865,6 +878,39 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     runAction: (message, actionId) => { panel.runMessageAction(message.key, actionId); },
   });
+  const messageFiles = createMessageFiles({
+    save: (chatId, text) => text.length > MESSAGE_CAP ? "too-long" : panel.setMessage(chatId, text) ? "saved" : "closed",
+  });
+  const messageFilesChanged = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
+  const refused = (uri: vscode.Uri) => vscode.FileSystemError.NoPermissions(uri);
+  context.subscriptions.push(
+    messageFilesChanged,
+    vscode.workspace.registerFileSystemProvider(MESSAGE_FILE_SCHEME, {
+      onDidChangeFile: messageFilesChanged.event,
+      watch: () => new vscode.Disposable(() => {}),
+      stat: (uri) => {
+        const stat = messageFiles.stat(uri.path);
+        if (stat === undefined) throw vscode.FileSystemError.FileNotFound(uri);
+        return { type: vscode.FileType.File, ctime: 0, ...stat };
+      },
+      readFile: (uri) => {
+        const content = messageFiles.read(uri.path);
+        if (content === undefined) throw vscode.FileSystemError.FileNotFound(uri);
+        return content;
+      },
+      writeFile: (uri, content) => {
+        const problem = messageFiles.write(uri.path, content);
+        if (problem !== undefined) throw vscode.FileSystemError.Unavailable(problem);
+      },
+      readDirectory: () => [],
+      createDirectory: (uri) => { throw refused(uri); },
+      delete: (uri) => { throw refused(uri); },
+      rename: (uri) => { throw refused(uri); },
+    }, { isCaseSensitive: true }),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      if (document.uri.scheme === MESSAGE_FILE_SCHEME) messageFiles.drop(document.uri.path);
+    }),
+  );
   const panel = createPanel(context, {
     registry,
     defaultChatLocation: normalizeChatLocation(config().get("defaultChatLocation")),
@@ -881,6 +927,26 @@ export function activate(context: vscode.ExtensionContext): void {
         canSelectMany: false,
       }))?.[0]?.fsPath,
     pickAttachments: pickAttachmentFiles,
+    saveFile: async (name, text) => {
+      const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+      const target = await vscode.window.showSaveDialog({
+        filters: { Markdown: ["md"] },
+        ...(folder === undefined ? {} : { defaultUri: vscode.Uri.joinPath(folder, name) }),
+      });
+      if (target === undefined) return;
+      try {
+        await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(text));
+        await vscode.window.showTextDocument(target);
+      } catch (error) {
+        nativeMessages.notifyOutsidePanel("error", `The chat could not be saved: ${errorMessage(error)}`);
+      }
+    },
+    editMessage: async (chatId, name, text) => {
+      const uri = vscode.Uri.from({ scheme: MESSAGE_FILE_SCHEME, path: messageFiles.put(chatId, name, text) });
+      messageFilesChanged.fire([{ type: vscode.FileChangeType.Changed, uri }]);
+      await vscode.window.showTextDocument(uri, { preview: false });
+    },
+    promptHistory,
     setTurnInProgress: (on) => {
       void vscode.commands.executeCommand("setContext", TURN_CONTEXT_KEY, on);
     },
@@ -1058,6 +1124,22 @@ export function activate(context: vscode.ExtensionContext): void {
       if (has !== overviewNextInput) {
         overviewNextInput = has;
         void vscode.commands.executeCommand("setContext", "schaltpult.overviewNextInput", has);
+      }
+    }),
+  });
+  // Opt-in: tell when an agent is done while its chat is not in view. A question
+  // of the agent has its own notification (the attention controller).
+  const chatEvents = createChatEventWatcher();
+  context.subscriptions.push({
+    dispose: panel.overview.subscribe((snapshot) => {
+      for (const event of chatEvents.observe(snapshot.cards)) {
+        if (event.kind === "needs-answer" || config().get("notifyWhenFinished") !== true) continue;
+        if (vscode.window.state.focused && panel.isDisplayed(event.chatId)) continue;
+        void attentionPort.show(`${event.title}: ${CHAT_EVENT_TEXT[event.kind]}`, [OPEN_CHAT_LABEL]).then((choice) => {
+          if (choice !== OPEN_CHAT_LABEL) return;
+          void revealPanel();
+          panel.activateChat(event.chatId, "attention");
+        });
       }
     }),
   });
@@ -1292,6 +1374,7 @@ export function activate(context: vscode.ExtensionContext): void {
       capabilityCache.latch();
       optionsCache.latch();
       modelFavorites.latch();
+      promptHistory.latch();
       commandsCache.latch();
       consent.latch();
       panel.latchMessageDismissals();
@@ -1304,6 +1387,7 @@ export function activate(context: vscode.ExtensionContext): void {
         capabilityCache.flush(),
         optionsCache.flush(),
         modelFavorites.flush(),
+        promptHistory.flush(),
         commandsCache.flush(),
         consent.flush(),
         panel.flushMessageDismissals(),
@@ -1406,6 +1490,7 @@ export function activate(context: vscode.ExtensionContext): void {
         // Re-push the composer's Send now default fact to open chats.
         panel.onBusySendModeChanged();
       }
+      if (e.affectsConfiguration("schaltpult.promptHistory")) promptHistory.settingChanged();
       if (e.affectsConfiguration("schaltpult.defaultWorkingDirectory")) {
         // A settings edit rides the SAME folder transition as the
         // explicit choice and workspace-folder events.
@@ -1425,7 +1510,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // skipped: an in-flight setup cannot guarantee it, and kill is authoritative.
   // Flush any pending debounced history write before teardown.
   liveDispose = createShutdown({
-    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites,
+    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory,
     commandsCache, consent, panel, log: channels.log,
   });
 }

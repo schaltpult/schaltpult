@@ -270,7 +270,16 @@ for (const scheme of ["dark", "light"] as const) {
       await scrollToLatest(historyChat);
       await capture(page, scheme, "13-history", root, captured);
 
-      // 14 — Add or edit an agent from the form.
+      // 14 — Search what was sent before.
+      await historyChat.locator("[data-role='view-menu-toggle']").click();
+      await historyChat.locator("[data-role='search-prompts']").click();
+      const search = historyChat.locator("[data-role='prompt-search']");
+      await expect(search.locator("[role='option']").first()).toBeVisible();
+      await capture(page, scheme, "14-earlier", root, captured, [search]);
+      await search.locator("[data-role='prompt-search-back']").click();
+      await expect(search).toBeHidden();
+
+      // 15 — Add or edit an agent from the form.
       await runCommand(page, "Schaltpult: Add Agent Configuration");
       const formChat = await frameByTitle(page, "Schaltpult Chat");
       await expect(formChat.locator("[data-role='agent-form-protocol']")).toBeVisible({ timeout: 15_000 });
@@ -280,7 +289,7 @@ for (const scheme of ["dark", "light"] as const) {
       await formChat.locator("[data-role='agent-form-protocol']").selectOption("auto");
       await formChat.locator("[data-role='agent-args-add']").click();
       await formChat.locator("textarea.arg-input").first().fill("--acp");
-      await capture(page, scheme, "14-agent-management", root, captured, [formChat.locator("[data-role='agent-form-protocol']"), formChat.locator("textarea.arg-input")]);
+      await capture(page, scheme, "15-agent-management", root, captured, [formChat.locator("[data-role='agent-form-protocol']"), formChat.locator("textarea.arg-input")]);
 
       expect(captured).toEqual(STEP_IDS);
     } finally {

@@ -13,7 +13,7 @@ import type {
   ElicitationFieldView,
   PendingInteractionCard,
 } from "../wire/protocol.js";
-import { validateFormAnswer } from "../presentation/elicitationForm.js";
+import { initialFormValues, validateFormAnswer } from "../presentation/elicitationForm.js";
 import { activeElement, h } from "./dom.js";
 import type { PartialFormValues } from "../application/partialForms.js";
 import { consumeEscape, applyCardMessage, tagScrollableRegions } from "./cardParts.js";
@@ -82,6 +82,14 @@ export interface InteractionCapabilities {
    * shared visibility groups into it; the native mount renders the menu
    * button in the banner. */
   externalViewMenu?: boolean;
+  /** Offer a text as a file to save. Omitted in VS Code, where the host writes
+   * the file (`chat/save-markdown`). */
+  saveText?: (name: string, text: string) => void;
+  /** Alt+R searches the earlier messages. VS Code omits it: there Alt with a
+   * letter opens a menu of the window. */
+  promptSearchKey?: boolean;
+  /** The host can open the message in an editor tab (VS Code). */
+  messageEditor?: boolean;
 }
 
 export interface InteractionForms {
@@ -275,11 +283,7 @@ export function createInteractionForms(opts: {
   function formStateFor(c: PendingElicitationCard): { values: Record<string, unknown>; review: boolean } {
     let st = formStates.get(c.interactionId);
     if (st === undefined) {
-      const values: Record<string, unknown> = {};
-      for (const f of c.fields ?? []) {
-        if (f.defaultValue !== undefined) values[f.name] = f.defaultValue; // Pre-fill
-      }
-      Object.assign(values, state.partialForms?.[c.interactionId] ?? {});
+      const values = initialFormValues(c.fields ?? [], state.partialForms?.[c.interactionId]);
       st = { values, review: false };
       formStates.set(c.interactionId, st);
     }

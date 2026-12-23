@@ -5,7 +5,7 @@
 
 import type { ShellController } from "../shell.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 export type ChatHeadFeatureCtx = {
   readonly shell: ShellController;
   

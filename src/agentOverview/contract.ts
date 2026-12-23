@@ -26,7 +26,7 @@ export type SummaryCounts = {
  * computes for rendering — never authority; the host revalidates every
  * targeted intent against membership/state/ownership when handling it. */
 export type OverviewPermittedAction =
-  | "rename" | "cancel-turn" | "restart-request" | "stop-and-close" | "new-with-agent";
+  | "rename" | "pin" | "cancel-turn" | "restart-request" | "stop-and-close" | "new-with-agent";
 
 /** Independent inactivity health detail — a browser-safe mirror of
  * the host watchdog's "possibly stalled" truth. Explains uncertainty only;
@@ -130,6 +130,8 @@ export type CardSummary = {
   /** Background tasks still running; absent = none. */
   background?: number;
   permittedActions: readonly OverviewPermittedAction[];
+  /** The user keeps this chat at the top. */
+  pinned?: true;
   /** Present only while the watchdog reports the turn possibly
    * stalled; absence is explicit health (never a sentinel value). */
   health?: OverviewTurnHealth;
@@ -170,7 +172,7 @@ export type OverviewSelection =
 export type OverviewSnapshot = {
   overviewRev: number;
   selection: OverviewSelection;
-  /** Stable creation order. */
+  /** Pinned ones first, each group in stable creation order. */
   cards: readonly CardSummary[];
   /** §6.4 counts; zero-valued optional categories are omitted. */
   counts: SummaryCounts;
@@ -195,6 +197,7 @@ export type OverviewIntentCommand =
   | "overview/start"
   | "overview/next-input"
   | "overview/rename"
+  | "overview/pin"
   | "overview/cancel-turn"
   | "overview/restart-request"
   | "overview/close-request"
@@ -222,6 +225,7 @@ export type OverviewIntent =
    * renderer-source hint from already-open documents, never authority. */
   | { command: "overview/next-input"; chatId?: string }
   | { command: "overview/rename"; chatId: string; title: string }
+  | { command: "overview/pin"; chatId: string; pinned: boolean }
   | { command: "overview/cancel-turn"; chatId: string }
   /** Request the host-owned Restart confirmation for the NAMED chat
    * (the conversationRecovery lease — never a direct process action). */

@@ -1,0 +1,92 @@
+// Command line and environment. A login link is a credential: it is refused as
+// an argument, because every user of the machine can read process arguments.
+
+import { resolve } from "node:path";
+
+export const LOGIN_URL_VARIABLE = "SCHALTPULT_LOGIN_URL";
+
+export const USAGE = `Usage: schaltpult-tui [options]
+
+Terminal client for Schaltpult. Without --server it uses the server that
+already runs on this computer, or starts its own and stops it when you quit.
+
+Options:
+  --server <url>     Connect to a running server, e.g. http://127.0.0.1:8080.
+                     You are asked for a login link or a username and password.
+  --project <dir>    Open this project directory instead of asking
+  --choose           Begin with the list of projects, not where you were
+  --config <path>    Agent definitions file for the server this client starts
+  -h, --help         Show this help and exit
+
+Environment:
+  ${LOGIN_URL_VARIABLE}   Login link printed by the server. Do not pass it
+                         as an argument: other users can read those.
+  NO_COLOR               Turn colours off
+`;
+
+export type LoginLink = { origin: string; token: string };
+/** `own` starts a server; `remote` connects to one that runs already. */
+export type Target =
+  | { kind: "own"; serverArgs: readonly string[] }
+  | { kind: "remote"; origin: string; token?: string };
+export type Options = { kind: "help" } | { kind: "run"; target: Target; project?: string; choose?: boolean };
+
+/** A sentence for the user; printed without a stack. */
+export class UsageError extends Error {}
+
+function httpUrl(text: string): URL | undefined {
+  let url: URL;
+  try { url = new URL(text); } catch { return undefined; }
+  return url.protocol === "http:" ? url : undefined;
+}
+
+/** The link a server prints: its address with the one-time token behind `#`. */
+export function parseLoginLink(text: string): LoginLink | undefined {
+  const url = httpUrl(text.trim());
+  const token = url?.hash.slice(1) ?? "";
+  return url !== undefined && /^[A-Za-z0-9_-]{43}$/.test(token) ? { origin: url.origin, token } : undefined;
+}
+
+function serverOrigin(text: string): string {
+  // Never repeat the argument: it may hold a token or a password.
+  if (text.includes("#")) throw new UsageError(`--server takes the address only. Put a login link in ${LOGIN_URL_VARIABLE} or paste it when asked.`);
+  const url = httpUrl(text);
+  if (url === undefined) throw new UsageError("--server needs an http:// address. The Schaltpult server does not speak https.");
+  if (url.username !== "" || url.password !== "") throw new UsageError("--server must not contain a username or password. You are asked for them.");
+  return url.origin;
+}
+
+export function parseOptions(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Options {
+  let server: string | undefined;
+  let project: string | undefined;
+  let choose = false;
+  const serverArgs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const name = args[i]!;
+    if (name === "--help" || name === "-h") return { kind: "help" };
+    if (name === "--choose") { choose = true; continue; }
+    if (name !== "--server" && name !== "--project" && name !== "--config") {
+      throw new UsageError(name.includes("#") ? `Do not pass a login link as an argument. Put it in ${LOGIN_URL_VARIABLE}.` : `Unknown option: ${name}`);
+    }
+    const value = args[++i];
+    if (value === undefined || value === "") throw new UsageError(`${name} needs a value.`);
+    if (name === "--server") server = serverOrigin(value);
+    else if (name === "--project") project = value;
+    else serverArgs.push("--config", resolve(cwd, value));
+  }
+  const linkText = env[LOGIN_URL_VARIABLE];
+  const link = linkText === undefined || linkText === "" ? undefined : parseLoginLink(linkText);
+  if (linkText !== undefined && linkText !== "" && link === undefined) throw new UsageError(`${LOGIN_URL_VARIABLE} is not a Schaltpult login link.`);
+  if (server !== undefined && link !== undefined && server !== link.origin) throw new UsageError(`${LOGIN_URL_VARIABLE} belongs to another address than --server.`);
+  const origin = server ?? link?.origin;
+  if (origin !== undefined && serverArgs.length > 0) throw new UsageError("--config only applies to a server this client starts; remove it or --server.");
+  return {
+    kind: "run",
+    target: origin === undefined
+      ? { kind: "own", serverArgs }
+      : { kind: "remote", origin, ...(link === undefined ? {} : { token: link.token }) },
+    // A remote server resolves the path itself; only a local one shares our cwd.
+    ...(choose ? { choose } : {}),
+    ...(project === undefined ? {} : { project: origin === undefined ? resolve(cwd, project) : project }),
+  };
+}

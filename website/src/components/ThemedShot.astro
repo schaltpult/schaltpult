@@ -1,0 +1,30 @@
+---
+// One generated screenshot in its dark and light variant; custom.css shows the
+// one that matches the site theme. A missing file must never fail the build.
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+import type { GallerySurface } from '../lib/galleryAnchors';
+
+interface Props {
+  surface: GallerySurface;
+  id: string;
+  alt: string;
+  sizes: string;
+  eager?: boolean;
+}
+const { surface, id, alt, sizes, eager = false } = Astro.props;
+
+const images = import.meta.glob<{ default: ImageMetadata }>('/src/assets/screenshots/**/*.png', { eager: true });
+const find = (scheme: 'dark' | 'light') => images[`/src/assets/screenshots/${surface}/${scheme}/${id}.png`]?.default;
+const dark = find('dark') ?? find('light');
+const light = find('light') ?? find('dark');
+const widths = surface === 'mobile' ? [360, 540, 720] : [640, 960, 1280, 1920];
+const loading = eager ? 'eager' : 'lazy';
+---
+
+{dark && light && (
+  <Fragment>
+    <Image class="shot shot-dark" src={dark} alt={alt} widths={widths} sizes={sizes} loading={loading} format="webp" />
+    <Image class="shot shot-light" src={light} alt={alt} widths={widths} sizes={sizes} loading={loading} format="webp" />
+  </Fragment>
+)}

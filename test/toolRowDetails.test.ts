@@ -709,7 +709,7 @@ describe("chatMount captured-body frame routing (54-04)", () => {
 
   function mountChat(): Mounted {
     const ctx = minimalContext();
-    const pendingModule = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/capturedPending.js")) as {
+    const pendingModule = loadWebviewModule(ctx.context, join(__dirname, "../src/client/capturedPending.js")) as {
       PendingCapturedBodies: new () => Mounted["store"];
     };
     const store = new pendingModule.PendingCapturedBodies();
@@ -979,7 +979,7 @@ describe("chatMount captured copy round trip (54-07)", () => {
 
   function mountChat(options: { copyText?: CopyBridge } = {}): Mounted {
     const ctx = minimalContext();
-    const pendingModule = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/capturedPending.js")) as {
+    const pendingModule = loadWebviewModule(ctx.context, join(__dirname, "../src/client/capturedPending.js")) as {
       PendingCapturedBodies: new () => Mounted["store"];
     };
     const store = new pendingModule.PendingCapturedBodies();

@@ -339,12 +339,12 @@ export const SHELL_STYLES = `
   .header-more-item .action-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #shell-body { display: grid; grid-template-columns: var(--shell-rail-width) var(--shell-separator-size) minmax(0, 1fr);
     min-height: 0; overflow: hidden; }
-  /* R2-6 (F17) + round 3: Running agents leads the rail; with no saved split
-     the Agents region below is content-sized (and capped) so Running agents
-     gets the rest. A user-set split still sizes the Agents row (the persisted
-     value keeps meaning Agents height). The list scrolls inside the region. */
+  /* R2-6 (F17): Agents leads the rail, as in the VS Code sidebar (D-05); with
+     no saved split it is content-sized (and capped) so Running agents gets the
+     rest. A user-set split sizes the Agents row. The list scrolls inside the
+     region. */
   #shell-rail { display: grid; min-height: 0; min-width: 0; overflow: hidden; background: var(--acp-bg);
-    grid-template-rows: minmax(var(--shell-region-min), 1fr) var(--shell-separator-size) var(--agents-height, fit-content(45%)); }
+    grid-template-rows: var(--agents-height, fit-content(45%)) var(--shell-separator-size) minmax(var(--shell-region-min), 1fr); }
   #shell-strip-nav { display: none; }
   #agents-region, #running-region { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
   .region-head { display: flex; align-items: center; gap: var(--acp-2); padding: 0 var(--acp-2); flex: none; min-height: 40px;

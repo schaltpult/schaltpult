@@ -411,7 +411,7 @@ describe("standalone polish layer (UI refresh stage 7)", () => {
 
   it("gives the appearance chooser a colour-free checked cue", () => {
     // The section sits directly in the drawer, so it needs its own side padding.
-    assert.match(REFRESH_POLISH, /#appearance-panel \{[^}]*padding: var\(--acp-3\) var\(--acp-4\) var\(--acp-4\);/);
+    assert.match(REFRESH_POLISH, /#appearance-panel, #notifications-panel \{[^}]*padding: var\(--acp-3\) var\(--acp-4\) var\(--acp-4\);/);
     assert.match(REFRESH_POLISH, /\.appearance-choice\[aria-checked="true"\] \{[^}]*box-shadow: inset 0 0 0 1px var\(--acp-accent\)/);
     assert.match(REFRESH_POLISH, /\.appearance-choice\[aria-checked="true"\] \{ outline: 2px solid Highlight;/);
   });

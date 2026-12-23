@@ -1,0 +1,278 @@
+// The terminal client for the website generators (tui.shot.ts, tui.video.ts,
+// tui.tutorial.ts):
+// the built program on a real pseudo-terminal (`script`, util-linux), parsed by
+// a terminal emulator and drawn cell by cell in a Chromium page. Clicks on the
+// page go back to the program as terminal mouse input.
+import { spawn, type ChildProcess } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
+import { Terminal, type IBufferCell } from "@xterm/headless";
+import { DEMO_AGENT, PROJECT_NAME, VIEWPORT, saveShot, writeDemoProject, type Scheme, type ShotCollection } from "./shared";
+
+// 25 px gives a letter of exactly 15 px; Chromium rounds other widths.
+const COLUMNS = 124;
+const ROWS = 34;
+const CELL = { width: 15, height: 30 } as const;
+const FIXED_CLOCK = pathToFileURL(join(process.cwd(), "scripts/screenshots/fixedClock.mjs")).href;
+const FONT = join(process.cwd(), "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2");
+const OPENED_AT = "2026-12-01T11:55:00.000Z";
+
+/** Catppuccin's terminal colours: foreground, background, then ANSI 0-15. */
+const PALETTES: Record<Scheme, { fg: string; bg: string; ansi: readonly string[] }> = {
+  dark: {
+    fg: "#cdd6f4", bg: "#1e1e2e",
+    ansi: ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de", "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"],
+  },
+  light: {
+    fg: "#4c4f69", bg: "#eff1f5",
+    ansi: ["#5c5f77", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#acb0be", "#6c6f85", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299", "#bcc0cc"],
+  },
+};
+
+export const KEYS = {
+  enter: "\r", ctrlC: "\x03", escape: "\x1b", tab: "\t", end: "\x1b[F",
+  f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~",
+} as const;
+
+export type TuiGallerySession = {
+  readonly page: Page;
+  press(data: string): void;
+  type(text: string, delayMs?: number): Promise<void>;
+  text(): string;
+  waitFor(text: string | RegExp, timeoutMs?: number): Promise<void>;
+  /** The page shows the emulator's current screen. */
+  drawn(): Promise<void>;
+  /** The centre of a cell, counted from 0. */
+  cell(column: number, row: number): { x: number; y: number };
+  /** An invisible box from the last place that shows `text`; as large as the
+   * text unless `lines` and `columns` say otherwise. */
+  at(text: string, lines?: number, columns?: number): Promise<Locator>;
+  /** Click the last place that shows `text`. */
+  click(text: string): Promise<void>;
+  /** Turn the wheel up over the transcript until it shows `wanted`. */
+  wheelUpTo(wanted: RegExp, stepMs?: number): Promise<void>;
+  dispose(): Promise<void>;
+};
+
+/** Wide enough for whole sentences, narrow enough to read in a thumbnail. */
+const FOCUS_COLUMNS = 62;
+
+/** `focus`: text on the screen, and how many lines from it make the thumbnail. */
+export async function captureTui(session: TuiGallerySession, collection: ShotCollection, scheme: Scheme, id: string, focus: string, lines: number): Promise<void> {
+  await session.drawn();
+  await saveShot(session.page, "tui", scheme, id, collection, [await session.at(focus, lines, FOCUS_COLUMNS)]);
+}
+
+const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const plain = (text: string): boolean => /^[ -~]$/.test(text);
+const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function cellStyle(cell: IBufferCell, palette: (typeof PALETTES)[Scheme]): string {
+  let fg = cell.isFgPalette() ? palette.ansi[cell.getFgColor()] ?? palette.fg : palette.fg;
+  let bg = cell.isBgPalette() ? palette.ansi[cell.getBgColor()] ?? palette.bg : palette.bg;
+  if (cell.isInverse()) [fg, bg] = [bg, fg];
+  return [
+    `color:${cell.isDim() ? `color-mix(in srgb, ${fg} 62%, ${bg})` : fg}`,
+    ...(bg === palette.bg ? [] : [`background:${bg}`]),
+    ...(cell.isBold() ? ["font-weight:700"] : []),
+    ...(cell.isItalic() ? ["font-style:italic"] : []),
+    ...(cell.isUnderline() ? ["text-decoration:underline"] : []),
+  ].join(";");
+}
+
+/** One row as HTML. Every cell keeps its column, so a shortened path is padded. */
+function rowHtml(emulator: Terminal, row: number, palette: (typeof PALETTES)[Scheme], root: string): string {
+  const line = emulator.buffer.active.getLine(emulator.buffer.active.viewportY + row);
+  if (line === undefined) return "";
+  const cells = Array.from({ length: COLUMNS }, (_, column) => {
+    const cell = line.getCell(column)!;
+    return { text: cell.getWidth() === 0 ? "" : cell.getChars() || " ", style: cellStyle(cell, palette) };
+  });
+  for (let at = cells.map(cell => cell.text).join("").indexOf(root); at !== -1; at = cells.map(cell => cell.text).join("").indexOf(root)) {
+    const { style } = cells[at]!;
+    const rest = cells.map(cell => cell.text).join("").slice(at + root.length);
+    const tail = /^.*?(?= {2}| ?│|$)/.exec(rest)![0].length;
+    const moved = cells.slice(at + root.length, at + root.length + tail);
+    const short = [..."~/code"].map(text => ({ text, style }));
+    const blanks = Array.from({ length: root.length - short.length }, () => ({ text: " ", style }));
+    cells.splice(at, root.length + tail, ...short, ...moved, ...blanks);
+  }
+  // The font has no frame or symbol characters; the substitutes have another
+  // width, so each of them gets its own span at its own column.
+  let html = "";
+  for (let from = 0; from < cells.length;) {
+    let to = from + 1;
+    if (plain(cells[from]!.text)) while (to < cells.length && cells[to]!.style === cells[from]!.style && plain(cells[to]!.text)) to++;
+    const text = cells.slice(from, to).map(cell => cell.text).join("");
+    html += `<span style="left:${from * CELL.width}px;width:${(to - from) * CELL.width}px;${cells[from]!.style}">${escapeHtml(text)}</span>`;
+    from = to;
+  }
+  return html;
+}
+
+export async function openTuiGallery(browser: Browser, options: { scheme: Scheme; demoEnv?: Record<string, string> }): Promise<TuiGallerySession> {
+  const palette = PALETTES[options.scheme];
+  const root = await realpath(await mkdtemp(join(tmpdir(), "schaltpult-tui-shots-")));
+  const stateDir = join(root, "state");
+  let child: ChildProcess | undefined;
+  let context: BrowserContext | undefined;
+  let timer: NodeJS.Timeout | undefined;
+
+  const dispose = async (): Promise<void> => {
+    clearInterval(timer);
+    await context?.close().catch(() => {});
+    if (child !== undefined && child.exitCode === null) {
+      // The terminal goes away; the client then ends its own server.
+      const gone = new Promise(resolve => child!.once("exit", resolve));
+      child.kill("SIGHUP");
+      await Promise.race([gone, pause(10_000).then(() => child!.kill("SIGKILL"))]);
+    }
+    await pause(300);
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  };
+
+  try {
+    const project = join(root, PROJECT_NAME);
+    await writeDemoProject(project);
+    await mkdir(stateDir);
+    await writeFile(join(stateDir, "projects.json"), JSON.stringify({
+      version: 1,
+      projects: [{ id: PROJECT_NAME, displayName: PROJECT_NAME, chosenPath: project, canonicalDir: project, createdAt: OPENED_AT, lastOpenedAt: OPENED_AT }],
+    }));
+    // The consent question shows the literal command: make it a short one.
+    const bin = join(root, "bin");
+    await mkdir(bin);
+    await writeFile(join(bin, "demo-agent"), `#!/bin/sh\nexec "${process.execPath}" "${DEMO_AGENT}"\n`);
+    await chmod(join(bin, "demo-agent"), 0o755);
+    // Agents get the environment of a login shell, which sets its own PATH.
+    await writeFile(join(root, ".profile"), `PATH="${bin}:$PATH"; export PATH\n`);
+    const config = join(root, "agents.json");
+    await writeFile(config, JSON.stringify({
+      demo: { command: "demo-agent", args: ["--acp"], displayName: "Demo Agent", env: options.demoEnv ?? {}, hiddenOptions: ["busy_prompt"] },
+      other: { command: "acp-agent", args: ["--acp"], displayName: "ACP Agent" },
+    }));
+
+    const emulator = new Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true });
+    const { NO_COLOR: _noColor, SSH_CONNECTION: _ssh, ...env } = process.env;
+    const command = `stty rows ${ROWS} cols ${COLUMNS}; exec "${process.execPath}" "${join(process.cwd(), "dist/tui/main.js")}" --config "${config}"`;
+    const program = spawn("script", ["-qfec", command, "/dev/null"], {
+      cwd: project,
+      stdio: ["pipe", "pipe", "inherit"],
+      env: {
+        ...env, HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", LANG: "en_US.UTF-8", TZ: "UTC",
+        SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_SHOTS_CLOCK: "2026-12-01T12:00:00.000Z",
+        NODE_OPTIONS: `--import=${FIXED_CLOCK}`, NODE_NO_WARNINGS: "1",
+      },
+    });
+    child = program;
+    let dirty = true;
+    program.stdout.on("data", (chunk: Buffer) => emulator.write(chunk, () => { dirty = true; }));
+    emulator.onData(data => program.stdin.write(data)); // answers to the program's questions
+
+    context = await browser.newContext({ viewport: VIEWPORT, colorScheme: options.scheme });
+    const page = await context.newPage();
+    const font = (await readFile(FONT)).toString("base64");
+    const left = Math.floor((VIEWPORT.width - COLUMNS * CELL.width) / 2);
+    const top = Math.floor((VIEWPORT.height - ROWS * CELL.height) / 2);
+    await page.setContent(`<!doctype html><style>
+      @font-face { font-family: Shot; src: url(data:font/woff2;base64,${font}); font-weight: 100 800; }
+      body { margin: 0; background: ${palette.bg}; overflow: hidden; }
+      #screen { position: absolute; left: ${left}px; top: ${top}px; font: 25px/${CELL.height}px Shot, monospace; font-variant-ligatures: none; }
+      .line { position: relative; height: ${CELL.height}px; white-space: pre; }
+      .line span { position: absolute; top: 0; height: ${CELL.height}px; }
+      .mark { position: absolute; }
+      body { user-select: none; }
+    </style><div id="screen">${"<div class=line></div>".repeat(ROWS)}</div>`);
+    await page.evaluate(() => document.fonts.load("25px Shot").then(() => undefined));
+    await page.exposeFunction("terminalMouse", (kind: "down" | "drag" | "up", x: number, y: number) => {
+      const column = Math.floor((x - left) / CELL.width) + 1;
+      const row = Math.floor((y - top) / CELL.height) + 1;
+      program.stdin.write(`\x1b[<${kind === "drag" ? 32 : 0};${column};${row}${kind === "up" ? "m" : "M"}`);
+    });
+    await page.evaluate(() => {
+      const { terminalMouse } = window as unknown as { terminalMouse(kind: string, x: number, y: number): Promise<void> };
+      const send = (kind: string) => (event: MouseEvent): void => void terminalMouse(kind, event.clientX, event.clientY);
+      document.addEventListener("mousedown", send("down"));
+      document.addEventListener("mouseup", send("up"));
+      document.addEventListener("mousemove", event => { if (event.buttons === 1) send("drag")(event); });
+    });
+
+    let shown: string[] = [];
+    let drawing: Promise<void> = Promise.resolve();
+    const draw = (): Promise<void> => drawing = drawing.then(async () => {
+      if (!dirty) return;
+      dirty = false;
+      const next = Array.from({ length: ROWS }, (_, row) => rowHtml(emulator, row, palette, root));
+      const changes = next.flatMap((html, row) => html === shown[row] ? [] : [[row, html] as const]);
+      shown = next;
+      await page.evaluate(rows => {
+        const lines = document.querySelectorAll(".line");
+        for (const [row, html] of rows) lines[row]!.innerHTML = html;
+      }, changes);
+    });
+    timer = setInterval(() => { draw().catch(() => {}); }, 40);
+
+    const lines = (): string[] => Array.from({ length: ROWS }, (_, row) =>
+      emulator.buffer.active.getLine(emulator.buffer.active.viewportY + row)?.translateToString(true) ?? "");
+    const text = (): string => lines().join("\n");
+    const session: TuiGallerySession = {
+      page, text, dispose,
+      cell: (column, row) => ({ x: left + (column + 0.5) * CELL.width, y: top + (row + 0.5) * CELL.height }),
+      press: data => { program.stdin.write(data); },
+      async type(value, delayMs = 0) {
+        for (const character of value) {
+          program.stdin.write(character);
+          await pause(delayMs);
+        }
+      },
+      async waitFor(wanted, timeoutMs = 20_000) {
+        const end = Date.now() + timeoutMs;
+        while (!(typeof wanted === "string" ? text().includes(wanted) : wanted.test(text()))) {
+          if (Date.now() > end || program.exitCode !== null) throw new Error(`No ${String(wanted)} on the screen:\n${text()}`);
+          await pause(20);
+        }
+      },
+      async click(wanted) {
+        await session.drawn();
+        await (await session.at(wanted)).click();
+      },
+      async wheelUpTo(wanted, stepMs = 40) {
+        for (let step = 0; step < 60 && !wanted.test(text()); step++) {
+          program.stdin.write("\x1b[<64;80;12M");
+          await pause(stepMs);
+        }
+        if (!wanted.test(text())) throw new Error(`No ${String(wanted)} above:\n${text()}`);
+      },
+      async drawn() {
+        await pause(150); // the client draws at most every 50 ms
+        await draw();
+      },
+      async at(wanted, height = 1, width = wanted.length) {
+        const all = lines();
+        const row = all.findLastIndex(line => line.includes(wanted));
+        if (row === -1) throw new Error(`No ${wanted} on the screen:\n${text()}`);
+        const column = all[row]!.indexOf(wanted);
+        const id = `mark-${row}-${column}-${width}-${height}`;
+        await page.evaluate(({ id, style }) => {
+          document.getElementById(id)?.remove();
+          const mark = document.createElement("div");
+          mark.id = id;
+          mark.className = "mark";
+          mark.style.cssText = style;
+          document.body.append(mark);
+        }, { id, style: `left:${left + column * CELL.width}px;top:${top + row * CELL.height}px;width:${Math.min(width, COLUMNS - column) * CELL.width}px;height:${height * CELL.height}px` });
+        return page.locator(`#${id}`);
+      },
+    };
+    await session.waitFor("Choose a project");
+    await session.waitFor(PROJECT_NAME);
+    await session.drawn();
+    return session;
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
+}

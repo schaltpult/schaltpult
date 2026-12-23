@@ -22,6 +22,8 @@ function activateExtension(opts: { agents: AgentSetting; consented: unknown[] })
     workspace: {
       isTrusted: true,
       workspaceFolders: [{ uri: { fsPath: "/ws/project" }, name: "project", index: 0 }],
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: () => disposable,
       getConfiguration: () => ({
         get: (key: string) => (key === "agents" ? settings.agents : undefined),

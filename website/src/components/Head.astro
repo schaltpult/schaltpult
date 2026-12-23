@@ -16,7 +16,7 @@ const declarations = (tokens: Readonly<Record<string, string | number>>, prefix:
 // light mode; here every step names an app token directly, so both schemes use
 // the same mapping.
 const starlight = `
-  --sl-color-white: var(--sp-text);
+  --sl-color-white: var(--site-heading);
   --sl-color-gray-1: var(--sp-text);
   --sl-color-gray-2: var(--sp-text-2);
   --sl-color-gray-3: var(--sp-text-3);
@@ -32,8 +32,8 @@ const starlight = `
   --sl-color-text-accent: var(--sp-accent-text);
   --sl-color-text-invert: var(--sp-on-accent);
   --sl-color-bg: var(--sp-surface);
-  --sl-color-bg-nav: var(--sp-bg);
-  --sl-color-bg-sidebar: var(--sp-bg);
+  --sl-color-bg-nav: var(--site-deep);
+  --sl-color-bg-sidebar: var(--site-deep);
   --sl-color-bg-inline-code: var(--sp-surface-2);
   --sl-color-bg-accent: var(--sp-accent);
   --sl-color-hairline: var(--sp-border);
@@ -60,9 +60,34 @@ const starlight = `
   --sl-shadow-lg: var(--sp-shadow-3);
 `;
 
+// Site-only roles: larger colour areas and stronger headings than the app needs.
+// Values are app tokens wherever one fits.
+const siteDark = {
+  heading: '#eceffc',
+  soft: '#bac2de',
+  deep: MOCHA['on-accent'],
+  band: MOCHA.bg,
+  field: MOCHA['surface-2'],
+  landing: MOCHA['on-accent'],
+  'landing-alt': MOCHA.surface,
+  'shot-shadow': `0 0 0 1px ${MOCHA.border}, 0 24px 60px rgb(0 0 0 / 0.55)`,
+  ink: MOCHA['on-accent'],
+  caution: MOCHA.warn,
+};
+const siteLight = {
+  heading: MOCHA.surface,
+  soft: LATTE.text,
+  deep: LATTE['surface-2'],
+  band: LATTE.bg,
+  field: '#ccd0da',
+  landing: LATTE.surface,
+  'landing-alt': LATTE['surface-2'],
+  'shot-shadow': `0 0 0 1px ${LATTE.border}, 0 24px 60px rgb(76 79 105 / 0.32)`,
+};
+
 const css = `
-:root { color-scheme: dark; ${declarations(MOCHA, 'sp')} ${declarations(SCALE, 'sp')} }
-:root[data-theme='light'] { color-scheme: light; ${declarations(LATTE, 'sp')} }
+:root { color-scheme: dark; ${declarations(MOCHA, 'sp')} ${declarations(SCALE, 'sp')} ${declarations(siteDark, 'site')} }
+:root[data-theme='light'] { color-scheme: light; ${declarations(LATTE, 'sp')} ${declarations(siteLight, 'site')} }
 :root, :root[data-theme='light'] { ${starlight} }
 `;
 ---

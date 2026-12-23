@@ -20,7 +20,7 @@ function complete(surface) {
     existsSync(join(SITE, "assets/screenshots", surface, scheme, `${id}.png`))));
 }
 
-for (const surface of ["webapp", "mobile", "vscode"]) {
+for (const surface of ["webapp", "mobile", "vscode", "tui"]) {
   if (complete(surface)) {
     console.log(`[screenshots] ${surface}: present, kept as is (refresh manually: npm run screenshots:${surface})`);
     continue;
@@ -29,7 +29,7 @@ for (const surface of ["webapp", "mobile", "vscode"]) {
   execSync(`npm run screenshots:${surface}`, { stdio: "inherit" });
 }
 
-for (const surface of ["webapp", "mobile", "vscode"]) {
+for (const surface of ["webapp", "mobile", "vscode", "tui"]) {
   const videos = ["dark", "light"].map(scheme => join(SITE, "assets/videos", scheme, `${surface}.webm`));
   if (videos.every(video => existsSync(video))) {
     console.log(`[videos] ${surface}: present, kept as is (refresh manually: npm run videos:${surface})`);

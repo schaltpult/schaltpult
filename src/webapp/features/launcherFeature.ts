@@ -6,11 +6,12 @@ import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { messageText } from "../../messages/catalog.js";
 import { icon } from "../../webview/icons.js";
 import { isImeComposing } from "../../webview/ime.js";
-import type { ChatDisplay } from "../ackGate.js";
-import type { CatalogRecord } from "../catalogRecord.js";
+import type { ChatDisplay } from "../../client/ackGate.js";
+import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
 import type { EscapeStack } from "../escapeStack.js";
 import { SCOPE_LABELS } from "../scopeLabels.js";
-import { cardById, type ShellController } from "../shell.js";
+import { cardById } from "../../client/overviewLookup.js";
+import type { ShellController } from "../shell.js";
 import {
   captureLauncherPrefill,
   chooseLauncherAgent,
@@ -19,12 +20,11 @@ import {
   launcherMode,
   launcherReturnSurface,
   withLauncherCatalog,
-  type LauncherCatalogEntry,
   type LauncherState,
 } from "../launcherState.js";
-import type { ShellNavigation } from "../navigation.js";
-import type { ViewSessionState } from "../viewSessionState.js";
-import { mintActionId } from "../resumeToken.js";
+import type { ShellNavigation } from "../../client/navigation.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
+import { mintActionId } from "../../client/resumeToken.js";
 type RecentRecord = { id: string; canonicalDir: string; directory: "available" | "missing" | "unreachable" };
 
 /** Reassigned shell state is read through functions so the call site sees the

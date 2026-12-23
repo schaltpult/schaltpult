@@ -3,7 +3,7 @@
 // Pure modules; the composition root owns the DOM and the wire.
 
 import assert from "node:assert/strict";
-import { createLocalDraft, createRevisionTracker } from "../src/webapp/resumeInstall.js";
+import { createLocalDraft, createRevisionTracker } from "../src/client/resumeInstall.js";
 
 describe("resumeInstall (49-13)", () => {
   describe("createLocalDraft", () => {

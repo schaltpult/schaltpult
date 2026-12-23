@@ -4,22 +4,24 @@
 // Stable accessible name "Message" with persistent
 // aria-describedby keyboard help; disabled-send reasons stay available as text.
 
-import { createSlashController, type SlashCommandLite, type SlashController } from "./slashController.js";
+import type { SlashCommandLite } from "../presentation/slashCommands.js";
+import { createSlashController, type SlashController } from "./slashController.js";
 import {
   createAttachmentChips,
   type AttachmentChips,
   type AttachmentNoticeView,
   type AttachmentView,
 } from "./attachmentChips.js";
-import { composerReason, isAwaitingReady, type ComposerReason } from "./composerReason.js";
+import { composerReason, isAwaitingReady, type ComposerReason } from "../presentation/composerReason.js";
+import { acceptsInput, alternateMode, createSubmission, enterMode, MESSAGE_CAP, type SubmissionState } from "../client/composerSubmission.js";
 import { icon } from "./icons.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import { createPasteHandler, fileSizeCap, isImageFile, toBase64 } from "./composerPaste.js";
 import type { SubmissionMode } from "../wire/protocol.js";
-import { createComposerQueue, EMPTY_QUEUED_VIEW, type QueuedPromptsView } from "./composerQueue.js";
+import type { QueuedPromptsView } from "../client/chatModel.js";
+import { createComposerQueue, EMPTY_QUEUED_VIEW } from "./composerQueue.js";
 
-const DRAFT_CAP = 100_000; // Matches the host validator's bound
 export const COMPOSER_MIN_PX = 90;
 export const COMPOSER_MAX_PX = 400;
 const COMPOSER_KEY_STEP_PX = 8;
@@ -110,7 +112,7 @@ export interface ComposerIntents {
 }
 
 /** The host's answer to the pending send. */
-export type SubmissionState = "accepted" | "refused" | "unconfirmed";
+export type { SubmissionState };
 
 /** What a rebuild of the same chat's view must not lose. */
 export interface ComposerCarryOver {
@@ -151,6 +153,8 @@ export interface Composer {
   setRecoveredDraft(text: string, authoritative?: boolean): void;
   /** Shell-supplied refusal copy for the existing polite note. */
   showPasteRefusal(text: string): void;
+  /** Put text at the caret, as if the user had pasted it. */
+  insertText(text: string): void;
   focus(): void;
   dispose(): void;
 }
@@ -211,18 +215,16 @@ export function createComposer(opts: {
   /** Stage 4: the refreshed field follows its content until a user resize. */
   let autoHeight = refreshed && opts.heightSaved !== true;
   let height = autoHeight ? COMPOSER_AUTO_MIN_PX : clampHeight(opts.initialHeight);
-  /** An emitted send waiting for the host's answer. */
-  let submissionPending = false;
-  /** The pending shared-queue send is a text-only slash command (chips stay). */
-  let pendingKeepsChips = false;
+  /** The emitted send and its answer. A text-only slash command keeps the chips. */
+  const submission = createSubmission();
+  const submissionPending = (): boolean => submission.state() === "pending";
 
   /** The one current-state admission predicate for input
    * effects. A non-none recovery owns the chat's context, so immediate sends
    * and deferred clipboard continuations are inert until the host clears it;
    * drafting itself stays enabled. Busy turns are deliberately absent. */
   function inputEligible(): boolean {
-    return !disposed && state.owner === "active-chat" && !state.crashed &&
-      state.sessionReady && !state.recoveryBlocked;
+    return !disposed && state.owner === "active-chat" && acceptsInput(state);
   }
 
   const root = h("div", "composer");
@@ -444,7 +446,7 @@ export function createComposer(opts: {
   sendNowBtn.textContent = SEND_NOW_LABEL;
   sendNowBtn.addEventListener("click", () => {
     if (disposed) return;
-    send(alternateMode());
+    send(alternateMode(state));
   });
   actions.append(attachBtn, queueChip, btn);
   root.append(queueStrip, input, actions, help, reason, attachNote, pasteNote, imageNote, fileInput, fileNote, queueLive);
@@ -501,7 +503,7 @@ export function createComposer(opts: {
       popupClosed: () => { if (!disposed) intents.popupClosed(); },
     },
     // An input-less command completion is a send.
-    canDirectSend: () => inputEligible() && !submissionPending,
+    canDirectSend: () => inputEligible() && !submissionPending(),
     refreshPlaceholder: () => refreshPlaceholder(),
   });
 
@@ -607,18 +609,6 @@ export function createComposer(opts: {
     btn.removeAttribute("aria-disabled");
   }
 
-  /** Enter's mode: the busy-send default while offered, queue otherwise. */
-  function enterMode(): SubmissionMode {
-    if (!state.sendNowOffered) return "queue";
-    return state.sendNowDefault ? "send-now" : "queue";
-  }
-
-  /** The send-action button's / Alt+Enter's mode: the other mode while offered. */
-  function alternateMode(): SubmissionMode {
-    if (!state.sendNowOffered) return "queue";
-    return state.sendNowDefault ? "queue" : "send-now";
-  }
-
   function updateSendAction(): void {
     const label = state.sendNowDefault ? QUEUE_LABEL : SEND_NOW_LABEL;
     if (sendNowBtn.textContent !== label) sendNowBtn.textContent = label;
@@ -639,13 +629,12 @@ export function createComposer(opts: {
   }
 
   function sendShared(mode: SubmissionMode): void {
-    if (submissionPending) return; // one in-flight submission
+    if (submissionPending()) return; // one in-flight submission
     const ids = chips.ids();
     const text = input.value;
     if (text.length === 0 && ids.length === 0) return;
-    const capped = text.length > DRAFT_CAP ? text.slice(0, DRAFT_CAP) : text;
-    submissionPending = true;
-    pendingKeepsChips = false;
+    const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
+    submission.begin();
     applyPendingSubmission();
     emitSubmission(capped, ids, mode);
   }
@@ -654,22 +643,21 @@ export function createComposer(opts: {
    * In the shared composer it keeps the command in the field until the host
    * answers, so a refusal leaves the text like a refused normal prompt. */
   function sendSlashCommand(text: string): void {
-    if (disposed || !inputEligible() || submissionPending) return;
+    if (disposed || !inputEligible() || submissionPending()) return;
     if (state.sharedQueue) {
       input.value = text;
       userEdited = false;
-      submissionPending = true;
-      pendingKeepsChips = true;
+      submission.begin({ keepsAttachments: true });
       applyPendingSubmission();
       intents.draft(text);
-      emitSubmission(text, undefined, enterMode());
+      emitSubmission(text, undefined, enterMode(state));
       return;
     }
     clearCapturedSubmission(true);
-    emitSubmission(text, undefined, enterMode());
+    emitSubmission(text, undefined, enterMode(state));
   }
 
-  function send(mode: SubmissionMode = enterMode()): void {
+  function send(mode: SubmissionMode = enterMode(state)): void {
     if (!inputEligible()) return; // Not ready, crashed, replaced or recovery-owned
     // The busy-turn gate is GONE — Enter during a running/
     // waiting/cancelling turn still emits chat/send at the accepted-send
@@ -682,7 +670,7 @@ export function createComposer(opts: {
     const text = input.value;
     if (text.length === 0 && ids.length === 0) return;
     // Same cap as the draft validator — truncate so a huge paste still sends.
-    const capped = text.length > DRAFT_CAP ? text.slice(0, DRAFT_CAP) : text;
+    const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
     clearCapturedSubmission();
     emitSubmission(capped, ids, mode);
   }
@@ -692,21 +680,10 @@ export function createComposer(opts: {
    * `unconfirmed` keeps it and marks the round trip as unsettled. */
   function acceptance(next: SubmissionState): void {
     if (disposed || !state.sharedQueue) return;
-    const keepChips = pendingKeepsChips;
-    if (next !== "unconfirmed") pendingKeepsChips = false;
-    if (!submissionPending) {
-      // A resumed answer still owns an unconfirmed round trip —
-      // the accepted text clears exactly once, a refusal keeps it.
-      if (root.dataset.submission !== "unconfirmed") return;
-      if (next === "unconfirmed") return;
-      clearPendingSubmission();
-      if (next === "accepted") clearCapturedSubmission(keepChips);
-      update(state);
-      return;
-    }
-    submissionPending = false;
+    const answer = submission.answer(next);
+    if (answer === undefined) return;
     clearPendingSubmission();
-    if (next === "accepted") clearCapturedSubmission(keepChips);
+    if (answer.clear) clearCapturedSubmission(answer.keepsAttachments);
     else if (next === "unconfirmed") root.dataset.submission = "unconfirmed";
     update(state); // re-derive the controls from the last host-pushed state
   }
@@ -724,7 +701,7 @@ export function createComposer(opts: {
     if (slash.handleKeydown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault(); // Enter sends, Shift+Enter inserts a newline
-      send(e.altKey && state.sendNowOffered ? alternateMode() : enterMode());
+      send(e.altKey && state.sendNowOffered ? alternateMode(state) : enterMode(state));
     } else if (e.key === "Escape" && state.loadOverlayUp) {
       // The overlay owns Escape — cancel the load, never the turn.
       e.preventDefault();
@@ -747,7 +724,7 @@ export function createComposer(opts: {
     userEdited = true;
     // The host validator rejects >100k — truncate so the draft stays
     // keepable instead of being dropped by the wire.
-    if (input.value.length > DRAFT_CAP) input.value = input.value.slice(0, DRAFT_CAP);
+    if (input.value.length > MESSAGE_CAP) input.value = input.value.slice(0, MESSAGE_CAP);
     slash.refreshFromInput();
     syncAutoHeight();
     updateSendAction();
@@ -755,7 +732,7 @@ export function createComposer(opts: {
   };
   const onClick = (): void => {
     if (disposed || state.owner !== "active-chat") return;
-    if (submissionPending) return; // The acceptance round trip is inert
+    if (submissionPending()) return; // The acceptance round trip is inert
     if (state.crashed) return;
     if (state.cancelling || state.turnPhase === "cancelRequested") return;
     if (state.turnPhase === "running" || state.turnPhase === "waiting") stop();
@@ -906,7 +883,7 @@ export function createComposer(opts: {
     queue.update(state.queued);
     refreshPlaceholder();
     // A host push never ends the pending round trip on its own.
-    if (submissionPending) applyPendingSubmission();
+    if (submissionPending()) applyPendingSubmission();
   }
 
 
@@ -929,7 +906,7 @@ export function createComposer(opts: {
   }
 
   function carryOver(): ComposerCarryOver {
-    const unanswered = submissionPending || root.dataset.submission !== undefined;
+    const unanswered = submissionPending() || root.dataset.submission !== undefined;
     return {
       edit: userEdited && !unanswered ? input.value : null,
       focused: document.activeElement === input,
@@ -965,6 +942,19 @@ export function createComposer(opts: {
     syncAutoHeight();
     // A restore must not pull focus out of the control the user moved to.
     if (document.activeElement === input) input.setSelectionRange(text.length, text.length);
+  }
+
+  function insertText(text: string): void {
+    if (disposed) return;
+    if (!submissionPending() && !input.disabled) {
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? start;
+      input.value = input.value.slice(0, start) + text + input.value.slice(end);
+      input.setSelectionRange(start + text.length, start + text.length);
+      onInput();
+      slash.close(); // an earlier command is chosen, not being typed
+    }
+    input.focus();
   }
 
   function focus(): void {
@@ -1019,6 +1009,7 @@ export function createComposer(opts: {
       if (disposed) return;
       pasteNote.textContent = text;
     },
+    insertText,
     focus,
     dispose,
   };

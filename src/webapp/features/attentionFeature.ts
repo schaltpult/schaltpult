@@ -4,23 +4,9 @@
 
 import { icon } from "../../webview/icons.js";
 import type { ShellController } from "../shell.js";
-import type { ShellNavigation } from "../navigation.js";
-import { recordList } from "../../util/guards.js";
-import type { ViewSessionState } from "../viewSessionState.js";
-// Answer authority learned from the host's interaction facts — the
-// typed wire owner id and the owning generation, echoed verbatim on answer.
-// The same facts carry the host-pushed URL target for the gesture-bound
-// opener; a URL is never sent back to the host.
-export type UrlOpenTarget = { url: string; openable: boolean };
-export type PendingAuthority = {
-  generation: number;
-  requestIds: Map<string, string | number>;
-  urlCards: Map<string, UrlOpenTarget>;
-  /** The frozen child owner of each answerable card, echoed
-   * on the answer so the host can resolve the typed original owner. */
-  childIds: Map<string, string>;
-};
-
+import type { ShellNavigation } from "../../client/navigation.js";
+import { noteAnswerAuthority, pendingAnswerCount, type PendingAuthority } from "../../client/answerAuthority.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `pendingAuthority` is the one shell-owned map: the interactions
  * frame writes it; main reads one chat's record through `authorityFor`. */
@@ -42,6 +28,8 @@ export type AttentionFeature = {
   authorityFor(chatId: string): PendingAuthority | undefined;
   noteOwnAnswer(message: Record<string, unknown>): void;
   focusLosingAnswerTarget(): void;
+  /** The removed card left focus nowhere; false when the user moved it. */
+  focusIsStranded(): boolean;
 };
 
 export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeature {
@@ -75,12 +63,7 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
   attentionBadge.hidden = true;
   /** One derived render: pending state, bell glyph and count badge together. */
   function renderAttention(): void {
-    // Each chat counts unique interaction ids: a URL elicitation has both a
-    // request id and a URL target but is one pending interaction.
-    let count = 0;
-    for (const authority of ctx.pendingAuthority.values()) {
-      count += new Set([...authority.requestIds.keys(), ...authority.urlCards.keys()]).size;
-    }
+    const count = pendingAnswerCount(ctx.pendingAuthority);
     const pending = count > 0;
     attention.dataset.state = pending ? "pending" : "none";
     attention.textContent = "";
@@ -114,38 +97,7 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
   }
 
   function observeInteractions(message: Record<string, unknown>): void {
-    const chatId = message.chatId;
-    if (typeof chatId !== "string") return;
-    const cards = recordList(message.interactions);
-    const requestIds = new Map<string, string | number>();
-    const urlCards = new Map<string, UrlOpenTarget>();
-    const childIds = new Map<string, string>();
-    for (const card of cards) {
-      if (typeof card.interactionId !== "string") continue;
-      const requestId = card.requestId;
-      const hasRequestId = typeof requestId === "string" || typeof requestId === "number";
-      // A child-owned card keeps its frozen owner so the answer
-      // names it back; the host still resolves and authorizes it.
-      if (typeof card.childId === "string" && card.childId.length > 0) childIds.set(card.interactionId, card.childId);
-      if (card.kind === "permission") {
-        if (hasRequestId) requestIds.set(card.interactionId, requestId);
-        continue;
-      }
-      if (card.kind !== "elicitation") continue;
-      // Elicitation cards are answer targets too; a pending elicitation
-      // alone must not drop the authority record. Child-owned ones the
-      // browser supports are explicit answer targets as well.
-      if (hasRequestId) requestIds.set(card.interactionId, requestId);
-      // The gesture opener reads the host-pushed target, never a URL the
-      // browser sends back.
-      if (card.mode === "url" && typeof card.url === "string") {
-        urlCards.set(card.interactionId, { url: card.url, openable: card.urlOpenable === true });
-      }
-    }
-    // The generation is recorded whenever the host pushes facts for this chat;
-    // only an empty push (nothing answerable left) drops the record.
-    if (requestIds.size === 0 && urlCards.size === 0) ctx.pendingAuthority.delete(chatId);
-    else ctx.pendingAuthority.set(chatId, { generation: typeof message.generation === "number" ? message.generation : 0, requestIds, urlCards, childIds });
+    if (!noteAnswerAuthority(ctx.pendingAuthority, message)) return;
     renderAttention();
     // A pending interaction is visible work; the receipt line
     // yields — the host clears its own `Sending…` entry for the same fact (4C).
@@ -156,6 +108,11 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
     const target = shell.regions.chatMount.querySelector<HTMLElement>("[data-role='composer-input']")
       ?? document.getElementById("new-conversation");
     target?.focus();
+  }
+
+  function focusIsStranded(): boolean {
+    const active = document.activeElement;
+    return active === null || active === document.body || !(active as HTMLElement).isConnected;
   }
 
   /** Remember that this tab posted an answer for the chat. */
@@ -202,5 +159,6 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
     authorityFor: chatId => ctx.pendingAuthority.get(chatId),
     noteOwnAnswer,
     focusLosingAnswerTarget,
+    focusIsStranded,
   };
 }

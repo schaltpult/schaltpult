@@ -4,20 +4,18 @@
 // `catalogEntries`, `preselection`) is private state with one writer; the
 // launcher/palette read it through main's ctx forwarders.
 
-import type { ChatDisplay } from "../ackGate.js";
-import type { CatalogRecord } from "../catalogRecord.js";
+import type { ChatDisplay } from "../../client/ackGate.js";
+import { launcherEntries, type CatalogRecord, type LauncherCatalogEntry } from "../../client/agentChoices.js";
 import { projectDisplayName } from "../projectName.js";
 import { PROJECT_DIRECTORY_PLACEHOLDER } from "../projectDirectory.js";
 import { compareRecents } from "../recentOrder.js";
 import type { DrawerKey, ShellController } from "../shell.js";
-import type { LauncherCatalogEntry } from "../launcherState.js";
-import { LOCAL_KEYS } from "../localMessages.js";
+import { LOCAL_KEYS } from "../../client/localMessages.js";
 import { messageText } from "../../messages/catalog.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
-import { basename } from "../../util/format.js";
 import { fieldsOf } from "../../util/guards.js";
 import { icon } from "../../webview/icons.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 export type RecentRecord = {
   id: string;
   displayName: string;
@@ -545,32 +543,6 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   /** The effective catalog of the bound project (last successful load) —
    * one projection for the launcher options and the empty-state facts. */
   let catalogEntries: { projectId: string; entries: CatalogRecord[] } | undefined;
-
-  function launcherEntries(entries: readonly CatalogRecord[]): LauncherCatalogEntry[] {
-    return entries.map(entry => {
-      const description = nonEmptyText(entry.description)
-        ?? nonEmptyText(entry.agentDefinition.description)
-        ?? commandLine(entry);
-      return {
-        agentKey: entry.name,
-        displayName: entry.agentDefinition.displayName ?? entry.name,
-        // The command is a tooltip; the visible meta line uses its basename.
-        title: `${entry.name}: ${entry.agentDefinition.command}`,
-        ...(description !== undefined ? { description } : {}),
-      };
-    });
-  }
-
-  function nonEmptyText(value: unknown): string | undefined {
-    return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-  }
-
-  function commandLine(entry: CatalogRecord): string | undefined {
-    const command = basename(entry.agentDefinition.command.trim());
-    if (command === "") return undefined;
-    const version = nonEmptyText(entry.version) ?? nonEmptyText(entry.agentDefinition.version);
-    return version === undefined ? command : `${command} ${version}`;
-  }
 
   function applyCatalog(projectId: string, entries: CatalogRecord[]): void {
     catalogEntries = { projectId, entries };

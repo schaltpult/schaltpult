@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { createStopFeature } from "../src/webapp/features/stopFeature.js";
-import { createTabLifecycleFeature } from "../src/webapp/features/tabLifecycleFeature.js";
+import { createTabLifecycleFeature } from "../src/client/tabLifecycle.js";
 import { Element, minimalContext } from "./support/fakeDom.js";
 
 const GLOBAL = globalThis as { document?: unknown };

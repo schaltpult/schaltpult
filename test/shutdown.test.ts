@@ -435,6 +435,7 @@ describe("extension shutdown: history", () => {
         capabilityCache: flushed,
         optionsCache: flushed,
         modelFavorites: flushed,
+        promptHistory: flushed,
         commandsCache: flushed,
         consent: flushed,
         panel: { flushMessageDismissals: async () => {} },

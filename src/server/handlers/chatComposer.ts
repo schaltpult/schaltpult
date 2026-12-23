@@ -3,7 +3,7 @@
 // only closure access became `ctx.*`. `chat/send` lives in chatSend.ts (Q-6) and keeps
 // its original acceptance ordering. No module-scope mutable state.
 
-import { clearQueuedPrompts, readQueuedPromptText, removeQueuedPrompt, resumeQueuedPrompts, selectSessionOption } from "../../application/chatCommands.js";
+import { clearQueuedPrompts, earlierPromptsFrame, readQueuedPromptText, removeQueuedPrompt, resumeQueuedPrompts, selectSessionOption } from "../../application/chatCommands.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 import {
   hostStatusSink,
@@ -34,6 +34,7 @@ export const CHAT_COMPOSER_COMMANDS = [
   "chat/queue-clear",
   "chat/queue-resume",
   "chat/queue-show",
+  "chat/prompts",
   "chat/option-select",
   "chat/option-favorite",
   "chat/anchor",
@@ -209,6 +210,12 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         const chat = liveChat(ctx.deps.projects, authorized.target.projectId, chatId);
         const outcome = chat === undefined ? { present: false as const } : readQueuedPromptText(chat, id);
         ctx.post(queuedPromptTextFrame(chatId, id, outcome));
+        return;
+      }
+      case "chat/prompts": {
+        const { chatId, projectId } = authorized.target;
+        const stores = ctx.deps.projects.get(projectId)?.stores();
+        if (stores !== undefined) ctx.post(earlierPromptsFrame(chatId, stores.prompts, (...session) => stores.recorder.titleOf?.(...session)));
         return;
       }
       case "chat/option-select": {

@@ -107,8 +107,8 @@ export function buildRail(on: ShellHandlers) {
   stripSeparator.classList.add("shell-strip-separator");
   stripSeparator.setAttribute("aria-hidden", "true");
   stripNav.append(
-    stripRunning,
     stripAgents,
+    stripRunning,
     stripFiles,
     stripSeparator,
     stripProjects,
@@ -132,7 +132,7 @@ export function buildRail(on: ShellHandlers) {
   const split = el("div", "rail-split");
   split.setAttribute("role", "separator");
   split.setAttribute("aria-orientation", "horizontal");
-  split.setAttribute("aria-label", "Resize running agents and agents");
+  split.setAttribute("aria-label", "Resize agents and running agents");
   split.setAttribute("aria-valuemin", String(REGION_MIN));
   split.tabIndex = 0;
 
@@ -169,7 +169,7 @@ export function buildRail(on: ShellHandlers) {
   runningMount.dataset.role = "running-mount";
   running.append(runningHead, searchRow, searchStatus, searchResults, runningMount);
 
-  rail.append(stripNav, running, split, agents);
+  rail.append(stripNav, agents, split, running);
 
   const railResize = el("div", "rail-resize");
   railResize.setAttribute("role", "separator");

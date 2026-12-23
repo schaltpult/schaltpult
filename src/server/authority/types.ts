@@ -227,9 +227,9 @@ export type AuthorizedCommand = {
   /** The shared queue controls. Membership of the
    * chat and of the queued id are re-read host-side; a foreign tab or forged
    * id changes nothing. */
-  command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-show";
+  command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-show" | "chat/prompts";
   target: Extract<CommandTarget, { kind: "chat" }>;
-  intent: Extract<PanelIntent, { command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-show" }>;
+  intent: Extract<PanelIntent, { command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-show" | "chat/prompts" }>;
 } | {
   /** The shared option pick. Advertised-value and
    * owning-chat gates live in the shared intent validator. */
@@ -454,6 +454,10 @@ export type AuthorizedCommand = {
   command: "overview/activate" | "overview/toggle-expand" | "overview/toggle-idle-group" | "overview/close-request" | "overview/close-confirm" | "overview/close-cancel" | "overview/restart-request" | "overview/cancel-turn";
   target: Extract<CommandTarget, { kind: "chat" }>;
   intent: Extract<OverviewIntent, { command: "overview/activate" | "overview/toggle-expand" | "overview/toggle-idle-group" | "overview/close-request" | "overview/close-confirm" | "overview/close-cancel" | "overview/restart-request" | "overview/cancel-turn" }>;
+} | {
+  command: "overview/pin";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<OverviewIntent, { command: "overview/pin" }>;
 } | {
   command: "overview/rename";
   target: Extract<CommandTarget, { kind: "chat" }>;

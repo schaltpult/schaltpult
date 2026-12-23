@@ -80,6 +80,27 @@ they are the documented release procedure, not executed CI evidence.
   local and gitignored, a rebuild at the same revision carries a higher build
   number — record the artifact hash alongside the version.
 
+## Publishing a release
+
+Pushing an annotated `X.Y.Z` tag to the public repository starts
+`.github/workflows/publish-extension.yml`. It checks that the tag equals the
+`package.json` version, builds the VSIX and both tarballs with
+`npm run package:release` (exactly that version, no build counter), creates the
+GitHub release and publishes the VSIX to the VS Code Marketplace and Open VSX.
+The first line of the tag message is the release title, the rest its notes.
+
+No token is stored: both registries use trusted publishing (OIDC). One-time
+setup, by the owner of the publisher account:
+
+- Marketplace: <https://marketplace.visualstudio.com/manage>, publisher
+  `schaltpult-dev`, **Trusted Publishing**, **Create**.
+- Open VSX: <https://open-vsx.org/user-settings/trusted-publishers>, namespace
+  `schaltpult-dev`, extension `schaltpult`. Needs namespace ownership.
+
+Both take owner `schaltpult`, repository `schaltpult`, workflow
+`publish-extension.yml` and no environment. If a job fails, use **Re-run failed
+jobs** on the run's page: whatever is already published is skipped.
+
 ## Manifest identity (publisher/repository)
 
 The manifest currently carries a placeholder repository URL. The current origin

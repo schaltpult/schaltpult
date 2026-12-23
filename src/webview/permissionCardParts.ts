@@ -6,26 +6,12 @@
 // across the pending card and both settled branches.
 
 import type { AutoApprovalSource } from "../subagents/interactions.js";
+import { AUTO_APPROVAL_COPY } from "../presentation/interactionReceipts.js";
 import { icon } from "./icons.js";
 import { kindIconName } from "./toolRow.js";
 import { h } from "./dom.js";
 import { basename } from "../util/format.js";
 import { optionClass, rawSummary } from "./cardParts.js";
-
-/** Settled-card provenance copy, mapped
- * from the projected enum. The renderer never derives provenance from the
- * toggle or autoPicked; each durable layer is named explicitly. */
-const AUTO_APPROVAL_BY_GLOBAL_SETTING = "Auto-approval enabled by Settings (global)";
-const AUTO_APPROVAL_BY_PROJECT_SETTING = "Auto-approval enabled by Settings (this project)";
-const AUTO_APPROVAL_BY_CHAT = "Auto-approval enabled for this conversation";
-
-/** Every widened provenance member has host-owned copy; unknown runtime
- * values (older fixtures) fall through to rendering nothing. */
-const AUTO_APPROVAL_COPY: Record<AutoApprovalSource, string> = {
-  "setting-global": AUTO_APPROVAL_BY_GLOBAL_SETTING,
-  "setting-project": AUTO_APPROVAL_BY_PROJECT_SETTING,
-  chat: AUTO_APPROVAL_BY_CHAT,
-};
 
 export type PermissionCardData = {
   title: string;

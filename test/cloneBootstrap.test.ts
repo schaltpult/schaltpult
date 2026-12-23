@@ -3,7 +3,7 @@
 // the exact, case-sensitive `clone=` prefix with a bounded base64url value.
 
 import assert from "node:assert/strict";
-import { parseFragment } from "../src/webapp/cloneBootstrap.js";
+import { parseFragment } from "../src/client/cloneBootstrap.js";
 
 const TICKET_43 = "A".repeat(43);
 

@@ -10,6 +10,7 @@ import { appendClientFile } from "../../attachments/clientFile.js";
 import { messageText } from "../../messages/catalog.js";
 import { attachmentCapKey, attachmentUnknownKey, raiseAttachmentCap, raiseAttachmentUnknown } from "../../messages/refusalMessages.js";
 import { deliveryStatusKey, raiseDeliveryAccepted, raiseDeliveryNotAccepted, raiseDeliverySending, raiseDeliveryUncertain } from "../../messages/deliveryMessages.js";
+import { chatMarkdown, hasMessages, markdownFileName } from "../../presentation/chatMarkdown.js";
 import { COMPOSER_COMMANDS } from "./families.js";
 import type { FamilyHandlers } from "./types.js";
 import type { PanelDeps } from "../panelTypes.js";
@@ -30,6 +31,7 @@ export type ComposerHandlerCtx = {
   /** Shared per-chat attachment notice ledger (file/image kinds). */
   readonly attachmentLedger: AttachmentNoticeLedger;
   post(frame: HostMessage): void;
+  titleOf(chatId: string, agentName: string): string;
   postAttachments(chatId: string): void;
   postQueuedPrompts(chatId: string): void;
   recoveryKindOf(chatId: string): ReturnType<typeof recoveryKindOfBinding>;
@@ -52,6 +54,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           return;
         }
         ctx.display.setDraft(intent.chatId, ""); // the draft was consumed by the send
+        ctx.post({ t: "unseen", chatId: intent.chatId, firstUnseen: null }); // whoever answers has read
         // Ids resolve against THIS chat's draft only; unknown ids
         // are skipped with a visible notice — one forged id must not
         // strip the whole set (the draft itself stays intact).
@@ -194,6 +197,18 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         }
         ctx.display.setDraft(intent.chatId, intent.text); // "" clears the record's draft
         return;
+      },
+      "chat/save-markdown": async (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry === undefined) return;
+        const items = entry.chat.snapshot().items;
+        const title = ctx.titleOf(intent.chatId, entry.agentName);
+        const agent = ctx.deps.catalog().find((known) => known.name === entry.agentName)?.agentDefinition.displayName ?? entry.agentName;
+        if (hasMessages(items)) await ctx.deps.saveFile?.(markdownFileName(title), chatMarkdown(items, { title, agent }));
+      },
+      "chat/edit-message": async (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry !== undefined) await ctx.deps.editMessage?.(intent.chatId, markdownFileName(ctx.titleOf(intent.chatId, entry.agentName)), intent.text);
       },
       "chat/attach": async (intent) => {
         // The ONLY file channel is the host-owned native

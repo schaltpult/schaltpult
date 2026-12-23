@@ -226,6 +226,7 @@ export function createPanel(
     panelVisible: () => panelVisibleNow(),
     // Rung 3: persisted historyStore title as a read-only
     // projection input (§5.2 user > session > historical > ordinal).
+    ...(deps.history?.isPinned === undefined ? {} : { pinnedOf: deps.history.isPinned }),
     historicalTitleOf: (agentName, cwd, sessionId) =>
       deps.history?.titleOf?.(agentName, cwd, sessionId),
     // Closed-before-activation surfaces as a non-blocking message (4G).
@@ -696,7 +697,7 @@ export function createPanel(
   };
   const composerCtx: ComposerHandlerCtx = {
     deps, display, statusSink, STATUS_ID, attachmentNotices, attachmentLedger, post, postAttachments,
-    postQueuedPrompts, recoveryKindOf,
+    postQueuedPrompts, recoveryKindOf, titleOf: displayTitle,
   };
   /** Arms the restart confirmation lease under current launch authority (the shared pre-check,
    * as on the server): a refusal shows one error and arms nothing. The confirm-time reconnect
@@ -837,6 +838,7 @@ export function createPanel(
       }
     },
     rename: (chatId: string, title: string) => renameChat(chatId, title),
+    pin: (chatId: string, pinned: boolean) => { if (deps.chatService.pinChat(chatId, pinned)) coordinator.refresh(); },
     cancelTurn: (chatId: string) => {
       void coordinator.cancelTurn(chatId);
     },
@@ -875,6 +877,7 @@ export function createPanel(
       find: () => { void overviewActions.find(); },
       nextInput: overviewActions.nextInput,
       rename: overviewActions.rename,
+      pin: overviewActions.pin,
       cancelTurn: overviewActions.cancelTurn,
       restartRequest: overviewActions.restartRequest,
       closeRequest: overviewActions.closeRequest,
@@ -897,6 +900,13 @@ export function createPanel(
     onAuthFlowChange: handleAuthFlowChange,
     activateChat: (chatId: string, origin: ActivationOrigin) => {
       focusChat(chatId, origin);
+    },
+    isDisplayed: (chatId: string) => coordinator.isDisplayed(chatId),
+    setMessage: (chatId: string, text: string) => {
+      if (deps.registry.get(chatId) === undefined) return false;
+      display.setDraft(chatId, text);
+      if (focusedChatId() === chatId) post({ t: "draft-recovered", chatId, text, source: "recovery" });
+      return true;
     },
     requestConsent: (agentName: string) => {
       const entry = deps.catalog().find((e) => e.name === agentName);

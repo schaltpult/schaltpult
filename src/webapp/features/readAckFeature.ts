@@ -3,11 +3,12 @@
 // No module-scope mutable state. The files half of the visibility transition is
 // the files feature's callback; this module keeps main's original branch order.
 
-import { createAckGate, visibleRatio, type ChatDisplay, type Rect } from "../ackGate.js";
-import { childKey } from "../childFrames.js";
-import type { ConnectionState } from "../reconnect.js";
+import { visibleRatio, type AckInputs, type ChatDisplay, type Rect } from "../../client/ackGate.js";
+import { createReadAcks } from "../../client/readAcks.js";
+import { childKey } from "../../client/childFrames.js";
+import type { ConnectionState } from "../../client/reconnect.js";
 import type { ShellController } from "../shell.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `childFrames`/`childResyncRequested` stay in main; the two narrow
  * setters forget the displayed child's base. */
@@ -41,20 +42,11 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
   // pure gate decides, this block measures, and an interaction inside the chat
   // mount is the only thing that opens it.
 
-  /** The highest revision this tab already posted an ack for, per (chat, child).
-   * A child floor never masks the root's unseen marker. */
-  const ackFloorKey = (chatId: string, childId: string | undefined): string => `${chatId}\u0000${childId ?? ""}`;
-  const lastAckedRevision = new Map<string, number>();
-  const ackGate = createAckGate(ack => {
-    const key = ackFloorKey(ack.chatId, ack.childId);
-    const previous = lastAckedRevision.get(key) ?? -1;
-    if (ack.revision > previous) lastAckedRevision.set(key, ack.revision);
-    ctx.postToHost({
-      command: "roots/ack",
-      chatId: ack.chatId,
-      revision: ack.revision,
-      ...(ack.childId !== undefined ? { childId: ack.childId } : {}),
-    });
+  const acks = createReadAcks({
+    session: ctx.session,
+    postToHost: message => ctx.postToHost(message),
+    measure: measureInputs,
+    afterPaint: run => { requestAnimationFrame(run); },
   });
 
   let ackMeasurementScheduled = false;
@@ -64,19 +56,19 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
     ackMeasurementScheduled = true;
     requestAnimationFrame(() => {
       ackMeasurementScheduled = false;
-      measureAck();
+      acks.observe();
     });
   }
 
   /** One read of every input the predicate takes, in CSS px against the visual
    * viewport. The layout viewport is only a missing-API fallback. */
-  function measureAck(): void {
+  function measureInputs(): AckInputs {
     const region = ctx.shell.regions.chat;
     const visual = window.visualViewport;
     const viewport: Rect = visual === undefined || visual === null
       ? { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
       : { left: visual.offsetLeft, top: visual.offsetTop, width: visual.width, height: visual.height };
-    ackGate.observe({
+    return {
       documentVisible: document.visibilityState === "visible",
       display: (region.dataset.display ?? "loading") as ChatDisplay,
       drawerOpen: ctx.shell.drawerKey() !== undefined,
@@ -88,59 +80,13 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
       ...(ctx.session.currentChildId !== undefined ? { childId: ctx.session.currentChildId } : {}),
       // The reconnect machine is the only connection fact.
       connection: ctx.reconnectState() ?? "connecting",
-    });
-  }
-
-  /** The revision the renderer has been given for the presented root. Only a
-   * frame forwarded to the renderer may be acknowledged. */
-  let pendingRenderedRevision: { chatId: string; revision: number; childId?: string } | undefined;
-  let ackRenderedScheduled = false;
-  function noteRenderedFrame(message: Record<string, unknown>): void {
-    const type = message.t;
-    if (type !== "snapshot" && type !== "op") return;
-    const chatId = message.chatId;
-    const revision = message.rev;
-    // A child frame is recorded for the DISPLAYED child only;
-    // the classifier above already dropped foreign children. A root frame keeps
-    // the root path exactly as shipped.
-    const childId = typeof message.childId === "string" ? message.childId : undefined;
-    if (typeof chatId !== "string" || typeof revision !== "number") return;
-    if (chatId !== ctx.session.currentChatId) return;
-    if (childId !== ctx.session.currentChildId) return;
-    pendingRenderedRevision = { chatId, revision, ...(childId !== undefined ? { childId } : {}) };
-    if (ackRenderedScheduled) return;
-    ackRenderedScheduled = true;
-    requestAnimationFrame(() => {
-      ackRenderedScheduled = false;
-      const latest = pendingRenderedRevision;
-      if (latest !== undefined) ackGate.rendered(latest.chatId, latest.revision, latest.childId);
-    });
+    };
   }
 
   const insideElement = (target: EventTarget | null, selector: string): boolean =>
     target instanceof Element && target.closest(selector) !== null;
   const insideChatMount = (target: EventTarget | null): boolean =>
     target instanceof Element && ctx.shell.regions.chatMount.contains(target);
-
-  /** A presentation-time focus (switch restore, strip reveal, mount handshake) is
-   * not a user interaction: it must never produce a receipt. The flag
-   * covers the synchronous frame handling; the microtask clears it afterwards. */
-  let presentingFrame = false;
-  function beginPresentation(): void {
-    presentingFrame = true;
-    queueMicrotask(() => { presentingFrame = false; });
-  }
-
-  /** Measure first: the gate decides on fresh geometry, never on a stale observe. */
-  function acknowledgeInteraction(): void {
-    if (presentingFrame) return;
-    measureAck();
-    ackGate.interacted();
-  }
-
-  function ackedRevision(chatId: string, childId: string | undefined): number {
-    return lastAckedRevision.get(ackFloorKey(chatId, childId)) ?? -1;
-  }
 
   /** The displayed child's base never outlives the display. */
   function forgetDisplayedChild(): void {
@@ -154,20 +100,20 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
 
   function mount(): void {
     const chatMountRegion = ctx.shell.regions.chatMount;
-    chatMountRegion.addEventListener("pointerdown", () => acknowledgeInteraction());
+    chatMountRegion.addEventListener("pointerdown", () => acks.interacted());
     chatMountRegion.addEventListener("keydown", () => {
-      if (insideChatMount(document.activeElement)) acknowledgeInteraction();
+      if (insideChatMount(document.activeElement)) acks.interacted();
     });
     for (const type of ["focusin", "beforeinput", "input"] as const) {
       chatMountRegion.addEventListener(type, event => {
-        if (insideElement(event.target, "[data-role='composer-input']")) acknowledgeInteraction();
+        if (insideElement(event.target, "[data-role='composer-input']")) acks.interacted();
       });
     }
     // Wheel and touchstart on the timeline are the scroll interaction
     // (a deliberate choice); raw scroll events never open the gate.
     for (const type of ["wheel", "touchstart"] as const) {
       chatMountRegion.addEventListener(type, event => {
-        if (insideElement(event.target, "[data-role='timeline']")) acknowledgeInteraction();
+        if (insideElement(event.target, "[data-role='timeline']")) acks.interacted();
       }, { passive: true });
     }
 
@@ -177,7 +123,7 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState !== "visible") {
         ctx.onVisibilityChange();
-        measureAck();
+        acks.observe();
         return;
       }
       scheduleAckMeasure();
@@ -190,11 +136,11 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
 
   return {
     mount,
-    beginPresentation,
-    noteRenderedFrame,
+    beginPresentation: acks.beginPresentation,
+    noteRenderedFrame: acks.noteRenderedFrame,
     scheduleMeasure: scheduleAckMeasure,
-    measure: measureAck,
+    measure: acks.observe,
     forgetDisplayedChild,
-    ackedRevision,
+    ackedRevision: acks.ackedRevision,
   };
 }

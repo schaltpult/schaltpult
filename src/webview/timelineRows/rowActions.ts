@@ -1,23 +1,10 @@
 // The actions of a message row: fork the chat there, or go back to before a prompt.
 // Each shows only while the agent offers it for that row.
 
+import { FORK_COPY, REWIND_COPY } from "../../presentation/rowActionCopy.js";
 import { h } from "../dom.js";
 import { icon, type IconName } from "../icons.js";
 import type { Item, TimelineEnv } from "../timelineView.js";
-
-const FORK_COPY = {
-  edit: { label: "Edit in new chat (fork)", title: "Edit in new chat (fork)" },
-  branch: { label: "Fork from here", title: "Fork from here" },
-} as const;
-const REWIND_COPY = {
-  label: "Edit here (rewind)",
-  title: "Edit here (rewind)",
-  running: "Going back…",
-  question: "Remove this message and everything after it? This can't be undone. Files changed since then stay as they are.",
-  attachments: "Its attachments have to be added again.",
-  confirm: "Remove and edit",
-  cancel: "Cancel",
-} as const;
 
 type RowActionEnv = Pick<TimelineEnv, "chatId" | "emit">;
 

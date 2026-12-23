@@ -11,6 +11,7 @@
 // explicit named option; each option is listed in docs/CHAT-COMMANDS-DRIFT.md.
 // No `vscode`, no `server/` modules, no DOM, no presentation imports.
 
+import type { PromptHistory } from "../chat/promptHistory.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
 import { validateFormAnswer } from "../presentation/elicitationForm.js";
@@ -58,6 +59,21 @@ export function readQueuedPromptText(
 ): QueueShowOutcome {
   const result = chat.queuedPromptText(id);
   return result.found ? { present: true, text: result.text } : { present: false };
+}
+
+/** `chat/prompts`: what was sent earlier in this project, with the chat's title. */
+export function earlierPromptsFrame(
+  chatId: string,
+  prompts: Pick<PromptHistory, "list" | "enabled">,
+  titleOf: (agentName: string, cwd: string, sessionId: string) => string | undefined,
+): Extract<HostMessage, { t: "chat-prompts" }> {
+  return {
+    t: "chat-prompts", chatId, saving: prompts.enabled(),
+    prompts: prompts.list().map(({ text, at, agentName, cwd, sessionId }) => {
+      const title = titleOf(agentName, cwd, sessionId);
+      return { text, at, ...(title === undefined ? {} : { title }) };
+    }),
+  };
 }
 
 export type QueueClearOutcome = { acted: true } | { acted: false; reason: "none-queued" };

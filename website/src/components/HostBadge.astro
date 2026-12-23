@@ -1,10 +1,10 @@
 ---
 // Marks content that only applies to one host: neutral pill with a border.
 interface Props {
-  host: 'vscode' | 'webapp';
+  host: 'vscode' | 'webapp' | 'tui';
 }
 const { host } = Astro.props;
-const label = host === 'vscode' ? 'VS Code only' : 'Web app only';
+const label = { vscode: 'VS Code only', webapp: 'Web app only', tui: 'Terminal client only' }[host];
 ---
 
 <span class="sp-host-badge">{label}</span>

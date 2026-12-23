@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import type { CardSummary, OverviewSnapshot } from "../src/agentOverview/contract.js";
-import { chatTitleOf } from "../src/webapp/overviewLookup.js";
+import { chatTitleOf } from "../src/client/overviewLookup.js";
 import { projectDisplayName } from "../src/webapp/projectName.js";
 
 function card(chatId: string, title: string): CardSummary {

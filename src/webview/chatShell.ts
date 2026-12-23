@@ -2,6 +2,8 @@
 // body is the pre-split text; the mount-scope state it reads and writes is the
 // shared `ctx.viewState` record (N-2).
 
+import { chatMenuActions } from "./chatActions.js";
+import { createPromptSearchPanel } from "./promptSearchPanel.js";
 import type { ChatHeaderView, UsageView } from "../wire/protocol.js";
 import type { SessionOptionsLite } from "./statusBar.js";
 import { createTimelineView } from "./timelineView.js";
@@ -13,16 +15,17 @@ import { resetForChatShell, timelineAnchorRead, type ChatViewState } from "./cha
 import type { ChatVisibility, VisibilityKey } from "./chatVisibility.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 import type { createChildStrip } from "./childStrip.js";
-import type { SlashCommandLite } from "./slashController.js";
+import type { SlashCommandLite } from "../presentation/slashCommands.js";
 import { buildVisibilityControls, buildVisibilityGroups, type VisibilityModeSelect } from "./bannerControls.js";
 import { createComposer } from "./composer.js";
 import { createOptionsView } from "./optionsView.js";
 import { syncScrollbarWidth } from "./scrollbarWidth.js";
+import { chatSeedOf, noteCrashRow } from "../client/chatModel.js";
 import { h } from "./dom.js";
 import { basename } from "../util/format.js";
 import type { FieldRef } from "../messages/model.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
-import { disposeJumpToLatest, tearDownChatView } from "./chatSurface.js";
+import { disposeJumpToLatest, mountReviewPanel, tearDownChatView } from "./chatSurface.js";
 
 /** Mount-scope state and services the chat shell closes over. The per-chat
  * state is the one `ChatViewState` record `mountChatView` also reads and
@@ -98,16 +101,9 @@ function chatShell(
   // Line 1, the composer hint and every live header patch share the shared
   // header projection's title; bannerTitle is only the headerless fallback.
   const header = meta?.header ?? null;
-  const displayTitle = header !== null ? header.title : bannerTitle ?? "";
-  resetForChatShell(ctx.viewState, chatId, {
-    agentName: header?.agent ?? "",
-    bannerText: displayTitle,
-    usage: usage ?? null,
-    availableCommands: meta?.availableCommands ?? null,
-    sessionOptions: meta?.sessionOptions ?? null,
-    autoApprove: meta?.autoApprove === true,
-    loadOverlay: { up: meta?.loadInProgress === true, label: meta?.loadLabel ?? "" },
-  });
+  const seed = chatSeedOf({ ...meta, bannerTitle: bannerTitle ?? "", usage: usage ?? null });
+  const displayTitle = seed.bannerText;
+  resetForChatShell(ctx.viewState, chatId, seed);
 
   if (cwd !== null) {
     // The two-line self-identifying header — line 1 is the
@@ -128,13 +124,14 @@ function chatShell(
     const key = (): VisibilityKey => ({ chatId: ctx.viewState.session.currentChatId, scope: "root" });
     const onSelect: VisibilityModeSelect = (kind, mode) => ctx.emit("ui/display-mode", { kind, mode });
     const onFork = (): void => ctx.emit("chat/fork", { chatId });
+    const actions = chatMenuActions(ctx, chatId);
     const accountActions = {
       signIn: (): void => ctx.emit("chat/auth-sign-in", { chatId }),
       signOut: (): void => ctx.emit("chat/auth-sign-out", { chatId }),
     };
     const controls = ctx.capabilities.externalViewMenu === true
-      ? buildVisibilityGroups(key, ctx.chatVisibility, onSelect, onFork, accountActions)
-      : buildVisibilityControls(key, ctx.chatVisibility, onSelect, onFork, accountActions);
+      ? buildVisibilityGroups(key, ctx.chatVisibility, onSelect, onFork, accountActions, actions)
+      : buildVisibilityControls(key, ctx.chatVisibility, onSelect, onFork, accountActions, actions);
     ctx.viewState.handles.visibilityControls = controls;
     controls.setForkOffered(header?.forkOffered === true);
     controls.setAccount(header?.account ?? null);
@@ -204,15 +201,31 @@ function chatShell(
     visibility: ctx.chatVisibility, // Banner mode drives thought-row re-resolve
     emit: ctx.emit,
     onCrashSeen: () => {
-      ctx.viewState.session.crashed = true;
-      ctx.viewState.session.crashSeen = true; // the crash row + Reconnect own the explanation
+      noteCrashRow(ctx.viewState);
       ctx.composerUpdate();
     },
+    onToolsChanged: () => ctx.viewState.handles.reviewPanel?.changed(),
     onViewport: (state) => {
       syncScrollbarWidth(app, timeline);
       ctx.viewState.handles.jumpToLatest?.update(state);
     },
   });
+  if (cwd !== null) {
+    ctx.viewState.handles.promptSearch = createPromptSearchPanel(middle, {
+      request: () => {
+        if (!ctx.chatConnectionLive()) return false;
+        ctx.emit("chat/prompts", { chatId });
+        return true;
+      },
+      choose: text => ctx.viewState.compose.handle?.insertText(text),
+      transcript: timeline,
+      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
+    });
+    mountReviewPanel(ctx, {
+      middle, timeline, scope: "root", directory: header?.directory ?? cwd,
+      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
+    });
+  }
   // The browser shell reports its reading position on a
   // trailing scroll idle; the native mount (no capability) never attaches it,
   // and the consent shell's non-transcript timeline owns no reading position.

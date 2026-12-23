@@ -65,6 +65,8 @@ function loadExtension(): ExtensionModule {
     EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
     workspace: {
+      registerFileSystemProvider: noop,
+      onDidCloseTextDocument: noop,
       registerTextDocumentContentProvider: noop,
       isTrusted: true,
       workspaceFolders: undefined,

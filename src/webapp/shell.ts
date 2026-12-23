@@ -6,8 +6,8 @@
 
 import type { AgentsIntent } from "../agentsView/contract.js";
 import type { OverviewIntent, OverviewSelection } from "../agentOverview/contract.js";
-import type { ChatDisplay } from "./ackGate.js";
-import type { ConnectionState } from "./reconnect.js";
+import type { ChatDisplay } from "../client/ackGate.js";
+import type { ConnectionState } from "../client/reconnect.js";
 import { FILES_MAX_WIDTH, FILES_MIN_WIDTH } from "../files/contract.js";
 import { el } from "../webview/dom.js";
 import { createActionMenu, type ActionMenu, type ActionMenuItem } from "../webview/actionMenu.js";
@@ -198,12 +198,6 @@ export function chatStateTone(word: string): ChatStateTone {
   if (isWarnStateWord(w)) return "warn";
   if (isBadStateWord(w)) return "bad";
   return "info";
-}
-
-/** Click-time membership revalidation against the CURRENT snapshot:
- * a result whose card has gone is inert. */
-export function cardById<T extends { chatId: string }>(cards: readonly T[], chatId: string): T | undefined {
-  return cards.find(card => card.chatId === chatId);
 }
 
 export const RAIL_WIDTH_KEY = "schaltpult.shell.railWidth";
@@ -528,8 +522,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     if (drag.kind === "rail") {
       setSizes({ ...sizes, railWidth: clampRailWidth(drag.value + (pointer.clientX ?? 0) - drag.start, viewportWidth()) });
     } else if (drag.kind === "split") {
-      // Agents sits below the split: dragging up grows it.
-      setSizes({ ...sizes, agentsHeight: clampAgentsHeight(drag.value - ((pointer.clientY ?? 0) - drag.start), rail.offsetHeight || 600) });
+      // Agents sits above the split: dragging down grows it.
+      setSizes({ ...sizes, agentsHeight: clampAgentsHeight(drag.value + (pointer.clientY ?? 0) - drag.start, rail.offsetHeight || 600) });
     } else {
       const width = viewportWidth();
       // Files sits on the right: dragging left (clientX decreases) grows it.

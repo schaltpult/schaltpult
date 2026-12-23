@@ -88,7 +88,7 @@ const shown = limit ? cards.slice(0, limit) : cards;
       Screenshots not generated yet. From the repository root (not <code>website/</code>), run <code>npm run screenshots</code>.
     </p>
   ) : (
-    <div class="gallery" data-gallery data-orientation={orientation}>
+    <div class="gallery not-content" data-gallery data-orientation={orientation}>
       {shown.map((c) => (
         <figure class="gallery-card">
           <h2 id={c.anchor} class="gallery-card-heading">{c.title}</h2>
@@ -155,8 +155,8 @@ const shown = limit ? cards.slice(0, limit) : cards;
     margin: 0;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--sp-border);
-    border-radius: 8px;
+    border-radius: 14px;
+    background: var(--site-deep);
     overflow: hidden;
     transition: background var(--sp-fast);
   }
@@ -180,8 +180,7 @@ const shown = limit ? cards.slice(0, limit) : cards;
     display: block;
     padding: 0;
     border: 0;
-    background: var(--sp-surface-2);
-    border-bottom: 1px solid var(--sp-border);
+    background: var(--site-deep);
     cursor: zoom-in;
     line-height: 0;
   }
@@ -204,19 +203,14 @@ const shown = limit ? cards.slice(0, limit) : cards;
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 12px 14px;
-    font-size: 12.5px;
+    padding: 14px 18px 18px;
+    font-size: 14px;
     color: var(--sp-text-2);
   }
   .gallery figcaption strong {
     color: var(--sp-text);
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 600;
-  }
-  /* Show only the variant that matches the active Starlight theme. */
-  :root[data-theme='light'] .shot-dark,
-  :root:not([data-theme='light']) .shot-light {
-    display: none;
   }
   .gallery-empty {
     padding: 1rem;

@@ -1,0 +1,301 @@
+// Using the terminal client: start a chat, write, answer, stop, close. A real
+// server, real agents, and a terminal emulator that shows what a user sees.
+
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
+
+/** The panel ignores answers this long after a new question. */
+const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
+
+describe("terminal client: chats", function () {
+  this.timeout(30_000);
+  let server: TuiServer;
+  let tui: RunningTui | undefined;
+
+  afterEach(async () => {
+    await tui?.quit();
+    tui = undefined;
+    await server.dispose();
+  });
+
+  async function open(options: Parameters<typeof joinTui>[1] = {}, agentEnv: Record<string, string> = {}): Promise<VirtualTerminal> {
+    server = await startTuiServer(undefined, agentEnv);
+    tui = joinTui(server, options);
+    await tui.terminal.waitForText("Connected");
+    return tui.terminal;
+  }
+
+  /** Start a chat with the agent of that name through the picker and consent. */
+  async function start(terminal: VirtualTerminal, agent: "Echo" | "Scripted" | "Smoke"): Promise<void> {
+    terminal.press(KEYS.f4);
+    await terminal.waitForText(/Start a new chat with[\s\S]*Smoke/);
+    for (let i = ["Echo", "Scripted", "Smoke"].indexOf(agent); i > 0; i--) terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Allow and start");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Ready \|/);
+  }
+
+  function say(terminal: VirtualTerminal, text: string): void {
+    terminal.type(text);
+    terminal.press(KEYS.enter);
+  }
+
+  it("shows the exact command before a start, and Esc starts nothing", async () => {
+    const terminal = await open();
+    terminal.press(KEYS.f4);
+    await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
+    terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+    const screen = await terminal.waitForText("Allow and start");
+    assert.match(screen, /2\. --flag=two words/);
+    assert.match(screen, /ACP_V2_AGENT_CHILD/);
+    // An Enter that was meant for the list must not start the agent.
+    terminal.press(KEYS.enter);
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Allow and start");
+    assert.match(await terminal.waitForText("This project has no chats"), /No chats in this project/);
+  });
+
+  it("sends a message, writes several lines and brings earlier messages back", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "first question");
+    await terminal.waitForText("Answer to: first question");
+    terminal.type("line one");
+    terminal.press(KEYS.altEnter);
+    terminal.type("line two");
+    await terminal.waitForText(/line one\s*\n.*line two/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Answer to: line one/);
+    terminal.press(KEYS.up);
+    await terminal.waitForText(/─\n.*line one\s*\n.*line two\s*\n.*─/);
+  });
+
+  it("queues while the agent works, and the menu removes a queued message", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "slow");
+    await terminal.waitForText("The agent works");
+    say(terminal, "later please");
+    await terminal.waitForText("1 queued");
+    terminal.press(KEYS.f5);
+    await terminal.waitForText("Queued messages");
+    await terminal.click("Queued messages");
+    await terminal.waitForText("Remove: later please");
+    terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+    await terminal.waitForNoText("1 queued");
+    await terminal.waitForText("first turn done");
+    assert.doesNotMatch(await terminal.text(), /Answer to: later please/);
+  });
+
+  it("stops the turn on the second Esc only", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "cancel-inserted");
+    await terminal.waitForText("Working |");
+    terminal.press(KEYS.escape);
+    assert.match(await terminal.waitForText("Press Esc again to stop the agent."), /Working \|/);
+    terminal.press(KEYS.escape);
+    await terminal.waitForText("Ready |");
+  });
+
+  it("asks for permission without taking the keyboard, and records the answer", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "permission");
+    const asked = await terminal.waitForText("The agent asks for permission");
+    assert.match(asked, /\{"query":"permission"\}/);
+    terminal.type("still typing");
+    await terminal.waitForText("still typing");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    const done = await terminal.waitForText("Permission granted");
+    assert.match(done, /Allowed · Smoke permission/);
+    assert.match(done, /still typing/);
+  });
+
+  it("opens and closes the details of tools", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "diffs");
+    assert.match(await terminal.waitForText("+1 -1"), /\+ ✓ done, 3 changed files/);
+    terminal.press(KEYS.f6);
+    const details = await terminal.waitForText('"debug": true');
+    assert.match(details, /2 - +"debug": false/);
+    terminal.press(KEYS.f6);
+    await terminal.waitForNoText('"debug": true');
+  });
+
+  it("fills a form, refuses a wrong value and sends the answer after a review", async () => {
+    const terminal = await open({ rows: 50 });
+    await start(terminal, "Smoke");
+    say(terminal, "elicitation:");
+    await terminal.waitForText("Smoke elicitation form");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.type("!"); // note: "smoke" + "!"
+    terminal.press(KEYS.enter); // to Urgent
+    terminal.press(KEYS.space);
+    await terminal.waitForText("[x] Urgent");
+    terminal.press(KEYS.down); // to Count
+    terminal.type("9"); // 29, above the maximum
+    for (let i = 0; i < 3; i++) terminal.press(KEYS.down);
+    terminal.press(KEYS.enter); // Review
+    await terminal.waitForText("Enter a valid value.");
+    for (let i = 0; i < 3; i++) terminal.press(KEYS.up);
+    terminal.press("\x7f");
+    for (let i = 0; i < 3; i++) terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+    const review = await terminal.waitForText("You are sending:");
+    assert.match(review, /Note.*smoke!/);
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Elicitation: answered");
+  });
+
+  it("shows the whole address before it opens a link", async () => {
+    const opened: string[] = [];
+    const terminal = await open({ openBrowser: url => { opened.push(url); } });
+    await start(terminal, "Smoke");
+    say(terminal, "elicitation:url");
+    await terminal.waitForText("https://example.com/smoke-elicitation");
+    assert.deepEqual(opened, []);
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Elicitation: complete");
+    assert.deepEqual(opened, ["https://example.com/smoke-elicitation"]);
+  });
+
+  it("completes agent commands and project files", async () => {
+    const terminal = await open();
+    await mkdir(join(server.projectDir, "source"));
+    await writeFile(join(server.projectDir, "source", "needle.txt"), "x");
+    await start(terminal, "Scripted");
+    // The agent names its commands and options once a message opened its session.
+    say(terminal, "hello");
+    await terminal.waitForText("Answer to: hello");
+    terminal.type("/te");
+    await terminal.waitForText("Run the tests");
+    terminal.press(KEYS.enter); // no arguments: complete and send
+    await terminal.waitForText("Answer to: /test");
+    terminal.type("read @sou");
+    await terminal.waitForText("source/");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("needle.txt");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("read @source/needle.txt");
+  });
+
+  it("keeps an unsent text per chat, and Ctrl+C empties the box before it quits", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    terminal.type("half a thought");
+    await terminal.waitForText("half a thought");
+    await start(terminal, "Echo");
+    await terminal.waitForNoText("half a thought");
+    terminal.press(KEYS.tab); // to the list
+    terminal.press(KEYS.up);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("half a thought");
+    terminal.press(KEYS.ctrlC);
+    await terminal.waitForNoText("half a thought");
+    assert.equal(tui!.ended(), undefined);
+    terminal.press(KEYS.up);
+    await terminal.waitForText("half a thought");
+  });
+
+  it("changes a session option and stops and closes the chat from the menu", async () => {
+    const terminal = await open({}, { SMOKE_OPTIONS: "1" });
+    await start(terminal, "Smoke");
+    // The agent names its options once a message opened its session.
+    say(terminal, "hello");
+    await terminal.waitForText("Smoke stream 2.");
+    terminal.press(KEYS.f5);
+    await terminal.waitForText(/Model….*Model One/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+    await terminal.waitForNoText("Esc: back");
+    terminal.press(KEYS.f5);
+    await terminal.waitForText(/Model….*Model Two/);
+    await terminal.click("Stop and close this chat");
+    await terminal.waitForText("No chats in this project");
+  });
+
+  it("offers a message back that was refused for a sign-in", async () => {
+    const terminal = await open({}, { V2_AGENT_AUTH: "1" });
+    await start(terminal, "Scripted");
+    say(terminal, "do not lose me");
+    await terminal.waitForText("The agent did not run this message.");
+    terminal.type("newer text");
+    await terminal.waitForText("newer text");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    // A box with a text of its own is never overwritten without asking.
+    await terminal.waitForText("The message box has a text of its own");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForNoText("Not delivered");
+    await terminal.waitForText(/newer text[\s\S]*do not lose me/);
+  });
+
+  it("offers to reconnect an agent that crashed", async () => {
+    const terminal = await open({}, { SMOKE_CRASH_ON_PROMPT: "1" });
+    await start(terminal, "Smoke");
+    say(terminal, "die");
+    await terminal.waitForText("The agent stopped unexpectedly");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Start a new session");
+  });
+
+  it("asks before it stops a working chat, and keeps it by default", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "cancel-inserted");
+    await terminal.waitForText("Working |");
+    terminal.press(KEYS.f5);
+    await terminal.waitForText("Stop and close this chat");
+    await terminal.click("Stop and close this chat");
+    await terminal.waitForText("a turn is still running");
+    terminal.press(KEYS.tab);
+    await terminal.waitForText("Esc: back");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForNoText("Stop this conversation?");
+    assert.match(await terminal.text(), /Working \|/);
+  });
+
+  it("shows an agent's usage report without letting the terminal act on it", async () => {
+    const terminal = await open({}, { SMOKE_OPTIONS: "1", SMOKE_CURRENCY: "\x1b]52;c;aGFja2Vk\x07EVIL" });
+    await start(terminal, "Smoke");
+    say(terminal, "hello");
+    await terminal.waitForText(/0\.25.*EVIL|EVIL.*0\.25/);
+    assert.doesNotMatch(terminal.written(), /\x1b\]52;c;aGFja2Vk/);
+  });
+
+  it("shows pasted control sequences without letting the terminal act on them", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    terminal.press("\x1b[200~pasted \x1b]0;evil\x07 text\x1b[201~");
+    await terminal.waitForText("pasted");
+    assert.doesNotMatch(terminal.written(), /\x1b\]0;evil/);
+  });
+});

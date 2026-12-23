@@ -4,7 +4,7 @@
 
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import type { ConfigurationEntry, AgentRemovalPlan, ConfigurationFacts, ConfigurationViewState } from "./configurationView.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
 import { isObjectLike } from "../../util/guards.js";
 import { MISSING_AGENT_DEFINITION_HINT, missingAgentDefinitionSentence } from "../../messages/missingAgentDefinition.js";

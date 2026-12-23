@@ -1,0 +1,84 @@
+# A pushed X.Y.Z tag builds the packages, creates the GitHub release and
+# publishes the VSIX to the VS Code Marketplace and Open VSX. The registries use
+# trusted publishing (OIDC) and must list this repository and this file name;
+# see docs/RELEASE.md. Failed jobs can be rerun: finished work is skipped.
+name: Publish release
+
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Only the public repository publishes.
+    if: github.repository == 'schaltpult/schaltpult'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check that the tag is the package version
+        run: test "$GITHUB_REF_NAME" = "$(node -p 'require("./package.json").version')"
+      - run: npm ci
+      - run: npm run package:release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            artifacts/*.vsix
+            artifacts/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - name: Create the GitHub release
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "The release already exists."
+            exit 0
+          fi
+          tag_object="$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME" --jq .object.sha)"
+          gh api "repos/$GH_REPO/git/tags/$tag_object" --jq .message > message
+          tail -n +2 message > notes
+          gh release create "$GITHUB_REF_NAME" packages/* --verify-tag \
+            --title "$(head -n 1 message)" --notes-file notes
+
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - registry: Marketplace
+            command: npx --yes @vscode/vsce@4.1.1 publish --oidc
+          - registry: Open VSX
+            command: npx --yes ovsx@1.5.0 publish --trusted-publishing
+    name: ${{ matrix.registry }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+      - run: ${{ matrix.command }} --skip-duplicate --packagePath "packages/schaltpult-$GITHUB_REF_NAME.vsix"

@@ -258,7 +258,7 @@ export const CATALOG: Catalog = {
     text: () => "This request was answered in another tab. The form here is no longer valid.",
   },
 
-  // --- recovery card sentences (src/webview/recoveryCopy.ts) ---
+  // --- recovery card sentences (src/presentation/recoveryCopy.ts) ---
   "recovery.consequence-retry": {
     severity: "info", lifetime: "sticky", dismissible: false,
     text: () => RETRY_CONSEQUENCE,
@@ -445,7 +445,7 @@ export const CATALOG: Catalog = {
     text: ({ reason }) => `Could not duplicate this tab: ${reason}.`,
   },
 
-  // --- chat loading, delivery and receipts (src/webapp/features/receiptsFeature.ts) ---
+  // --- chat loading, delivery and receipts (src/client/receipts.ts) ---
   "chat.loading": {
     severity: "info", lifetime: "sticky", dismissible: false,
     text: () => "Loading conversation…",

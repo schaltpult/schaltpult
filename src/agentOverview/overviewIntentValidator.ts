@@ -121,6 +121,12 @@ export function validateOverviewIntent(raw: unknown, state: OverviewHostState): 
       if (raw.title.length > 1_000) return reject("title exceeds the 1k cap");
       return { accepted: true, intent: { command, chatId, title: raw.title } };
     }
+    case "overview/pin": {
+      const chatId = memberChatId(raw, state);
+      if (typeof chatId !== "string") return chatId;
+      if (typeof raw.pinned !== "boolean") return reject("invalid pinned flag");
+      return { accepted: true, intent: { command, chatId, pinned: raw.pinned } };
+    }
     case "overview/select-child":
     case "overview/toggle-expand":
     case "overview/toggle-idle-group":

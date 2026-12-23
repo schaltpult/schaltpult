@@ -1,0 +1,35 @@
+---
+// Page title band: title, the page's description as a lead, and the logo strokes.
+import LogoStrokes from './LogoStrokes.astro';
+
+const { title, description } = Astro.locals.starlightRoute.entry.data;
+---
+
+<div class="page-title">
+  <h1 id="_top">{title}</h1>
+  {description && <p>{description}</p>}
+</div>
+<LogoStrokes class="page-title-art" />
+
+<style>
+  .page-title {
+    position: relative;
+    z-index: 1;
+    max-width: 32rem;
+  }
+  h1 {
+    margin: 0;
+    color: var(--site-heading);
+    font-size: clamp(2.125rem, 1.4rem + 2.4vw, 3.125rem);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.05;
+    text-wrap: balance;
+  }
+  p {
+    margin: 14px 0 0;
+    color: var(--site-soft);
+    font-size: 1.125rem;
+    line-height: 1.5;
+  }
+</style>

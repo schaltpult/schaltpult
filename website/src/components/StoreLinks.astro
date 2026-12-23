@@ -1,0 +1,18 @@
+---
+// Where to install the VS Code extension.
+import { LinkButton } from '@astrojs/starlight/components';
+import { MARKETPLACE, OPEN_VSX } from '../lib/links';
+---
+
+<div class="store-links not-content">
+  <LinkButton href={MARKETPLACE}>VS Code Marketplace</LinkButton>
+  <LinkButton href={OPEN_VSX} variant="secondary">Open VSX</LinkButton>
+</div>
+
+<style>
+  .store-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+</style>

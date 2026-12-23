@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UserMessage } from "../src/messages/model.js";
 import { startStandalone } from "../src/server/server.js";
-import { createHostMessageFeed } from "../src/webview/hostMessages.js";
+import { createHostMessageFeed } from "../src/client/hostMessages.js";
 import { createMessageBar } from "../src/webview/messageView.js";
 import { findAll, minimalContext } from "./support/fakeDom.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";

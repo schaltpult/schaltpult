@@ -1,0 +1,311 @@
+---
+// The landing page below the hero: seats, agents, start, safety, footer.
+import { LinkButton } from '@astrojs/starlight/components';
+import StoreLinks from './StoreLinks.astro';
+import ThemedShot from './ThemedShot.astro';
+import { RELEASES } from '../lib/links';
+
+const SIZES = '(min-width: 76rem) 42rem, 95vw';
+---
+
+<div class="landing not-content">
+  <section class="seats">
+    <div class="inner">
+      <div class="intro">
+        <h2>Pick a seat at the desk</h2>
+        <p>Schaltpult is German for control desk. Every seat shows the reasoning, plan, tool calls and diffs as they happen.</p>
+      </div>
+
+      <div class="seat">
+        <div class="text">
+          <h3>Browser</h3>
+          <p>Projects, parallel chats and files in one page, with a phone layout. Served from your own machine.</p>
+          <code class="command">node server/main.js</code>
+          <a href="/tutorials/webapp/">Web app tutorial</a>
+        </div>
+        <div class="picture"><ThemedShot surface="webapp" id="05-diff" alt="A file edit shown as a diff in the web app" sizes={SIZES} /></div>
+      </div>
+
+      <div class="seat flipped">
+        <div class="text">
+          <h3>VS Code</h3>
+          <p>Chat in the sidebar or an editor tab. Review edits in the diff editor you already use. Works in VSCodium too.</p>
+          <StoreLinks />
+          <a href="/tutorials/vscode/">VS Code tutorial</a>
+        </div>
+        <div class="picture"><ThemedShot surface="vscode" id="01-chat" alt="Schaltpult in the VS Code sidebar" sizes={SIZES} /></div>
+      </div>
+
+      <div class="seat">
+        <div class="text">
+          <h3>Terminal</h3>
+          <p>The same live chats as the browser, by keyboard and mouse. Joins the running server or starts one. Linux only.</p>
+          <p class="how">Extract the tarball and run this in its folder:</p>
+          <code class="command">bin/schaltpult-tui</code>
+          <div><LinkButton href={RELEASES} variant="secondary">Download from GitHub</LinkButton></div>
+          <a href="/tutorials/tui/">Terminal tutorial</a>
+        </div>
+        <div class="picture"><ThemedShot surface="tui" id="01-chat" alt="The same conversation in the terminal client" sizes={SIZES} /></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="agents">
+    <div class="inner">
+      <h2>Bring the agent you already like</h2>
+      <p>Claude Code, Codex, GitHub Copilot, Cursor, OpenCode 2, Cline, Kilo, Google Antigravity, Pi, and any other agent that speaks ACP over stdio.</p>
+      <LinkButton href="/guides/agent-configuration/" class="ink">Copy the config for yours</LinkButton>
+    </div>
+  </section>
+
+  <section class="start">
+    <div class="inner">
+      <div class="run">
+        <div class="text">
+          <h2>Unpack it and start it</h2>
+          <p>Download the tarball, extract it and run one command. There is nothing to build, you only need Node 24 or newer. The server listens on your own machine and prints a link to open.</p>
+          <div><LinkButton href={RELEASES}>Download from GitHub</LinkButton></div>
+          <p class="how">On a phone, connect through a VPN such as WireGuard. Never open the port to the internet.</p>
+        </div>
+        <div class="console">node server/main.js<br /><span>http://127.0.0.1:41234/#&lt;one-time-token&gt;</span></div>
+      </div>
+      <div class="facts">
+        <div>
+          <h3>You approve the launch</h3>
+          <p>Schaltpult asks before an agent's first start, and again if its command, arguments or environment change.</p>
+        </div>
+        <div>
+          <h3>Nothing phones home</h3>
+          <p>No telemetry. The server and its state stay on your machine. Your agent still talks to whatever model it is set up for.</p>
+        </div>
+        <div>
+          <h3>Your repository stays clean</h3>
+          <p>Schaltpult keeps its own settings and session list outside your projects.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="current">
+    <div class="inner">
+      <h2>Live current: run it in a sandbox</h2>
+      <p>Agents are real processes that run under your user account and credentials. Give Schaltpult and its agents a sandbox, ideally a dedicated virtual machine, and keep backups. <a href="/security/">Read the security guide</a></p>
+    </div>
+  </section>
+
+  <div class="end">
+    <div class="inner">
+      <span>Free software, AGPL-3.0-or-later</span>
+      <a href="/faq/">FAQ</a>
+      <a href="https://github.com/schaltpult/schaltpult">Source on GitHub</a>
+    </div>
+  </div>
+</div>
+
+<style>
+  .landing {
+    background: var(--site-landing);
+    color: var(--site-soft);
+    font-size: 1.0625rem;
+    line-height: 1.55;
+  }
+  .inner {
+    max-width: 76rem;
+    margin-inline: auto;
+    padding-inline: 24px;
+  }
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  h2 {
+    color: var(--site-heading);
+    font-size: clamp(1.875rem, 3.8vw, 2.875rem);
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+  h3 {
+    color: var(--site-heading);
+    font-size: 1.3125rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+  }
+  a:not(:global(.sl-link-button)) {
+    color: var(--sp-accent-text);
+    font-weight: 600;
+  }
+  a:not(:global(.sl-link-button)):hover {
+    color: var(--site-heading);
+  }
+
+  .seats {
+    background: var(--site-landing-alt);
+  }
+  .seats .inner {
+    display: flex;
+    flex-direction: column;
+    gap: 88px;
+    padding-block: clamp(64px, 8vw, 104px);
+  }
+  .intro {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 16px 64px;
+  }
+  .intro > * {
+    flex: 1 1 min(100%, 380px);
+  }
+  .intro h2 {
+    font-size: clamp(2.125rem, 4.8vw, 3.75rem);
+  }
+  .seat,
+  .run {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 32px 64px;
+  }
+  .flipped {
+    flex-direction: row-reverse;
+  }
+  .text {
+    flex: 1 1 min(100%, 320px);
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+  .text p {
+    max-width: 520px;
+    font-size: 1.125rem;
+  }
+  .text .how {
+    font-size: 1rem;
+  }
+  .seat h3 {
+    font-size: 2rem;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+  .seat .how {
+    margin-bottom: -8px;
+  }
+  .picture {
+    flex: 1.7 1 min(100%, 440px);
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    box-shadow: var(--site-shot-shadow);
+    line-height: 0;
+  }
+  .picture :global(img) {
+    width: 100%;
+    height: auto;
+  }
+  .command {
+    align-self: stretch;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--site-landing);
+    box-shadow: 0 0 0 1px var(--sp-border);
+    color: var(--site-heading);
+    font: 500 14px/1.6 var(--sl-font-mono);
+  }
+
+  .agents {
+    background: var(--sp-accent);
+    color: var(--site-ink);
+  }
+  .agents .inner {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 28px;
+    padding-block: 80px;
+  }
+  .agents h2,
+  .current h2 {
+    color: var(--site-ink);
+  }
+  .agents p {
+    font-size: clamp(1.5rem, 3.3vw, 2.5rem);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+  }
+  .agents :global(.ink) {
+    border-color: var(--site-ink);
+    background: var(--site-ink);
+    color: #fff;
+  }
+
+  .start .inner {
+    padding-block: 96px;
+  }
+  .run {
+    align-items: flex-start;
+  }
+  .console {
+    flex: 1.3 1 min(100%, 380px);
+    min-width: 0;
+    padding: 28px;
+    border-radius: 14px;
+    background: var(--site-landing-alt);
+    box-shadow: 0 0 0 1px var(--sp-border);
+    color: var(--site-heading);
+    font: 500 clamp(0.9375rem, 1.5vw, 1.125rem) / 2 var(--sl-font-mono);
+    font-variant-ligatures: none;
+    overflow-wrap: anywhere;
+  }
+  .console span {
+    color: var(--sp-ok);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 36px 48px;
+    margin-top: 88px;
+  }
+  .facts p {
+    margin-top: 8px;
+  }
+
+  .current {
+    background: var(--site-caution);
+    color: var(--site-ink);
+  }
+  .current .inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px 56px;
+    padding-block: 56px;
+  }
+  .current .inner > * {
+    flex: 1 1 min(100%, 320px);
+  }
+  .current p {
+    flex-grow: 1.6;
+    font-size: 1.125rem;
+  }
+  .current a:not(:global(.sl-link-button)),
+  .current a:not(:global(.sl-link-button)):hover {
+    color: var(--site-ink);
+  }
+  .end .inner {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 28px;
+    padding-block: 28px;
+    font-size: 0.9375rem;
+  }
+  .end span {
+    margin-right: auto;
+  }
+</style>

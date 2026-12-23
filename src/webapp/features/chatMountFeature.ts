@@ -5,16 +5,16 @@
 
 import { DRAFT_RECOVERED, mountChatView } from "../../webview/chatMount.js";
 import type { Emitter } from "../../util/emitter.js";
-import type { ChatDisplay } from "../ackGate.js";
+import type { ChatDisplay } from "../../client/ackGate.js";
 import type { BrowserActions } from "../browserActions.js";
 import { createWebappChatCapabilities } from "../chatCapabilities.js";
 import type { EscapeStack } from "../escapeStack.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
-import type { RevisionTracker } from "../resumeInstall.js";
+import type { RevisionTracker } from "../../client/resumeInstall.js";
 import type { ShellController } from "../shell.js";
-import { LOCAL_KEYS } from "../localMessages.js";
+import { LOCAL_KEYS } from "../../client/localMessages.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 export type ChatView = ReturnType<typeof mountChatView>;
 
 /** Reassigned shell state is read through functions so the call site sees the
@@ -101,7 +101,7 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
       // trailing scroll idle; the native VSIX mount never passes this.
           // The server now accepts the shared
       // option intents, so the already-built session-controls cluster is offered.
-      capabilities: createWebappChatCapabilities(text => ctx.browserActions.copyText(text)),
+      capabilities: createWebappChatCapabilities(text => ctx.browserActions.copyText(text), (name, text) => ctx.browserActions.saveText(name, text)),
       bridge: {
         post: ctx.postToHost,
         subscribe: listener => {

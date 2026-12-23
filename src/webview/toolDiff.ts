@@ -3,10 +3,11 @@
 // unchanged.
 
 import { type DisclosureKey } from "./viewPreferences.js";
-import { lineDiff, type DiffLine, type LineDiffResult } from "./lineDiff.js";
+import { lineDiff, type DiffLine, type LineDiffResult } from "../presentation/lineDiff.js";
+import { structuredChanges, structuredFiles, structuredResult, type StructuredChange, type StructuredFile } from "../presentation/diffView.js";
 import { h } from "./dom.js";
 import { basename } from "../util/format.js";
-import { fieldsOf, isObjectLike, isPlainObject } from "../util/guards.js";
+import { fieldsOf } from "../util/guards.js";
 import { mountDisclosure } from "./toolDisclosure.js";
 import type { DiffViewState, ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
 
@@ -65,75 +66,10 @@ function mountUnified(): HTMLPreElement {
   return h("pre", "diff-unified");
 }
 
-type StructuredHunkLine = { op: " " | "+" | "-"; text: string; oldNo?: number; newNo?: number };
-type StructuredHunk = { header?: string; lines: StructuredHunkLine[] };
-type StructuredFile = { path?: string; oldPath?: string; operation?: string; hunks: StructuredHunk[] };
-type StructuredChange = { operation?: string; label?: string; path?: string; oldPath?: string; fileType?: string };
-
 /** The raw diff entry at `index`, `undefined` when the item has no such entry. */
 export function diffAt(item: ToolRowItem, index: number): unknown {
   const diffs: readonly unknown[] = Array.isArray(item.diffs) ? item.diffs : [];
   return diffs[index];
-}
-
-function structuredChanges(d: Record<string, unknown>): StructuredChange[] | undefined {
-  if (!Array.isArray(d.changes)) return undefined;
-  return d.changes.filter((entry): entry is StructuredChange =>
-    isPlainObject(entry));
-}
-
-function structuredFiles(d: Record<string, unknown>): StructuredFile[] {
-  if (!Array.isArray(d.files)) return [];
-  const out: StructuredFile[] = [];
-  for (const entry of d.files) {
-    if (!isPlainObject(entry)) continue;
-    const file = entry;
-    const hunks: StructuredHunk[] = [];
-    if (Array.isArray(file.hunks)) {
-      for (const rawHunk of file.hunks) {
-        if (!isPlainObject(rawHunk)) continue;
-        const hunk = rawHunk;
-        const lines: StructuredHunkLine[] = [];
-        if (Array.isArray(hunk.lines)) {
-          for (const rawLine of hunk.lines) {
-            if (!isPlainObject(rawLine)) continue;
-            const line = rawLine;
-            if ((line.op !== " " && line.op !== "+" && line.op !== "-") || typeof line.text !== "string") continue;
-            lines.push({
-              op: line.op,
-              text: line.text,
-              ...(typeof line.oldNo === "number" ? { oldNo: line.oldNo } : {}),
-              ...(typeof line.newNo === "number" ? { newNo: line.newNo } : {}),
-            });
-          }
-        }
-        hunks.push({
-          ...(typeof hunk.header === "string" ? { header: hunk.header } : {}),
-          lines,
-        });
-      }
-    }
-    out.push({
-      ...(typeof file.path === "string" ? { path: file.path } : {}),
-      ...(typeof file.oldPath === "string" ? { oldPath: file.oldPath } : {}),
-      ...(typeof file.operation === "string" ? { operation: file.operation } : {}),
-      hunks,
-    });
-  }
-  return out;
-}
-
-function structuredResult(files: readonly StructuredFile[]): LineDiffResult {
-  const hunks = files.flatMap((file) => file.hunks.map((hunk) => ({ lines: hunk.lines })));
-  let added = 0;
-  let removed = 0;
-  for (const hunk of hunks) {
-    for (const line of hunk.lines) {
-      if (line.op === "+") added++;
-      else if (line.op === "-") removed++;
-    }
-  }
-  return { hunks, added, removed };
 }
 
 function hunkSideText(files: readonly StructuredFile[], side: "old" | "new"): string {
@@ -217,31 +153,6 @@ function diffNote(text: string): HTMLElement {
   const note = h("div", "diff-note");
   note.textContent = text;
   return note;
-}
-
-/** Summed added/removed over the item's comparable diffs — the same numbers
- * the inline blocks show. A truncated side is skipped: its text is partial. */
-export function diffTotals(item: ToolRowItem): { added: number; removed: number } {
-  const diffs = Array.isArray(item.diffs) ? (item.diffs as unknown[]) : [];
-  let added = 0;
-  let removed = 0;
-  for (const entry of diffs) {
-    if (!isObjectLike(entry)) continue;
-    const d = entry;
-    const structured = structuredChanges(d);
-    if (structured !== undefined) {
-      const result = structuredResult(structuredFiles(d));
-      added += result.added;
-      removed += result.removed;
-      continue;
-    }
-    if (typeof d.newText !== "string") continue;
-    if (d.oldTruncated === true || d.newTruncated === true) continue;
-    const out = lineDiff(typeof d.oldText === "string" ? d.oldText : null, d.newText);
-    added += out.added;
-    removed += out.removed;
-  }
-  return { added, removed };
 }
 
 export interface DiffViewer {

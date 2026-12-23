@@ -4,7 +4,7 @@
 // server's authority gate, where an unknown command refuses.
 
 import assert from "node:assert/strict";
-import { isShellLocalCommand } from "../src/webapp/shellLocalIntents.js";
+import { isShellLocalCommand } from "../src/client/shellLocalIntents.js";
 
 describe("webapp shell-local intents", () => {
   it("absorbs the VSIX host's renderer-local signals", () => {

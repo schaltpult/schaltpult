@@ -282,6 +282,8 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
           }
           // restartOffered is the same eligibility the restart command revalidates.
           if (ctx.recoveryCtl.restartOffered(root.chatId)) actions.push("restart-request");
+          // A pin is remembered for the session.
+          if (root.sessionId !== undefined) actions.push("pin");
           return actions;
         },
         confirmations: () => {
@@ -302,6 +304,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         if (ctx.conn.boundProjectId === projectId) {
           ctx.agentsSession.onFactsChanged();
           ctx.port.postAgents();
+          ctx.port.scheduleRoots(); // a chat was pinned
         }
       });
     }

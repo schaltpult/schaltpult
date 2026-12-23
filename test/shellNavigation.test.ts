@@ -3,7 +3,7 @@
 // a live socket stays here; real Chromium behaviour is plan 09's evidence.
 
 import assert from "node:assert/strict";
-import { cardById } from "../src/webapp/shell.js";
+import { cardById } from "../src/client/overviewLookup.js";
 import {
   captureLauncherPrefill,
   chooseLauncherAgent,
@@ -13,7 +13,7 @@ import {
   launcherReturnSurface,
   withLauncherCatalog,
 } from "../src/webapp/launcherState.js";
-import { createNavigation } from "../src/webapp/navigation.js";
+import { createNavigation } from "../src/client/navigation.js";
 import { minimalContext, type Element } from "./support/fakeDom.js";
 import { createShellFixture } from "./support/shellFixture.js";
 

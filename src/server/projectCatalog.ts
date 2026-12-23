@@ -4,17 +4,16 @@
 // state: no write path is reachable from it.
 
 import { randomBytes } from "node:crypto";
-import { homedir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute } from "node:path";
 import { omitKeys, readVersionedRecordsState, serializeKnownFirst, type VersionedRecordValidation } from "../storage/jsonDocumentCodec.js";
 import {
   createMutationQueue,
   writeAtomicFile,
   type StateDirInput,
-  type StateDirResult,
 } from "./agentDefinitionStoreSupport.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
+import type { StateDirResult } from "../util/stateDir.js";
 import { isPlainObject } from "../util/guards.js";
 import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 
@@ -80,27 +79,6 @@ type LoadedState =
 
 function isTimestamp(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && !Number.isNaN(Date.parse(value));
-}
-
-/**
- * The application state root, outside every project repository. A relative
- * override is an explicit error rather than a cwd-relative path: application
- * metadata must never land inside a user's project.
- */
-export function resolveStateDir(env: NodeJS.ProcessEnv, home = homedir()): StateDirResult {
-  const explicit = env.SCHALTPULT_STATE_DIR;
-  if (explicit !== undefined && explicit.length > 0) {
-    if (!isAbsolute(explicit)) {
-      return { kind: "error", detail: "SCHALTPULT_STATE_DIR must be an absolute path", diagnostics: [] };
-    }
-    return { kind: "ready", stateDir: explicit, diagnostics: [] };
-  }
-  const xdg = env.XDG_STATE_HOME;
-  if (xdg !== undefined && xdg.length > 0 && isAbsolute(xdg)) {
-    return { kind: "ready", stateDir: join(xdg, "schaltpult"), diagnostics: [] };
-  }
-  const diagnostics = xdg !== undefined && xdg.length > 0 ? ["XDG_STATE_HOME is not absolute; using the home default"] : [];
-  return { kind: "ready", stateDir: join(home, ".local", "state", "schaltpult"), diagnostics };
 }
 
 function normalizeStateDir(input: StateDirInput): StateDirResult {

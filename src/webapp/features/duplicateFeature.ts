@@ -3,11 +3,12 @@
 // frames keep their guards here, so main's socket chain stays one call site
 // per frame. No module-scope mutable state.
 
+import { SOCKET_OPEN, type ClientSocket } from "../../client/ports.js";
 import { createDuplicateAction } from "../duplicateAction.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
 import type { ShellController } from "../shell.js";
-import { LOCAL_KEYS } from "../localMessages.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import { LOCAL_KEYS } from "../../client/localMessages.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 type State = "connecting" | "authorized" | "unauthorized" | "disconnected";
 
 /** Reassigned shell state is read through functions so the call site sees the
@@ -15,7 +16,7 @@ type State = "connecting" | "authorized" | "unauthorized" | "disconnected";
 export type DuplicateFeatureCtx = {
   readonly shell: ShellController;
   
-  readonly session: Pick<ViewSessionState, "selection">;socket(): WebSocket | undefined;
+  readonly session: Pick<ViewSessionState, "selection">;socket(): ClientSocket | undefined;
   flushChatAnchor(): void;
   connectionState(): State;
   connectionIsLive(): boolean;
@@ -51,7 +52,7 @@ export function createDuplicateFeature(ctx: DuplicateFeatureCtx): DuplicateFeatu
       ctx.flushChatAnchor();
       const ws = ctx.socket();
       const selection = ctx.session.selection;
-      if (ws === undefined || ws.readyState !== WebSocket.OPEN || selection.kind !== "present") return false;
+      if (ws === undefined || ws.readyState !== SOCKET_OPEN || selection.kind !== "present") return false;
       ws.send(JSON.stringify({ command: "tab/duplicate", projectId: selection.projectId }));
       return true;
     },

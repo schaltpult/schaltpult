@@ -182,10 +182,10 @@ describe("splitter geometry", () => {
   });
 
   it("steps the rail split and resets to 50/50", () => {
-    assert.equal(stepSplit(300, "ArrowUp", false, 600), 308);
-    assert.equal(stepSplit(300, "ArrowDown", false, 600), 292);
-    assert.equal(stepSplit(300, "ArrowDown", true, 600), 268);
-    assert.equal(stepSplit(150, "ArrowDown", false, 600), REGION_MIN);
+    assert.equal(stepSplit(300, "ArrowDown", false, 600), 308);
+    assert.equal(stepSplit(300, "ArrowUp", false, 600), 292);
+    assert.equal(stepSplit(300, "ArrowUp", true, 600), 268);
+    assert.equal(stepSplit(150, "ArrowUp", false, 600), REGION_MIN);
     for (const key of ["Home", "End", "Enter", " "]) assert.equal(stepSplit(200, key, false, 600), (600 - SEPARATOR_SIZE) / 2);
     assert.equal(stepSplit(200, "Tab", false, 600), 200);
   });

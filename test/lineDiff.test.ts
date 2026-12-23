@@ -1,7 +1,7 @@
 // UI refresh stage 3c: the pure line diff behind the refreshed tool rows'
 // inline unified view. No DOM here — the renderer tests own the nodes.
 import assert from "node:assert/strict";
-import { lineDiff, splitLines, type DiffLine, type LineDiffResult, type LineDiffTooLarge } from "../src/webview/lineDiff.js";
+import { lineDiff, splitLines, type DiffLine, type LineDiffResult, type LineDiffTooLarge } from "../src/presentation/lineDiff.js";
 
 function result(oldText: string | null, newText: string, context?: number): LineDiffResult {
   const out = lineDiff(oldText, newText, context === undefined ? undefined : { context });

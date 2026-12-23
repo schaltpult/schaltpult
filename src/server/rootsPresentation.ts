@@ -25,7 +25,7 @@ import { createReadStates, type FirstUnseenChange, type ReadStates } from "./rea
 const BROWSER_SIGNING_IN_DETAIL = "Open this conversation to sign in.";
 
 export type RootsPresentationDeps = {
-  runtime: Pick<ProjectRuntime, "application" | "titles">;
+  runtime: Pick<ProjectRuntime, "application" | "titles"> & Partial<Pick<ProjectRuntime, "stores">>;
   /** Catalog display-name fallback; absent = the server-side agent name. */
   displayNameFor?(agentName: string): string | undefined;
   /** Per-connection selection (the focused root); absent = none. */
@@ -38,7 +38,7 @@ export type RootsPresentationDeps = {
   permittedActions?: readonly OverviewPermittedAction[];
   /** Per-root narrowing of the hint set. Absent = the
    * connection-wide `permittedActions` (then BROWSER_ROOTS_ACTIONS). */
-  permittedActionsFor?(root: Pick<RootFacts, "chatId" | "turn" | "binding">): readonly OverviewPermittedAction[];
+  permittedActionsFor?(root: Pick<RootFacts, "chatId" | "turn" | "binding" | "sessionId">): readonly OverviewPermittedAction[];
   /** The tab context's read model. Absent = a fresh one, so
    * the native/default path is unchanged. */
   readStates?: ReadStates;
@@ -129,6 +129,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
         pendingRequests,
         ...(userTitle !== undefined ? { userTitle } : {}),
         ...(facts.sessionTitle !== undefined ? { sessionTitle: facts.sessionTitle } : {}),
+        pinned: state.sessionId !== undefined && deps.runtime.stores?.().recorder.isPinned?.(entry.agentName, entry.cwd, state.sessionId) === true,
         ordinal: facts.ordinal,
         unread: readStates.unread(entry.chatId),
         // Only the per-connection boolean crosses this boundary.

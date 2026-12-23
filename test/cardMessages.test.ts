@@ -23,7 +23,7 @@ import type { MessageFrame, PublishTarget } from "../src/messages/messageCenter.
 import { createMemoryDismissalStore } from "./support/memoryDismissals.js";
 import type { RecoveryKind } from "../src/wire/protocol.js";
 import type { HostMessage } from "../src/wire/protocol.js";
-import { recoveryCopy } from "../src/webview/recoveryCopy.js";
+import { recoveryCopy } from "../src/presentation/recoveryCopy.js";
 
 function fixture() {
   const published: { frame: MessageFrame; target: PublishTarget | undefined }[] = [];

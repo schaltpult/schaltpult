@@ -1,6 +1,9 @@
 // GET /api/session wire contract: the server produces it and the web app
 // consumes it without a cast. Pure: no DOM, vscode or node imports.
 
+/** The session cookie the server sets and every client sends back. */
+export const SESSION_COOKIE_NAME = "schaltpult_session";
+
 export type SessionLoginMethod = "password";
 
 export type SessionProbeBody =

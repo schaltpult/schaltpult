@@ -102,6 +102,7 @@ const chatPanelIntent = projectBound<
   | "chat/queue-clear"
   | "chat/queue-resume"
   | "chat/queue-show"
+  | "chat/prompts"
   | "chat/option-select"
   | "chat/option-favorite"
   | "chat/anchor"
@@ -287,6 +288,7 @@ export const PANEL_INTENT_AUTHORIZERS = {
   "chat/queue-clear": chatPanelIntent,
   "chat/queue-resume": chatPanelIntent,
   "chat/queue-show": chatPanelIntent,
+  "chat/prompts": chatPanelIntent,
   "chat/option-select": chatPanelIntent,
   "chat/option-favorite": chatPanelIntent,
   "chat/anchor": chatPanelIntent,

@@ -87,6 +87,8 @@ function createVscodeStub(initial: StubConfig) {
     ConfigurationTarget: { Global: 1 },
     Uri: { joinPath: (..._parts: unknown[]) => ({ toString: () => "" }) },
     workspace: {
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
       isTrusted: true,
       workspaceFolders: undefined,

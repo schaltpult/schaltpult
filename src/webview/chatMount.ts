@@ -1,4 +1,21 @@
-import type { HostMessage, PendingInteractionCard } from "../wire/protocol.js";
+import type { HostMessage } from "../wire/protocol.js";
+import { handleChatKey } from "./chatActions.js";
+import {
+  applyAttachments,
+  applyAttachmentsUnavailable,
+  applyInteractions,
+  applyLoadOverlay,
+  applyOptionError,
+  applyQueuedPrompts,
+  applyRecovery,
+  applyRestart,
+  applySessionMeta,
+  applyTurn,
+  applyTurnHealth,
+  applyUrlOpenResult,
+  dropForeignRecovery,
+  frameInScope,
+} from "../client/chatModel.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
 import { tagScrollableRegions } from "./cardParts.js";
 import { buildSettledElicitationCard, buildSettledPermissionCard } from "./settledCards.js";
@@ -11,7 +28,7 @@ import {
 import { createChildStrip } from "./childStrip.js";
 import { ViewPreferences } from "./viewPreferences.js";
 import { ChatVisibility } from "./chatVisibility.js";
-import { PendingCapturedBodies } from "./capturedPending.js";
+import { PendingCapturedBodies } from "../client/capturedPending.js";
 import { h } from "./dom.js";
 import { createAuthCard } from "./authCard.js";
 import { createChildShell } from "./childShell.js";
@@ -31,7 +48,6 @@ import type { MessageBarHandle } from "./messageView.js";
 import type { FieldRef } from "../messages/model.js";
 import { noticeMessage } from "../messages/noticeFrames.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
-import type { PartialFormValues } from "../application/partialForms.js";
 
 // --- Wire shapes: type-imported from the browser-safe protocol;
 // local aliases below keep the historical names. ---
@@ -42,13 +58,8 @@ export const DRAFT_RECOVERED = "draft-recovered";
 
 // --- Meta wire shapes (mirror of panelContract/connection) ---
 
-// SlashCommandLite lives in slashController.ts (one home).
+// SlashCommandLite lives in presentation/slashCommands.ts (one home).
 // SessionOptionsLite + the panel view model live in statusBar.ts (one home).
-
-// --- Interaction card shapes (mirror of panelContract.ts) ---
-
-type PendingPermissionCard = Extract<PendingInteractionCard, { kind: "permission" }>;
-type PendingElicitationCard = Extract<PendingInteractionCard, { kind: "elicitation" }>;
 
 export interface ChatBridge {
   post(message: Record<string, unknown>): void;
@@ -60,7 +71,7 @@ export interface ChatBridge {
 
 // --- Host-message dispatch tags (8G1) ---------------------------------------
 //
-// `update` owns 39 of the 66 HostMessage tags; the other 27 belong to the
+// `update` owns 40 of the 67 HostMessage tags; the other 27 belong to the
 // browser shell and are tolerated by doing nothing. The tuples are exported
 // for the runtime partition test; the guards below make tsc reject a missing,
 // removed or doubly-classified tag.
@@ -85,6 +96,7 @@ export const CHAT_MOUNT_TAGS = [
   "chat-attachments",
   "queued-prompts",
   "queued-prompt-text",
+  "chat-prompts",
   "submission-state",
   "attachments-unavailable",
   DRAFT_RECOVERED,
@@ -178,15 +190,6 @@ function adoptDisplayDefaults(raw: unknown): void {
   if (isPlainObject(raw)) chatVisibility.setDefaults(raw);
 }
 
-/** A captured frame belongs to the scope it names — the
- * displayed child when `childId` is present, the root view when it is not.
- * Mirrors the `op` three-way guard so a root frame never paints a child row. */
-function capturedFrameInScope(msg: { chatId: string; childId?: string }): boolean {
-  if (msg.chatId !== viewState.session.currentChatId) return false;
-  return msg.childId === undefined
-    ? viewState.session.childSelection === null
-    : viewState.session.childSelection !== null && viewState.session.childSelection.chatId === msg.chatId && viewState.session.childSelection.childId === msg.childId;
-}
 /** Host-authoritative favorites (configId → values) for the mounted
  * comboboxes; seeded from the show-chat view, patched by the echo. */
 let modelFavorites: Record<string, readonly string[]> = {};
@@ -285,14 +288,6 @@ function teardownChatSurface(): void {
 }
 
 
-function onTurn(phase: string): void {
-  viewState.session.turnPhase = phase;
-  viewState.session.cancelling = phase === "cancelRequested";
-  recoveryCards.renderRestartCard(); // The confirmation follows the live turn phase
-  recoveryCards.renderStalledCard(); // The warning is turn-scoped detail
-  composerUpdate();
-}
-
 // --- Recovery card ----------------------------------------
 //
 // Compact chat-scoped card in the middle region. All copy is the approved
@@ -379,9 +374,9 @@ function renderSettledCards(): void {
 }
 
 /** Patch the mounted interaction-forms component to the current host state. */
-let partialForms: Record<string, PartialFormValues> = {};
 function formsUpdate(): void {
-  viewState.interactions.forms?.update({ permissionPending: viewState.interactions.permissionPending, pendingElicitations: viewState.interactions.pendingElicitations, urlOpenFailures: viewState.interactions.urlOpenFailures, autoApprove: viewState.interactions.autoApprove, partialForms });
+  viewState.handles.reviewPanel?.setWaiting(viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length > 0);
+  viewState.interactions.forms?.update({ permissionPending: viewState.interactions.permissionPending, pendingElicitations: viewState.interactions.pendingElicitations, urlOpenFailures: viewState.interactions.urlOpenFailures, autoApprove: viewState.interactions.autoApprove, partialForms: viewState.interactions.partialForms });
 }
 
 function disposeInteractionForms(): void {
@@ -414,7 +409,6 @@ const {
   applyOptimisticPick,
   refreshStatusBar,
   refreshStatusBarStats,
-  reconcilePendingPicks,
   closeOptionsPanel,
   mountOptionsPanel,
   refreshFieldMarkers,
@@ -518,10 +512,7 @@ const UPDATE_HANDLERS = {
       // A jump waits for its chat's rows (the snapshot follows the view); another chat drops it.
       if (msg.view === "show-chat" && messageRecords.pendingJump !== null && messageRecords.pendingJump.chatId !== msg.chatId) messageRecords.pendingJump = null;
       if (msg.view === "show-chat") {
-        if (viewState.recovery.recoveryCard !== null && viewState.recovery.recoveryCard.chatId !== msg.chatId) {
-          viewState.recovery.recoveryCard = null; // switching chats clears the previous card (host pushes the new state)
-        }
-        if (viewState.recovery.restartState !== null && viewState.recovery.restartState.chatId !== msg.chatId) viewState.recovery.restartState = null; // Same rule for the restart confirmation
+        dropForeignRecovery(viewState, msg.chatId); // the host pushes the new chat's state
       }
       if (pendingComposerHeight !== null) {
         viewState.compose.height = pendingComposerHeight;
@@ -536,7 +527,8 @@ const UPDATE_HANDLERS = {
     "session-meta": (msg) => {
       // Only the defaults are global; the rest of the frame is per chat.
       if ("displayDefaults" in msg) adoptDisplayDefaults(msg.displayDefaults);
-      if (msg.chatId !== viewState.session.currentChatId) return;
+      const change = applySessionMeta(viewState, msg);
+      if (change === undefined) return;
       // Write the title SPAN — textContent on the #banner-title flex
       // container would destroy #banner-controls.
       const bannerTitle = byId("banner-title-text");
@@ -548,16 +540,6 @@ const UPDATE_HANDLERS = {
       // The header refresh patches text in place — the
       // transcript scroll and the focused control are never disturbed.
       if (msg.header !== undefined && msg.header !== null) header.patchHeader(msg.header);
-      viewState.session.currentUsage = msg.usage;
-      // Options/commands/autoApprove ride the same meta push.
-      let optionsChanged = false;
-      if (msg.sessionOptions !== undefined && msg.sessionOptions !== null) {
-        viewState.session.sessionOptions = msg.sessionOptions;
-        reconcilePendingPicks();
-        optionsChanged = true;
-      }
-      if (msg.availableCommands !== undefined) viewState.session.availableCommands = msg.availableCommands;
-      if (msg.autoApprove !== undefined) viewState.interactions.autoApprove = msg.autoApprove;
       // Full-list replacement: re-evaluate popup (active clamped) AND the
       // Empty-state hint from the same last-pushed list.
       composerUpdate(); // banner/commands ride the composer state snapshot
@@ -567,7 +549,7 @@ const UPDATE_HANDLERS = {
       // patching never reaches the footer, and the panel's meta push always
       // carries sessionOptions, so gating the stats on !optionsChanged would
       // leave the footer stale for every real push.
-      if (optionsChanged) refreshStatusBar();
+      if (change.optionsChanged) refreshStatusBar();
       refreshStatusBarStats();
       if (viewState.session.optionsPanelOpen) updateOptionsView();
       return;
@@ -582,8 +564,7 @@ const UPDATE_HANDLERS = {
       return;
     },
     "load/overlay": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      viewState.session.loadOverlay = { up: msg.up === true, label: msg.label ?? "" };
+      if (!applyLoadOverlay(viewState, msg)) return;
       cards.renderLoadOverlay();
       if (!viewState.session.loadOverlay.up) viewState.compose.handle?.focus(); // focus returns to the composer on lift
       return;
@@ -609,36 +590,28 @@ const UPDATE_HANDLERS = {
     "reveal": (msg) => {
       // The same three-way scope guard as renderSnapshot — a
       // late reveal never moves a transcript that is no longer displayed.
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      if (msg.childId !== undefined) {
-        if (viewState.session.childSelection === null || viewState.session.childSelection.childId !== msg.childId) return;
-      } else if (viewState.session.childSelection !== null) return;
+      if (!frameInScope(viewState, msg)) return;
       viewState.handles.timelineView?.scrollToBottom();
       return;
     },
     "child-facts": (msg) => {
       // A strip patch for the displayed child only — it
       // never touches [data-role='timeline'] and never starts a scroll burst.
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      if (viewState.session.childSelection === null || viewState.session.childSelection.chatId !== msg.chatId || viewState.session.childSelection.childId !== msg.childId) return;
+      if (!frameInScope(viewState, msg)) return;
       childStrip.applyFacts(msg);
       return;
     },
     "child-recovery": (msg) => {
       // The same displayed-child scope guard as child-facts —
       // a foreign, early or retired frame changes nothing.
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      if (viewState.session.childSelection === null || viewState.session.childSelection.chatId !== msg.chatId || viewState.session.childSelection.childId !== msg.childId) return;
+      if (!frameInScope(viewState, msg)) return;
       header.applyChildRecovery(msg);
       return;
     },
     "op": (msg) => {
       // Three-way scope guard. A child op renders only in
       // the matching displayed child; a root op only in the root view.
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      if (msg.childId !== undefined) {
-        if (viewState.session.childSelection === null || viewState.session.childSelection.chatId !== msg.chatId || viewState.session.childSelection.childId !== msg.childId) return;
-      } else if (viewState.session.childSelection !== null) return;
+      if (!frameInScope(viewState, msg)) return;
       {
         const item = msg.op.kind === "append" ? msg.op.item : undefined;
         const id = msg.op.kind === "patch" ? msg.op.id : undefined;
@@ -659,7 +632,8 @@ const UPDATE_HANDLERS = {
       return;
     },
     "turn": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId) return;
+      const change = applyTurn(viewState, msg);
+      if (change === undefined) return;
       if (typeof msg.stateWord === "string") {
         const stateEl = byId("banner-state");
         if (stateEl) {
@@ -672,23 +646,17 @@ const UPDATE_HANDLERS = {
       if (typeof msg.forkOffered === "boolean") viewState.handles.visibilityControls?.setForkOffered(msg.forkOffered);
       if (msg.account !== undefined) viewState.handles.visibilityControls?.setAccount(msg.account);
       if (typeof msg.ready === "boolean") {
-        const readyChanged = viewState.session.sessionReady !== msg.ready;
-        viewState.session.crashed = !msg.ready;
-        viewState.session.sessionReady = msg.ready === true;
         if (msg.ready) viewState.handles.timelineView?.resetReconnect();
         // The guidance names the starting state until ready.
-        if (readyChanged && capabilities.presentation === "refreshed") viewState.handles.timelineView?.refreshEmpty();
+        if (change.readyChanged && capabilities.presentation === "refreshed") viewState.handles.timelineView?.refreshEmpty();
         // The refreshed bar's pending pill is readiness-scoped.
-        if (readyChanged && capabilities.presentation === "refreshed") refreshStatusBar();
+        if (change.readyChanged && capabilities.presentation === "refreshed") refreshStatusBar();
       }
-      // The host-owned identity is captured with the phase — the
-      // next cancel action targets exactly this displayed turn.
       // A new turn ends the "current" life of the previous turn's records.
-      if (messageRecords.isLivePhase(msg.phase) && !messageRecords.isLivePhase(viewState.session.turnPhase)) messageRecords.clearRecords(msg.chatId);
-      viewState.session.turnIdentity = msg.identity ?? null;
-      if (typeof msg.sendNowOffered === "boolean") viewState.session.sendNowOffered = msg.sendNowOffered;
-      if (typeof msg.sendNowDefault === "boolean") viewState.session.sendNowDefault = msg.sendNowDefault;
-      onTurn(msg.phase);
+      if (change.newTurn) messageRecords.clearRecords(msg.chatId);
+      recoveryCards.renderRestartCard(); // The confirmation follows the live turn phase
+      recoveryCards.renderStalledCard(); // The warning is turn-scoped detail
+      composerUpdate();
       return;
     },
     "background": (msg) => {
@@ -707,27 +675,14 @@ const UPDATE_HANDLERS = {
     "chat-attachments": (msg) => {
       // Display-only mirror — chips and the attach offer
       // render purely from this push (ids + sanitized names, never paths).
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      viewState.compose.attachments = msg.attachments;
-      viewState.compose.attachmentNotices = msg.notices ?? [];
-      viewState.compose.attachSupported = msg.supported;
-      viewState.compose.imageUnsupported = msg.imageUnsupported === true;
+      if (!applyAttachments(viewState, msg)) return;
       composerUpdate();
       return;
     },
     "queued-prompts": (msg) => {
       // Full-state push — the chip/strip/live region render
       // purely from it (reload/replay determinism by construction).
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      if (typeof msg.sendNowOffered === "boolean") viewState.session.sendNowOffered = msg.sendNowOffered;
-      if (typeof msg.sendNowDefault === "boolean") viewState.session.sendNowDefault = msg.sendNowDefault;
-      viewState.compose.queuedPrompts = {
-        count: msg.count,
-        items: msg.items,
-        ...(msg.lastDelta !== undefined ? { lastDelta: msg.lastDelta } : {}),
-        ...(msg.paused === true ? { paused: true as const } : {}),
-        ...(msg.live === true ? { live: true as const } : {}),
-      };
+      if (!applyQueuedPrompts(viewState, msg)) return;
       composerUpdate();
       return;
     },
@@ -740,6 +695,10 @@ const UPDATE_HANDLERS = {
       );
       return;
     },
+    "chat-prompts": (msg) => {
+      if (msg.chatId === viewState.session.currentChatId) viewState.handles.promptSearch?.show(msg);
+      return;
+    },
     "submission-state": (msg) => {
       // Shell-owned acceptance answer for this connection.
       if (msg.chatId !== viewState.session.currentChatId) return;
@@ -750,16 +709,7 @@ const UPDATE_HANDLERS = {
       // A host-refused handle stays visible and truthful. Only
       // displayed chips whose id the host named change; a later authoritative
       // chat-attachments push still replaces the whole list.
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      const refused = new Set(msg.ids);
-      if (refused.size === 0) return;
-      let changed = false;
-      viewState.compose.attachments = viewState.compose.attachments.map(chip => {
-        if (!refused.has(chip.id) || chip.state === "unavailable") return chip;
-        changed = true;
-        return { ...chip, state: "unavailable", reason: msg.reason, pending: false };
-      });
-      if (changed) composerUpdate();
+      if (applyAttachmentsUnavailable(viewState, msg)) composerUpdate();
       return;
     },
     [DRAFT_RECOVERED]: (msg) => {
@@ -782,42 +732,29 @@ const UPDATE_HANDLERS = {
     "recovery": (msg) => {
       // Root-owned cards never render while a child is
       // displayed — the restricted child view ships no root surfaces.
-      if (msg.chatId !== viewState.session.currentChatId || viewState.session.childSelection !== null) return;
-      const wasConfirm = viewState.recovery.recoveryCard !== null && viewState.recovery.recoveryCard.chatId === msg.chatId && viewState.recovery.recoveryCard.confirmNewSession === true;
-      viewState.recovery.recoveryCard = msg.kind === "none" ? null : { ...msg };
-      if (msg.confirmNewSession === true && !wasConfirm) viewState.recovery.recoveryFocusPending = "confirm";
+      const change = applyRecovery(viewState, msg);
+      if (change === undefined) return;
+      if (change.confirmOpened) viewState.recovery.recoveryFocusPending = "confirm";
       recoveryCards.renderRecoveryCard();
       recoveryCards.renderRestartCard(); // A recovery state supersedes the restart confirmation
       recoveryCards.renderStalledCard(); // Recovery truth supersedes the warning detail
       return;
     },
     "restart": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId || viewState.session.childSelection !== null) return;
+      const change = applyRestart(viewState, msg);
+      if (change === undefined) return;
       // Focus moves once on unarmed→armed, never per re-render.
-      const wasArmed = viewState.recovery.restartState !== null && viewState.recovery.restartState.chatId === msg.chatId;
-      // An unarmed push withdraws; only an armed lease is ever stored.
-      viewState.recovery.restartState = msg.confirmRestart === true ? { ...msg, confirmRestart: true } : null;
-      if (msg.confirmRestart === true && !wasArmed) viewState.recovery.restartFocusPending = true;
+      if (change.armed) viewState.recovery.restartFocusPending = true;
       recoveryCards.renderRestartCard();
       return;
     },
     "turn-health": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId || viewState.session.childSelection !== null) return;
-      // The host's dismissed fact is authoritative; healthy ends it.
-      viewState.recovery.stalledHealth = msg.health === null
-        ? null
-        : { chatId: msg.chatId, ...msg.health, dismissed: msg.dismissed === true };
+      if (!applyTurnHealth(viewState, msg)) return;
       recoveryCards.renderStalledCard();
       return;
     },
     "interactions": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      partialForms = msg.partialForms ?? {};
-      viewState.interactions.permissionPending = msg.interactions.filter((c): c is PendingPermissionCard => c.kind === "permission");
-      viewState.interactions.permissionSettled = msg.settled ?? [];
-      viewState.interactions.autoApprove = msg.autoApprove === true;
-      viewState.interactions.settledElicitations = msg.settledElicitations ?? [];
-      viewState.interactions.pendingElicitations = msg.interactions.filter((c): c is PendingElicitationCard => c.kind === "elicitation");
+      if (!applyInteractions(viewState, msg)) return;
       viewState.handles.timelineView?.apply(() => {
         formsUpdate();
         renderSettledCards();
@@ -825,9 +762,7 @@ const UPDATE_HANDLERS = {
       return;
     },
     "url-open-result": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      if (msg.ok) delete viewState.interactions.urlOpenFailures[msg.interactionId];
-      else viewState.interactions.urlOpenFailures[msg.interactionId] = msg.reason ?? "opener failed";
+      if (!applyUrlOpenResult(viewState, msg)) return;
       formsUpdate();
       return;
     },
@@ -865,14 +800,14 @@ const UPDATE_HANDLERS = {
       // Chat-scoped and toolCallId-keyed, exactly like the
       // open-location-result guards above. The same displayed-scope
       // guard as a child op, so the displayed child's row is reachable.
-      if (!capturedFrameInScope(msg)) return;
+      if (!frameInScope(viewState, msg)) return;
       viewState.handles.timelineView?.copyOutcome(msg.chatId, msg.toolCallId, msg.field, msg.outcome);
       return;
     },
     "captured/answer": (msg) => {
       // The same scoped and keyed-row guards as
       // open-location-result and the copy outcome; no body text on this frame.
-      if (!capturedFrameInScope(msg)) return;
+      if (!frameInScope(viewState, msg)) return;
       if (viewState.handles.timelineView === null) return;
       if (msg.kind === "raw") {
         // The host rechecks the full owner tuple on the handle
@@ -897,7 +832,7 @@ const UPDATE_HANDLERS = {
       // The page performs the clipboard write the host cannot
       // reach, then reports only its verdict. Never a local success: the row
       // moves only on the host's captured/copy-outcome frame.
-      if (!capturedFrameInScope(msg)) return;
+      if (!frameInScope(viewState, msg)) return;
       const pending = pendingBodies.get(msg.token);
       if (pending === undefined || pending.kind !== "raw" || pending.chatId !== msg.chatId
         || pending.toolCallId !== msg.toolCallId || pending.field !== msg.field) return;
@@ -927,7 +862,7 @@ const UPDATE_HANDLERS = {
       // The body frame is keyed by its opaque token; its scope is the arm's
       // chat plus the frame's child claim (the server always names it).
       if (pending === undefined || pending.chatId !== viewState.session.currentChatId) return;
-      if (!capturedFrameInScope({ chatId: pending.chatId, ...(msg.childId !== undefined ? { childId: msg.childId } : {}) })) return;
+      if (!frameInScope(viewState, { chatId: pending.chatId, ...(msg.childId !== undefined ? { childId: msg.childId } : {}) })) return;
       // Each side is its own field; a mismatched arm never touches the row.
       if (pending.kind !== msg.kind) return;
       pendingBodies.take(msg.token);
@@ -949,7 +884,7 @@ const UPDATE_HANDLERS = {
         pendingBodies.dropWhere(entry => entry.kind === "raw" && entry.chatId === msg.chatId
           && entry.toolCallId === msg.toolCallId && entry.field === msg.field);
       }
-      if (!capturedFrameInScope(msg) || viewState.handles.timelineView === null) return;
+      if (!frameInScope(viewState, msg) || viewState.handles.timelineView === null) return;
       // The code is mapped to a fixed literal in the row; never echoed.
       if (msg.kind === "raw") {
         viewState.handles.timelineView.copyOutcome(msg.chatId, msg.toolCallId, msg.field, "failed");
@@ -960,11 +895,9 @@ const UPDATE_HANDLERS = {
       return;
     },
     "option-error": (msg) => {
-      if (msg.chatId !== viewState.session.currentChatId) return;
-      // Rollback via state replay: the host state was never mutated, so
-      // dropping the optimistic picks restores the authoritative view. The
-      // sentence travels as a host field message (4B).
-      viewState.session.pendingPicks = {};
+      // The optimistic picks are dropped; the sentence travels as a host
+      // field message (4B).
+      if (!applyOptionError(viewState, msg)) return;
       refreshStatusBar();
       if (viewState.session.optionsPanelOpen) updateOptionsView();
       return;
@@ -1086,6 +1019,8 @@ const reading = createChatReadingPosition({
   formsUpdate,
   recoveryCards,
 });
+const onChatKey = (event: Event): void => handleChatKey(viewState, capabilities, event as KeyboardEvent);
+root.addEventListener("keydown", onChatKey);
 const unsubscribe = bridge.subscribe(update);
 bridge.ready();
 return { update,
@@ -1106,6 +1041,7 @@ return { update,
   // Clear while the store is still reachable, before the root empties.
   pendingBodies.clear();
   reading.clearReadingPosition();
+  root.removeEventListener("keydown", onChatKey);
   unsubscribe();
   tearDownChatView(viewState, childStrip, () => header.disposeChildRecovery());
   disposeComposer();

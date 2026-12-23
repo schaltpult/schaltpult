@@ -1,0 +1,135 @@
+// The rows of the displayed chat: one component per item, kept by id.
+
+import { Container } from "@earendil-works/pi-tui";
+import type { Transcript, TranscriptChange } from "../../client/transcript.js";
+import type { TimelineItem } from "../../timeline/types.js";
+import type { VisibilityMode } from "../../wire/visibilityMode.js";
+import { ChatRow, type RowContext } from "./chatRow.js";
+
+/** A place in the transcript that survives another width and new rows. */
+export type TranscriptAnchor = { readonly id: string; readonly offset: number };
+
+export class TranscriptView extends Container {
+  private readonly rows = new Map<string, ChatRow>();
+  /** Everything open or closed, until the modes change. */
+  private forced: boolean | undefined;
+  private readonly context: RowContext;
+  private notes: ReadonlyMap<string, readonly string[]> = new Map();
+  private unread: string | undefined;
+
+  constructor(private readonly transcript: Transcript, context: RowContext) {
+    super();
+    this.context = { ...context, mode: kind => this.mode(context.mode(kind)) };
+    this.apply({ kind: "reset" });
+  }
+
+  apply(change: TranscriptChange): void {
+    if (change.kind === "none") return;
+    if (change.kind === "reset") {
+      this.reset();
+      return;
+    }
+    const item = this.transcript.get(change.id);
+    const row = this.rows.get(change.id);
+    if (change.kind === "remove" || item === undefined) {
+      if (row !== undefined) this.removeChild(row);
+      this.rows.delete(change.id);
+    } else if (row !== undefined) {
+      row.update(item);
+    } else {
+      const added = this.create(item);
+      this.rows.set(change.id, added);
+      this.addChild(added);
+    }
+  }
+
+  private create(item: TimelineItem): ChatRow {
+    const row = new ChatRow(item, this.context);
+    row.setNotes(this.notes.get(item.id) ?? []);
+    row.setUnread(item.id === this.unread);
+    return row;
+  }
+
+  /** Open or close the details of every tool and thought. */
+  toggleDetails(): boolean {
+    this.forced = !(this.forced ?? (this.context.mode("tool") === "show" && this.context.mode("reasoning") === "show"));
+    for (const row of this.rows.values()) row.modeChanged();
+    return this.forced;
+  }
+
+  private mode(chosen: VisibilityMode): VisibilityMode {
+    if (this.forced === undefined) return chosen;
+    return this.forced ? "show" : chosen === "hide" ? "hide" : "collapsed";
+  }
+
+  /** The user chose another display mode. */
+  modesChanged(): void {
+    this.forced = undefined;
+    for (const row of this.rows.values()) row.modeChanged();
+  }
+
+  /** The row at a line of the last draw. */
+  anchorAt(line: number): TranscriptAnchor | undefined {
+    let top = 0;
+    for (const [id, row] of this.rows) {
+      if (line < top + row.height) return { id, offset: line - top };
+      top += row.height;
+    }
+    return undefined;
+  }
+
+  /** Where that row is now; undefined when it is gone. */
+  lineOf(anchor: TranscriptAnchor): number | undefined {
+    let top = 0;
+    for (const [id, row] of this.rows) {
+      if (id === anchor.id) return top + Math.min(anchor.offset, Math.max(0, row.height - 1));
+      top += row.height;
+    }
+    return undefined;
+  }
+
+  /** Mark the row where unseen text begins. */
+  setUnread(id: string | undefined): void {
+    if (id === this.unread) return;
+    if (this.unread !== undefined) this.rows.get(this.unread)?.setUnread(false);
+    this.unread = id;
+    if (id !== undefined) this.rows.get(id)?.setUnread(true);
+  }
+
+  /** The next line up or down from `line` with a message of the user, or with
+   * the mark of unseen text. */
+  stopFrom(line: number, step: 1 | -1): number | undefined {
+    let top = 0;
+    let before: number | undefined;
+    for (const [id, row] of this.rows) {
+      if (row.fromUser || id === this.unread) {
+        if (step === -1 && top < line) before = top;
+        if (step === 1 && top > line) return top;
+      }
+      top += row.height;
+    }
+    return before;
+  }
+
+  get empty(): boolean { return this.rows.size === 0; }
+
+  /** Lines that belong below a row, by row id. */
+  setNotes(notes: ReadonlyMap<string, readonly string[]>): void {
+    if (notes.size === 0 && this.notes.size === 0) return;
+    this.notes = notes;
+    for (const [id, row] of this.rows) row.setNotes(notes.get(id) ?? []);
+  }
+
+  /** A replay keeps the rows it repeats, with their wrapped lines. */
+  private reset(): void {
+    const kept = new Map(this.rows);
+    this.clear();
+    this.rows.clear();
+    for (const item of this.transcript.items()) {
+      const row = kept.get(item.id) ?? this.create(item);
+      row.update(item);
+      this.rows.set(item.id, row);
+      this.addChild(row);
+    }
+  }
+}

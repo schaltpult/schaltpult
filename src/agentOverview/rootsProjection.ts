@@ -28,6 +28,7 @@ import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
  * (no dead controls). */
 export const BROWSER_ROOTS_ACTIONS: readonly OverviewPermittedAction[] = [
   "rename",
+  "pin",
   "cancel-turn",
   "restart-request",
   "stop-and-close",
@@ -55,6 +56,7 @@ export type RootFacts = {
   sessionTitle?: string;
   userTitle?: string;
   historicalTitle?: string;
+  pinned?: boolean;
   /** Stable per-host registration ordinal (title fallback rung 4). */
   ordinal: number;
   unread: boolean;
@@ -105,7 +107,9 @@ function projectedCard(root: RootFacts): { primary: CardSummary["primary"]; deta
 /** Assemble the wire snapshot from roots facts. Mirrors the coordinator's
  * `buildSnapshot` assembly exactly (projectCard per root, disambiguated
  * directory labels, title precedence, projectCounts + subagent segment). */
-export function buildRootSnapshot(input: RootSnapshotInput): Omit<OverviewSnapshot, "overviewRev"> {
+export function buildRootSnapshot(given: RootSnapshotInput): Omit<OverviewSnapshot, "overviewRev"> {
+  const pinned = given.roots.filter((root) => root.pinned === true);
+  const input = pinned.length === 0 ? given : { ...given, roots: [...pinned, ...given.roots.filter((root) => root.pinned !== true)] };
   const dirs = disambiguateDirectories(input.roots.map((root) => root.cwd));
   const projected = input.roots.map(projectedCard);
   const cards: CardSummary[] = input.roots.map((root, index) => {
@@ -136,6 +140,7 @@ export function buildRootSnapshot(input: RootSnapshotInput): Omit<OverviewSnapsh
       queued: root.queued,
       ...(root.background > 0 ? { background: root.background } : {}),
       permittedActions: root.permittedActions ?? input.selectedActions?.(root) ?? BROWSER_ROOTS_ACTIONS,
+      ...(root.pinned === true ? { pinned: true as const } : {}),
       ...(root.health !== undefined ? { health: root.health } : {}),
       ...(root.lastActivityAt !== undefined ? { lastActivityAt: root.lastActivityAt } : {}),
       session: root.sessionId !== undefined

@@ -11,7 +11,7 @@ import {
   RESET_SESSION_STORAGE_KEYS,
   clearResetBrowserKeys,
 } from "../src/webapp/resetKeys.js";
-import { WEB_RESET_COPY } from "../src/webapp/features/resetFeature.js";
+import { WEB_RESET_COPY } from "../src/presentation/standaloneResetCopy.js";
 import { RESET_PHRASE } from "../src/application/resetAll.js";
 
 function storage(initial: Record<string, string>) {
@@ -23,6 +23,7 @@ describe("web app reset keys", () => {
   it("lists exactly the keys of spec 10.2", () => {
     assert.deepEqual([...RESET_LOCAL_STORAGE_KEYS].sort(), [
       "schaltpult.composerHeight", "schaltpult.density", "schaltpult.displayModes",
+      "schaltpult.notifications",
       "schaltpult.theme", "schaltpult.theme.dark", "schaltpult.theme.light",
     ]);
     assert.deepEqual([...RESET_SESSION_STORAGE_KEYS].sort(), [

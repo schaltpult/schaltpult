@@ -37,6 +37,7 @@ export interface OverviewIntents {
   start(fromChatId?: string): void;
   nextInput(chatId?: string): void;
   rename(chatId: string, title: string): void;
+  pin(chatId: string, pinned: boolean): void;
   cancelTurn(chatId: string): void;
   /** Request the host-owned Restart confirmation for the named chat. */
   restartRequest(chatId: string): void;
@@ -185,6 +186,7 @@ export function createOverview(opts: {
     const parts = [card.title, card.agentDisplayName, card.directoryFull, PRIMARY_STATE_LABELS[card.primary]];
     if (card.health && healthVisible) parts.push("possibly stalled");
     if (card.unread) parts.push("new activity");
+    if (card.pinned === true) parts.push("pinned");
     if (card.draft) parts.push("draft");
     if ((card.background ?? 0) > 0) parts.push(backgroundTaskText(card.background ?? 0));
     if (selected) parts.push("current conversation");
@@ -539,6 +541,7 @@ export function createOverview(opts: {
           cardAriaLabel(card, selected, !!card.health && !card.health.dismissed),
         );
         setText(els.unreadText, card.unread ? "New activity" : "");
+        toggleHidden(els.pinnedText, card.pinned !== true);
         setText(els.draftText, card.draft ? "Draft" : "");
         toggleHidden(els.draftText, !card.draft);
         // Host-computed count only — never renderer-derived.

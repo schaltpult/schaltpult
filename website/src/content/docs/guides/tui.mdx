@@ -1,0 +1,156 @@
+---
+title: Terminal client guide
+description: Servers, keys, mouse, questions, files, subagents and history in the Schaltpult terminal client.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import HostBadge from '../../../components/HostBadge.astro';
+import Gallery from '../../../components/Gallery.astro';
+import Kbd from '../../../components/Kbd.astro';
+
+<HostBadge host="tui" />
+
+The terminal client, `schaltpult-tui`, shows the same agent chats as the [web app](/guides/webapp/) in a terminal. It is a client of the same server: start a chat in the browser and answer it in the terminal, or the other way round. The [tutorial](/tutorials/tui/) goes through a first chat step by step. For setup see [Getting started](/getting-started/#terminal-client); for access control see [Security and sandboxing](/security/).
+
+```bash
+bin/schaltpult-tui       # from the extracted tarball
+npm run start:tui        # from a checkout, after npm run build:tui
+```
+
+`schaltpult-tui --help` (or `-h`) prints every option and exits.
+
+<Aside type="caution">
+The server that the client starts spawns real agent processes under your user account and credentials. Run it sandboxed.
+</Aside>
+
+## Which server it uses
+
+- **Without options** the client joins the Schaltpult server that already runs on this computer for your user. No sign-in is needed. If none runs, it starts its own server and stops it when you quit; it tells you first how many running chats will stop.
+- **`--server <url>`** connects to another server. Sign in with its user name and password, or paste its login link. A login link is refused as an argument, because other users can read process arguments; use the prompt or the `SCHALTPULT_LOGIN_URL` variable.
+- **`--choose`** begins with the list of projects. Otherwise the client goes on in the project and chat of the last time, or in the current directory if that is a saved project.
+- **`--project <dir>`** opens a directory without asking.
+- **`--config <path>`** gives agent definitions to a server that the client starts. It is refused when a server is joined.
+
+The connection is plain HTTP. Reach a server on another computer through an SSH tunnel or a VPN such as WireGuard.
+
+## The screen
+
+<Gallery surface="tui" ids={['01-chat']} />
+
+The project's agents are at the top left, the chat list below them, and the chat on the right. Below them are one line for messages and one for the connection, counts and keys. The client needs at least 40 columns by 10 rows. Below 90 columns the chat list opens with <Kbd>F2</Kbd> and the agents with <Kbd>F8</Kbd>, each in a window of its own.
+
+**Agents.** Choose an agent to see its saved sessions and **New chat…**; choose a session to open it. <Kbd>F8</Kbd> hides the pane or shows it again. Drag the border below the pane or the one beside the chat to resize them; a double click on a border restores the automatic size. The client remembers all of this.
+
+- `>` marks the open chat and `*` an unread one. Every state also has a word, so nothing depends on colour; `NO_COLOR` turns colours off.
+- The transcript follows new text until you scroll up. <Kbd>End</Kbd> follows again. When you come back to a chat, it is where you left it.
+- Tool calls, diffs and thoughts take one line each. <Kbd>F6</Kbd> or a click shows their details. **Display of reasoning** and **Display of tool calls** in the menu choose what is open or hidden from the start.
+- Click `copy` beside a speaker to copy the text. **Copy from this chat…** in the menu also lists code blocks and tool output.
+- **Review changes…** in the menu lists every file the agent's tools changed; <Kbd>Enter</Kbd> shows its diffs, `n` and `p` go to the next and previous file.
+- <Kbd>F3</Kbd> chooses another project. Chats of the previous one keep running. **In another project or directory…** in the <Kbd>F4</Kbd> list does the same and then starts a chat there.
+- **New since you left** marks where text begins that arrived while you were away.
+- **Pin this chat to the top** in the menu keeps a chat first in the list, in the web app and VS Code too.
+- In every menu, type letters to filter the entries. Click `☆` beside a model to make it a favourite.
+
+## Keys
+
+<Kbd>F1</Kbd> shows all keys. The function keys also work inside zellij and tmux, which take many <Kbd>Ctrl</Kbd> keys for themselves.
+
+| Key | Action |
+|---|---|
+| <Kbd>F2</Kbd> | Go to the chat list |
+| <Kbd>F9</Kbd> | Find a chat or subagent |
+| <Kbd>F8</Kbd> | Show or hide the agents |
+| <Kbd>F3</Kbd> | Choose another project |
+| <Kbd>F4</Kbd> | Start a new chat |
+| <Kbd>F5</Kbd> | Menu |
+| <Kbd>F6</Kbd> | Show or hide details |
+| <Kbd>F7</Kbd> | Go to the next chat that needs your answer |
+| <Kbd>Tab</Kbd> | Move between message box, question, chat list and agents |
+| <Kbd>Enter</Kbd> | Send, or choose the selected entry |
+| <Kbd>Alt+Enter</Kbd>, <Kbd>Ctrl+J</Kbd> | New line |
+| <Kbd>Alt+S</Kbd> | While the agent works: send now instead of queue |
+| <Kbd>Shift+Up</Kbd>, <Kbd>Shift+Down</Kbd> | Go to your message before or after |
+| <Kbd>Ctrl+R</Kbd> | Search what you sent before, in any chat of the project |
+| <Kbd>Alt+E</Kbd> | Write the message in your editor |
+| <Kbd>/</Kbd>, <Kbd>@</Kbd> | Complete an agent command, a project file |
+| <Kbd>Ctrl+Shift+F</Kbd> | Search the transcript |
+| <Kbd>Esc</Kbd> twice | Stop the turn |
+| <Kbd>Ctrl+C</Kbd> twice | Quit |
+
+### Your own keys and colours
+
+Choose **This terminal client**, then **Edit your keys and colours…** in the menu. The file is `~/.local/state/schaltpult/tui-settings.json` and counts from the next start:
+
+```json
+{
+  "keys": { "menu": "ctrl+g", "find": ["f10", "alt+f"] },
+  "colors": { "accent": "blue", "error": 208 }
+}
+```
+
+The actions are `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `details`, `nextInput`, `projects`, `focus`, `sendOther`, `pasteImage`, `close`, `quit`, `previousMessage`, `nextMessage`, `earlierMessages`, `writeInEditor` and `follow`. The colours are `accent`, `success`, `warning` and `error`, each a terminal colour name or a number from 0 to 255. The client names an entry that it cannot use and keeps the usual value.
+
+## Mouse
+
+Click a chat, a menu entry, an answer, a tool call, a link or a key name in the last line. The wheel scrolls. Drag to select text; it is copied on release if your terminal allows it. Most terminals keep their own selection on <Kbd>Shift</Kbd> and drag.
+
+## Chats
+
+- **Start.** <Kbd>F4</Kbd> lists the project's agents. The first launch of a definition shows its exact command and arguments and asks for consent.
+- **Send.** Your text leaves the message box only when the server has accepted it. While the agent works, <Kbd>Enter</Kbd> queues the message; the menu lists and removes queued messages.
+- **Earlier messages.** <Kbd>Ctrl+R</Kbd> puts something you sent before into the message box without sending it. The server saves sent messages for this, and they can contain secrets; **Saving sent messages…** in the menu turns it off and removes them.
+- **Your editor.** <Kbd>Alt+E</Kbd> opens the message in `$VISUAL` or `$EDITOR`. Close the editor to put the text back into the box.
+- **Save as Markdown…** writes the conversation to a new file.
+- **Options.** Model, mode and the agent's other options are in the menu, and so is automatic approval for this chat.
+- **Fork and rewind.** Where the agent offers it, fork the whole chat, fork at one message, or go back before one of your messages. Going back asks first and puts the message back into the box. Changed files stay as they are.
+- **Rename, sign in, restart, stop and close** are in the menu too. Closing asks first when work or unsent text would be lost.
+
+## Questions from the agent
+
+Permission requests, forms, links and problems appear above the message box. They never take the keyboard from what you are typing: press <Kbd>Tab</Kbd> to answer. For a moment after a question appears it ignores <Kbd>Enter</Kbd> and clicks, so that a key meant for something else does not approve a command.
+
+A long request is never cut silently; the panel says how many lines are hidden. Control characters in a command or address are written out, such as `\u001b`.
+
+## Attachments
+
+Open **Attach files** in the menu and enter a path, relative to the project, absolute or starting with `~`. <Kbd>Ctrl+V</Kbd> attaches the image in the clipboard. On this computer's desktop that needs `wl-paste` or `xclip`. Over SSH it works in a terminal with the [kitty clipboard protocol](https://sw.kovidgoyal.net/kitty/clipboard/) (OSC 5522), which may ask you for permission; zellij and tmux usually do not pass it on. The size limits are those of the [web app](/guides/webapp/#attachments-and-paste).
+
+## Unsent text
+
+Drafts are kept per chat. The draft of a chat that you stop, and all drafts when you quit, are saved in `~/.local/state/schaltpult/tui-unsent.json`, readable only by you. **Unsent texts** in the menu puts one back into the message box.
+
+## Subagents
+
+Subagents are listed under their chat. Open one to read its transcript and answer its requests; it has no message box. The menu can stop it where the agent allows that. <Kbd>Esc</Kbd> goes back to the chat.
+
+## Files
+
+**Project files** in the menu browses the project and shows a file read-only with line numbers. When the server runs on this computer, <Kbd>e</Kbd> opens the file in `$VISUAL` or `$EDITOR`.
+
+## History
+
+**Saved sessions** in the menu lists the sessions of each agent. Open one, copy its id, or forget it. Listing needs the same consent as in the [web app](/guides/webapp/#history).
+
+## Reset
+
+**Reset settings and state** in the menu removes the settings, agent definitions and stored state of every project on this server, after you type a phrase. The client then starts a fresh server, or waits for the other server to restart and connects again.
+
+## Status in your terminal
+
+Terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501) are told whether an agent works, a chat needs your answer, or nothing runs. Only counts are sent, never titles or questions.
+
+## Notifications
+
+While the terminal is in the background, a bell and a desktop notification tell you that an agent finished, failed or needs you. The text never contains titles. Your terminal must report its focus and support OSC 9; inside zellij or tmux you may get only the bell. **This terminal client** in the menu turns it off.
+
+## Problems
+
+The log is `~/.local/state/schaltpult/tui.log`; an error message names the file. More help is in [Troubleshooting](/guides/troubleshooting/).
+
+## Limitations
+
+- **Web app only:** most settings, agent definitions, diagnostics, appearance, tab duplication and the command palette.
+- **Platform.** Linux only.
+- Images are shown as text, and files cannot be dropped on the terminal.
+- A client that joined the server of another terminal client loses its connection when that client quits. Start it again to continue.
+- Screen readers are not tested.

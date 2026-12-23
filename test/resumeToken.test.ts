@@ -15,7 +15,7 @@ import {
   rememberPendingAction,
   writeResumeToken,
   type StorageLike,
-} from "../src/webapp/resumeToken.js";
+} from "../src/client/resumeToken.js";
 
 const TOKEN = "A".repeat(22);
 /** 22 URL-safe chars, distinct per index. */

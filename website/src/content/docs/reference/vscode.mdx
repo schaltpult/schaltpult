@@ -19,6 +19,8 @@ import Kbd from '../../../components/Kbd.astro';
 | `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to the **Schaltpult Traffic** output channel. Frames can include sensitive content. |
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` shows a permission card per request. `allowAll` auto-answers with the agent's first allow option and renders an audit card. A per-chat toggle can override it for one chat. |
 | `schaltpult.busySendMode` | `queue` | Busy-send mode when an agent connected with ACP v2 is working. `queue` holds the message until the turn ends; `sendNow` sends it at once and the agent decides whether to insert it into the current work or hold it. The `Send now` / `Queue` send-action button (and Alt+Enter) sends the current draft with the other mode. Applies only where the control is shown (ACP v2 while busy); on ACP v1 messages always queue. |
+| `schaltpult.promptHistory` | `save` | Whether sent messages are kept for **Search earlier messages**. They can contain secrets. `off` also removes the saved ones. |
+| `schaltpult.notifyWhenFinished` | `false` | Notify when an agent finishes or stops with an error while its chat is not in view. |
 | `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful agent activity before the Chat shows a warning with Cancel and Restart. Not an ACP deadline. `0` disables it; malformed values fall back to 300. |
 | `schaltpult.responseReasoningDisplay` | `auto` | Starting display mode of reasoning in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle still wins for that conversation, and your last toggle is remembered. |
 | `schaltpult.responseToolCallDisplay` | `auto` | Same modes, for tool calls. With `hide`, a failed call keeps its notice. |
@@ -65,6 +67,8 @@ All commands are prefixed `Schaltpult:` in the Command Palette.
 Some commands are not in the Command Palette and are used from tree rows or menus: **Edit Agent**, **Copy Session ID**, **Forget Session** (removes metadata only, never agent-side state) and **Load More Sessions**.
 
 ## Keybinding
+
+<Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> in the chat go to your previous and next message.
 
 <Kbd>Escape</Kbd> runs **Cancel Current Turn** while a turn is in progress and the chat has keyboard focus, except when a popup, load overlay or overview-local UI is open.
 

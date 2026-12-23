@@ -109,6 +109,7 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
         capabilities: { kind: "ready" },
         options: { kind: "ready" },
         commands: { kind: "ready" },
+        prompts: { kind: "ready" },
       });
       const stores = docs.forProject("proj");
       assert.deepEqual(stores.history.entriesFor("agent", "/cwd"), []);

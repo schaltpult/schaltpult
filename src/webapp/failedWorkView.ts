@@ -8,6 +8,9 @@
 // only, so host text and reasons are never parsed as markup.
 
 import { formatSize } from "../util/format.js";
+import {
+  OUTCOME_FAILED, OUTCOME_UNCERTAIN, MEANING_FAILED, MEANING_UNCERTAIN, PREVIEW_ONE_ATTACHMENT, PREVIEW_NO_TEXT, DETAIL_SHOW, DETAIL_HIDE, RECOVER_LABEL, RETRY_LABEL, DISCARD_LABEL, DISCARD_PROMPT, CONFLICT_HEADING_DRAFT, CONFLICT_HEADING_RETAINED, CONFLICT_BODY, CONFLICT_REPLACE, CONFLICT_APPEND, CONFLICT_CANCEL, RECOVERED_DRAFT, RECOVERED_RETAINED, REPLACED_DRAFT, APPENDED_DRAFT, RECOVERY_NOT_CONFIRMED, RETRIED_SENTENCE, DISCARDED_SENTENCE, DISCARD_CANCELLED, INSERTED_FAILED, INSERTED_UNCERTAIN, couldntRecover, couldntDiscard, couldntRetry, conflictCancelled, conflictOpened, conflictNames,
+} from "../presentation/failedWorkCopy.js";
 import { h } from "../webview/dom.js";
 import { BYTES_UNAVAILABLE_SENTENCE } from "./uploadCopy.js";
 
@@ -107,97 +110,6 @@ export type FailedWorkView = {
   announce(text: string): void;
   clear(): void;
 };
-
-// --- UI-SPEC §13 copy, declared once --------------------------------------
-
-/** §13 #14. */
-const OUTCOME_FAILED = "Not delivered";
-/** §13 #15. */
-const OUTCOME_UNCERTAIN = "Delivery uncertain";
-/** §13 #16. */
-const MEANING_FAILED = "The agent did not run this message.";
-/** §13 #17. */
-const MEANING_UNCERTAIN = "The agent may have run this message. It was not sent again.";
-/** §13 #19. */
-const PREVIEW_ONE_ATTACHMENT = "1 attachment";
-/** §13 #20. */
-const PREVIEW_NO_TEXT = "No message text";
-/** §13 #21/#22. */
-const DETAIL_SHOW = "Show full message";
-const DETAIL_HIDE = "Hide full message";
-/** §13 #24. */
-const RECOVER_LABEL = "Recover";
-/** V9 §13 (D6c): resend an uncertain message with its stored key. */
-const RETRY_LABEL = "Retry";
-/** §13 #27. */
-const DISCARD_LABEL = "Discard";
-/** §13 #30. */
-const DISCARD_PROMPT = "Discard this message? It cannot be recovered.";
-/** §13 #33/#34. */
-const CONFLICT_HEADING_DRAFT = "This tab already has a draft";
-const CONFLICT_HEADING_RETAINED = "This tab already has retained unsent work";
-/** §13 #35. */
-const CONFLICT_BODY = "Choose how to recover the failed message.";
-/** §13 #37-#39. */
-const CONFLICT_REPLACE = "Replace";
-const CONFLICT_APPEND = "Append";
-const CONFLICT_CANCEL = "Cancel";
-/** §13 #40-#43. */
-export const RECOVERED_DRAFT = "Recovered the failed message into this tab's draft. It is not sent.";
-export const RECOVERED_RETAINED = "Recovered the failed message into this tab's retained unsent work. It is not sent.";
-export const REPLACED_DRAFT = "Replaced this tab's draft with the failed message. It is not sent.";
-export const APPENDED_DRAFT = "Appended the failed message to this tab's draft. It is not sent.";
-/** §13 #44. */
-const RECOVERY_NOT_CONFIRMED = "Recovery was not confirmed. The failed message is still listed.";
-/** V9: a successful retry consumed the row. */
-export const RETRIED_SENTENCE = "Sent the failed message again.";
-/** §13 #48. */
-export const DISCARDED_SENTENCE = "Discarded the failed message.";
-/** §13 #50. */
-const DISCARD_CANCELLED = "Discard cancelled. The failed message is still listed.";
-/** §13 #53/#54. */
-const INSERTED_FAILED = "A message failed to send. It is under Failed to send.";
-const INSERTED_UNCERTAIN = "A message's delivery is uncertain. It is under Failed to send.";
-
-/** §13 #45, with the host's inert reason before the final period. */
-export function couldntRecover(reason: string): string {
-  return `Couldn't recover this message: ${reason}. It is still listed.`;
-}
-
-/** §13 #49. */
-export function couldntDiscard(reason: string): string {
-  return `Couldn't discard this message: ${reason}. It is still listed.`;
-}
-
-/** V9: a failed retry keeps the row with the new reason. */
-export function couldntRetry(reason: string): string {
-  return `Couldn't send this message again: ${reason}. It is still listed.`;
-}
-
-/** §13 #47: the conflict's own cancellation, never the discard sentence. */
-function conflictCancelled(variant: "draft" | "retained"): string {
-  const destination = variant === "retained" ? "retained unsent work" : "draft";
-  return `Recovery cancelled. The failed message and this tab's ${destination} were not changed.`;
-}
-
-/** §13 #36. */
-function conflictOpened(variant: "draft" | "retained"): string {
-  return `${variant === "retained" ? CONFLICT_HEADING_RETAINED : CONFLICT_HEADING_DRAFT}. Choose Replace, Append or Cancel.`;
-}
-
-/** §13 #37-#39: the accessible names, stopped-work variant substituted. */
-function conflictNames(variant: "draft" | "retained"): {
-  replace: string;
-  append: string;
-  cancel: string;
-} {
-  const destination = variant === "retained" ? "retained unsent work" : "draft";
-  return {
-    replace: `Replace this tab's ${destination} with the failed message`,
-    append: `Append the failed message to this tab's ${destination}`,
-    cancel: "Cancel recovery and keep both",
-  };
-}
 
 // --- row state -------------------------------------------------------------
 

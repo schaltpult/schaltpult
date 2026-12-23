@@ -1,6 +1,6 @@
 // Writes the website tutorial pages (website/src/content/docs/tutorials/*.mdx)
 // from scripts/tutorials/content.mjs. Run after capturing assets:
-//   node scripts/tutorials/generate.mjs [webapp|vscode ...]
+//   node scripts/tutorials/generate.mjs [webapp|vscode|tui ...]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { TUTORIALS } from "./content.mjs";

@@ -200,7 +200,16 @@ for (const scheme of ["dark", "light"] as const) {
       await scrollToLatest(page);
       await capture(page, scheme, "14-history", root, captured, [page.locator("#agents-region")]);
 
-      // 15 — Agent management and overrides.
+      // 15 — Search what was sent before.
+      await page.locator("[aria-controls='chat-view-menu']").first().click();
+      await page.locator("[data-role='search-prompts']").click();
+      const search = page.locator("[data-role='prompt-search']");
+      await expect(search.locator("[role='option']").first()).toBeVisible();
+      await capture(page, scheme, "15-earlier", root, captured, [search]);
+      await search.locator("[data-role='prompt-search-back']").click();
+      await expect(search).toBeHidden();
+
+      // 16 — Agent management and overrides.
       await clickHeaderMenu(page, "Agent management");
       await expect(page.locator("#configuration-panel")).toBeVisible();
       await page.locator("#configuration-add").click();
@@ -211,7 +220,7 @@ for (const scheme of ["dark", "light"] as const) {
       await page.locator("#configuration-protocol").selectOption("auto");
       await page.locator("#configuration-args [data-role='agent-args-add']").click();
       await page.locator("#configuration-args textarea.arg-input").first().fill("--acp");
-      await capture(page, scheme, "15-agent-management", root, captured, [page.locator("#configuration-panel")]);
+      await capture(page, scheme, "16-agent-management", root, captured, [page.locator("#configuration-panel")]);
 
       expect(captured).toEqual(STEP_IDS);
     } finally {

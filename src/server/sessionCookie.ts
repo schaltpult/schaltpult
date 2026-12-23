@@ -1,7 +1,8 @@
 // One reader and builder for the session cookie shared by authorize and the
 // HTTP routes. The Set-Cookie strings are pinned by test.
 
-export const SESSION_COOKIE_NAME = "schaltpult_session";
+import { SESSION_COOKIE_NAME } from "../wire/sessionProbe.js";
+
 const SESSION_COOKIE_PREFIX = `${SESSION_COOKIE_NAME}=`;
 
 export type SessionCookieRead =

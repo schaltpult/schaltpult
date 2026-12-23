@@ -6,7 +6,8 @@
 import { h } from "./dom.js";
 import { queuedBadgeLabel, queuedChipAriaLabel } from "../presentation/queueText.js";
 import { messageText } from "../messages/catalog.js";
-import type { QueuedPromptDelta, QueuedPromptView } from "../wire/protocol.js";
+import type { QueuedPromptsView } from "../client/chatModel.js";
+import type { QueuedPromptView } from "../wire/protocol.js";
 
 // Queue-surface copy —
 // module constants like COMPOSER_HELP_TEXT; only {n}/{i}/{k} interpolation.
@@ -35,17 +36,6 @@ const QUEUE_SENT_WAITING_LABEL = "Sent, waiting for the agent";
 
 /** Which queue copy and controls the composer draws: `shared` is the sharedQueue capability. */
 type QueueStyle = "shared" | "shipped";
-
-export interface QueuedPromptsView {
-  count: number;
-  items: readonly QueuedPromptView[];
-  /** Host-owned cause of the last membership change. */
-  lastDelta?: QueuedPromptDelta;
-  /** The FIFO is paused after a user Stop; rows wait until resumed or cleared. */
-  paused?: true;
-  /** A live membership push; absent on a snapshot/tail frame. */
-  live?: true;
-}
 
 export const EMPTY_QUEUED_VIEW: QueuedPromptsView = { count: 0, items: [] };
 

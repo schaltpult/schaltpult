@@ -1,15 +1,5 @@
 import { Marked, type Tokens } from "marked";
-
-/** Only absolute HTTP/HTTPS URLs may appear in rendered links. */
-function isAllowedUrl(href: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(href); // no base URL: relative/fragment/protocol-relative URLs throw
-  } catch {
-    return false;
-  }
-  return url.protocol === "http:" || url.protocol === "https:";
-}
+import { isAllowedUrl } from "../util/safeUrl.js";
 
 /** Escape untrusted text destined for HTML text context (fallback labels). */
 const HTML_ESCAPES: Record<string, string> = {

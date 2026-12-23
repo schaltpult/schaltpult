@@ -1,106 +1,52 @@
 # Third-party notices
 
-## Lucide icons
+## Runtime dependencies
 
-`src/webview/icons.ts` carries drawing data copied from `lucide-static`
-v1.83.0 (https://lucide.dev). No Lucide package is a runtime dependency; the
-upstream license follows verbatim.
+Packages bundled into the extension, web server, web app or terminal client.
 
-```
-ISC License
+| Package | Version | License | Source |
+| --- | --- | --- | --- |
+| @agentclientprotocol/sdk | 2.15.0 | Apache-2.0 | https://github.com/agentclientprotocol/typescript-sdk |
+| @earendil-works/pi-tui | 1.11.0 | MIT | https://github.com/earendil-works/pi |
+| get-east-asian-width | 1.6.0 | MIT | https://github.com/sindresorhus/get-east-asian-width |
+| marked | 18.0.11, 18.4.2 | MIT | https://github.com/markedjs/marked |
+| marked-cjk-friendly | 0.1.2 | MIT | https://github.com/tats-u/markdown-cjk-friendly |
+| ws | 8.23.4 | MIT | https://github.com/websockets/ws |
+| zod | 4.6.7 | MIT | https://github.com/colinhacks/zod |
+| @fontsource-variable/inter | 5.3.2 | OFL-1.1 | https://github.com/fontsource/font-files |
+| @fontsource-variable/jetbrains-mono | 5.3.1 | OFL-1.1 | https://github.com/fontsource/font-files |
+| lucide-static | 1.83.0 | ISC (MIT for Feather-derived icons) | https://github.com/lucide-icons/lucide |
+| catppuccin/palette | 1.8.0 | MIT | https://github.com/catppuccin/palette |
+| folke/tokyonight.nvim | 4.14.1 | Apache-2.0 | https://github.com/folke/tokyonight.nvim |
 
-Copyright (c) 2026 Lucide Icons and Contributors
+The two `@fontsource-variable` packages are listed under `devDependencies` but
+their WOFF2 files are emitted into the web app bundle (`dist/webapp/fonts`).
+`get-east-asian-width`, `marked-cjk-friendly` and `marked` 18.0.11 are bundled
+as dependencies of `@earendil-works/pi-tui`.
+`lucide-static` is not a runtime dependency: `src/webview/icons.ts` carries
+drawing data copied from it. Icons derived from Feather are MIT; the rest are
+ISC.
+`catppuccin/palette` and `folke/tokyonight.nvim` are not runtime dependencies:
+`src/webview/standalone/tokens.ts` carries palette values copied from them.
 
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
+## Development dependencies
 
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+Not distributed with any artifact; used for building and testing only.
 
----
-
-The following Lucide icons are derived from the Feather project:
-
-airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
-
-The MIT License (MIT) (for the icons listed above)
-
-Copyright (c) 2013-present Cole Bemis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Catppuccin palettes
-
-The Mocha, Macchiato, Frappé and Latte palettes in
-`src/webview/standalone/tokens.ts` are the published Catppuccin swatches from
-`catppuccin/palette` 1.8.0 (https://github.com/catppuccin/palette). MIT
-License, Copyright (c) 2021 Catppuccin.
-
-```
-MIT License
-
-Copyright (c) 2021 Catppuccin
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-## Tokyo Night palettes
-
-The Tokyo Night (night) and Tokyo Night Day palettes in
-`src/webview/standalone/tokens.ts` are the published swatches from
-`folke/tokyonight.nvim` v4.14.1
-(https://github.com/folke/tokyonight.nvim), Apache License 2.0,
-Copyright (c) Folke Lemaitre and contributors.
-
-```
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use these files except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
+| Package | Version | License | Source |
+| --- | --- | --- | --- |
+| @playwright/test | 1.66.1 | Apache-2.0 | https://github.com/microsoft/playwright |
+| @types/mocha | 10.0.10 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/node | 24.19.5 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/sinon | 22.0.2 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/vscode | 1.125.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @types/ws | 8.18.2 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
+| @vscode/test-electron | 3.1.0 | MIT | https://github.com/microsoft/vscode-test |
+| @vscode/vsce | 4.1.1 | MIT | https://github.com/microsoft/vsce |
+| @xterm/headless | 5.5.0 | MIT | https://github.com/xtermjs/xterm.js |
+| mocha | 12.0.3 | MIT | https://github.com/mochajs/mocha |
+| sinon | 22.1.0 | BSD-3-Clause | https://github.com/sinonjs/sinon |
+| ts-loader | 10.0.0 | MIT | https://github.com/TypeStrong/ts-loader |
+| typescript | 7.1.2 | Apache-2.0 | https://github.com/microsoft/TypeScript |
+| webpack | 5.114.1 | MIT | https://github.com/webpack/webpack |
+| webpack-cli | 7.3.3 | MIT | https://github.com/webpack/webpack-cli |

@@ -26,6 +26,10 @@ export function createRuntimeAuthorization(handoff?: AuthHandoff, credential?: A
       : "available";
   const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 
+  /** Every client that joins from this computer shares one session, so that
+   * starting it often never pushes a browser out of the bounded set. */
+  let localSession: string | undefined;
+
   function mintSession(): string {
     const secret = randomBytes(32);
     sessions.push(secret);
@@ -33,24 +37,31 @@ export function createRuntimeAuthorization(handoff?: AuthHandoff, credential?: A
     return secret.toString("base64url");
   }
 
+  function valid(value: string): boolean {
+    if (!SECRET_PATTERN.test(value)) return false;
+    const candidate = Buffer.from(value, "base64url");
+    if (candidate.length !== 32) return false;
+    // Constant-time across every stored session; no early return.
+    let matched = false;
+    for (const session of sessions) {
+      if (equal(session, candidate)) matched = true;
+    }
+    return matched;
+  }
+
   return {
     bootstrapToken: token.toString("base64url"),
     mintSession,
+    valid,
+    /** For a caller that proved it runs as this user. */
+    localSession(): string {
+      if (localSession === undefined || !valid(localSession)) localSession = mintSession();
+      return localSession;
+    },
     redeem(value: string): string | undefined {
       if (state !== "available" || !SECRET_PATTERN.test(value) || !equal(token, Buffer.from(value, "base64url"))) return undefined;
       state = "redeemed";
       return mintSession();
-    },
-    valid(value: string): boolean {
-      if (!SECRET_PATTERN.test(value)) return false;
-      const candidate = Buffer.from(value, "base64url");
-      if (candidate.length !== 32) return false;
-      // Constant-time across every stored session; no early return.
-      let matched = false;
-      for (const session of sessions) {
-        if (equal(session, candidate)) matched = true;
-      }
-      return matched;
     },
     revoke() {
       sessions.length = 0;

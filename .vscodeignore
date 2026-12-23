@@ -10,6 +10,7 @@ docs/**
 dist-test/**
 dist/server/**
 dist/webapp/**
+dist/tui/**
 node_modules/**
 **/*.map
 **/*.ts

@@ -11,6 +11,7 @@ type OverviewAuthorityCommand =
   | "overview/toggle-expand"
   | "overview/toggle-idle-group"
   | "overview/rename"
+  | "overview/pin"
   | "overview/close-request"
   | "overview/close-confirm"
   | "overview/close-cancel"
@@ -53,6 +54,9 @@ const overviewIntent: Authorizer<OverviewAuthorityCommand> = (envelope, ctx) => 
       },
     };
   }
+  if (intent.command === "overview/pin") {
+    return { ok: true, command: { command: "overview/pin", target: { kind: "chat", projectId, chatId: intent.chatId }, intent } };
+  }
   if (intent.command === "overview/rename") {
     return {
       ok: true,
@@ -79,6 +83,7 @@ export const OVERVIEW_AUTHORIZERS = {
   "overview/toggle-expand": overviewIntent,
   "overview/toggle-idle-group": overviewIntent,
   "overview/rename": overviewIntent,
+  "overview/pin": overviewIntent,
   "overview/close-request": overviewIntent,
   "overview/close-confirm": overviewIntent,
   "overview/close-cancel": overviewIntent,

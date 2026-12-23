@@ -18,6 +18,7 @@ import {
   type ToolRunGroup,
 } from "./toolRun.js";
 import { icon } from "./icons.js";
+import { createTranscript, type Transcript } from "../client/transcript.js";
 import { createUnseenMarker } from "./unseenMarker.js";
 import { ViewPreferences } from "./viewPreferences.js";
 import type { VisibilityKey, VisibilityState } from "./chatVisibility.js";
@@ -34,6 +35,10 @@ import { buildPlaceholderRow } from "./timelineRows/placeholder.js";
 import { buildImageRow } from "./timelineRows/image.js";
 import { buildCrashRow } from "./timelineRows/crash.js";
 import { buildNoticeRow } from "./timelineRows/notice.js";
+
+type TranscriptOp = Parameters<Transcript["apply"]>[0];
+/** Space above a message that was jumped to. */
+const MESSAGE_JUMP_GAP_PX = 8;
 
 export type Item = Record<string, unknown> & { type?: string; id?: string };
 
@@ -85,6 +90,8 @@ export interface TimelineEnv {
   /** Optional viewport-state seam — absent mounts behave
    * exactly as before. */
   onViewport?(state: ViewportState): void;
+  /** A tool row arrived, changed or went. */
+  onToolsChanged?(): void;
 }
 
 export interface ThoughtRowHandle {
@@ -125,6 +132,12 @@ export interface TimelineView {
   /** The browser-only first-unseen marker, placed before the
    * named row (re-applied on every re-render) or removed on null. */
   setUnseenMarker(itemId: string | null): void;
+  /** Every tool row's data in transcript order, whatever is displayed. */
+  toolItems(): readonly Item[];
+  /** Every row's data in transcript order, whatever is displayed. */
+  items(): readonly object[];
+  /** Scroll to the user's message before or after the top of the view. */
+  jumpToMessage(direction: "previous" | "next"): void;
   /** Unfold a row and the tool run holding it; undefined when the row is not shown. */
   revealRow(id: string): HTMLElement | undefined;
   /** Re-render the guidance from the current session facts. */
@@ -358,6 +371,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   /** The last full host snapshot per tool id — the row component keeps
    * its item view private, so this is the copy Hide retains at unmount. */
   const lastToolItems = new Map<string, Item>();
+  const transcript = createTranscript();
   const rowCache: RowCacheState = {
     reconnectInFlight: false,
     seqById: new Map<string, number>(),
@@ -1306,11 +1320,38 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
 
   return {
     el,
-    append,
-    patch,
-    remove,
+    append(item) {
+      transcript.apply({ kind: "append", item } as unknown as TranscriptOp);
+      append(item);
+      if (item.type === "tool") env.onToolsChanged?.();
+    },
+    patch(id, change) {
+      transcript.apply({ kind: "patch", id, patch: change } as unknown as TranscriptOp);
+      patch(id, change);
+      if (lastToolItems.has(id)) env.onToolsChanged?.();
+    },
+    remove(id) {
+      const wasTool = lastToolItems.has(id);
+      transcript.apply({ kind: "remove", id });
+      remove(id);
+      if (wasTool) env.onToolsChanged?.();
+    },
     apply,
-    replaceSnapshot,
+    replaceSnapshot(items, target) {
+      transcript.replace({ items } as unknown as Parameters<Transcript["replace"]>[0]);
+      replaceSnapshot(items, target);
+      env.onToolsChanged?.();
+    },
+    toolItems: () => [...lastToolItems.values()],
+    items: () => transcript.items(),
+    jumpToMessage(direction) {
+      const tops = childElements(el).filter(row => row.classList.contains("user")).map(rowTop);
+      const here = el.scrollTop + MESSAGE_JUMP_GAP_PX;
+      const target = direction === "previous" ? tops.filter(top => top < here - 1).pop() : tops.find(top => top > here + 1);
+      if (target !== undefined) el.scrollTop = target - MESSAGE_JUMP_GAP_PX;
+      else if (direction === "next") el.scrollTop = el.scrollHeight;
+      reportViewport(false);
+    },
     revealRow,
     copyOutcome(chatId, toolCallId, field, outcome) {
       return toolRows.copyOutcome(chatId, toolCallId, field, outcome);

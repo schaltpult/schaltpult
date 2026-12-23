@@ -84,9 +84,18 @@ The **Files** control in the header opens a **read-only** browser for the select
 
 Failed, empty and replaced tool output stays inspectable. A failed row opens once, and explicit choices survive streaming. Edit diffs are shown from the host's stored tool item, read-only.
 
+**Review changes** in the View menu (the eye) lists every file the chat's tools changed, with all diffs in one place. Changes made by shell commands or subagents are not in it. VS Code and the terminal client have the same page.
+
 - Raw input and output are capped at 100 KB; a capped field shows `... truncated at 100 KB` and its Copy is disabled.
 - Copy uses the browser clipboard, which needs a secure context. Loopback qualifies. On a plain-HTTP network address the page falls back to the legacy copy command and reports `Copy failed` if that is refused too.
 - **Reasoning** and **Tool calls** display toggles cycle through modes. The last cycle is the starting mode for new chats and tabs, stored per browser.
+
+## Your messages
+
+- <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go to your previous and next message.
+- **Search earlier messages…** in the View menu, or <Kbd>Alt+R</Kbd>, finds what you sent in any chat of the project and puts it into the message box without sending it. The server saves up to 300 messages per project for this, and they can contain secrets. Set **Saved messages** to **Off** in the settings to stop that and remove them.
+- **Save as Markdown…** in the View menu downloads the conversation, with one line per tool call.
+- **Pin conversation to the top** in the menu of a **Running agents** card keeps it first in the list.
 
 ## Attachments and paste
 
@@ -131,7 +140,9 @@ The **Agent management** drawer edits agent definitions and shows each one's sco
 
 ## Settings
 
-The **Settings** view groups `autoApprovePermissions`, `busySendMode` and `inactivityWarningSeconds` (the same keys as VS Code, without the prefix) across a global layer and per-project overrides, showing each key's effective value and defining scope. It also holds **Appearance**.
+The **Settings** view groups `autoApprovePermissions`, `busySendMode` and `inactivityWarningSeconds` (the same keys as VS Code, without the prefix) and **Saved messages** (`promptHistory`) across a global layer and per-project overrides, showing each key's effective value and defining scope. It also holds **Notifications** and **Appearance**.
+
+**Notifications** is off until you turn it on in a browser. It then tells you on the desktop that an agent finished, failed or needs an answer while the page is not in front. It needs localhost or HTTPS.
 
 ## Appearance
 

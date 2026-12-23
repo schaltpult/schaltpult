@@ -3,12 +3,12 @@
 // `ctx.*`. No module-scope mutable state.
 
 import { messageText } from "../../messages/catalog.js";
-import type { ChatDisplay } from "../ackGate.js";
-import { framesOf, type ShellFrameHandler } from "../frameHandler.js";
+import type { ChatDisplay } from "../../client/ackGate.js";
+import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import type { ShellController } from "../shell.js";
 import { STOP_BYTES_UNAVAILABLE_SENTENCE } from "../uploadCopy.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value; the two receipt helpers stay in main until 8F6 and are passed
  * through. `stoppedChatId`/`recoveredRecordId` are shared with failed work and

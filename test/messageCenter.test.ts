@@ -22,7 +22,7 @@ import {
   createWorkspaceDismissals,
 } from "../src/messages/workspaceDismissals.js";
 import { TRANSIENT_MS } from "../src/presentation/messagePlacement.js";
-import { acceptHostMessage, createHostMessageFeed } from "../src/webview/hostMessages.js";
+import { acceptHostMessage, createHostMessageFeed } from "../src/client/hostMessages.js";
 
 function fixture(start = 1_000_000) {
   let at = start;

@@ -19,18 +19,13 @@ type Raised = { code: string; key?: string; params?: unknown };
 
 function setup() {
   const env = minimalContext();
-  const chatMount = new Element("section");
   const input = new Element("textarea");
-  input.dataset.role = "composer-input";
-  chatMount.append(input);
   const regions = {
-    chatMount,
     deliveryNotice: new Element("div"),
     deliveryText: new Element("span"),
     rejectedWork: new Element("div"),
     rejectedWorkList: new Element("ul"),
     rejectedWorkOverflow: new Element("p"),
-    resumeEnded: new Element("p"),
   };
   const local: Record<string, unknown>[] = [];
   const posts: Record<string, unknown>[] = [];
@@ -43,13 +38,24 @@ function setup() {
   };
   const module = loadWebviewModule(
     env.context,
-    join(__dirname, "..", "src", "webapp", "features", "receiptsFeature.js"),
+    join(__dirname, "..", "src", "client", "receipts.js"),
   ) as { createReceiptsFeature(ctx: Record<string, unknown>): ReceiptsFeature };
+  const views = loadWebviewModule(
+    env.context,
+    join(__dirname, "..", "src", "webapp", "receiptViews.js"),
+  ) as { createReceiptViews(opts: Record<string, unknown>): unknown };
   const feature = module.createReceiptsFeature({
-    shell: {
-      regions,
-      messages: { entries: () => [], clear: () => undefined },
-    },
+    messages: { entries: () => [], clear: () => undefined },
+    createViews: (onRestore: unknown) => views.createReceiptViews({
+      deliveryNotice: regions.deliveryNotice,
+      deliveryText: regions.deliveryText,
+      rejectedWork: regions.rejectedWork,
+      rejectedList: regions.rejectedWorkList,
+      rejectedOverflow: regions.rejectedWorkOverflow,
+      onRestore,
+    }),
+    composer: { text: () => input.value, focusEnd: () => undefined },
+    showEnded: () => () => undefined,
     session,
     lastOverviewSnapshot: () => undefined,
     setDisplay: () => undefined,

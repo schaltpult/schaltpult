@@ -4,7 +4,7 @@
 
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { BrowserActions } from "../browserActions.js";
-import { framesOf, type ShellFrameHandler } from "../frameHandler.js";
+import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import type { ProjectNameRecord } from "../projectName.js";
 import type { ShellController } from "../shell.js";
 import {
@@ -12,7 +12,7 @@ import {
   type DiagnosticFilter,
   type DiagnosticsViewState,
 } from "./diagnosticsView.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. The socket gate is a function too: `open()` and the report read
  * must observe the current socket, not the one from mount time. */

@@ -5,7 +5,7 @@ import {
   MAX_PENDING_CAPTURED_BODIES,
   PendingCapturedBodies,
   type PendingCapturedEntry,
-} from "../src/webview/capturedPending.js";
+} from "../src/client/capturedPending.js";
 
 function entry(n: number): PendingCapturedEntry {
   return { kind: "diff", chatId: "c1", toolCallId: `call_${n}`, diffIndex: 0 };

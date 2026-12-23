@@ -96,7 +96,7 @@ export const chatDismissHealth: IntentRule<"chat/dismiss-health"> = (raw, state,
   };
 };
 
-export const chatQueueEdit: IntentRule<"chat/queue-remove" | "chat/queue-clear" | "chat/queue-show" | "chat/queue-resume"> = (raw, state, { command }) => {
+export const chatQueueEdit: IntentRule<"chat/queue-remove" | "chat/queue-clear" | "chat/queue-show" | "chat/queue-resume" | "chat/prompts"> = (raw, state, { command }) => {
   // The chat/send case shape — view gate,
   // owning chatId, bounded id. Queue membership is decided host-side by
   // the aggregate's removeQueued / queuedPromptText (a forged or foreign id
@@ -176,8 +176,8 @@ export const chatCloseChoice: IntentRule<"chat/close-stop" | "chat/close-keep"> 
   return { accepted: true, intent: { command, chatId: raw.chatId } };
 };
 
-export const chatDraft: IntentRule<"chat/draft"> = (raw, state, { command }) => {
-  if (state.view !== "show-chat") return reject("chat/draft outside the chat view");
+export const chatDraft: IntentRule<"chat/draft" | "chat/edit-message"> = (raw, state, { command }) => {
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
   const chatId = owningChatId(raw, state.chatId);
   if (typeof chatId !== "string") return chatId;
   // Full draft text — any content incl. empty (empty
@@ -188,11 +188,11 @@ export const chatDraft: IntentRule<"chat/draft"> = (raw, state, { command }) => 
   return { accepted: true, intent: { command, chatId, text: raw.text } };
 };
 
-export const chatAttach: IntentRule<"chat/attach"> = (raw, state, { command }) => {
+export const chatAttach: IntentRule<"chat/attach" | "chat/save-markdown"> = (raw, state, { command }) => {
   // The ONLY input channel is the host-owned native
   // dialog — the intent carries chatId and nothing else (no
   // path can ever ride this payload).
-  if (state.view !== "show-chat") return reject("chat/attach outside the chat view");
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
   const chatId = owningChatId(raw, state.chatId);
   return typeof chatId === "string" ? { accepted: true, intent: { command, chatId } } : chatId;
 };

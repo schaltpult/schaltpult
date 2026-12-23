@@ -1,0 +1,449 @@
+// The screen for one project: chat list, transcript, messages, status.
+
+import { HStack, ScrollView, type StackEntry, truncateToWidth, visibleWidth, VStack, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
+import type { CardPrimaryState, CardSummary } from "../../agentOverview/contract.js";
+import type { TranscriptChange } from "../../client/transcript.js";
+import { counts, selectLine, TRANSIENT_MS } from "../../presentation/messagePlacement.js";
+import { AUTO_APPROVAL_COPY, elicitationOutcome, permissionReceipt } from "../../presentation/interactionReceipts.js";
+import { contextText } from "../../presentation/usageText.js";
+import { messageText } from "../../messages/catalog.js";
+import { searchOverview } from "../../agentOverview/search.js";
+import type { DisplayModeKind, VisibilityMode } from "../../wire/visibilityMode.js";
+import type { ClientTimers } from "../../client/ports.js";
+import type { TuiClient } from "../client.js";
+import type { KeyAction, Keymap } from "../keymap.js";
+import { cleanLine } from "../sanitize.js";
+import type { Theme } from "../theme.js";
+import { ListView, type ListRow } from "./listView.js";
+import { TextBlock } from "./textBlock.js";
+import { TranscriptView, type TranscriptAnchor } from "./transcriptView.js";
+
+const LIST_WIDTH = 32;
+const MIN_LIST_WIDTH = 18;
+/** What a dragged border leaves for the chat. */
+const MIN_CHAT_WIDTH = 40;
+/** A heading and one row. */
+const MIN_PANE_HEIGHT = 2;
+const DIVIDER_WIDTH = 3;
+const QUEUE_LINES = 3;
+/** Never part of a server id. */
+const SEPARATOR = "\u0000";
+const rowId = (chatId: string, childId: string): string => `${chatId}${SEPARATOR}${childId}`;
+
+const CONNECTION_WORDS = {
+  connecting: "Connecting",
+  live: "Connected",
+  reconnecting: "Reconnecting",
+  superseded: "Opened elsewhere",
+  stale: "Out of date",
+  offline: "Offline",
+} as const;
+
+const PROBLEM_STATES: ReadonlySet<CardPrimaryState> = new Set([
+  "crashed", "error", "session-creation-failed", "session-unavailable", "open-failed", "restore-failed", "state-unavailable",
+]);
+
+/** Undefined: the size this screen chooses. */
+export type PaneSizes = { readonly columnWidth?: number | undefined; readonly agentsHeight?: number | undefined };
+
+export type ChatScreenOptions = {
+  theme: Theme;
+  keys: Keymap;
+  client: TuiClient;
+  timers: ClientTimers;
+  /** Beside the transcript, or only in the overlay when the terminal is narrow. */
+  listDocked(): boolean;
+  listHeight(): number;
+  columns(): number;
+  /** Sizes the user chose by dragging a border. */
+  sizes(): PaneSizes;
+  /** `done`: the border was released. */
+  onResize(change: PaneSizes, done: boolean): void;
+  /** The Agents pane above the chat list. */
+  agentsShown(): boolean;
+  agentRows(): readonly ListRow[];
+  onAgentRow(id: string): void;
+  rows(): number;
+  displayMode(kind: DisplayModeKind): VisibilityMode;
+  onCopy(text: string): void;
+  onOpen(chatId: string, childId?: string): void;
+  /** A key name in the status line was clicked. */
+  onHint(action: KeyAction): void;
+  composer: Component;
+  panel: Component;
+  requestRender(): void;
+};
+
+export type ChatScreen = {
+  readonly root: Component;
+  readonly list: ListView;
+  readonly agents: ListView;
+  readonly scroll: ScrollView;
+  /** Open or close all tool and thought details; answers the new state. */
+  toggleDetails(): boolean;
+  /** Scroll to the user's message before or after; false when there is none. */
+  jump(step: 1 | -1): boolean;
+  /** Another display mode was chosen. */
+  modesChanged(): void;
+  /** Chats and subagents whose name, agent or directory has this text; all
+   * of them without a text. */
+  find(query: string): readonly ListRow[];
+  /** Open a row of the chat list or of `find`. */
+  open(id: string): void;
+  /** Bring the mounted rows and the list up to the client's facts. */
+  update(change: TranscriptChange): void;
+  dispose(): void;
+};
+
+export function createChatScreen(options: ChatScreenOptions): ChatScreen {
+  const { theme, client, timers, keys } = options;
+  const transcript = new TranscriptView(client.feed.transcript, { theme, mode: options.displayMode, copy: options.onCopy });
+  const scroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto" });
+  const list = new ListView({
+    theme, title: `Chats (${keys.name("find")}: find)`, empty: "No chats in this project",
+    height: () => options.listHeight() - (agentsVisible() ? agentsHeight() + 1 : 0), onOpen: open,
+  });
+  let agentRows: readonly ListRow[] = [];
+  const agentsVisible = (): boolean => options.listDocked() && options.agentsShown();
+  /** As many lines as it has rows, and at most half of the column. */
+  const agentsHeight = (): number => {
+    const column = options.listHeight();
+    const automatic = Math.min(Math.max(1, agentRows.length) + 1, Math.floor(column / 2));
+    return clamp(options.sizes().agentsHeight ?? automatic, MIN_PANE_HEIGHT, column - 1 - MIN_PANE_HEIGHT);
+  };
+  const columnWidth = (): number => clamp(options.sizes().columnWidth ?? LIST_WIDTH, MIN_LIST_WIDTH, options.columns() - DIVIDER_WIDTH - MIN_CHAT_WIDTH);
+  const agents = new ListView({
+    theme, title: "Agents", empty: "No agents", height: agentsHeight, onOpen: options.onAgentRow,
+  });
+  let shownChat: string | undefined;
+  /** Where the user was reading, per chat; absent: at the newest text. */
+  const places = new Map<string, TranscriptAnchor>();
+  let expiry: unknown;
+
+  function row(card: CardSummary): ListRow {
+    const word = PRIMARY_STATE_LABELS[card.primary] ?? cleanLine(card.primary);
+    const style = card.primary === "needs-input" ? theme.warning
+      : PROBLEM_STATES.has(card.primary) ? theme.error
+      : card.primary === "ready" ? theme.dim : theme.accent;
+    return {
+      id: card.chatId,
+      label: `${card.unread ? "* " : ""}${cleanLine(card.title)}`,
+      detail: `${card.pinned === true ? "Pinned, " : ""}${cleanLine(card.agentDisplayName)}, ${cleanLine(card.directoryLabel)}`,
+      mark: style(word),
+    };
+  }
+
+  /** The subagents of a chat that the server lists as visible. */
+  function childRows(card: CardSummary): ListRow[] {
+    return (card.children ?? []).filter(child => !child.hidden).map(child => {
+      const label = `${"  ".repeat(Math.min(child.depth, 4))}${child.unread ? "* " : ""}${cleanLine(child.title)}`;
+      const word = child.needsInput ? "Needs input" : cleanLine(child.stateLabel ?? "");
+      return {
+        id: rowId(card.chatId, child.childId), label,
+        ...(word === "" ? {} : { mark: child.needsInput ? theme.warning(word) : child.errorTag ? theme.error(word) : theme.dim(word) }),
+      };
+    });
+  }
+
+  function find(query: string): readonly ListRow[] {
+    if (query.trim() === "") return client.cards().flatMap(card => [row(card), ...childRows(card)]);
+    return searchOverview(client.cards(), query).map(hit => hit.kind === "root" ? row(hit.card) : {
+      id: rowId(hit.card.chatId, hit.row.childId),
+      label: cleanLine(hit.row.title),
+      detail: `Subagent of ${cleanLine(hit.card.title)}: ${cleanLine(hit.ancestryLabel)}`,
+    });
+  }
+
+  function open(id: string): void {
+    const [chatId = "", childId] = id.split(SEPARATOR);
+    if (childId === undefined) return options.onOpen(chatId);
+    const group = client.cards().find(card => card.chatId === chatId)?.children?.find(child => child.childId === childId);
+    if (group?.idleGroup !== undefined) return client.projectCommand("overview/toggle-idle-group", { chatId, childId });
+    options.onOpen(chatId, childId);
+  }
+
+  function title(): string[] {
+    const header = client.feed.header();
+    const child = client.feed.child();
+    if (child !== undefined) {
+      const usage = child.usage === null ? "" : contextText(child.usage);
+      const facts = ["Esc: back to the chat", child.cancelPending ? "Stopping" : "", usage, child.costLine ?? "", child.pinnedNotice].filter(fact => fact !== "");
+      const more = [child.recovery, child.historicalBanner, ...(child.gapLines ?? [])].filter((line): line is string => line !== undefined);
+      return [theme.bold(cleanLine(child.designation)), theme.dim(facts.map(cleanLine).join(" | ")), ...more.map(line => theme.warning(cleanLine(line)))];
+    }
+    if (header === null) return [theme.bold(cleanLine(client.project.canonicalDir))];
+    const facts = [header.stateWord, header.backgroundText, header.agent, header.directoryLabel]
+      .filter((fact): fact is string => fact !== undefined && fact !== "").map(cleanLine);
+    const usage = client.feed.model.session.currentUsage;
+    if (usage !== null && contextText(usage) !== "") facts.push(cleanLine(contextText(usage)));
+    // The state goes first: a long title must not push it out of sight.
+    return [`${theme.bold(cleanLine(header.title))}`, theme.dim(facts.join(" | "))];
+  }
+
+  function notices(): string[] {
+    const { session } = client.feed.model;
+    if (!hasTranscript()) return [];
+    return [
+      ...(session.loadOverlay.up ? [theme.warning(`${cleanLine(session.loadOverlay.label) || "Loading"} (Esc: cancel)`)] : []),
+      ...(client.uncertain() > 0 ? [theme.warning(messageText("delivery.uncertain", { count: client.uncertain() }))] : []),
+    ];
+  }
+
+  /** What waits to be sent, next to the box it was written in. */
+  function queue(): string[] {
+    const { count, items, paused } = client.feed.model.compose.queuedPrompts;
+    if (count === 0 || client.feed.surface() !== "chat") return [];
+    const shown = items.slice(0, QUEUE_LINES);
+    return [
+      theme.dim(`${count} queued${paused === true ? ", paused" : ""} (${keys.name("menu")}: manage)`),
+      ...shown.map(item => {
+        const state = item.state === undefined ? "" : `[${item.state}] `;
+        return theme.dim(`  ${state}${cleanLine(item.preview) || `${item.attachments} files`}`);
+      }),
+      ...(count > shown.length ? [theme.dim(`  and ${count - shown.length} more`)] : []),
+    ];
+  }
+
+  /** The answers given so far, below the row each belongs to. */
+  function answers(): ReadonlyMap<string, readonly string[]> {
+    const { permissionSettled, settledElicitations } = client.feed.model.interactions;
+    const notes = new Map<string, string[]>();
+    const items = client.feed.transcript.items();
+    const add = (after: string | null | undefined, note: string): void => {
+      const id = after ?? (after === null ? items[0]?.id : items[items.length - 1]?.id);
+      if (id !== undefined) notes.set(id, [...(notes.get(id) ?? []), note]);
+    };
+    for (const card of permissionSettled) {
+      const { outcome, text } = permissionReceipt(card);
+      const source = card.autoApprovalSource === undefined ? undefined : AUTO_APPROVAL_COPY[card.autoApprovalSource];
+      add(card.afterItemId, `${outcome === "allowed" ? theme.success("✓") : theme.error("✗")} ${cleanLine(text)}${source === undefined ? "" : theme.dim(` (${source})`)}`);
+    }
+    for (const card of settledElicitations) {
+      add(card.afterItemId, `${card.outcome === "accept" ? theme.success("✓") : theme.error("✗")} ${elicitationOutcome(card)} · ${cleanLine(card.message)}`);
+    }
+    return notes;
+  }
+
+  function placeholder(): string[] {
+    if (client.starting()) return ["", "Starting the chat…"];
+    if (client.feed.surface() === "setup") return client.feed.prompts.consent === undefined ? ["", "This page is not available in the terminal client. Use the web app."] : [];
+    const text = client.emptyText() ?? client.overview()?.emptyBody;
+    if (client.cards().length > 0) return ["", ...(text === undefined ? [] : [cleanLine(text)]), `Choose a chat in the list (${keys.name("chats")}), or start a new one (${keys.name("newChat")}).`];
+    return ["", ...(client.emptyText() === undefined ? [] : [cleanLine(client.emptyText()!)]), client.overview() === undefined ? "Loading…" : `This project has no chats. Press ${keys.name("newChat")} to start one.`];
+  }
+
+  function messageLine(): string[] {
+    const entries = client.messages();
+    const chatId = client.feed.model.session.currentChatId;
+    const message = selectLine(entries, Date.now(), { projectId: client.project.projectId, ...(chatId === "" ? {} : { chatId }) });
+    if (message === undefined) return [];
+    if (message.lifetime === "transient" && expiry === undefined) {
+      expiry = timers.schedule(Math.max(0, message.createdAt + TRANSIENT_MS - Date.now()) + 1, () => {
+        expiry = undefined;
+        options.requestRender();
+      });
+    }
+    const total = counts(entries);
+    const more = total.error + total.warning + total.info - 1;
+    const label = message.severity === "error" ? theme.error("Error: ") : message.severity === "warning" ? theme.warning("Warning: ") : "";
+    return [`${label}${cleanLine(message.text)}${more > 0 ? theme.dim(` (+${more} more)`) : ""}`];
+  }
+
+  function status(): string {
+    const state = client.connection();
+    const overview = client.overview()?.counts;
+    const word = CONNECTION_WORDS[state as keyof typeof CONNECTION_WORDS] ?? cleanLine(state);
+    const facts = [
+      state === "live" ? theme.success(word) : theme.warning(word),
+      ...(overview?.needsInput ? [theme.warning(`${overview.needsInput} need input`)] : []),
+      ...(overview?.working ? [`${overview.working} working`] : []),
+      ...(scroll.isFollowingEnd ? [] : ["Scrolled (End: newest)"]),
+    ];
+    return `${facts.join(" | ")} | `;
+  }
+
+  const hasTranscript = (): boolean => client.feed.surface() === "chat" || client.feed.surface() === "child";
+  const root = new VStack([
+    {
+      component: new Columns(columnWidth, [
+        {
+          component: new VStack([
+            { component: new FixedHeight(agents, agentsHeight), shrink: 0, visible: agentsVisible },
+            {
+              component: new Border(
+                width => [theme.dim("─".repeat(width))],
+                // The pane starts at the top edge of the screen.
+                (event, done) => options.onResize({ agentsHeight: event?.screenY }, done),
+              ),
+              shrink: 0, visible: agentsVisible,
+            },
+            { component: list, basis: 0, grow: 1 },
+          ]),
+          shrink: 0, visible: options.listDocked,
+        },
+        {
+          component: new Border(
+            () => Array.from({ length: Math.max(1, options.rows()) }, () => ` ${theme.dim("│")} `),
+            (event, done) => options.onResize({ columnWidth: event === undefined ? undefined : event.screenX - 1 }, done),
+          ),
+          basis: DIVIDER_WIDTH, shrink: 0, visible: options.listDocked,
+        },
+        {
+          component: new VStack([
+            { component: new TextBlock(title), shrink: 0 },
+            { component: new TextBlock(notices), shrink: 0 },
+            { component: scroll, basis: 0, grow: 1, minSize: 1, visible: hasTranscript },
+            { component: new TextBlock(placeholder), basis: 0, grow: 1, visible: () => !hasTranscript() },
+            { component: options.panel, shrink: 0 },
+            { component: new TextBlock(queue), shrink: 0 },
+            { component: options.composer, shrink: 0, visible: () => client.feed.surface() === "chat" },
+          ]),
+          basis: 0, grow: 1,
+        },
+      ]),
+      basis: 0, grow: 1, minSize: 1,
+    },
+    { component: new TextBlock(messageLine), shrink: 0 },
+    { component: new StatusBar(status, keys.statusHints(), theme, options.onHint), shrink: 0 },
+  ]);
+
+  return {
+    root, list, agents, scroll, find, open,
+    modesChanged: () => transcript.modesChanged(),
+    toggleDetails: () => transcript.toggleDetails(),
+    jump(step) {
+      if (!hasTranscript()) return false;
+      const line = transcript.stopFrom(scroll.scrollTop, step);
+      if (line !== undefined) scroll.scrollTo(line);
+      else if (step === 1) scroll.scrollToEnd();
+      return line !== undefined;
+    },
+    update(change) {
+      const { currentChatId } = client.feed.model.session;
+      const shown = `${currentChatId}${SEPARATOR}${client.feed.model.session.childSelection?.childId ?? ""}`;
+      const leaves = shown !== shownChat;
+      // Its rows are still the ones on the screen until the change is applied.
+      if (leaves && shownChat !== undefined && !transcript.empty && !scroll.returning) {
+        const place = scroll.isFollowingEnd ? undefined : transcript.anchorAt(scroll.scrollTop);
+        if (place === undefined) places.delete(shownChat); else places.set(shownChat, place);
+      }
+      transcript.apply(change);
+      transcript.setNotes(answers());
+      transcript.setUnread(client.unreadRow());
+      if (leaves) {
+        shownChat = shown;
+        scroll.scrollToEnd();
+        const place = places.get(shown);
+        scroll.returnTo(place === undefined ? undefined : { ready: () => !transcript.empty, line: () => transcript.lineOf(place), done: () => { timers.schedule(0, options.requestRender); } });
+      }
+      agentRows = options.agentRows();
+      agents.setRows(agentRows);
+      const { childSelection } = client.feed.model.session;
+      const current = childSelection !== null ? rowId(childSelection.chatId, childSelection.childId) : currentChatId === "" ? undefined : currentChatId;
+      list.setRows(client.cards().flatMap(card => [row(card), ...childRows(card)]), current);
+    },
+    dispose() {
+      if (expiry !== undefined) timers.cancel(expiry);
+      scroll.setScrollbar("hidden"); // ends its hide timer
+    },
+  };
+}
+
+const clamp = (value: number, least: number, most: number): number => Math.max(least, Math.min(value, most));
+
+type Return = { ready(): boolean; line(): number | undefined; done(): void };
+
+/** Goes back to a place as soon as the rows of the chat are laid out: before
+ * that there is nothing to scroll in. */
+class ReturningScroll extends ScrollView {
+  private target: Return | undefined;
+  get returning(): boolean { return this.target !== undefined; }
+  returnTo(target: Return | undefined): void { this.target = target; }
+
+  override scrollToEnd(): void {
+    this.target = undefined;
+    super.scrollToEnd();
+  }
+
+  override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
+    super.updateLayout(contentHeight, viewportHeight, requestRender);
+    if (this.target?.ready() !== true) return;
+    const { target } = this;
+    const line = target.line();
+    this.target = undefined;
+    if (line === undefined) return;
+    this.scrollTo(line, { disableFollow: true });
+    // The status line of this frame was drawn before the place was known.
+    target.done();
+  }
+}
+
+/** Columns whose first one has a width that is read on every draw. */
+class Columns extends HStack {
+  constructor(firstWidth: () => number, children: StackEntry[]) {
+    super(children);
+    Object.defineProperty(this.entries[0]!, "basis", { get: firstWidth });
+  }
+}
+
+/** A line between two panes. Dragging it reports where the pointer is; a double
+ * click, reported without a position, gives the automatic size back. */
+class Border implements Component {
+  private moved = false;
+  constructor(private readonly draw: (width: number) => string[], private readonly onDrag: (event: TuiMouseEvent | undefined, done: boolean) => void) {}
+  invalidate(): void {}
+  render(width: number): string[] { return this.draw(width); }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === "wheel" || event.type === "move") return undefined;
+    if (event.type === "press") {
+      if (event.button !== "left") return undefined;
+      this.moved = false;
+      return { capture: true };
+    }
+    if (event.type === "drag") {
+      this.moved = true;
+      this.onDrag(event, false);
+    } else if (event.type === "release" && this.moved) this.onDrag(event, true);
+    else if (event.type === "click" && event.clickCount === 2) this.onDrag(undefined, true);
+    return { handled: true, render: true };
+  }
+}
+
+/** Fills up to `height` lines, so that what is below keeps its place. */
+class FixedHeight implements Component {
+  constructor(private readonly content: Component, private readonly height: () => number) {}
+  invalidate(): void { this.content.invalidate(); }
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined { return this.content.handleMouse?.(event); }
+  render(width: number): string[] {
+    const lines = this.content.render(width);
+    return [...lines, ...Array.from({ length: Math.max(0, this.height() - lines.length) }, () => "")];
+  }
+}
+
+/** The last line: facts first, then the keys, which can also be clicked. */
+class StatusBar implements Component {
+  private targets: { from: number; to: number; action: KeyAction }[] = [];
+  constructor(private readonly facts: () => string, private readonly hints: ReturnType<Keymap["statusHints"]>, private readonly theme: Theme, private readonly onHint: (action: KeyAction) => void) {}
+  invalidate(): void {}
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "click" || event.button !== "left") return undefined;
+    const target = this.targets.find(({ from, to }) => event.x >= from && event.x < to);
+    if (target !== undefined) this.onHint(target.action);
+    return { handled: true };
+  }
+
+  render(width: number): string[] {
+    let line = this.facts();
+    let at = visibleWidth(line);
+    this.targets = [];
+    for (const { action, text } of this.hints) {
+      this.targets.push({ from: at, to: Math.min(at + text.length, width), action });
+      line += this.theme.dim(`${text}  `);
+      at += text.length + 2;
+    }
+    return [truncateToWidth(line, width)];
+  }
+}

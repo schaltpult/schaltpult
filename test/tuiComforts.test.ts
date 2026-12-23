@@ -1,0 +1,268 @@
+// Terminal client comforts on a real server: jumping, the editor, earlier
+// messages, pins, the Markdown file, new text, notifications, and going on
+// where the user was.
+
+import assert from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createKeymap } from "../src/tui/keymap.js";
+import { readLocalServer } from "../src/util/localServer.js";
+import { joinTui, startTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
+
+const SHIFT_UP = "\x1b[1;2A";
+const SHIFT_DOWN = "\x1b[1;2B";
+const CTRL_R = "\x12";
+const ALT_E = "\x1be";
+const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
+
+describe("terminal client: comforts", function () {
+  this.timeout(40_000);
+  let server: TuiServer;
+  let tui: RunningTui | undefined;
+
+  afterEach(async () => {
+    await tui?.quit();
+    tui = undefined;
+    await server.dispose();
+  });
+
+  async function open(options: Parameters<typeof joinTui>[1] = {}): Promise<VirtualTerminal> {
+    server = await startTuiServer();
+    tui = joinTui(server, { rows: 30, ...options });
+    await tui.terminal.waitForText("Connected");
+    return tui.terminal;
+  }
+
+  /** Another chat with the same agent, which has its consent by now. */
+  async function another(terminal: VirtualTerminal, prompt: string, title: string): Promise<void> {
+    terminal.press(KEYS.f4);
+    await terminal.waitForText(/Start a new chat with[\s\S]*Smoke/);
+    terminal.type("echo");
+    await terminal.waitForText("Filter: echo");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(new RegExp(`> [* ]*${title}`));
+    await terminal.waitForText("Ready |");
+    terminal.type(prompt);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(new RegExp(`Agent  copy\\s*\\n.*${prompt}`));
+  }
+
+  /** A chat the browser began; the answer names the prompt. */
+  async function chat(terminal: VirtualTerminal, prompt: string, title: string): Promise<string> {
+    const chatId = await server.startChat(prompt);
+    await terminal.waitForText(title);
+    await terminal.click(`${title}  `);
+    await terminal.waitForText(/Ready \|/);
+    return chatId;
+  }
+
+  async function menu(terminal: VirtualTerminal, entry: string): Promise<void> {
+    terminal.press(KEYS.f5);
+    await terminal.waitForText("Letters: filter");
+    terminal.type(entry);
+    await terminal.waitForText(`Filter: ${entry}`);
+    terminal.press(KEYS.enter);
+  }
+
+  it("jumps between the user's messages, also from the menu", async () => {
+    const terminal = await open({ rows: 16 });
+    const chatId = await chat(terminal, "first question", "Conversation 1");
+    server.send(chatId, `second question ${"long ".repeat(400)}`);
+    await terminal.waitForText(/Working[\s\S]*Working|Ready \|/);
+    server.send(chatId, "third question");
+    await terminal.waitForText("third question");
+    await terminal.waitForText(/Ready \|/);
+    terminal.press(KEYS.end);
+    for (let i = 0; i < 6 && !(await terminal.text()).includes("first question"); i++) {
+      terminal.press(SHIFT_UP);
+      await new Promise(resolve => setTimeout(resolve, 60));
+    }
+    await terminal.waitForText("first question");
+    terminal.press(SHIFT_UP);
+    await terminal.waitForText("No message of yours is further up.");
+    terminal.press(SHIFT_DOWN);
+    await terminal.waitForText("second question");
+    await terminal.waitForNoText("first question");
+    await menu(terminal, "message before");
+    await terminal.waitForText("first question");
+  });
+
+  it("writes the message in the editor, and keeps the text when the editor fails", async () => {
+    const seen: string[] = [];
+    let fail = false;
+    const terminal = await open({
+      editFile: async path => {
+        if (fail) throw new Error("no such editor");
+        seen.push(await readFile(path, "utf8"));
+        await writeFile(path, "from the editor\nsecond line\x1b[31m\n");
+      },
+    });
+    terminal.press(ALT_E);
+    await terminal.waitForText("Open a chat first.");
+    await chat(terminal, "hello", "Conversation 1");
+    terminal.type("a draft");
+    terminal.press(ALT_E);
+    await terminal.waitForText("second line");
+    assert.deepEqual(seen, ["a draft"]);
+    assert.doesNotMatch(terminal.written(), /second line\x1b\[31m/);
+    fail = true;
+    terminal.press(ALT_E);
+    await terminal.waitForText("The editor did not start");
+    await terminal.waitForText("from the editor");
+  });
+
+  it("finds an earlier message of another chat and puts it into the box without sending it", async () => {
+    const terminal = await open();
+    terminal.press(CTRL_R);
+    await terminal.waitForText("Open a chat first");
+    await chat(terminal, "deploy the website", "Conversation 1");
+    await another(terminal, "something else", "Conversation 2");
+    terminal.type("please ");
+    terminal.press(CTRL_R);
+    await terminal.waitForText("deploy the website");
+    terminal.type("website");
+    await terminal.waitForText("Filter: website");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("please deploy the website");
+    await terminal.waitForText(/Ready \|/);
+  });
+
+  it("stops saving messages and removes the saved ones", async () => {
+    const terminal = await open();
+    await chat(terminal, "a secret", "Conversation 1");
+    await menu(terminal, "Saving sent");
+    await terminal.waitForText("They can contain secrets.");
+    await terminal.click("Do not save them");
+    await terminal.waitForText("The setting is changed.");
+    terminal.press(CTRL_R);
+    await terminal.waitForText("Saving messages is turned off");
+  });
+
+  it("pins a chat to the top and unpins it", async () => {
+    const terminal = await open();
+    await chat(terminal, "one", "Conversation 1");
+    // Another agent: every process of the echo agent has the same session id.
+    terminal.press(KEYS.f4);
+    await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
+    await terminal.click("Scripted");
+    await terminal.waitForText("Allow and start");
+    await pastGuard();
+    await terminal.click("Allow and start");
+    await terminal.waitForText("Ready |");
+    terminal.type("two");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Answer to: two");
+    await terminal.waitForText(/Conversation 1[\s\S]*> [* ]*Conversation 2/);
+    await menu(terminal, "Pin this chat");
+    await terminal.waitForText(/> [* ]*Conversation 2[^\n]*\n *Pinned, Scripted[\s\S]*Conversation 1/);
+    await menu(terminal, "Unpin this chat");
+    await terminal.waitForNoText("Pinned, Scripted");
+  });
+
+  it("saves the chat as Markdown and never over another file", async () => {
+    server = await startTuiServer();
+    const cwd = join(server.runtime.root, "out");
+    await mkdir(cwd);
+    tui = joinTui(server, { rows: 30, cwd });
+    const { terminal } = tui;
+    await terminal.waitForText("Connected");
+    await chat(terminal, "write this down", "Conversation 1");
+    for (const outcome of ["Saved: ", "There is something with this name already"]) {
+      await menu(terminal, "Save as Markdown");
+      await terminal.waitForText("New file on this computer");
+      await pastGuard();
+      await terminal.click("Save  ");
+      await terminal.waitForText(outcome);
+    }
+    const text = await readFile(join(cwd, "Conversation-1.md"), "utf8");
+    assert.match(text, /^# Conversation 1\n\n## You\n\nwrite this down\n\n## Echo\n/);
+  });
+
+  it("marks new text and rings while the terminal is in the background", async () => {
+    const terminal = await open();
+    const chatId = await chat(terminal, "hello", "Conversation 1");
+    terminal.press(SHIFT_DOWN);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    server.send(chatId, "seen at once");
+    await terminal.waitForText("seen at once");
+    await terminal.waitForText(/Ready \|/);
+    assert.doesNotMatch(await terminal.text(), /New since you left/);
+    assert.doesNotMatch(terminal.written(), /\x1b\]9;/);
+
+    terminal.press(KEYS.focusOut);
+    server.send(chatId, "while you were away");
+    await terminal.waitForText(/New since you left[\s\S]*while you were away/);
+    await terminal.waitForText(/Ready \|/);
+    assert.match(terminal.written(), /\x07\x1b\]9;Schaltpult: The agent finished\x07/);
+    terminal.press(KEYS.focusIn);
+    terminal.type("answer");
+    await terminal.waitForText("New since you left");
+    terminal.press(KEYS.enter);
+    await terminal.waitForNoText("New since you left");
+  });
+
+  it("stays quiet when notifications are off", async () => {
+    const terminal = await open();
+    const chatId = await chat(terminal, "hello", "Conversation 1");
+    await menu(terminal, "This terminal client");
+    await terminal.waitForText(/Bell and notification.* on/);
+    await terminal.click("Bell and notification");
+    await terminal.waitForText(/Bell and notification.* off/);
+    terminal.press(KEYS.escape);
+    terminal.press(KEYS.escape);
+    terminal.press(KEYS.focusOut);
+    server.send(chatId, "quietly");
+    await terminal.waitForText("New since you left");
+    await terminal.waitForText(/Ready \|/);
+    assert.doesNotMatch(terminal.written(), /\x1b\]9;/);
+  });
+
+  it("goes on in the last project and chat, unless the user asks for the list or starts in another project", async () => {
+    server = await startTuiServer();
+    const viewSettingsPath = join(server.runtime.root, "kept", "tui-view.json");
+    const start = (options: { cwd?: string; choose?: boolean; project?: string } = {}): VirtualTerminal => {
+      tui = startTui({ kind: "own", serverArgs: [] }, {
+        rows: 30, viewSettingsPath, cwd: tmpdir(), findServer: () => readLocalServer(server.runtime.stateDir), ...options,
+      });
+      return tui.terminal;
+    };
+    let terminal = start();
+    await terminal.waitForText("Choose a project");
+    await tui!.quit();
+
+    terminal = start({ project: server.projectDir });
+    await terminal.waitForText("Connected");
+    await chat(terminal, "the first chat", "Conversation 1");
+    await another(terminal, "the second chat", "Conversation 2");
+    await terminal.click("Conversation 1  ");
+    await terminal.waitForText(/You[\s\S]*the first chat/);
+    await tui!.quit();
+
+    terminal = start();
+    await terminal.waitForText(/> Conversation 1[\s\S]*/);
+    await terminal.waitForText("the first chat");
+    await tui!.quit();
+
+    terminal = start({ choose: true });
+    await terminal.waitForText("Choose a project");
+    await tui!.quit();
+
+    const other = join(server.projectDir, "other-place");
+    await mkdir(other);
+    terminal = start({ project: other });
+    await terminal.waitForText("This project has no chats");
+    await tui!.quit();
+    terminal = start({ cwd: server.projectDir });
+    await terminal.waitForText("Conversation 1");
+  });
+
+  it("names and uses the user's own keys, and says what is wrong with them", async () => {
+    const terminal = await open({ keys: createKeymap({ menu: "ctrl+g", find: "f10" }), notice: "tui-settings.json: a problem" });
+    await terminal.waitForText("a problem");
+    await terminal.waitForText(/Chats \(F10: find\)[\s\S]*Ctrl\+G menu/);
+    terminal.press("\x07");
+    await terminal.waitForText("Letters: filter");
+  });
+});

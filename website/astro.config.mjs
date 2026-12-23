@@ -12,7 +12,7 @@ export default defineConfig({
     starlight({
       title: 'Schaltpult',
       description:
-        'An Agent Client Protocol client: run AI coding agents as chat sessions in VS Code or in a local browser.',
+        'An Agent Client Protocol client: run AI coding agents as chat sessions in VS Code, in a local browser or in a terminal.',
       logo: {
         light: './src/assets/logo-light.svg',
         dark: './src/assets/logo-dark.svg',
@@ -26,6 +26,7 @@ export default defineConfig({
       components: {
         Hero: './src/components/Hero.astro',
         Head: './src/components/Head.astro',
+        PageTitle: './src/components/PageTitle.astro',
       },
       customCss: [
         '@fontsource-variable/inter/index.css',
@@ -77,12 +78,13 @@ export default defineConfig({
         },
         {
           label: 'Tutorials',
-          items: [{ slug: 'tutorials/vscode' }, { slug: 'tutorials/webapp' }],
+          items: [{ label: 'VS Code', slug: 'tutorials/vscode' }, { label: 'Web app', slug: 'tutorials/webapp' }, { label: 'Terminal client', slug: 'tutorials/tui' }],
         },
         {
           label: 'Guides',
           items: [
-            { slug: 'guides/webapp' },
+            { label: 'Web app', slug: 'guides/webapp' },
+            { label: 'Terminal client', slug: 'guides/tui' },
             { label: 'Agent configuration', slug: 'guides/agent-configuration' },
             { slug: 'guides/troubleshooting' },
           ],
@@ -90,19 +92,20 @@ export default defineConfig({
         {
           label: 'Reference',
           items: [
-            { slug: 'design' },
+            { label: 'Design and architecture', slug: 'design' },
             { slug: 'reference/configuration' },
-            { slug: 'reference/vscode' },
+            { label: 'VS Code settings', slug: 'reference/vscode' },
             { slug: 'reference/acp-support' },
           ],
         },
         {
           label: 'Gallery',
           items: [
-            { slug: 'gallery' },
-            { slug: 'gallery/vscode' },
-            { slug: 'gallery/webapp' },
-            { slug: 'gallery/mobile' },
+            { label: 'Overview', slug: 'gallery' },
+            { label: 'VS Code', slug: 'gallery/vscode' },
+            { label: 'Web app', slug: 'gallery/webapp' },
+            { label: 'Mobile', slug: 'gallery/mobile' },
+            { label: 'Terminal client', slug: 'gallery/tui' },
           ],
         },
       ],

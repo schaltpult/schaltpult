@@ -2,7 +2,7 @@
 // measured inputs (UI-SPEC §10.3-§10.6, RESEARCH §8.3). No DOM, no transport.
 
 import assert from "node:assert/strict";
-import { createAckGate, eligible, visibleRatio, type AckInputs } from "../src/webapp/ackGate.js";
+import { createAckGate, eligible, visibleRatio, type AckInputs } from "../src/client/ackGate.js";
 
 const base: AckInputs = {
   documentVisible: true,

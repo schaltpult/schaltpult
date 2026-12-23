@@ -4,28 +4,16 @@
 
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { EscapeStack } from "../escapeStack.js";
-import { framesOf, type ShellFrameHandler } from "../frameHandler.js";
+import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import type { HostMessage } from "../../wire/protocol.js";
-import {
-  APPENDED_DRAFT,
-  DISCARDED_SENTENCE,
-  couldntDiscard,
-  couldntRecover,
-  createFailedWorkView,
-  RECOVERED_DRAFT,
-  RECOVERED_RETAINED,
-  REPLACED_DRAFT,
-  RETRIED_SENTENCE,
-  type DiscardTarget,
-  type FailedWorkRow as FailedWorkRowView,
-  type FailedWorkView,
-  type RecoverTarget,
-  type RetryTarget,
-} from "../failedWorkView.js";
-import { mintActionId } from "../resumeToken.js";
-import { cardById, type ShellController } from "../shell.js";
+import { DISCARDED_SENTENCE, ORIGIN_GONE, recoveredSentence, refusedSentence, RETRIED_SENTENCE } from "../../presentation/failedWorkCopy.js";
+import { createFailedWorkView, type DiscardTarget, type FailedWorkRow as FailedWorkRowView, type FailedWorkView, type RecoverTarget, type RetryTarget } from "../failedWorkView.js";
+import { createFailedWorkTracker } from "../../client/failedWorkTracker.js";
+import { mintActionId } from "../../client/resumeToken.js";
+import { cardById } from "../../client/overviewLookup.js";
+import type { ShellController } from "../shell.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `stoppedChatId` and `renderRecovered` belong to the stop feature;
  * the retained-work section is passed in for the focus fallback. */
@@ -87,17 +75,10 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
 
   /** The chat whose rows the section currently shows; the reconnect lookup key. */
   let failedRowsChat: string | undefined;
-  /** Item ids last projected by the host for `failedRowsChat`. */
-  let failedRowIds = new Set<string>();
-  /** In-flight intents, so a refusal names the right operation. */
-  const failedIntents = new Map<string, "recover" | "discard" | "retry">();
-  /** Recoveries that were in flight when the socket dropped. */
-  const pendingRecoveryLookups = new Map<string, { chatId: string; itemId: string; posted?: true }>();
-  /** Recover/discard intents whose outcome has not arrived yet. The host's own
-   * removal projection must not drop the row before that answer. */
-  const inflightFailed = new Map<string, { chatId: string; itemId: string }>();
-  /** The last projected row per item id, so an in-flight row can be retained. */
-  let failedRowsById = new Map<string, FailedWorkRowView>();
+  /** The rows last rendered for `failedRowsChat`. */
+  let failedRows: readonly FailedWorkRowView[] = [];
+  /** Requests without an answer; shared with the terminal client. */
+  const requests = createFailedWorkTracker(message => ctx.postToHost(message));
   /** Branch 2: an activation is in flight before the re-resolved recovery. */
   let pendingFailedPresentation: (RecoverTarget & { recoveryId: string }) | undefined;
   /** Bound on an activation that is never answered. */
@@ -126,16 +107,14 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
   }
 
   function originGoneSentence(): void {
-    failedWorkView.announce("That conversation is no longer open. The failed message is still listed.");
+    failedWorkView.announce(ORIGIN_GONE);
   }
 
   function onFailedRecover(target: RecoverTarget): void {
-    failedIntents.set(target.recoveryId, "recover");
-    inflightFailed.set(target.recoveryId, { chatId: target.chatId, itemId: target.itemId });
+    requests.begin(target, "recover");
     const route = failedWorkTarget(target.chatId);
     if (route === "gone") {
-      failedIntents.delete(target.recoveryId);
-      inflightFailed.delete(target.recoveryId);
+      requests.forget(target.recoveryId);
       failedWorkView.applyOutcome({ kind: "refused", itemId: target.itemId, recoveryId: target.recoveryId, reason: "origin-gone" });
       originGoneSentence();
       return;
@@ -155,36 +134,19 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
       ctx.requestRootActivation(target.chatId);
       return;
     }
-    ctx.postToHost({
-      command: "failed/recover",
-      chatId: target.chatId,
-      itemId: target.itemId,
-      recoveryId: target.recoveryId,
-      ...(target.resolution !== undefined ? { resolution: target.resolution } : {}),
-      ...(target.expectedRevision !== undefined ? { expectedRevision: target.expectedRevision } : {}),
-    });
-  }
-
-  /** Both failed-row actions report the intent and mark the row in flight; only
-   * the intent word and the command differ. */
-  function onFailedAction(
-    target: { chatId: string; itemId: string; recoveryId: string },
-    intent: "discard" | "retry",
-    command: "failed/discard" | "failed/retry",
-  ): void {
-    failedIntents.set(target.recoveryId, intent);
-    inflightFailed.set(target.recoveryId, { chatId: target.chatId, itemId: target.itemId });
-    ctx.postToHost({ command, chatId: target.chatId, itemId: target.itemId, recoveryId: target.recoveryId });
+    requests.send(target, "recover");
   }
 
   function onFailedDiscard(target: DiscardTarget): void {
-    onFailedAction(target, "discard", "failed/discard");
+    requests.begin(target, "discard");
+    requests.send(target, "discard");
   }
 
   /** V9 (D6c): resend an uncertain v2 row with its stored key. The host owns
    * the send and the row's release; this only reports the intent. */
   function onFailedRetry(target: RetryTarget): void {
-    onFailedAction(target, "retry", "failed/retry");
+    requests.begin(target, "retry");
+    requests.send(target, "retry");
   }
 
   /** §7.4 branch 2: re-resolve exactly once on a host-confirmed presentation. */
@@ -194,19 +156,11 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
     pendingFailedPresentation = undefined;
     clearFailedPresentationTimer();
     if (chatId === target.chatId) {
-      ctx.postToHost({
-        command: "failed/recover",
-        chatId: target.chatId,
-        itemId: target.itemId,
-        recoveryId: target.recoveryId,
-        ...(target.resolution !== undefined ? { resolution: target.resolution } : {}),
-        ...(target.expectedRevision !== undefined ? { expectedRevision: target.expectedRevision } : {}),
-      });
+      requests.send(target, "recover");
       return;
     }
     // A refused or different presentation means the origin is gone.
-    failedIntents.delete(target.recoveryId);
-    inflightFailed.delete(target.recoveryId);
+    requests.forget(target.recoveryId);
     failedWorkView.applyOutcome({ kind: "refused", itemId: target.itemId, recoveryId: target.recoveryId, reason: "origin-gone" });
     originGoneSentence();
   }
@@ -227,44 +181,15 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
     });
   }
 
-  /** After a resume tail, ask the host once per
-   * recovery that was in flight when the socket dropped. */
-  function flushFailedRecoveryLookups(chatId: string): void {
-    for (const [recoveryId, entry] of [...pendingRecoveryLookups]) {
-      if (entry.chatId !== chatId || entry.posted === true) continue;
-      // The entry stays until the answer arrives — an `unknown` answer
-      // carries no itemId and the entry is what names the row to release.
-      entry.posted = true;
-      ctx.postToHost({ command: "failed/recovery-state", chatId: entry.chatId, recoveryId });
-    }
-  }
-
-  function failedSuccessSentence(destination: "draft" | "retained", resolution: string): string {
-    if (destination === "retained") return RECOVERED_RETAINED;
-    if (resolution === "replace") return REPLACED_DRAFT;
-    if (resolution === "append") return APPENDED_DRAFT;
-    return RECOVERED_DRAFT;
-  }
-
   /** The `failed-work-outcome` frame. Its checks inspect `kind` (and the pending
    * lookup entry), with `refused` as the fall-through, so it stays ordered code. */
   function handleFailedWorkOutcome(message: Extract<HostMessage, { t: "failed-work-outcome" }>): void {
     const kind = message.kind;
-    const recoveryId = typeof message.recoveryId === "string" ? message.recoveryId : undefined;
-    // An `unknown` lookup answer carries no itemId — the lookup entry
-    // held it, so read it BEFORE the entry is deleted and the early return.
-    const lookup = recoveryId === undefined ? undefined : pendingRecoveryLookups.get(recoveryId);
-    const itemId = typeof message.itemId === "string" ? message.itemId : lookup?.itemId;
-    const wasLookup = lookup !== undefined;
-    const intent = recoveryId === undefined ? undefined : failedIntents.get(recoveryId);
-    if (recoveryId !== undefined) {
-      pendingRecoveryLookups.delete(recoveryId);
-      failedIntents.delete(recoveryId);
-      inflightFailed.delete(recoveryId);
-    }
-    if (itemId === undefined || recoveryId === undefined) return;
+    const request = requests.settle(message);
+    if (request === undefined) return;
+    const { itemId, intent, wasLookup } = request;
     const chatId = typeof message.chatId === "string" ? message.chatId : ctx.session.currentChatId ?? "";
-    const present = failedRowIds.has(itemId);
+    const present = failedRows.some(row => row.itemId === itemId);
     if (kind === "recovered") {
       const destination = message.destination === "retained" ? "retained" : "draft";
       const resolution = typeof message.resolution === "string" ? message.resolution : "direct";
@@ -280,7 +205,7 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
         failedWorkView.applyOutcome({ kind: "recovered", itemId, destination, resolution: resolution as "direct" | "replace" | "append" });
       } else {
         // The resumed tail already dropped the committed row; announce once.
-        failedWorkView.announce(failedSuccessSentence(destination, resolution));
+        failedWorkView.announce(recoveredSentence(destination, resolution));
       }
       return;
     }
@@ -325,9 +250,7 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
       return;
     }
     failedWorkView.applyOutcome({ kind: "refused", itemId, reason });
-    if (intent === "discard") failedWorkView.announce(couldntDiscard(reason));
-    else if (reason === "not-presented" || reason === "origin-gone") originGoneSentence();
-    else failedWorkView.announce(couldntRecover(reason));
+    failedWorkView.announce(refusedSentence(intent, reason));
     return;
   }
 
@@ -339,16 +262,9 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
       const currentChatId = ctx.session.currentChatId;
       const stoppedSurface = currentChatId === undefined && chatId === ctx.stoppedChatId();
       if (chatId !== currentChatId && !stoppedSurface) return;
-      const projected = Array.isArray(message.rows) ? [...message.rows] : [];
       // A row is not removed optimistically. A host removal that
       // races its own outcome keeps the row until that answer arrives.
-      for (const entry of inflightFailed.values()) {
-        if (entry.chatId !== chatId || projected.some(row => row.itemId === entry.itemId)) continue;
-        const held = failedRowsById.get(entry.itemId);
-        if (held !== undefined) projected.push(held);
-      }
-      projected.sort((a, b) => a.sequence - b.sequence);
-      const rows = projected;
+      const rows = requests.withUnanswered(chatId, Array.isArray(message.rows) ? message.rows : [], failedRows);
       const inserted = isObjectLike(message.inserted) ? message.inserted : undefined;
       const options = {
         // V9 (D6c): Retry is host-gated to a live, established v2 connection.
@@ -362,10 +278,9 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
       };
       failedWorkView.render(chatId, rows, options);
       failedRowsChat = chatId;
-      failedRowIds = new Set(rows.map(row => row.itemId));
-      failedRowsById = new Map(rows.map(row => [row.itemId, row]));
+      failedRows = rows;
       // A snapshot tail rehydrates silently; the in-flight lookups run after it.
-      if (message.live !== true) flushFailedRecoveryLookups(chatId);
+      if (message.live !== true) requests.snapshotArrived(chatId);
       return;
     },
     "failed-work-outcome": handleFailedWorkOutcome,
@@ -386,20 +301,13 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
       const lost = pendingFailedPresentation;
       pendingFailedPresentation = undefined;
       clearFailedPresentationTimer();
-      failedIntents.delete(lost.recoveryId);
-      inflightFailed.delete(lost.recoveryId);
+      requests.forget(lost.recoveryId);
       failedWorkView.recoveryNotConfirmed(lost.itemId);
     }
     // Remember every recovery still in flight; the resumed
     // tail is rehydrated first and then each one is looked up exactly once.
-    for (const [recoveryId, entry] of inflightFailed) {
-      pendingRecoveryLookups.set(recoveryId, { chatId: entry.chatId, itemId: entry.itemId });
-    }
-    if (failedRowsChat !== undefined) {
-      for (const pending of failedWorkView.pendingRecoveries()) {
-        pendingRecoveryLookups.set(pending.recoveryId, { chatId: failedRowsChat, itemId: pending.itemId });
-      }
-    }
+    const chatId = failedRowsChat;
+    requests.socketClosed(chatId === undefined ? [] : failedWorkView.pendingRecoveries().map(pending => ({ chatId, ...pending })));
   }
 
   function escapeInlineDecision(): void {

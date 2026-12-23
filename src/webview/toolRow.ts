@@ -17,7 +17,8 @@ import { fieldsOf, isObjectLike } from "../util/guards.js";
 import type { VisibilityMode } from "../wire/visibilityMode.js";
 import { CAPTURED_PENDING_DEADLINE_MS, mountDisclosure, type CopyOutcome, type Disclosure } from "./toolDisclosure.js";
 import { mountTerminalBlock, terminalViews, type TerminalBlockHandle } from "./toolTerminal.js";
-import { DIFF_LOCAL_TIMEOUT, applyDiffState, diffAt, diffTotals, mountDiffRow, type DiffSurface } from "./toolDiff.js";
+import { diffTotals } from "../presentation/diffView.js";
+import { DIFF_LOCAL_TIMEOUT, applyDiffState, diffAt, mountDiffRow, type DiffSurface } from "./toolDiff.js";
 import type { ToolRowItem, DiffViewState, ToolRowEnv, ToolRowHandle } from "./toolRowTypes.js";
 
 

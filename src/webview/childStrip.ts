@@ -3,7 +3,8 @@
 // `child-facts` message. No vscode import, state in → DOM out, textContent and
 // title only. A facts patch never touches [data-role='timeline'] or its scroll position.
 
-import { contextText, contextTitle } from "./statusBar.js";
+import type { ViewMenuAction } from "./bannerControls.js";
+import { contextText, contextTitle } from "../presentation/usageText.js";
 import type { BreadcrumbCrumb, ChildFactsView } from "../wire/protocol.js";
 import type { ChatVisibility } from "./chatVisibility.js";
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
@@ -15,6 +16,8 @@ type DirsView = { cwd?: string; additionalDirectories?: string[] };
 type StripCallbacks = {
   onSelect: (crumb: BreadcrumbCrumb) => void;
   onCancel: () => void;
+  /** Absent when there is no transcript to review. */
+  actions?: readonly ViewMenuAction[];
 };
 
 type StripRefs = {
@@ -263,7 +266,7 @@ function buildChildStrip(
   // same builder as the root banner, keyed to the displayed child's scope
   // (root and child modes never bleed). Same visual rules as the root
   // menu button: 24px min-height, 11px axis, flex:none (view-menu-toggle class).
-  const pair = buildVisibilityControls(() => ({ chatId: view.chatId, scope: view.childId }), visibility, onCycle);
+  const pair = buildVisibilityControls(() => ({ chatId: view.chatId, scope: view.childId }), visibility, onCycle, undefined, undefined, cb.actions);
   line.appendChild(pair.span);
   const notice = h("div", "child-notice");
   notice.dataset.role = "child-notice";

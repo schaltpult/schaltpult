@@ -1,5 +1,6 @@
 // Pure launcher state: captured once when the launcher opens, never touched by the DOM.
 
+import type { LauncherCatalogEntry } from "../client/agentChoices.js";
 import type { OverviewSelection } from "../agentOverview/contract.js";
 
 /** The card fields a launcher prefill may read. */
@@ -9,15 +10,6 @@ export type LauncherPrefill = {
   readonly agentKey: string;
   readonly directory: string;
   readonly sourceChatId?: string;
-};
-
-export type LauncherCatalogEntry = {
-  readonly agentKey: string;
-  readonly displayName: string;
-  /** Truthful argv summary for the option tooltip (host-provided text). */
-  readonly title?: string;
-  /** One-line card description; unlike `title` it omits the agent key. */
-  readonly description?: string;
 };
 
 /** Captured once when the launcher opens; later snapshots never move it. */

@@ -4,6 +4,9 @@
 
 import type { ChatViewState } from "./chatViewState.js";
 import type { createChildStrip } from "./childStrip.js";
+import type { InteractionCapabilities } from "./interactionForms.js";
+import { createReviewPanel } from "./reviewPanel.js";
+import type { ViewPreferences } from "./viewPreferences.js";
 
 export function disposeAnchorReporter(viewState: ChatViewState): void {
   if (viewState.handles.anchorScroll !== null) viewState.handles.anchorScroll.element.removeEventListener("scroll", viewState.handles.anchorScroll.listener);
@@ -17,6 +20,36 @@ export function disposeJumpToLatest(viewState: ChatViewState): void {
   viewState.handles.jumpToLatest = null;
 }
 
+/** The review of the timeline that was just mounted, for both shells. */
+export function mountReviewPanel(
+  ctx: {
+    viewState: ChatViewState;
+    capabilities: InteractionCapabilities;
+    viewPrefs: ViewPreferences;
+    emit(command: string, extra?: Record<string, unknown>): void;
+  },
+  at: { middle: HTMLElement; timeline: HTMLElement; scope: string; directory: string | undefined; restoreFocus(): void },
+): void {
+  const { viewState, capabilities, viewPrefs } = ctx;
+  const chatId = (): string => viewState.session.currentChatId;
+  const { permissionPending, pendingElicitations } = viewState.interactions;
+  viewState.handles.reviewPanel = createReviewPanel(at.middle, {
+    toolItems: () => viewState.handles.timelineView?.toolItems() ?? [],
+    directory: at.directory,
+    transcript: at.timeline,
+    restoreFocus: at.restoreFocus,
+    row: {
+      chatId, scope: () => at.scope, prefs: viewPrefs,
+      presentation: capabilities.presentation,
+      hostDiffReview: capabilities.hostDiffReview,
+      emit: intent => {
+        if (intent.t === "review-diff") ctx.emit("tool/review-diff", { chatId: chatId(), toolCallId: intent.toolCallId, diffIndex: intent.diffIndex });
+      },
+    },
+  });
+  viewState.handles.reviewPanel.setWaiting(permissionPending.length + pendingElicitations.length > 0);
+}
+
 export function tearDownChatView(
   viewState: ChatViewState,
   childStrip: ReturnType<typeof createChildStrip>,
@@ -26,6 +59,10 @@ export function tearDownChatView(
   viewState.handles.timelineView?.dispose();
   viewState.handles.timelineView = null;
   disposeJumpToLatest(viewState);
+  viewState.handles.reviewPanel?.dispose();
+  viewState.handles.reviewPanel = null;
+  viewState.handles.promptSearch?.dispose();
+  viewState.handles.promptSearch = null;
   viewState.handles.visibilityControls?.dispose();
   viewState.handles.visibilityControls = null;
   childStrip.disposeChildStrip();

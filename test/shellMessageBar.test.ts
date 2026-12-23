@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createEscapeStack } from "../src/webapp/escapeStack.js";
 import { severityByChat } from "../src/webapp/messagePointers.js";
 import { statusMessage } from "../src/webview/legacyMessages.js";
-import { LOCAL_KEYS } from "../src/webapp/localMessages.js";
+import { LOCAL_KEYS } from "../src/client/localMessages.js";
 import { createMemoryDismissalStore } from "./support/memoryDismissals.js";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
 import type { MessageFrame, PublishTarget } from "../src/messages/messageCenter.js";

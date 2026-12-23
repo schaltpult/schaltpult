@@ -26,6 +26,8 @@ export type HistoryEntry = {
   firstPrompt?: string;
   createdAt: number;
   lastActiveAt: number;
+  /** The user keeps this chat at the top of the list. */
+  pinned?: true;
 };
 
 export type UpsertInput = {
@@ -73,13 +75,15 @@ export type HistoryStore = {
   upsert(input: UpsertInput): void;
   /** Bump lastActiveAt only (debounced; no-op for an unknown session). */
   activity(agentName: string, cwd: string, sessionId: string): void;
+  /** Pin or unpin one session; no activity of it. */
+  pin(agentName: string, cwd: string, sessionId: string, pinned: boolean): void;
   /** Remove one row (local-only Forget Session). */
   forget(agentName: string, cwd: string, sessionId: string): void;
   /** Prune local entries absent from a clean sweep's page union.
    * Returns the number pruned; a no-op when any flag is false or nothing
    * local matches the (agentName, cwd) pair. */
   reconcile(input: ReconcileInput): number;
-  /** Enforce the 50/agentName cap (also runs inside upsert). */
+  /** Enforce the 50/agentName cap (also runs inside upsert); pinned ones stay. */
   prune(): void;
   entriesFor(agentName: string, cwd: string): HistoryEntry[];
   /** Rung 3: exact (agentName, cwd, sessionId) entry lookup. */
@@ -103,6 +107,7 @@ function isEntry(v: unknown): v is HistoryEntry {
     typeof e.sessionId === "string" &&
     (e.title === undefined || typeof e.title === "string") &&
     (e.firstPrompt === undefined || typeof e.firstPrompt === "string") &&
+    (e.pinned === undefined || e.pinned === true) &&
     typeof e.createdAt === "number" &&
     typeof e.lastActiveAt === "number"
   );
@@ -190,6 +195,16 @@ export function createHistoryStore(state: WorkspaceStateLike, deps: HistoryStore
       entries[i] = { ...entries[i], lastActiveAt: now() };
       schedule();
     },
+    pin(agentName, cwd, sessionId, pinned) {
+      if (indexOf(agentName, cwd, sessionId) < 0) {
+        if (!pinned) return;
+        this.upsert({ agentName, cwd, sessionId });
+      }
+      const i = indexOf(agentName, cwd, sessionId);
+      const { pinned: _, ...entry } = entries[i]!;
+      entries[i] = pinned ? { ...entry, pinned: true } : entry;
+      schedule();
+    },
     forget(agentName, cwd, sessionId) {
       const i = indexOf(agentName, cwd, sessionId);
       if (i < 0) return;
@@ -209,12 +224,13 @@ export function createHistoryStore(state: WorkspaceStateLike, deps: HistoryStore
     },
     prune() {
       const byAgent = new Map<string, HistoryEntry[]>();
+      const keep = new Set<HistoryEntry>();
       for (const e of entries) {
+        if (e.pinned === true) { keep.add(e); continue; }
         const list = byAgent.get(e.agentName) ?? [];
         list.push(e);
         byAgent.set(e.agentName, list);
       }
-      const keep = new Set<HistoryEntry>();
       for (const list of byAgent.values()) {
         list.sort((a, b) => a.createdAt - b.createdAt);
         for (const e of list.slice(-MAX_ENTRIES_PER_AGENT)) keep.add(e);
@@ -261,6 +277,10 @@ export type HistoryRecorder = {
   onActivity(agentName: string, cwd: string, sessionId: string): void;
   /** A session-gone load/resume prunes the local entry. */
   forget?(agentName: string, cwd: string, sessionId: string): void;
+  onPin?(agentName: string, cwd: string, sessionId: string, pinned: boolean): void;
+  isPinned?(agentName: string, cwd: string, sessionId: string): boolean;
+  /** A prompt went out to the agent. */
+  onPrompt?(agentName: string, cwd: string, sessionId: string, text: string): void;
   /** Rung 3: persisted-title read for the overview projection. */
   titleOf?(agentName: string, cwd: string, sessionId: string): string | undefined;
 };

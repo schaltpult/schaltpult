@@ -7,7 +7,7 @@
 // root and any child render the gate was not observed on are inert, and each
 // (chat, child) pair keeps its own posted floor.
 import assert from "node:assert/strict";
-import { createAckGate, eligible, type Ack, type AckGate, type AckInputs } from "../src/webapp/ackGate.js";
+import { createAckGate, eligible, type Ack, type AckGate, type AckInputs } from "../src/client/ackGate.js";
 
 const base: AckInputs = {
   documentVisible: true,

@@ -15,6 +15,10 @@ description: Common problems with spawning agents, handshakes, sign-in, history 
 - The server log goes to the terminal running `npm run start:web` (stderr). Change **Settings → Logging → Log level** (`error`, `warn`, `info` default, or `debug`); it is global-only and applies immediately.
 - The **Diagnostics** drawer — from the header, or the icon strip at narrow widths — shows the project's launch, handshake, stderr and crash events. Its traffic toggle starts live raw JSON-RPC capture in the drawer; raw frames can contain sensitive content, are not saved and turn off when the server restarts.
 
+### Terminal client
+
+- The log of the client and of the server that it starts is `~/.local/state/schaltpult/tui.log`.
+
 ## Agent fails to spawn ("spawn ENOENT")
 
 - The `command` in your agent definition is resolved from VS Code's environment, not an interactive login shell. A command installed through a version manager (nvm, mise, ...) may be missing when VS Code was launched from the desktop.

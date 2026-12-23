@@ -3,6 +3,7 @@
 // stay there and the helpers both share are exported from it.
 
 import type { SettledElicitationCard, SettledPermissionCard } from "../wire/protocol.js";
+import { elicitationOutcome, permissionReceipt } from "../presentation/interactionReceipts.js";
 import { icon } from "./icons.js";
 import { h } from "./dom.js";
 import { appendPermissionBody } from "./permissionCardParts.js";
@@ -23,18 +24,12 @@ export function buildSettledPermissionCard(
     // buttons and their chosen state stay in the tree (visually hidden).
     card.dataset.presentation = "refreshed";
     card.dataset.kind = String(c.toolKind ?? "other");
-    const chosen = c.options.find((option) => option.optionId === c.chosenOptionId);
-    const rejected = chosen !== undefined && chosen.kind.startsWith("reject");
-    const cancelled = c.outcome === "cancelled";
-    card.dataset.outcome = cancelled ? "cancelled" : rejected ? "rejected" : "allowed";
+    const { outcome, text: receiptText } = permissionReceipt(c);
+    card.dataset.outcome = outcome;
     const receipt = h("div", "permission-receipt");
-    receipt.append(icon(cancelled || rejected ? "x" : "check", 16));
+    receipt.append(icon(outcome === "allowed" ? "check" : "x", 16));
     const text = h("span", "permission-receipt-text");
-    const verb = cancelled ? "Cancelled" : rejected ? "Rejected" : "Allowed";
-    // The option buttons are visually hidden; name the choice when it says
-    // more than the verb does ("Allow always").
-    const choice = chosen === undefined || /^(allow|reject)$/i.test(chosen.name) ? "" : ` (${chosen.name})`;
-    text.textContent = `${verb} · ${c.title}${choice}`;
+    text.textContent = receiptText;
     receipt.appendChild(text);
     card.appendChild(receipt);
     // The audit keeps what was approved: affected locations and the raw input
@@ -95,11 +90,7 @@ export function buildSettledElicitationCard(c: SettledElicitationCard): HTMLElem
     return card;
   }
   const footer = h("div", "frozen-line");
-  const outcome = c.outcome === "accept" ? "Answered"
-    : c.outcome === "decline" ? "Declined"
-    : c.outcome === "cancel" ? "Cancelled"
-    : "Cancelled";
-  footer.textContent = outcome;
+  footer.textContent = elicitationOutcome(c);
   card.appendChild(footer);
   if (c.finished === true) {
     const finished = h("div", "frozen-line");

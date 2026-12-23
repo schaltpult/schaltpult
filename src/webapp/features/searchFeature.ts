@@ -12,8 +12,9 @@ import { matchSummary, searchOverview, type SearchHit } from "../../agentOvervie
 import type { EscapeStack } from "../escapeStack.js";
 import { focusableIn } from "../focusable.js";
 import { createPendingRequestsStrip } from "../pendingRequestsStrip.js";
-import { cardById, type ShellController } from "../shell.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import { cardById } from "../../client/overviewLookup.js";
+import type { ShellController } from "../shell.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 type State = "connecting" | "authorized" | "unauthorized" | "disconnected";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `closeLauncher` is the launcher feature's close; the strip is

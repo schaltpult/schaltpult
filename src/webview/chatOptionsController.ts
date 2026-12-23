@@ -3,7 +3,6 @@
 // failures. Reads the live favorites/background lets through port getters.
 
 import { buildPanelLite, buildStatusBar, updateStatusBarControls, updateStatusBarStats, type StatusBarState } from "./statusBar.js";
-import { LEGACY_MODE_OPTION_ID } from "../domain/acpProjection.js";
 import type { FieldRef } from "../messages/model.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
 import type { createChatViewState } from "./chatViewState.js";
@@ -88,34 +87,6 @@ function refreshStatusBar(): void {
 function refreshStatusBarStats(): void {
   const existing = findIdOr("status-bar");
   if (existing) updateStatusBarStats(existing, viewState.session.currentUsage);
-}
-
-/** Authoritative wins: a pending pick whose value the host now reports is
- * confirmed; other picks stay pending until their own push or an error. */
-function reconcilePendingPicks(): void {
-  for (const configId of Object.keys(viewState.session.pendingPicks)) {
-    const allowed = allowedValuesFor(configId);
-    // Stale pick: its option (or the picked value) vanished from the push.
-    if (allowed === null || !allowed.values.includes(viewState.session.pendingPicks[configId])) {
-      delete viewState.session.pendingPicks[configId];
-      continue;
-    }
-    const current = allowed.current;
-    if (current !== undefined && current === viewState.session.pendingPicks[configId]) delete viewState.session.pendingPicks[configId];
-  }
-}
-
-/** The values a configId may take in the latest host push (null when the
- * option no longer exists). */
-function allowedValuesFor(configId: string): { values: string[]; current?: string } | null {
-  if (viewState.session.sessionOptions?.source === "configOptions") {
-    const option = viewState.session.sessionOptions.options.find((o) => o.id === configId);
-    return option === undefined ? null : { values: option.values.map((v) => v.value), current: option.currentValue };
-  }
-  if (viewState.session.sessionOptions?.source === "modes" && configId === LEGACY_MODE_OPTION_ID) {
-    return { values: viewState.session.sessionOptions.available.map((m) => m.id), current: viewState.session.sessionOptions.currentId ?? undefined };
-  }
-  return null;
 }
 
 function openOptionsPanel(): void {
@@ -203,8 +174,6 @@ function updateOptionsView(): void {
     applyOptimisticPick,
     refreshStatusBar,
     refreshStatusBarStats,
-    reconcilePendingPicks,
-    allowedValuesFor,
     openOptionsPanel,
     retireFieldFailures,
     closeOptionsPanel,

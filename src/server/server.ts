@@ -11,7 +11,10 @@ import { dirname, join } from "node:path";
 import { createViewChannel } from "./channel.js";
 import { createProjectRuntimes, createShutdownCoordinator } from "./projects.js";
 import { openSessionRefsOf } from "../sessionTree/model.js";
-import { createProjectCatalog, resolveStateDir } from "./projectCatalog.js";
+import { createProjectCatalog } from "./projectCatalog.js";
+import { resolveStateDir } from "../util/stateDir.js";
+import { answerLocalSignIn, LOCAL_SIGN_IN_PATH, newLocalKey, type LocalServerRecord } from "../util/localServer.js";
+import { announceLocalServer } from "./localServerRecord.js";
 import { drainStartedWrites, latchWritesUnder, type StateDirInput } from "./agentDefinitionStoreSupport.js";
 import { createServerReset, resetLatchDirs, resetTargets } from "./resetAll.js";
 import { defaultConfigPath } from "./config.js";
@@ -85,6 +88,8 @@ export interface ServerOptions {
   now?: () => number;
   /** Rebind retry window for a restarted process (EADDRINUSE only). */
   listenRetryMs?: number;
+  /** Let clients of the same user find and join this server through its state directory. */
+  announceLocal?: boolean;
   /** Reset-all process hooks (the standalone entry supplies them). Absent: the
    * reset runs, then `restart` fails and the server is reported stopped. */
   resetHooks?: {
@@ -137,6 +142,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       const entry = agentDefinitions.forSpawn(projectId).find((candidate) => candidate.name === agentName);
       return entry === undefined ? undefined : agentProtocolFingerprint(entry.agentDefinition);
     },
+    savesPrompts: projectId => resolveSettings(projectId).promptHistory.value === "save",
   });
   // One pure resolver over the two durable layers.
   const resolveSettings = (projectId: string | undefined): EffectiveSettings => resolveEffectiveSettings({
@@ -148,7 +154,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   void settings.load().then(() => { settingsWiring.applyStoredLogLevel(); });
   void modelFavorites.load();
   void messageDismissals.load();
-  void historyDocuments.load();
+  // A setting edited by hand while no server ran applies at the start.
+  void Promise.all([historyDocuments.load(), settings.load(), configuration.load()]).then(() => historyDocuments.applyPromptSetting());
   // Consent is loaded once, before listen; every runtime's store is a
   // view over the same committed document, so neither the channel nor the
   // service can observe a partially loaded grant set.
@@ -315,6 +322,17 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       if (!session) { send(401, '{"error":"unauthorized"}'); return; }
       res.setHeader("Set-Cookie", sessionSetCookie(session));
       send(200, '{"ok":true}');
+  } };
+  // Only the process that published its record answers; see localServerRecord.ts.
+  let localRecord: LocalServerRecord | undefined;
+  routes[`POST ${LOCAL_SIGN_IN_PATH}`] = { access: "bootstrap", handler: async ({ req, res, send }) => {
+      const buffer = await readBoundedBody(req, 1024);
+      let body: unknown;
+      try { body = JSON.parse(buffer?.toString("utf8") ?? ""); } catch { send(400, '{"error":"invalid request"}'); return; }
+      const proof = localRecord === undefined ? undefined : answerLocalSignIn(localRecord, body);
+      if (proof === undefined) { send(401, '{"error":"unauthorized"}'); return; }
+      res.setHeader("Set-Cookie", sessionSetCookie(auth.localSession()));
+      send(200, JSON.stringify({ ok: true, proof }));
   } };
   routes["POST /api/logout"] = { access: "session", handler: ({ res, send }) => {
       auth.revoke(); channel.revoke(); res.setHeader("Set-Cookie", sessionClearCookie());
@@ -503,7 +521,10 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
           expectedRevision: request.expectedRevision,
         });
       },
-      refreshInactivity: projectId => ports.refreshInactivity(projectId),
+      refreshInactivity: projectId => {
+        ports.refreshInactivity(projectId);
+        historyDocuments.applyPromptSetting();
+      },
     },
     reportFor,
     ...(options.cloneTicketTtlMs === undefined ? {} : { cloneTicketTtlMs: options.cloneTicketTtlMs }),
@@ -551,6 +572,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     reset,
     /** In-memory auth state for the restart handoff; never logged. */
     authHandoff: () => auth.handoff(),
+    /** Accept clients that prove they can read this record. */
+    admitLocal: (record: LocalServerRecord) => { localRecord = record; },
     /** The per-project host MessageCenters; producers raise through it (3A: tests only). */
     messageCenters,
     /** Saved dismissals seam for restart tests; not an HTTP surface. */
@@ -582,5 +605,21 @@ export async function startStandalone(input: ServerOptions) {
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("listener unavailable");
   const urlHost = options.host === "0.0.0.0" || options.host === "::" ? "127.0.0.1" : (options.host ?? "127.0.0.1");
-  return { server, url: `http://${urlHost.includes(":") ? `[${urlHost}]` : urlHost}:${address.port}/#${server.bootstrapToken}`, dispose: () => new Promise<void>((resolve, reject) => { server.disposeChannels(); server.closeAllConnections(); server.close(err => err ? reject(err) : resolve()); }) };
+  const origin = `http://${urlHost.includes(":") ? `[${urlHost}]` : urlHost}:${address.port}`;
+  let withdraw = async (): Promise<void> => {};
+  if (options.announceLocal === true) {
+    const record = { origin: new URL(origin).origin, key: newLocalKey() };
+    server.admitLocal(record);
+    const announcement = await announceLocalServer(options.stateDir ?? resolveStateDir(process.env), record);
+    withdraw = announcement.withdraw;
+    if (announcement.warning !== undefined) server.log.warn(`server: ${announcement.warning}`);
+  }
+  return {
+    server,
+    url: `${origin}/#${server.bootstrapToken}`,
+    dispose: async () => {
+      await withdraw();
+      await new Promise<void>((resolve, reject) => { server.disposeChannels(); server.closeAllConnections(); server.close(err => err ? reject(err) : resolve()); });
+    },
+  };
 }

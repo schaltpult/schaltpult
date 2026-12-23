@@ -415,86 +415,6 @@
         },
         "children": [
          {
-          "i": 29,
-          "tag": "button",
-          "id": "strip-running",
-          "cls": "",
-          "text": "",
-          "title": "Running agents",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": "button",
-          "dataset": {},
-          "attrs": {
-           "aria-label": "Running agents"
-          },
-          "children": [
-           {
-            "i": 30,
-            "tag": "svg",
-            "id": "",
-            "cls": "",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "viewBox": "0 0 24 24",
-             "width": "16",
-             "height": "16",
-             "fill": "none",
-             "stroke": "currentColor",
-             "stroke-width": "1.75",
-             "stroke-linecap": "round",
-             "stroke-linejoin": "round",
-             "aria-hidden": "true",
-             "focusable": "false",
-             "class": "acp-icon"
-            },
-            "children": [
-             {
-              "i": 31,
-              "tag": "path",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "d": "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
-              },
-              "children": []
-             }
-            ]
-           },
-           {
-            "i": 32,
-            "tag": "span",
-            "id": "strip-label",
-            "cls": "",
-            "text": "Running",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "aria-hidden": "true"
-            },
-            "children": []
-           }
-          ]
-         },
-         {
           "i": 21,
           "tag": "button",
           "id": "strip-agents",
@@ -629,6 +549,86 @@
             "id": "strip-label",
             "cls": "",
             "text": "Agents",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "aria-hidden": "true"
+            },
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 29,
+          "tag": "button",
+          "id": "strip-running",
+          "cls": "",
+          "text": "",
+          "title": "Running agents",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": "button",
+          "dataset": {},
+          "attrs": {
+           "aria-label": "Running agents"
+          },
+          "children": [
+           {
+            "i": 30,
+            "tag": "svg",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "viewBox": "0 0 24 24",
+             "width": "16",
+             "height": "16",
+             "fill": "none",
+             "stroke": "currentColor",
+             "stroke-width": "1.75",
+             "stroke-linecap": "round",
+             "stroke-linejoin": "round",
+             "aria-hidden": "true",
+             "focusable": "false",
+             "class": "acp-icon"
+            },
+            "children": [
+             {
+              "i": 31,
+              "tag": "path",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "d": "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+              },
+              "children": []
+             }
+            ]
+           },
+           {
+            "i": 32,
+            "tag": "span",
+            "id": "strip-label",
+            "cls": "",
+            "text": "Running",
             "title": "",
             "placeholder": "",
             "hidden": false,
@@ -1295,6 +1295,97 @@
         ]
        },
        {
+        "i": 66,
+        "tag": "section",
+        "id": "agents-region",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": null,
+        "type": null,
+        "dataset": {
+         "region": "agents"
+        },
+        "attrs": {
+         "aria-labelledby": "agents-heading"
+        },
+        "children": [
+         {
+          "i": 67,
+          "tag": "div",
+          "id": "",
+          "cls": "region-head",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 68,
+            "tag": "h2",
+            "id": "agents-heading",
+            "cls": "",
+            "text": "Agents",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 69,
+          "tag": "div",
+          "id": "",
+          "cls": "region-body",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {
+           "role": "agents-mount"
+          },
+          "attrs": {},
+          "children": []
+         }
+        ]
+       },
+       {
+        "i": 70,
+        "tag": "div",
+        "id": "rail-split",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": 0,
+        "type": null,
+        "dataset": {},
+        "attrs": {
+         "role": "separator",
+         "aria-orientation": "horizontal",
+         "aria-label": "Resize agents and running agents",
+         "aria-valuemin": "160",
+         "aria-valuemax": "160",
+         "aria-valuenow": "6",
+         "aria-valuetext": "6 pixels"
+        },
+        "children": []
+       },
+       {
         "i": 71,
         "tag": "section",
         "id": "running-region",
@@ -1604,97 +1695,6 @@
           "type": null,
           "dataset": {
            "role": "running-mount"
-          },
-          "attrs": {},
-          "children": []
-         }
-        ]
-       },
-       {
-        "i": 70,
-        "tag": "div",
-        "id": "rail-split",
-        "cls": "",
-        "text": "",
-        "title": "",
-        "placeholder": "",
-        "hidden": false,
-        "tabIndex": 0,
-        "type": null,
-        "dataset": {},
-        "attrs": {
-         "role": "separator",
-         "aria-orientation": "horizontal",
-         "aria-label": "Resize running agents and agents",
-         "aria-valuemin": "160",
-         "aria-valuemax": "160",
-         "aria-valuenow": "6",
-         "aria-valuetext": "6 pixels"
-        },
-        "children": []
-       },
-       {
-        "i": 66,
-        "tag": "section",
-        "id": "agents-region",
-        "cls": "",
-        "text": "",
-        "title": "",
-        "placeholder": "",
-        "hidden": false,
-        "tabIndex": null,
-        "type": null,
-        "dataset": {
-         "region": "agents"
-        },
-        "attrs": {
-         "aria-labelledby": "agents-heading"
-        },
-        "children": [
-         {
-          "i": 67,
-          "tag": "div",
-          "id": "",
-          "cls": "region-head",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 68,
-            "tag": "h2",
-            "id": "agents-heading",
-            "cls": "",
-            "text": "Agents",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           }
-          ]
-         },
-         {
-          "i": 69,
-          "tag": "div",
-          "id": "",
-          "cls": "region-body",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {
-           "role": "agents-mount"
           },
           "attrs": {},
           "children": []

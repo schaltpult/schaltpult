@@ -6,7 +6,7 @@
 import { h } from "./dom.js";
 import { buildPanelLite } from "./statusBar.js";
 import { cssEscape } from "./cssEscape.js";
-import { createHostMessageFeed } from "./hostMessages.js";
+import { createHostMessageFeed } from "../client/hostMessages.js";
 import { createMessageBarHandle, type MessageBarHandle } from "./messageView.js";
 import type { FieldRef, MessageAnchor, UserMessage } from "../messages/model.js";
 import { OPEN_CHAT_ACTION_ID, chatOfMessage } from "../messages/messageActions.js";
@@ -65,10 +65,6 @@ function keepBarLast(): void {
   if (!ownBar) return;
   const element = messages.element;
   if (element.parentElement !== root || element.nextElementSibling !== null) root.appendChild(element);
-}
-
-function isLivePhase(phase: string): boolean {
-  return phase === "running" || phase === "cancelRequested";
 }
 
 function barView(): BarView {
@@ -224,7 +220,6 @@ const unbindMessages = messages.bind({
     now,
     raise,
     keepBarLast,
-    isLivePhase,
     rowIn,
     appendNoticeRow,
     raiseRecord,

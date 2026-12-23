@@ -31,8 +31,6 @@ function setup(): {
   resumeEnded.hidden = true;
   chatBody.append(chatMount, rejectedWork);
   env.root.append(chatBody);
-  const chat = new Element("section");
-  env.root.append(chat);
 
   const session = {
     selection: { kind: "absent" as const },
@@ -66,16 +64,17 @@ function setup(): {
 
   const viewModule = loadWebviewModule(
     env.context,
-    join(__dirname, "..", "src", "webapp", "features", "viewPresentationFeature.js"),
+    join(__dirname, "..", "src", "client", "viewPresentation.js"),
   ) as { createViewPresentationFeature(ctx: Record<string, unknown>): ViewPresentationFeature };
   const view = viewModule.createViewPresentationFeature({
-    shell: { regions: { chat, resumeEnded } },
+    showChatSurface: () => {},
+    display: () => undefined,
+    clearEndedSurfaces: () => {},
     navigation: { accepts: () => true, settle: () => {} },
     chatMount: { switchRoot: () => {}, ensure: () => {}, consumeFocusAfterSwitch: () => {}, applyRestoredDraft: () => {} },
     ack: { beginPresentation: () => {}, forgetDisplayedChild: () => {}, scheduleMeasure: () => {} },
     launcher: { setStarting: () => {}, conversationPresented: () => {}, clearPendingPrompt: () => {} },
     stop,
-    receipts: { clearResumeEnded: () => {} },
     failed: { onChatPresented: () => {} },
     projects: { renderRecents: () => {} },
     chatView: () => ({}),

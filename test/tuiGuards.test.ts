@@ -1,0 +1,115 @@
+// Small rules of the terminal client that need no server.
+
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TuiMouseEvent } from "@earendil-works/pi-tui";
+import type { TuiClient } from "../src/tui/client.js";
+import { historyPage } from "../src/tui/agentRows.js";
+import { createCompletion } from "../src/tui/completion.js";
+import { readDesktopImage } from "../src/tui/desktopClipboard.js";
+import { createFailedWork } from "../src/tui/failedWork.js";
+import { START_LOCK_FILE, takeStartLock } from "../src/tui/startLock.js";
+import { createTheme } from "../src/tui/theme.js";
+import { PromptPanel } from "../src/tui/views/promptPanel.js";
+
+describe("terminal client guards", () => {
+  it("a click cannot answer a question that has just appeared, also without the focus", () => {
+    let now = 1000;
+    let answered = 0;
+    let key = "first";
+    const panel = new PromptPanel({
+      theme: createTheme({}), now: () => now, maxHeight: () => 10,
+      model: () => ({ key, title: "Permission", rows: [{ kind: "choice", label: "Allow", run: () => { answered++; } }] }),
+    });
+    const click = (): void => { panel.handleMouse({ type: "click", button: "left", x: 0, y: 1 } as TuiMouseEvent); };
+    panel.render(80);
+    click();
+    assert.equal(answered, 0);
+    now += 400;
+    click();
+    assert.equal(answered, 1);
+    key = "second";
+    panel.render(80);
+    click();
+    assert.equal(answered, 1);
+  });
+
+  it("only one client has the start lock, and one left behind does not block", () => {
+    const directory = mkdtempSync(join(tmpdir(), "schaltpult-lock-"));
+    const path = join(directory, START_LOCK_FILE);
+    try {
+      const unlock = takeStartLock(directory);
+      assert.ok(unlock);
+      assert.equal(takeStartLock(directory), undefined);
+      unlock();
+      assert.equal(existsSync(path), false);
+      for (const [content, old] of [["2147483647 dead", false], [`${process.pid} old`, true]] as const) {
+        writeFileSync(path, content);
+        if (old) utimesSync(path, new Date(0), new Date(0));
+        assert.equal(takeStartLock(directory), undefined);
+        const next = takeStartLock(directory);
+        assert.ok(next, content);
+        next();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("completion lists only directories that a listing has shown", async () => {
+    const asked: string[] = [];
+    const files: Record<string, { name: string; path: string; kind: "dir" | "file" }[]> = {
+      "": [{ name: "src", path: "src", kind: "dir" }], src: [{ name: "tui", path: "src/tui", kind: "dir" }], "src/tui": [{ name: "app.ts", path: "src/tui/app.ts", kind: "file" }],
+    };
+    const completion = createCompletion({ commands: () => [], listFiles: async directory => { asked.push(directory); return (files[directory] ?? []) as never; } });
+    const complete = (text: string) => completion.getSuggestions([text], 0, text.length, { signal: new AbortController().signal } as never);
+    assert.equal(await complete("add @types/node"), null);
+    assert.deepEqual(asked, [""]);
+    assert.equal((await complete("read @src/tui/ap"))?.items.length, 1);
+    assert.deepEqual(asked, ["", "src", "src/tui"]);
+  });
+
+  it("the saved sessions stop loading when the list has arrived empty", () => {
+    let history: { rows: [] } | undefined;
+    const page = historyPage({ history: () => history } as unknown as TuiClient, createTheme({}), { close() {}, copy() {} });
+    const empty = page.empty as () => string;
+    assert.equal(empty(), "Loading…");
+    history = { rows: [] };
+    assert.equal(empty(), "This project has no agents.");
+  });
+
+  it("tells a too large clipboard image, a silent program and no image apart", async () => {
+    const node = (code: string, timeoutMs?: number) => readDesktopImage({ command: process.execPath, args: ["-e", code] }, 1000, timeoutMs);
+    assert.equal((await node("process.stdout.write('x'.repeat(1000))"))?.length, 1000);
+    assert.ok((await node("process.stdout.write('x'.repeat(200000))"))!.length > 1000);
+    assert.equal(await node("process.exit(1)"), undefined);
+    await assert.rejects(node("setTimeout(() => {}, 20000)", 200), /gave no answer/);
+    await assert.rejects(readDesktopImage({ command: "schaltpult-no-such-program", args: [] }, 1000), /is not installed/);
+  });
+
+  it("an undelivered message is asked for once after a reconnect, and a gone chat is named", () => {
+    const posted: Record<string, unknown>[] = [];
+    const told: string[] = [];
+    const failed = createFailedWork({ chatId: () => "c1", post: message => { posted.push(message); }, recovered() {}, tell: text => { told.push(text); }, changed() {} });
+    const receive = (frame: Record<string, unknown>): void => failed.frames.get(frame.t as string)!.handle({ chatId: "c1", ...frame });
+    const rows = [{ itemId: "i1", sequence: 1, text: "hello", attachments: [], outcome: "failed" }];
+    receive({ t: "failed-work", rows });
+    failed.recover("i1");
+    failed.recover("i1");
+    assert.equal(posted.length, 1);
+    const { recoveryId } = posted[0]!;
+    failed.socketClosed();
+    receive({ t: "failed-work", rows, live: true });
+    assert.equal(posted.length, 1, "only the snapshot asks");
+    receive({ t: "failed-work", rows });
+    receive({ t: "failed-work", rows });
+    assert.deepEqual(posted.slice(1), [{ command: "failed/recovery-state", chatId: "c1", recoveryId }]);
+    receive({ t: "failed-work-outcome", kind: "pending", recoveryId, itemId: "i1" });
+    assert.equal(failed.first()?.busy, true);
+    receive({ t: "failed-work-outcome", kind: "refused", reason: "not-presented", recoveryId, itemId: "i1" });
+    assert.equal(failed.first()?.busy, false);
+    assert.deepEqual(told, ["That conversation is no longer open. The failed message is still listed."]);
+  });
+});

@@ -12,7 +12,7 @@ declare function acquireVsCodeApi(): VsCodeApi;
 
 const vscode = acquireVsCodeApi();
 mountChatView({
-  capabilities: { ...CHAT_PRESENTATION, ...VSCODE_DIFF_REVIEW },
+  capabilities: { ...CHAT_PRESENTATION, ...VSCODE_DIFF_REVIEW, messageEditor: true },
   root: document.getElementById("app")!,
   bridge: {
     post: (message) => vscode.postMessage(message),

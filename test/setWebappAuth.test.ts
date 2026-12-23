@@ -10,7 +10,7 @@ import {
   verifyPassword,
   type AuthCredential,
 } from "../src/server/authFile.js";
-import { until } from "./support/ticks.js";
+import { untilTime } from "./support/ticks.js";
 
 const PASSWORD = "CorrectHorseBatteryStaple";
 
@@ -268,15 +268,15 @@ describe("set-webapp-auth setup command", () => {
       let text = "";
       output.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); });
       const task = runSetWebappAuth({ path, input, output });
-      await until(() => text.includes("Username: "), "username prompt");
+      await untilTime(() => text.includes("Username: "), 5_000, "username prompt");
       const before = text.length;
       input.write("x\u007f");
-      await until(() => text.slice(before).includes("Username: "), "username backspace refresh");
+      await untilTime(() => text.slice(before).includes("Username: "), 5_000, "username backspace refresh");
       assert.equal(text.includes("> "), false, "readline's default prompt is never rendered");
       input.write("alice\n");
-      await until(() => text.includes("Password: "), "password prompt");
+      await untilTime(() => text.includes("Password: "), 5_000, "password prompt");
       input.write(`${PASSWORD}\n`);
-      await until(() => text.includes("Confirm password: "), "confirm prompt");
+      await untilTime(() => text.includes("Confirm password: "), 5_000, "confirm prompt");
       input.write(`${PASSWORD}\n`);
       assert.equal(await task, true);
       assert.equal(text.includes(PASSWORD), false, "the password is never echoed");
@@ -292,10 +292,10 @@ describe("set-webapp-auth setup command", () => {
       let text = "";
       output.on("data", (chunk: Buffer) => { text += chunk.toString("utf8"); });
       const task = runSetWebappAuth({ path, input, output });
-      await until(() => text.includes("Overwrite? [y/N] "), "overwrite prompt");
+      await untilTime(() => text.includes("Overwrite? [y/N] "), 5_000, "overwrite prompt");
       const before = text.length;
       input.write("x\u007f");
-      await until(() => text.slice(before).includes("Overwrite? [y/N] "), "overwrite backspace refresh");
+      await untilTime(() => text.slice(before).includes("Overwrite? [y/N] "), 5_000, "overwrite backspace refresh");
       assert.equal(text.includes("> "), false, "readline's default prompt is never rendered");
       input.write("n\n");
       assert.equal(await task, false);

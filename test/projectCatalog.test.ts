@@ -10,7 +10,8 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } f
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createProjectRuntimes } from "../src/server/projects.js";
-import { createProjectCatalog, resolveStateDir } from "../src/server/projectCatalog.js";
+import { createProjectCatalog } from "../src/server/projectCatalog.js";
+import { resolveStateDir } from "../src/util/stateDir.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
 import { noopLog } from "../src/util/log.js";

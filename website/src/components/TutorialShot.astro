@@ -3,7 +3,7 @@ import { Image, getImage } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
 
 interface Props {
-  surface: 'webapp' | 'vscode';
+  surface: 'webapp' | 'vscode' | 'tui';
   id: string;
   title: string;
 }
@@ -44,7 +44,7 @@ if (dark || light) {
 
 {
   darkThumb && lightThumb ? (
-    <figure class="tutorial-shot" data-tutorial-shot>
+    <figure class="tutorial-shot not-content" data-tutorial-shot>
       <button
         type="button"
         class="tutorial-shot-open"
@@ -94,8 +94,8 @@ if (dark || light) {
 <style is:global>
   .tutorial-shot {
     margin: 1rem 0 1.5rem;
-    border: 1px solid var(--sp-border);
-    border-radius: 8px;
+    border-radius: 14px;
+    background: var(--site-deep);
     overflow: hidden;
   }
   .tutorial-shot-open {
@@ -123,10 +123,8 @@ if (dark || light) {
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    padding: 8px 12px;
-    border-top: 1px solid var(--sp-border);
-    background: var(--sp-bg);
-    font-size: 12.5px;
+    padding: 12px 18px;
+    font-size: 14px;
     color: var(--sp-text-2);
   }
   .tutorial-shot-full {
@@ -139,11 +137,6 @@ if (dark || light) {
   }
   .tutorial-shot-full:hover {
     color: var(--sp-text);
-  }
-  /* Show only the variant that matches the active Starlight theme. */
-  :root[data-theme='light'] .tutorial-shot .shot-dark,
-  :root:not([data-theme='light']) .tutorial-shot .shot-light {
-    display: none;
   }
   .tutorial-shot-missing {
     margin: 1rem 0 1.5rem;

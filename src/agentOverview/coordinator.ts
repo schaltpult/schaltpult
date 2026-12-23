@@ -137,6 +137,7 @@ export type OverviewCoordinatorDeps = {
   agentDisplayName(agentName: string): string;
   /** §5.2 rung 3: persisted-title read port — exact
    * (agentName, cwd, sessionId) historyStore lookup, read-only. */
+  pinnedOf?(agentName: string, cwd: string, sessionId: string): boolean;
   historicalTitleOf?(agentName: string, cwd: string, sessionId: string): string | undefined;
   /** Hidden panel makes every chat — including the current one —
    * unread-eligible and blocks the unread clear. Default: visible. */
@@ -250,6 +251,8 @@ export type OverviewCoordinator = {
   /** Current OverviewSnapshot (computed on demand; equality-deduped rev). */
   snapshot(): OverviewSnapshot;
   subscribe(callback: (snapshot: OverviewSnapshot) => void): () => void;
+  /** A stored fact behind the cards changed (a pin): publish when it shows. */
+  refresh(): void;
   dispose(): void;
 };
 
@@ -328,6 +331,8 @@ export function createOverviewCoordinator(
   function permittedActionsOf(entry: ChatRegistryEntry): OverviewPermittedAction[] {
     const turn = entry.chat.state().turn.phase;
     const actions: OverviewPermittedAction[] = ["rename", "stop-and-close", "new-with-agent"];
+    // A pin is remembered for the session.
+    if (entry.chat.state().sessionId !== undefined && deps.pinnedOf !== undefined) actions.push("pin");
     if (turn === "running" || turn === "waiting" || turn === "cancelRequested") {
       actions.push("cancel-turn");
     }
@@ -407,6 +412,7 @@ export function createOverviewCoordinator(
         ...(userTitle !== undefined ? { userTitle } : {}),
         ...(sessionTitle !== undefined ? { sessionTitle } : {}),
         ...(historicalTitle !== undefined ? { historicalTitle } : {}),
+        pinned: state.sessionId !== undefined && deps.pinnedOf?.(entry.agentName, entry.cwd, state.sessionId) === true,
         ordinal: facts?.ordinal ?? ordinalOf(entry.chatId),
         unread: base.hasUnread(entry.chatId),
         hasDraft: base.draftOf(entry.chatId).length > 0,
@@ -1139,6 +1145,7 @@ export function createOverviewCoordinator(
       if (!realChildRowsOf(entry).some((r) => r.childId === childId)) return undefined;
       return entry.chat.cancelChildWork(childId);
     },
+    refresh: publish,
     snapshot: () => {
       publish();
       return lastSnapshot ?? { overviewRev, selection: { t: "none" }, cards: [], counts: { open: 0 } };

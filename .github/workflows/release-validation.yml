@@ -7,10 +7,9 @@
 # Windows acceptance stays PENDING until a real run reports results.
 name: Release Validation
 
+# Started by hand only; pushes do not run the tests.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 
 jobs:
   release-linux:

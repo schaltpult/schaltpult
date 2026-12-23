@@ -4,10 +4,10 @@
 
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { negotiatedProtocolLabel } from "../../presentation/protocolLabel.js";
-import { chatTitleOf } from "../overviewLookup.js";
+import { chatTitleOf } from "../../client/overviewLookup.js";
 import { projectDisplayName, type ProjectNameRecord } from "../projectName.js";
 import { fieldsOf, isObjectLike, recordList } from "../../util/guards.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 
 export type DiagnosticFilter = "all" | "errors" | "stderr" | "lifecycle";
 

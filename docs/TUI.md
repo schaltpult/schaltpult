@@ -1,0 +1,377 @@
+# Terminal client
+
+The terminal client (`schaltpult-tui`) shows the **same** agent chats as the
+standalone web app in a terminal. It is a client of the standalone server
+(`docs/WEBAPP.md`), not a third host: it spawns no agents and stores no chats.
+A browser and any number of terminal clients can use one server at the same
+time, and each sees what the others do.
+
+This document specifies the terminal client and its observable behaviour. The
+server's side (projects, chats, consent, receipts, history, reset) is specified
+in `docs/WEBAPP.md`. The user guide is on the website
+(`website/src/content/docs/guides/tui.mdx`).
+
+**Run it sandboxed.** The server that the client starts spawns real agent
+processes under your user account and credentials. Run the client, the server
+and the agents inside a sandbox, ideally a dedicated virtual machine,
+especially for untrusted repositories or agents.
+
+## Baseline
+
+- **Node ≥ 24**, as for the server.
+- **Linux only.** macOS and Windows are neither supported nor tested.
+- An interactive terminal of at least 40 columns by 10 rows. Below that the
+  client asks for a larger window. The chat list is docked from 90 columns;
+  in a narrower terminal `F2` opens it in a window of its own, and `F8` the
+  saved sessions page of the menu.
+- The screen is drawn with `@earendil-works/pi-tui` (exact version pin), on the
+  alternate screen with mouse capture.
+- Automated tests run the client against a real server and real test agents in
+  an emulated terminal, and as a real process on a pseudo-terminal. By hand it
+  was tried in zellij only.
+
+## Checkout, build, package and start
+
+```bash
+npm ci
+npm run build:tui      # server + terminal client
+npm run start:tui      # same as: node dist/tui/main.js
+npm run package:tui    # artifacts/schaltpult-tui-<version>-linux.tar.gz
+```
+
+The tarball holds the client, the server, the web app that the server serves,
+and the launcher `bin/schaltpult-tui`. The launcher can be linked into a
+directory on `PATH`. No build step is needed after extracting it.
+
+| Option or variable | Meaning |
+|---|---|
+| `--server <url>` | Connect to this server. Only the address: a login link is refused as an argument, because other users can read process arguments. |
+| `--project <dir>` | Open this directory without asking. A relative path is resolved here for a local server and by the server for a remote one. |
+| `--choose` | Begin with the list of projects, not where you were the last time. |
+| `--config <path>` | Agent definitions for the server that the client starts. Refused with `--server`, and when a running server is joined. |
+| `-h`, `--help` | Print the options and exit. |
+| `SCHALTPULT_LOGIN_URL` | A login link printed by the server. It is removed from the environment before any child process starts. |
+| `SCHALTPULT_STATE_DIR` | The application state root, as for the server. |
+| `VISUAL`, `EDITOR` | The editor for messages, project files and the settings file (default `vi`). |
+| `NO_COLOR` | No colours. Every state also has a word or a symbol. |
+
+Exit codes: `0` after a requested quit or a signal, `1` after a failure, `2` for
+wrong options or no interactive terminal.
+
+## Which server it uses
+
+Without `--server` and `SCHALTPULT_LOGIN_URL`:
+
+1. **Join.** The client reads `server.json` in the state root (mode `0600`). If
+   that server answers, both sides prove that they know the key in the file,
+   and the client is signed in without a login. Neither side sends the key.
+2. **Refuse.** If the server in the file exists but does not answer, the client
+   ends with a sentence. It does not start a second server beside it, because
+   two servers on one state root can overwrite each other's chats.
+3. **Start its own.** Otherwise it starts `dist/server/main.js` on
+   `127.0.0.1` with a free port and signs in with the one-time token, which it
+   reads from the server's output and never logs. Only one client at a time does
+   this (`tui-start.lock` in the state root); another one that starts meanwhile
+   waits and then joins the new server.
+
+A server that the client started ends with the client, also when the client is
+killed: the server watches an IPC channel and retires its agents when it
+closes. Quitting names the number of running chats first. A joined or remote
+server keeps running.
+
+With `--server` the client asks for a user name and password, or for a login
+link. The password is not shown while it is typed. Session cookie, password and
+token are kept in memory only.
+
+**The connection is plain HTTP.** For a server on another computer use an SSH
+tunnel or a VPN; the rules in `docs/WEBAPP.md` (**Authorization**) apply.
+
+## Projects
+
+The client lists the server's saved projects and offers the current directory
+and another path. `F3` goes back to the list; chats keep running, and `Esc`
+returns to the project. One client shows one project at a time.
+
+The client starts in the project and chat of the last time on the same server
+(kept in `tui-view.json`). If the current directory is itself a saved project of
+this computer's server, that project opens instead. `--choose` shows the list
+once; "This terminal client" in the menu turns reopening off.
+
+The server runs a chat in the directory of its project. "In another project or
+directory" at the end of the `F4` list therefore opens that directory as a
+project and then offers its agents.
+
+## Screen
+
+From top to bottom: the Agents pane over the chat list (left) and the chat
+(right), one message line, one status line.
+
+- **Agents.** Every agent of the project. Choosing one shows or hides its saved
+  sessions and "New chat"; choosing a session opens it. `F8` hides the pane.
+  The border below it and the one beside the chat can be dragged; a double click
+  restores the automatic size (32 columns; as many lines as there are rows, at
+  most half of the column). Drags stop where 18 columns, 40 columns of chat or
+  two lines of a pane would be lost. The choice and the sizes are kept in
+  `tui-view.json` in the state root and removed by the reset.
+- **Chat list.** State, agent and directory per chat, unread mark `*`, pinned
+  chats first (`Pinned` in the second line), and the
+  chat's subagents below it. `>` marks the open entry. A group of idle
+  subagents is one row that opens and closes.
+- **Chat.** Title and facts (state, agent, context use, cost), the transcript,
+  the question panel, queued messages, the message box.
+- **Message line.** The most important message of this project; `F5`,
+  "Messages" lists all with their details and actions.
+- **Status line.** Connection, chats that need input, working chats, keys.
+
+The transcript follows new text until you scroll up. `End` follows again.
+Going back to a chat returns to the place where you were reading, as long as the
+client runs.
+
+Tools, diffs and thoughts are one line each; a running thought and a failed tool
+are open. A click opens or closes one, `F6` all of them. The menu's "Display of
+reasoning" and "Display of tool calls" choose Auto-collapse, Collapsed, Show or
+Hide with the meaning of the web app, except that a choice counts for every chat
+of this client. It is kept in `tui-view.json`. A failed tool is never hidden.
+Diffs are shown as far as the server sends them.
+
+A chat counts as read after a key press or a wheel turn while the terminal has
+the focus and the chat is in front, not merely because text was drawn.
+
+"New since you left" stands before the first row that arrived while the terminal
+was in the background or another chat was open. The line stays until you leave
+the chat, send a message, or go away again and miss something new.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| `F1` | Show or hide the help |
+| `F2`, `Ctrl+P` | Go to the chat list |
+| `F9` | Find a chat or subagent by name, agent or directory |
+| `F8` | Show or hide the Agents pane |
+| `F3`, `Ctrl+O` | Choose another project |
+| `F4`, `Ctrl+N` | Start a new chat |
+| `F5` | Menu |
+| `F6` | Show or hide details |
+| `F7` | Go to the next chat that needs an answer |
+| `Tab` | Move between message box, question, chat list and agents |
+| `Enter` | Send, or choose the selected entry |
+| `Alt+Enter`, `Ctrl+J` | New line in the message |
+| `Alt+S` | While the agent works: send now instead of queue, or the reverse |
+| `Ctrl+V` | Attach the image in the clipboard |
+| `/`, `@` | Complete an agent command, a project file |
+| `Shift+Up`, `Shift+Down` | Go to your message before or after, or to "New since you left" |
+| `Ctrl+R` | Search what you sent before, in any chat of the project |
+| `Alt+E` | Write the message in your editor |
+| `Up` | In an empty message box: earlier messages |
+| `PgUp`, `PgDn`, `Ctrl+Home`, `End` | Scroll |
+| `Ctrl+Shift+F` | Search the transcript |
+| Letters in a menu or in "Find a chat" | Show only the entries with these words; `Ctrl+U` empties the filter |
+| `Ctrl+F` in the list of models | Make the model a favourite, or no longer |
+| `Esc` | Close the top window; leave a subagent; twice: stop the turn |
+| `Ctrl+C` | Empty the message box; twice when it is empty or not shown: quit |
+
+The function keys come first because zellij and tmux setups take many `Ctrl`
+keys. All of them are defined in `src/tui/keymap.ts`, from which the help and
+the status line are drawn.
+
+### Your own keys and colours
+
+`tui-settings.json` in the state root is written by hand; "This terminal
+client" in the menu opens it in your editor. It is read at the start.
+
+```json
+{
+  "keys": { "menu": "ctrl+g", "find": ["f10", "alt+f"] },
+  "colors": { "accent": "blue", "error": 208 }
+}
+```
+
+- **Actions:** `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `details`,
+  `nextInput`, `projects`, `focus`, `sendOther`, `pasteImage`, `close`, `quit`,
+  `previousMessage`, `nextMessage`, `earlierMessages`, `writeInEditor`,
+  `follow`. An action in the file has only the keys given there.
+- **Keys:** function keys, keys with `ctrl`, `alt` or `super`, and `shift` with
+  an arrow or paging key. Keys that type text, and those that quit or close, are
+  refused for other actions.
+- **Colours:** `accent`, `success`, `warning`, `error`; a name of the
+  terminal's 16 colours (`blue`, `bright-blue`, `default`) or a number from 0 to
+  255. `NO_COLOR` wins.
+- An entry that cannot be used is named at the start and in the log, and the
+  usual value stays. The reset keeps this file.
+
+## Mouse
+
+A click opens a chat, a menu entry or a tool row, answers a question and
+presses a key named in the status line. The wheel scrolls the transcript or
+moves in a list. Dragging selects text and copies it with OSC 52 on release, if
+the terminal allows that. Links open with a click. Most terminals keep their
+own selection on `Shift`+drag.
+
+## Chat workflow
+
+- **Start.** `F4` lists the project's agents. The first start of an agent
+  definition shows its exact command, arguments and environment names and needs
+  consent, as in the web app. `Esc` declines.
+- **Send.** The text stays in the box until the server has accepted it. While
+  the agent works, `Enter` queues; the menu lists and removes queued messages.
+- **Write in your editor.** `Alt+E` opens the text of the message box in the
+  editor, through a private temporary file that is removed afterwards. Closing
+  the editor puts the text back into the box; nothing is sent.
+- **Earlier messages.** `Ctrl+R` searches what was sent in this project from any
+  client. `Enter` puts one into the box without sending it. See
+  `docs/WEBAPP.md` (**Search earlier messages**) for what is saved; "Saving sent
+  messages" in the menu turns it off and removes the saved ones.
+- **Pin** keeps a chat at the top of the list, in every client.
+- **Attach.** By path (relative to the project, absolute, or with `~`) or from
+  the clipboard, where the agent takes files. The limits are the server's:
+  8 MiB for an image, 2 MiB for another file, 20 MiB in all. On a local
+  desktop the clipboard is read with `wl-paste` or `xclip`. Elsewhere, and where
+  that program is missing, the client asks the terminal itself (OSC 5522, the
+  clipboard protocol of kitty), so `Ctrl+V` attaches an image over SSH too. The
+  terminal may ask you for permission; only a PNG is requested, and only when
+  you press the key. A multiplexer usually does not pass the protocol on.
+  A file is not attached when you leave the chat before it is read.
+- **Review changes.** The menu lists every file the chat's tools reported as
+  changed, with counts; `Enter` shows all edits of one, `n` and `p` go to the
+  next and previous file. See `docs/WEBAPP.md` (**Review changes**) for what is
+  included.
+- **Copy.** Click `copy` beside a speaker, or beside the input or output of an
+  open tool. "Copy from this chat" in the menu lists answers, their code blocks,
+  your messages and tool texts, newest first. Texts that the server did not keep
+  whole are not offered. Copying uses OSC 52; terminal control characters are
+  removed.
+- **Save as Markdown** writes the messages, with one line per tool, to a new file
+  on this computer (mode `0600`). An existing file is never overwritten.
+- **Favourites.** A click on `☆` or `Ctrl+F` in the list of models makes one a
+  favourite. Favourites come first and are shared with the web app.
+- **Options.** Model, mode and the agent's other options are in the menu.
+  Automatic approval applies to one chat and is shown as a warning.
+- **Fork and rewind.** Where the agent offers it: fork the whole chat, fork at
+  one message, or go back before one of your messages. Going back asks first;
+  the message returns to the box. Changed files stay as they are.
+- **Rename**, **sign in**, **sign out**, **restart** and **stop** are in the
+  menu. Stopping asks first when work or unsent text would be lost.
+
+### Questions from the agent
+
+Permission requests, forms, links, sign-in and failed work appear in a panel
+above the message box. The panel does not take the keyboard while you type;
+`Tab` goes to it. For 0.4 seconds after a new question appears it ignores
+`Enter` and clicks, so that a key meant for something else does not answer it.
+
+Nothing is cut silently: the panel counts hidden lines, and the answers stay
+visible below a long text.
+
+### Unsent text
+
+Drafts are kept per chat while the client runs. The draft of a chat that is
+stopped, and all drafts at the end of the client, are saved in
+`tui-unsent.json` in the state root (mode `0600`, the newest 50 texts). The menu
+entry "Unsent texts" puts one back, copies or discards it. Several clients can
+use the file at the same time. After a crash or `SIGKILL` the drafts of that
+moment are lost.
+
+## Subagents
+
+Open a subagent from the chat list or from "Background work" in the menu. Its
+view is read-only and has no message box; its permission requests can be
+answered. The menu goes to its parents and stops it, where the agent allows
+that. `Esc` returns to the chat.
+
+## History
+
+The Agents pane opens saved sessions. "Saved sessions" in the menu lists the sessions of every agent of the project:
+open, copy the session id, load more, and forget. An agent that needs consent or
+a sign-in first says so in its row. What is listed and what "forget" removes is
+specified in `docs/WEBAPP.md` (**History**).
+
+## Project files
+
+"Project files" in the menu browses the project as the server allows it and
+shows a file read-only with line numbers. `e` opens the file in the editor. It
+is offered only without `--server`, because a remote server's files are not
+here. The client gives the terminal to the editor and takes it back afterwards.
+
+## Reset settings and state
+
+The menu entry removes the server's settings, agent definitions and stored
+state for all projects, exactly like the web app, after the same typed phrase.
+It also removes the saved unsent texts and the last place. Then the client
+
+- stops a server that it started and starts a fresh one, or
+- waits up to 20 seconds for another server to restart and signs in again.
+
+## Connection loss
+
+The client reconnects by itself, keeps the text in the box and shows the state
+in the status line. A message that was on its way is marked as not confirmed
+until the server says whether it arrived. After the session has ended it asks
+for a sign-in. If the server that it started dies, the client ends with a
+sentence.
+
+## Untrusted text
+
+Agent output, titles, paths and server sentences can contain terminal control
+sequences. All of it passes `src/tui/sanitize.ts` before it is drawn: control
+characters, escape sequences and characters that reorder text are removed. In
+commands, addresses and permission requests they are written out instead (for
+example `\u001b`), so that nothing you decide on is hidden.
+
+Links are opened only for allowed address types, after you choose them, with
+`xdg-open` on a local desktop; otherwise the address is shown.
+
+## Status for the terminal
+
+Terminals that support the Program Status Protocol (OSC 7501) are told
+`working`, `blocked` (a chat needs an answer or a sign-in) or `idle`, for the
+open project. The message holds a count of chats, never titles or questions.
+The status is removed on exit. `PI_PROGRAM_STATUS=1` sends it without asking the
+terminal, `0` never sends it.
+
+## Notifications
+
+While the terminal is in the background, the client rings the bell and sends a
+desktop notification (OSC 9) when an agent of the open project finishes, fails
+or needs an answer. It says what happened or how many chats have news, never a
+title. This needs a terminal that reports its focus; a multiplexer may pass on
+only the bell. "This terminal client" in the menu turns it off.
+
+## Log and exit
+
+The log of the client and of the server that it started is `tui.log` in the
+state root (default `~/.local/state/schaltpult/`, mode `0600`). It contains no
+login link, cookie or password.
+
+On a quit, a signal or a failure the client restores the terminal and leaves
+only its last sentence in the shell, not the transcript.
+
+## Code and verification
+
+`src/tui/` holds only presentation, terminal and transport glue. Connection,
+chat state, submission and formatting are shared with the web app in
+`src/client/`, `src/presentation/` and `src/wire/`.
+
+| Test file | Covers |
+|---|---|
+| `test/tuiApp.test.ts` | Start, sign-in, projects, reading a chat, reconnect |
+| `test/tuiChat.test.ts` | Writing, questions, options, stop, failures |
+| `test/tuiMenu.test.ts` | Menu, mouse, subagents, sessions, forks, files, unsent text |
+| `test/tuiComforts.test.ts` | Jumping, editor, earlier messages, pins, Markdown, new text, notifications, last place |
+| `test/tuiClipboard.test.ts` | The clipboard image over OSC 5522: support, chunks, stalled packets, refusals |
+| `test/tuiProcess.test.ts` | Real process: exit paths, own and joined server, reset |
+| `test/tuiSanitize.test.ts`, `test/tuiOptions.test.ts`, `test/tuiSettings.test.ts`, `test/tuiShared.test.ts` | Text cleaning, options, shared modules |
+
+## Limitations and non-claims
+
+- Not available: most settings, agent definitions, diagnostics, appearance, tab
+  duplication, command palette. Use the web app.
+- OSC 5522 was tested against its specification, not with a real kitty.
+- Images are shown as text. Files cannot be dropped on the terminal.
+- HTTP only; no TLS.
+- A client that joined the server of another terminal client loses it when that
+  client quits. Start it again to continue.
+- A server from a version without `server.json` cannot be found; use
+  `--server`.
+- Screen readers were not tested, and no claim is made for them.
+- Not yet tried with a production agent or over SSH.

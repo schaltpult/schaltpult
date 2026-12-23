@@ -20,7 +20,7 @@ const MOVE_MS_PER_PX = 0.9;
 /** Touch taps have no pointer glide, so give each one a readable beat. */
 const TAP_DELAY_MS = 450;
 
-export type VideoSurface = "webapp" | "mobile" | "vscode";
+export type VideoSurface = "webapp" | "mobile" | "vscode" | "tui";
 
 /** One clip per surface and colour scheme; the website hero plays the clip
  * that matches the site theme. */

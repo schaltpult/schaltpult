@@ -12,7 +12,7 @@ type TabLifecycleFeature = {
 type SetupOptions = {
   loadLauncherAgents: () => Promise<void>;
   refreshConfiguration?: () => Promise<void>;
-  drawerKey?: string;
+  agentManagementOpen?: boolean;
 };
 
 function setup(options: SetupOptions) {
@@ -35,20 +35,24 @@ function setup(options: SetupOptions) {
     ["last-project", JSON.stringify({ projectId: "p1", canonicalDir: "/work/p1" })],
     ["last-chat", JSON.stringify({ projectId: "p1", canonicalDir: "/work/p1", chatId: "chat-1" })],
   ]);
-  Object.assign(env.context, {
+  const ports = {
     sessionStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value); },
       removeItem: (key: string) => { stored.delete(key); },
     },
-    fetch: async (url: string) => {
+    http: async (url: string) => {
       assert.equal(url, "/api/projects/open");
       return { ok: true, status: 200, json: async () => ({ projectId: "p1", canonicalDir: "/work/p1" }) };
     },
-  });
-  (env.context.document as { visibilityState?: string }).visibilityState = "visible";
+  };
   const ctx: Record<string, unknown> = {
-    shell: { drawerKey: () => options.drawerKey, setConnection: () => undefined },
+    ...ports,
+    timers: { now: () => 0, schedule: () => undefined, cancel: () => undefined },
+    bootFragment: () => "",
+    clearBootFragment: () => undefined,
+    setConnection: () => undefined,
+    agentManagementOpen: () => options.agentManagementOpen === true,
     localStatus: { raise: () => undefined, clear: () => undefined },
     localDraft: {
       clear: () => undefined,
@@ -107,7 +111,7 @@ function setup(options: SetupOptions) {
   };
   const module = loadWebviewModule(
     env.context,
-    join(__dirname, "..", "src", "webapp", "features", "tabLifecycleFeature.js"),
+    join(__dirname, "..", "src", "client", "tabLifecycle.js"),
   ) as { createTabLifecycleFeature(input: Record<string, unknown>): TabLifecycleFeature };
   const feature = module.createTabLifecycleFeature(ctx);
   return { env, feature, session, calls };
@@ -135,7 +139,7 @@ describe("webapp tab lifecycle restore detail loads (B4)", () => {
     const fx = setup({
       loadLauncherAgents: async () => undefined,
       refreshConfiguration: async () => { throw new Error("configuration request failed"); },
-      drawerKey: "agent-management",
+      agentManagementOpen: true,
     });
     assert.equal(fx.feature.handleSessionStatus(undefined, { type: "session/status", status: "authorized" }), true);
     await drain();

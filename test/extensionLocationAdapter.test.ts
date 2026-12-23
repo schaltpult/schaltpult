@@ -27,6 +27,8 @@ function activateHarness() {
       getConfiguration: () => ({ get: () => undefined }),
       onDidChangeConfiguration: disposable,
       onDidChangeWorkspaceFolders: disposable,
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: (scheme: string, provider: { provideTextDocumentContent(uri: LocationUri): string | undefined }) => {
         providers.set(scheme, provider);
         return { dispose() { providers.delete(scheme); unregistered.push(scheme); } };

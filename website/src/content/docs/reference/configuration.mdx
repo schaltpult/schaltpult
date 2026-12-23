@@ -90,7 +90,7 @@ Two server processes sharing one state root are unsupported: there is no cross-p
 
 ## Behavioural settings
 
-These settings exist on both surfaces. In the web app they are in the **Settings** view, named without the `schaltpult.` prefix, with a global layer and per-project overrides.
+These settings exist in VS Code and in the web app. The terminal client follows the web app's settings but cannot change them. In the web app they are in the **Settings** view, named without the `schaltpult.` prefix, with a global layer and per-project overrides.
 
 - `autoApprovePermissions`: `ask` (default) or `allowAll`.
 - `busySendMode`: `queue` (default) or `sendNow`. <Kbd>Enter</Kbd>'s mode on live ACP v2 chats while busy; the `Send now` / `Queue` send-action button and <Kbd>Alt+Enter</Kbd> send with the other mode. v1 always queues and the setting is never inferred from agent options.

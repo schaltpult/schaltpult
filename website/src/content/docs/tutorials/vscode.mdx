@@ -93,10 +93,18 @@ Expand an agent in the **Agents** view to list its saved sessions. Select a sess
 
 <TutorialShot surface="vscode" id="13-history" title={"Session history reopened"} />
 
-## 14. Add or edit an agent
+## 14. Find an earlier message and work with the chat
+
+The View menu (the eye) works with the whole chat. **Search earlier messages…** finds what you sent in any chat of this folder and puts it into the message box without sending it. **Save as Markdown…** writes the conversation to a file, and **Write in an editor tab…** gives a long message a full editor: save the tab to put the text into the box. <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.
+
+Sent messages are saved for the search and can contain secrets; set `schaltpult.promptHistory` to `off` to remove them. The menu of a **Running agents** card pins a chat to the top.
+
+<TutorialShot surface="vscode" id="14-earlier" title={"Earlier messages"} />
+
+## 15. Add or edit an agent
 
 Run **Schaltpult: Add Agent Configuration** from the Command Palette to define an agent; the Agents view row menu offers **Edit agent** and **Remove agent**. A definition is a literal command, one argument per box, optional environment values, protocol (`v1`, `v2` or `auto`) and `hiddenOptions` in `schaltpult.agents`. Changing the command, arguments or environment asks for consent again.
 
-<TutorialShot surface="vscode" id="14-agent-management" title={"Add agent form"} />
+<TutorialShot surface="vscode" id="15-agent-management" title={"Add agent form"} />
 
 See [VS Code settings and commands](/reference/vscode/) for the full list of settings and commands, and [Configuration](/reference/configuration/) to add agents.

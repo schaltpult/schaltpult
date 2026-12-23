@@ -8,6 +8,7 @@ export const OVERVIEW_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "overview/start": ["chatId"],
   "overview/next-input": ["chatId"],
   "overview/rename": ["chatId", "title"],
+  "overview/pin": ["chatId", "pinned"],
   "overview/cancel-turn": ["chatId"],
   "overview/restart-request": ["chatId"],
   "overview/close-request": ["chatId"],

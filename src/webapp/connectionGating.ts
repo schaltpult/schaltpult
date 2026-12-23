@@ -4,7 +4,7 @@
 // exactly the attributes it added. `disabled` is never set — Chromium would
 // drop the focus the contract keeps.
 
-import type { ConnectionState } from "./reconnect.js";
+import type { ConnectionState } from "../client/reconnect.js";
 import { isImeComposing } from "../webview/ime.js";
 
 /** The inert carrier §7.3 names. Presentation only; the guard below enforces. */

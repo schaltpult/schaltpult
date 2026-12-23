@@ -27,6 +27,8 @@ import {
   type BusySendMode,
 } from "../domain/busySendMode.js";
 
+import { isPromptHistoryMode, normalizePromptHistory, promptHistoryDiagnostic, type PromptHistoryMode } from "../domain/promptHistoryMode.js";
+
 export { SETTINGS_KEYS, isSettingsKey };
 export type { SettingsKey };
 
@@ -57,6 +59,10 @@ export function validateSettingValue(
   if (key === "busySendMode") {
     if (isBusySendMode(value)) return { ok: true, value };
     return { ok: false, diagnostic: busySendModeDiagnostic(value) };
+  }
+  if (key === "promptHistory") {
+    if (isPromptHistoryMode(value)) return { ok: true, value };
+    return { ok: false, diagnostic: promptHistoryDiagnostic(value) };
   }
   if (key === "logLevel") {
     if (typeof value === "string" && (LOG_LEVELS as readonly string[]).includes(value)) return { ok: true, value };
@@ -129,6 +135,7 @@ export type EffectiveSettings = {
   autoApprovePermissions: ResolvedSetting<AutoApprovePermissions>;
   busySendMode: ResolvedSetting<BusySendMode>;
   inactivityWarningSeconds: ResolvedSetting<number>;
+  promptHistory: ResolvedSetting<PromptHistoryMode>;
   logLevel: ResolvedSetting<LogLevel>;
   /** Watchdog view of the effective value (verbatim normalizeInactivitySetting). */
   inactivity: InactivitySetting;
@@ -218,10 +225,11 @@ export function resolveEffectiveSettings(input: ResolveSettingsInput): Effective
       ...(setting.diagnostic !== undefined ? { diagnostic: setting.diagnostic } : {}),
     };
   });
+  const promptHistory = resolveKey(input, "promptHistory", normalizePromptHistory);
   const logLevel = resolveKey(input, "logLevel", normalizeLogLevelSetting);
   const definingInactivityLayer = inactivityWarningSeconds.layers.project ?? inactivityWarningSeconds.layers.global;
   const definingInactivity = inactivityFromRaw(definingInactivityLayer?.stored);
-  return { autoApprovePermissions, busySendMode, inactivityWarningSeconds, logLevel, inactivity: definingInactivity };
+  return { autoApprovePermissions, busySendMode, inactivityWarningSeconds, promptHistory, logLevel, inactivity: definingInactivity };
 }
 
 /** One resolved layer for the wire (validated forms only — never raw stored). */
@@ -243,6 +251,7 @@ export type SettingsProjection = {
   autoApprovePermissions: SettingsValueProjection<AutoApprovePermissions>;
   busySendMode: SettingsValueProjection<BusySendMode>;
   inactivityWarningSeconds: SettingsValueProjection<number>;
+  promptHistory: SettingsValueProjection<PromptHistoryMode>;
   logLevel: SettingsValueProjection<LogLevel>;
 };
 
@@ -267,6 +276,7 @@ export function toSettingsProjection(effective: EffectiveSettings): SettingsProj
     autoApprovePermissions: projectValue(effective.autoApprovePermissions),
     busySendMode: projectValue(effective.busySendMode),
     inactivityWarningSeconds: projectValue(effective.inactivityWarningSeconds),
+    promptHistory: projectValue(effective.promptHistory),
     logLevel: projectValue(effective.logLevel),
   };
 }

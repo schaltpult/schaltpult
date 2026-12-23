@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { manualPorts, type ManualTimer } from "./support/manualTimer.js";
-import { createReconnect, type ConnectionState } from "../src/webapp/reconnect.js";
+import { createReconnect, type ConnectionState } from "../src/client/reconnect.js";
 
 type Harness = {
   machine: ReturnType<typeof createReconnect>;

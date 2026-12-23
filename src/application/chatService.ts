@@ -212,6 +212,8 @@ export type ChatService = {
   cancelItem(chatId: string, toolRowId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The one rename of both hosts. `titles` is the host's own title store. */
   renameChat(chatId: string, title: string, titles: ChatTitles): void;
+  /** Keep a chat at the top; remembered for its session. False without one. */
+  pinChat(chatId: string, pinned: boolean): boolean;
   /** The runtime-owned acceptance records (immutable captures). */
   acceptance(): SubmissionAcceptance;
   /** True while an accepted submission is still waiting in this chat's FIFO. */
@@ -402,6 +404,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       // submitPrompt — record the first-prompt history effects here so a
       // queued-first-prompt chat still gets onSessionNew.
       onQueuedSent: (info) => {
+        deps.history?.onPrompt?.(agentName, cwd, info.sessionId, info.text);
         if (info.firstPrompt) {
           deps.history?.onSessionNew(agentName, cwd, info.sessionId, info.text);
         } else {
@@ -674,6 +677,14 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     }, persistPreSessionLocal);
   }
 
+  function pinChat(chatId: string, pinned: boolean): boolean {
+    const entry = deps.registry.get(chatId);
+    const sessionId = entry?.chat.state().sessionId;
+    if (entry === undefined || sessionId === undefined || deps.history?.onPin === undefined) return false;
+    deps.history.onPin(entry.agentName, entry.cwd, sessionId, pinned);
+    return true;
+  }
+
   return {
     attach(p) {
       const id = ++attachmentSeq;
@@ -695,6 +706,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     cancelItem,
     forkConversation,
     renameChat,
+    pinChat,
     acceptance: () => flow.acceptance(),
     isQueuedSubmission: flow.isQueuedSubmission,
     closeConversation,

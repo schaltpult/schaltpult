@@ -13,6 +13,7 @@
     "captured/copy-text",
     "captured/refused",
     "chat-attachments",
+    "chat-prompts",
     "child-facts",
     "child-recovery",
     "close/confirm",

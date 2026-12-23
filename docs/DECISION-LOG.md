@@ -44,8 +44,10 @@ Status: all entries are active unless listed under **Superseded decisions**.
   the server graph; server dependencies stay out of the VSIX. Source: v2.3 P40,
   research/ARCHITECTURE, research/STACK, research/SUMMARY, PROJECT.*
 - **D-05 — The overview is the single live-conversation surface.** The native
-  sidebar stacks Agents, Running agents and Chat, with the Running agents
-  overview as the sole navigation and attention surface for live conversations
+  sidebar stacks Agents, Running agents and Chat, which keeps Running agents
+  next to the chat it controls. The web app's rail uses the same order (Agents
+  above Running agents); a round 3 swap was undone on 2026-12-23. The
+  Running agents overview is the sole navigation and attention surface for live conversations
   (one card per root, prominent state precedence, unread/attention rollups).
   It replaced the in-panel chat tab strip and welcome pseudo-tabs.
   Browser-level project tabs are a different concept (D-16). Source: v1 P4,
@@ -398,6 +400,106 @@ Status: all entries are active unless listed under **Superseded decisions**.
   gates (typecheck, unit, package freshness, boundary checks, affected
   real-browser/process-ownership and VSIX smoke evidence). Source: v2.3 REQ,
   v2.3 P40, research/SUMMARY, RETROSPECTIVE.*
+
+## 8. Terminal client
+
+Decided 2026-12-23. Specification: `docs/TUI.md`.
+
+- **D-50 — The terminal client is a client of the standalone server, not a
+  third host.** It starts no agents and stores no chats; one client is one
+  "tab" for the server. A browser and terminal clients share the same live
+  chats. This leaves D-04's two hosts unchanged. *(Why: one owner for agents
+  and state; a second owner would need its own persistence, consent and
+  recovery.) Source: 2026-12-23 terminal client plan.*
+- **D-51 — Terminal client in TypeScript on pi-tui, exactly pinned.**
+  Considered and not chosen: Ink, OpenTUI (needs Bun) and Ratatui (Rust). Only
+  `src/tui/` imports pi-tui, and only the alternate screen is used. *(Why: Node
+  only, and connection, chat model and formatting are reused from the web app
+  instead of written again; a chat list beside a transcript needs a fixed
+  viewport.) Source: 2026-12-23 terminal client plan.*
+- **D-52 — Shared browser and terminal logic lives in `src/client/`.**
+  Connection, frame order, receipts, submission and the chat model have no DOM,
+  `vscode`, Node or pi-tui imports and get platform pieces as ports. *(Why: the
+  code reuse rule; two copies of reconnect and receipt handling would drift.)
+  Source: 2026-12-23 terminal client plan.*
+- **D-53 — Without a target the client joins the running server, else starts
+  its own.** It never starts a second server beside one that exists but does
+  not answer. It stops only a server that it started, warns when chats still
+  run, and that server cannot outlive it. *(Why: works without setup, and two
+  servers on one state root overwrite each other's chats.) Source: 2026-12-23
+  terminal client plan.*
+- **D-54 — Same-user sign-in by a key file.** `server.json` in the state root
+  (mode `0600`) holds the address and a random key; both sides prove that they
+  know the key and neither sends it. For other servers: password first, or a
+  login link, which is refused as a process argument. *(Why: no login where the
+  user already owns the state files, without exposing a credential to other
+  users or to a process that took over the port.) Source: 2026-12-23 terminal
+  client plan.*
+- **D-55 — Remote text reaches the terminal only through one sanitizer.**
+  Escape sequences, control and reordering characters are removed; in commands,
+  addresses and permission requests they are written out instead. Hidden lines
+  of a request are counted, never dropped silently. *(Why: agent output could
+  otherwise write the clipboard or repaint a permission prompt.) Source:
+  2026-12-23 terminal client plan.*
+- **D-56 — A new question in the terminal never takes the keyboard.** `Tab`
+  goes to it, and it ignores `Enter` and clicks for 0.4 s after it appears.
+  *(Why: a key meant for the message box must not approve a command.) Source:
+  2026-12-23 terminal client plan.*
+- **D-57 — Function keys first; everything else in one menu; mouse optional.**
+  Keys are defined in one table and are not configurable. *(Why: zellij and
+  tmux setups take many `Ctrl` and `Alt` keys.) Source: 2026-12-23 terminal
+  client plan.*
+- **D-58 — Unsent text of ended chats is saved on the client's computer.**
+  `tui-unsent.json`, mode `0600`, the newest 50 texts, removed by a reset.
+  *(Why: server-side drafts belong to one connection and end with it.) Source:
+  2026-12-23 terminal client plan.*
+- **D-59 — Terminal client scope: own tarball with the server, Linux only, HTTP
+  only.** Settings, agent definitions, diagnostics, appearance, tab duplication
+  and the command palette stay in the web app. The client reports only chat
+  counts to the terminal (OSC 7501); clipboard access through the terminal (OSC
+  5522) came later, see D-68. *(Why: cover daily chat work first; test only what is
+  claimed.) Source: 2026-12-23 terminal client plan.*
+- **D-60 — The terminal client docks an Agents pane above the chat list.** Like
+  the VS Code side bar: agents, their saved sessions and "New chat". Shown by
+  default; `F8` hides it. Its borders drag with the mouse. Visibility and sizes
+  are kept on the client's computer (`tui-view.json`), not on the server,
+  because they depend on the terminal. *(User decision 2026-12-23.)*
+- **D-61 — Display modes of the terminal client count for all its chats.** The
+  modes and their meaning are the web app's (`src/wire/displayModes.ts`), but
+  the web app keeps a choice per chat and scope. One choice is enough where
+  `F6` and a click change what is open right now. It is kept in
+  `tui-view.json`. *(2026-12-23.)*
+- **D-62 — "Review changes" shows what tools reported, not a Git diff.** One
+  page per chat in all three clients, from one module
+  (`src/presentation/changeReview.ts`). It lists the diffs of the transcript's
+  tools by file and leaves out failed tools. Changes made by shell commands or
+  subagents are missing, and the page says so. A Git diff would include them,
+  but also the user's own edits, and needs a repository. *(User decision
+  2026-12-23.)*
+- **D-63 — Sent messages are saved for a search, on by default.** One list per
+  project, shared by its clients, at most 300 texts. `promptHistory: off` stops
+  it and removes the saved ones. *(Why: the search is of no use unless earlier
+  messages are there; the texts can hold secrets, so the off switch deletes.)
+  Source: user request 2026-12-23.*
+- **D-64 — A pin belongs to the session, not to a client.** It is kept in the
+  session history and survives the history's limit. *Source: user request
+  2026-12-23.*
+- **D-65 — Notifications: on in the terminal, opt-in in browser and VS Code.**
+  The terminal sends a bell and a sentence without titles, and only in the
+  background. *(Why: a browser needs a permission, and VS Code shows its own
+  attention marks.) Source: user request 2026-12-23.*
+- **D-66 — Only the terminal client reopens the last project and chat.** The web
+  app already restores its tab, and a VS Code window is bound to its folder.
+  *Source: user request 2026-12-23.*
+- **D-67 — Keys and colours of the terminal client are a hand-written file.**
+  `tui-settings.json` in the state root; bad entries are named and skipped, and
+  the reset keeps it. *(Why: the user wrote it; the client did not.) Source: user
+  request 2026-12-23.*
+- **D-68 — Without a local desktop, the clipboard image comes from the terminal
+  (OSC 5522).** Asked only on `Ctrl+V` or the menu entry, for a PNG. The paste
+  mode of the protocol stays off and copying stays OSC 52. *(Why: it works over
+  SSH; the paste mode would change every text paste.) Source: user request
+  2026-12-23.*
 
 ## Non-goals and deferred boundaries
 

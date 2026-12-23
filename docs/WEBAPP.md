@@ -215,6 +215,7 @@ runtime.
 - `history.json`, `session-capabilities.json`, `session-options.json` and
   `session-commands.json` live in the same state root, keyed by project id; see
   **History** for what they hold, their caps and the 1 s write debounce.
+- `prompt-history.json` lives there too; see **Search earlier messages**.
 - `model-favorites.json` lives in the same application state root and is
   `version: 1`: `records[{ projectId, agents{ agentName: { configId: string[] } } }]`,
   one record per saved project and one list per agent and config id. It is
@@ -233,6 +234,14 @@ runtime.
   shows the message again) and no file is created until the first add. Writes
   use the same durable-write shape (one FIFO, same-directory temp, atomic
   rename).
+- `server.json` lives in the application state root while the server runs: its
+  address and a random key, mode `0600`, removed on shutdown. The terminal
+  client of the same user reads it and joins the running server without a
+  login (`POST /api/session/local`). Both sides prove that they know the key
+  and neither sends it. All local clients share one of the 16 sessions; a
+  logout ends that session too, and a client can then join again. A server
+  that finds another live server on the same state root starts, but logs a
+  warning: each can overwrite the other's saved chats.
 - The session HTTP surface (static assets and fonts are public; everything
   else requires the session cookie):
   - `POST /api/session` — bootstrap: the one-time fragment token is
@@ -392,6 +401,11 @@ stopped root is retired through the existing scoped stop path. The
 Agents/history tree shows only rows the host can source from the agent's own
 listing or from local metadata, and never fabricates saved-session rows.
 
+
+**Pin conversation to the top** in a card's menu keeps a chat first in Running
+agents, marked `Pinned`, in every client of the project. The pin belongs to the
+session: it is there again when the session is reopened.
+
 ## Project files
 
 The shell's fourth region is a read-only browser for the selected project. It
@@ -523,6 +537,50 @@ This is a browser-only, host-authoritative route: the
 VSIX keeps its existing `acp-diff:` provider, native tool actions and
 immediate disclosure/copy behavior unchanged. No syntax highlighter, editor,
 diff library or new dependency is added.
+
+### Review changes
+
+**Review changes** in the View menu (the eye) opens a page over the transcript
+with every file that the chat's tools reported as changed. The same page is in
+VS Code and, as a menu entry, in the terminal client.
+
+- Files are in the order of their first edit. Each one shows what became of it
+  (added, modified, deleted, moved), the added and removed lines, and all its
+  edits with the diffs of their tool rows. Up to five files start open.
+- Edits of failed tools are left out and counted. An edit of a running tool is
+  marked `running`; the page follows new edits.
+- Only reported diffs are listed. Changes made by shell commands or subagents
+  are not, and the page says so. A subagent's own view has its own page.
+- Counts leave out diffs that were not kept whole.
+- The composer stays usable. When the agent asks something in the covered
+  transcript, the page says that an answer is awaited.
+- `Escape` or **Back to chat** returns to the transcript. The page also closes
+  when the chat is presented again, for example after a reconnect.
+
+### Jump between your messages
+
+`Alt+Up` and `Alt+Down`, or the View menu, scroll to your previous and next
+message. On a Mac the keys keep their editing meaning while the message box has
+text. VS Code has the same keys.
+
+### Search earlier messages
+
+**Search earlier messages** in the View menu, or `Alt+R` in the browser, lists
+what was sent in this project, in any chat and from any client, newest first
+with the chat's title. Typing filters; choosing one puts it into the message box
+at the cursor. Nothing is sent.
+
+The server keeps the texts in `prompt-history.json` in the state root, per
+project: the newest 300, each text once, none longer than 10,000 characters.
+They can contain secrets. The setting `promptHistory` (`save` by default, or
+`off`) turns saving off, and `off` also removes what is saved. Forgetting the
+project and the reset remove it as well. Attachments are not kept.
+
+### Save as Markdown
+
+**Save as Markdown** in the View menu downloads the conversation: both sides'
+messages as they are, plans, notices and one line per tool with the files it
+changed. Tool input and output, reasoning and logs are left out.
 
 ## Uploads and paste
 
@@ -1276,16 +1334,17 @@ agent's capabilities are not known yet the tooltip says `Reopening needs this ag
 
 ### What a restart restores
 
-The server keeps four versioned (`version: 1`) documents under the application
+The server keeps five versioned (`version: 1`) documents under the application
 state root, each keyed by project id and never written inside a project
 repository:
 
 | File | Holds | Bound |
 |---|---|---|
-| `history.json` | Session metadata per project, agent and entry (id, folder, title, first prompt, times) | 50 entries per agent; title and first prompt capped at 120 UTF-16 code units; FIFO |
+| `history.json` | Session metadata per project, agent and entry (id, folder, title, first prompt, times, pinned) | 50 entries per agent, pinned ones always kept; title and first prompt capped at 120 UTF-16 code units; FIFO |
 | `session-capabilities.json` | Each agent's last advertised session capabilities | one record per agent |
 | `session-options.json` | The last session options snapshot per agent | one record per agent |
 | `session-commands.json` | Each agent's last advertised slash commands | one record per agent |
+| `prompt-history.json` | Texts of sent messages, unless `promptHistory` is `off` | 300 per project, 10,000 characters each |
 
 History writes are debounced by 1 s (trailing); every document is written by one
 in-process FIFO through a same-directory temp file, `fsync` and atomic rename.
@@ -1293,8 +1352,9 @@ A session is recorded in `history.json` when its first prompt is sent (direct or
 queued), not when its turn ends. A graceful shutdown flushes them after chats
 have closed; an abrupt kill can lose at most the last
 second of history metadata. A malformed or unsupported-version document is an
-explicit error with no write path. No transcript, message, environment value,
-token or operation id is ever stored in them.
+explicit error with no write path. No transcript, answer, environment value,
+token or operation id is ever stored in them, and message texts only in
+`prompt-history.json`.
 
 After a restart the tree restores history metadata, session capabilities,
 session options, slash commands and the durable discovery consent, every agent
@@ -1302,7 +1362,7 @@ row starts collapsed, and nothing spawns at bind. It does **not** restore
 drafts, upload bytes, queues, failed or stopped work, discovery operations
 (every earlier operation id is unknown), tab contexts, chats or cards.
 Expanding is explicit and starts one new child. Forgetting a project through
-`POST /api/projects/forget` drops that project's namespace from all four
+`POST /api/projects/forget` drops that project's namespace from all five
 documents (after the forget succeeded, before the response).
 
 ### Build, start and the history evidence
@@ -1424,7 +1484,8 @@ and from a live chat. It groups the behavioral keys under **Permissions**,
 **Conversation** and **Logging**, named exactly as their VS Code counterparts
 minus the `schaltpult.` prefix: `autoApprovePermissions` (`ask` | `allowAll`,
 shipped default `ask`), `busySendMode` (`queue` | `sendNow`, shipped default
-`queue`), `inactivityWarningSeconds` (numeric seconds, shipped default `300`)
+`queue`), `promptHistory` (`save` | `off`, shipped default `save`),
+`inactivityWarningSeconds` (numeric seconds, shipped default `300`)
 and `logLevel` (`error` | `warn` | `info` | `debug`, shipped default `info`).
 It does not manage agent definitions; those live in the dedicated **Agent
 management** drawer, reachable from the header and the narrow strip. That
@@ -1781,6 +1842,14 @@ profile is unchanged.
   appear; hostile output is rendered as inert text under the served CSP.
 - Opening the drawer and pressing `Escape` closes it and restores focus to the
   toggle.
+
+## Notifications
+
+**Notifications** in the Settings drawer is off by default and applies to one
+browser. When it is on, the browser shows a desktop notification with the chat's
+title when an agent of the open project finishes, fails or needs an answer while
+the page is not in front. A click opens the chat. Browsers offer notifications
+only on localhost or over HTTPS.
 
 ## Appearance
 

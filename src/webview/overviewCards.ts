@@ -40,6 +40,7 @@ export type CardEls = {
   /** sr-only "New activity" text; empty when not unread. */
   unreadText: HTMLElement;
   /** "Draft" badge text; empty when no draft. */
+  pinnedText: HTMLElement;
   draftText: HTMLElement;
   /** "N queued" badge; empty/hidden at 0. */
   queuedText: HTMLElement;
@@ -165,6 +166,9 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     state.dataset.primary = card.primary;
     const unreadText = h("span", "sr-only");
     unreadText.textContent = card.unread ? "New activity" : "";
+    const pinnedText = h("span", "card-pinned");
+    pinnedText.textContent = "Pinned";
+    toggleHidden(pinnedText, card.pinned !== true);
     const draftText = h("span", "card-draft");
     draftText.textContent = card.draft ? "Draft" : "";
     toggleHidden(draftText, !card.draft);
@@ -177,7 +181,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const backgroundText = h("span", "card-background");
     backgroundText.textContent = backgroundTaskText(card.background ?? 0);
     toggleHidden(backgroundText, (card.background ?? 0) === 0);
-    statusRow.append(unreadDot, unreadText, state, draftText, queuedText, backgroundText);
+    statusRow.append(unreadDot, unreadText, state, pinnedText, draftText, queuedText, backgroundText);
     const detail = h("span", "card-detail");
     detail.textContent = card.detail ?? "";
     toggleHidden(detail, !(card.detail ?? ""));
@@ -252,7 +256,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
 
     return {
       item, head, children, childrenId, button, title, agentLine, statusRow, state, unreadDot, detail, health,
-      unreadText, draftText, queuedText, backgroundText, menuButton, disclosure, descSummary, alert, alertDismiss,
+      unreadText, pinnedText, draftText, queuedText, backgroundText, menuButton, disclosure, descSummary, alert, alertDismiss,
       childRows: new Map(), local,
     };
   }
@@ -516,6 +520,10 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const permitted: readonly OverviewPermittedAction[] = card.permittedActions;
     const actions: { label: string; run(): void }[] = [];
     if (permitted.includes("rename")) actions.push({ label: "Rename conversation", run: () => startRename(chatId) });
+    if (permitted.includes("pin")) {
+      const pinned = card.pinned === true;
+      actions.push({ label: pinned ? "Unpin conversation" : "Pin conversation to the top", run: () => intents.pin(chatId, !pinned) });
+    }
     if (permitted.includes("cancel-turn")) {
       actions.push({ label: "Cancel turn", run: () => intents.cancelTurn(chatId) });
     }

@@ -10,7 +10,7 @@ import {
   COMPOSER_REASON_WAITING_READY,
   composerReason,
   type ComposerReasonState,
-} from "../src/webview/composerReason.js";
+} from "../src/presentation/composerReason.js";
 
 const BASE: ComposerReasonState = {
   turnPhase: "idle",

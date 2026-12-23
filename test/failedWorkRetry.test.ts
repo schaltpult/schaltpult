@@ -4,10 +4,9 @@
 // when the host reports the accepted resend.
 
 import assert from "node:assert/strict";
+import { couldntRetry, RETRIED_SENTENCE } from "../src/presentation/failedWorkCopy.js";
 import {
   createFailedWorkView,
-  couldntRetry,
-  RETRIED_SENTENCE,
   type FailedWorkRow,
   type FailedWorkView,
   type RetryTarget,

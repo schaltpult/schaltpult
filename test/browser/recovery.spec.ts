@@ -252,6 +252,24 @@ test("the host-armed confirmation names the chat; Keep waiting disarms without e
   expect(r.pageErrors()).toEqual([]);
 });
 
+test("a redraw of the restart confirmation keeps the focus on the same button", async ({ context }) => {
+  const r = await openRenderer(context);
+  await showChatWithRecovery(r, {});
+  await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
+  await r.receive({ ...RESTART_BASE, confirmRestart: true });
+  for (const label of ["Restart now", "Keep waiting"]) {
+    const button = r.page.locator("[data-role=restart-card]").getByRole("button", { name: label });
+    await button.focus();
+    const old = await button.elementHandle();
+    await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
+    await expect.poll(() => old!.evaluate((element) => element.isConnected)).toBe(false);
+    await expect(button).toBeFocused();
+  }
+  await r.page.keyboard.press("Escape");
+  await expect(r.page.locator("#composer-input, textarea").first()).toBeFocused();
+  expect(r.pageErrors()).toEqual([]);
+});
+
 test("Space and Escape dismiss the confirmation without cancelling the turn; Escape restores composer focus", async ({ context }) => {
   const r = await openRenderer(context);
   await showChatWithRecovery(r, {});

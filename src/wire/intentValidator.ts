@@ -45,6 +45,7 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/queue-clear": ["chatId", "includeNext"],
   "chat/queue-resume": ["chatId"],
   "chat/queue-show": ["chatId", "id"],
+  "chat/prompts": ["chatId"],
   "chat/cancel-load": ["chatId"],
   "chat/stop": ["chatId"],
   "chat/replacement-dismiss": ["chatId"],
@@ -55,6 +56,8 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/close-keep": ["chatId"],
   "chat/draft": ["chatId", "text"],
   "chat/attach": ["chatId"],
+  "chat/save-markdown": ["chatId"],
+  "chat/edit-message": ["chatId", "text"],
   "chat/attach-paste-image": ["chatId", "bytesBase64", "mime", "fileName"],
   "chat/attach-paste-uri": ["chatId", "uri", "fileName"],
   "chat/attach-client-file": ["chatId", "bytesBase64", "name", "mimeType"],
@@ -114,6 +117,7 @@ export type IntentCommand =
   | "chat/queue-clear"
   | "chat/queue-resume"
   | "chat/queue-show"
+  | "chat/prompts"
   | "chat/cancel-load"
   | "chat/stop"
   | "chat/replacement-dismiss"
@@ -124,6 +128,8 @@ export type IntentCommand =
   | "chat/close-keep"
   | "chat/draft"
   | "chat/attach"
+  | "chat/save-markdown"
+  | "chat/edit-message"
   | "chat/attach-paste-image"
   | "chat/attach-paste-uri"
   | "chat/attach-client-file"
@@ -292,6 +298,7 @@ export type PanelIntent =
   | { command: "chat/queue-clear"; chatId: string; includeNext?: true }
   | { command: "chat/queue-resume"; chatId: string }
   | { command: "chat/queue-show"; chatId: string; id: string }
+  | { command: "chat/prompts"; chatId: string }
   | { command: "chat/cancel-load"; chatId: string }
   | { command: "chat/reconnect"; chatId: string }
   | { command: "chat/fork"; chatId: string; rowId?: string }
@@ -299,6 +306,8 @@ export type PanelIntent =
   | { command: "chat/close-stop" | "chat/close-keep"; chatId: string }
   | { command: "chat/draft"; chatId: string; text: string }
   | { command: "chat/attach"; chatId: string }
+  | { command: "chat/save-markdown"; chatId: string }
+  | { command: "chat/edit-message"; chatId: string; text: string }
   | { command: "chat/attach-paste-image"; chatId: string; bytesBase64: string; mime?: string; fileName?: string }
   | { command: "chat/attach-paste-uri"; chatId: string; uri: string; fileName?: string }
   | { command: "chat/attach-client-file"; chatId: string; bytesBase64: string; name: string; mimeType?: string }
@@ -370,6 +379,7 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/queue-clear": chatQueueEdit,
   "chat/queue-resume": chatQueueEdit,
   "chat/queue-show": chatQueueEdit,
+  "chat/prompts": chatQueueEdit,
   "chat/cancel-load": chatCancelLoad,
   "chat/replacement-dismiss": chatReplacementDismiss,
   "chat/reconnect": chatReconnect,
@@ -379,6 +389,8 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/close-keep": chatCloseChoice,
   "chat/draft": chatDraft,
   "chat/attach": chatAttach,
+  "chat/save-markdown": chatAttach,
+  "chat/edit-message": chatDraft,
   "chat/attach-paste-image": chatAttachPasteImage,
   "chat/attach-paste-uri": chatAttachPasteUri,
   "chat/attach-client-file": chatAttachClientFile,

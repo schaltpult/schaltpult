@@ -30,7 +30,13 @@ function setup() {
     clear: () => undefined,
   };
   const ctx: Record<string, unknown> = {
-    shell: { setConnection: (state: string) => calls.connections.push(state) },
+    http: async () => ({ ok: false, status: 401, json: async () => ({}) }),
+    timers: { now: () => 0, schedule: () => undefined, cancel: () => undefined },
+    bootFragment: () => "",
+    clearBootFragment: () => undefined,
+    sessionStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    setConnection: (state: string) => calls.connections.push(state),
+    agentManagementOpen: () => false,
     localStatus,
     localDraft: { clear: () => {}, connectionLost: () => {}, connectionRestored: () => {}, reconcile: () => ({ kind: "keep-local", text: "" }), settleEpisode: () => {} },
     bootProjectHint: null,
@@ -72,10 +78,9 @@ function setup() {
     noteDraft: () => undefined,
     applyRestoredDraft: () => undefined,
   };
-  env.context.fetch = async () => ({ ok: false, status: 401, json: async () => ({}) });
   const module = loadWebviewModule(
     env.context,
-    join(__dirname, "..", "src", "webapp", "features", "tabLifecycleFeature.js"),
+    join(__dirname, "..", "src", "client", "tabLifecycle.js"),
   ) as { createTabLifecycleFeature(input: Record<string, unknown>): TabLifecycleFeature };
   const feature = module.createTabLifecycleFeature(ctx);
   return { env, calls, feature };

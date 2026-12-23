@@ -17,6 +17,7 @@ const PROJECTION: SettingsProjection = {
   autoApprovePermissions: { value: "ask", scope: "default", entryRevision: null, layers: {} },
   busySendMode: { value: "queue", scope: "default", entryRevision: null, layers: {} },
   inactivityWarningSeconds: { value: 300, scope: "default", entryRevision: null, layers: {} },
+  promptHistory: { value: "save", scope: "default", entryRevision: null, layers: {} },
   logLevel: { value: "info", scope: "default", entryRevision: null, layers: {} },
 };
 

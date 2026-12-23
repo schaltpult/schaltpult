@@ -51,7 +51,7 @@ describe("webapp chat capabilities (54 Nyquist)", () => {
     // presentation only, so every browser-only capability stays absent (INV-2).
     const entry = readFileSync(join(process.cwd(), "src/vscode/main.ts"), "utf8");
     assert.match(entry, /mountChatView\(\{/, "the native entry mounts chat through the shared renderer");
-    assert.match(entry, /capabilities:\s*\{\s*\.\.\.CHAT_PRESENTATION,\s*\.\.\.VSCODE_DIFF_REVIEW\s*\}/,
+    assert.match(entry, /capabilities:\s*\{\s*\.\.\.CHAT_PRESENTATION,\s*\.\.\.VSCODE_DIFF_REVIEW,\s*messageEditor: true\s*\}/,
       "the native mount selects the shared presentation and the named host diff review capability");
     assert.doesNotMatch(entry, /"refreshed"|'native'/, "no host-local copy of the presentation choice");
   });

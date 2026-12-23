@@ -1,0 +1,86 @@
+// Website gallery: the terminal client at 1920x1080 in Catppuccin's terminal
+// colours, Mocha (dark) and Latte (light). Real program, scripted demo agent.
+// Run: npm run screenshots:tui (needs `npm run build:tui`).
+import { test } from "@playwright/test";
+import { FIRST_PROMPT, SECOND_PROMPT, writeManifest, type Shot } from "./shared";
+import { KEYS, captureTui, openTuiGallery } from "./tuiSession";
+
+const SHOTS: readonly Shot[] = [
+  { id: "01-chat", title: "Chat turn", caption: "Agents and chats on the left, the conversation on the right, streamed as Markdown." },
+  { id: "02-diff", title: "Edit diff", caption: "F6 shows the details of tool calls, with diffs in place." },
+  { id: "03-permission", title: "Permission request", caption: "The agent's questions appear above the message box and never take the keyboard." },
+  { id: "04-consent", title: "First-run consent", caption: "The first launch of an agent shows its exact command and asks." },
+  { id: "05-menu", title: "Menu", caption: "F5 opens everything about the chat, for keyboard and mouse." },
+  { id: "06-files", title: "Project files", caption: "Read project files in place, or open them in your own editor." },
+  { id: "07-history", title: "Agents and sessions", caption: "The Agents pane starts chats and reopens each agent's saved sessions." },
+  { id: "08-projects", title: "Projects", caption: "Open a saved project, this directory or another one." },
+];
+
+test.beforeAll(async () => { await writeManifest("tui", SHOTS); });
+
+for (const scheme of ["dark", "light"] as const) {
+  test(`tui screenshots ${scheme}`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const session = await openTuiGallery(browser, { scheme, demoEnv: { DEMO_HISTORY: "1" } });
+    const { page, press, type, waitFor, click } = session;
+    const capture = (id: string, focus: string, lines: number): Promise<void> => captureTui(session, "screenshots", scheme, id, focus, lines);
+    try {
+      await capture("08-projects", "Choose a project", 10);
+      press(KEYS.enter);
+      await waitFor("Connected");
+      press(KEYS.f4);
+      await waitFor(/Start a new chat with[\s\S]*Demo Agent/);
+      await click("Demo Agent");
+      await waitFor("Allow and start");
+      await capture("04-consent", "Start Demo Agent?", 13);
+      await page.waitForTimeout(500); // the question ignores an early answer
+      await click("Allow and start");
+      await waitFor(/Ready \|/);
+
+      await type(FIRST_PROMPT);
+      press(KEYS.enter);
+      await waitFor("One test still fails");
+      await waitFor(/Ready \|/);
+      await capture("01-chat", "I hardened", 12);
+
+      press(KEYS.f6);
+      await waitFor("Details are shown");
+      await page.waitForTimeout(3500); // its message leaves the screen
+      await session.wheelUpTo(/- ?const delay = 1000/);
+      await capture("02-diff", "- ✓ done, 1 changed file", 10);
+      press(KEYS.f6);
+      await waitFor("Details are hidden");
+      press(KEYS.end);
+      await page.waitForTimeout(3500);
+
+      await type(SECOND_PROMPT);
+      press(KEYS.enter);
+      await waitFor("Always allow edits");
+      press(KEYS.tab);
+      await capture("03-permission", "The agent asks for permission", 7);
+      await page.waitForTimeout(500);
+      press(KEYS.enter);
+      await waitFor("Updating the test now.");
+      await waitFor(/Ready \|/);
+
+      press(KEYS.f5);
+      await waitFor("Saved sessions…");
+      await capture("05-menu", "Menu ", 12);
+      await click("Project files");
+      await waitFor("  src/");
+      await click("  src/");
+      await waitFor("  http/");
+      await click("  http/");
+      await waitFor("  client.ts");
+      await click("  client.ts");
+      await waitFor("export async function fetchJson");
+      await capture("06-files", "export async function fetchJson", 9);
+      for (let step = 0; step < 5; step++) { press(KEYS.escape); await page.waitForTimeout(200); }
+      await click("+ Demo Agent");
+      await waitFor("Update the retry delay test");
+      await capture("07-history", "Agents", 12);
+    } finally {
+      await session.dispose();
+    }
+  });
+}

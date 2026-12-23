@@ -387,6 +387,8 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
         inspect: (key: string) => (key === "agents" ? {} : undefined),
         update: async () => {},
       }),
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: () => disposable,
       onDidChangeConfiguration: (cb: (e: { affectsConfiguration(key: string): boolean }) => void) => {
         configListeners.push(cb);

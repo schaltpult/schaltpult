@@ -224,12 +224,19 @@ class ServerBoundaryGate {
   }
 }
 
+// ws probes these optional native addons inside try/catch and falls back to JS.
+// As externals the probe still throws at runtime, and webpack stops warning.
+const WS_OPTIONAL_ADDONS = {
+  bufferutil: "commonjs bufferutil",
+  "utf-8-validate": "commonjs utf-8-validate",
+};
+
 const serverConfig = {
   ...extensionConfig,
   name: "server",
   entry: { main: "./src/server/main.ts" },
   output: { ...extensionConfig.output, path: path.join(__dirname, "dist/server") },
-  externals: {},
+  externals: WS_OPTIONAL_ADDONS,
   plugins: [new WindowsBridgeAsset(), new ServerBoundaryGate()],
 };
 const webappConfig = {
@@ -238,6 +245,40 @@ const webappConfig = {
   plugins: [...webviewConfig.plugins, new WebappFontAssets(), new WebappFaviconAsset()],
   entry: { main: "./src/webapp/entry.ts" },
   output: { ...webviewConfig.output, path: path.join(__dirname, "dist/webapp") },
+};
+
+class TuiBoundaryGate {
+  apply(compiler) {
+    compiler.hooks.thisCompilation.tap("TuiBoundaryGate", compilation => {
+      compilation.hooks.finishModules.tap("TuiBoundaryGate", () => {
+        for (const m of compilation.modules) {
+          // The terminal client talks to a server process; it never becomes one.
+          if (m.rawRequest === "vscode" || /[\\/]src[\\/](?:server|vscode|webview|webapp)[\\/]/.test(m.resource || "")) {
+            throw new Error(`TuiBoundary: ${m.resource || m.rawRequest} entered the terminal graph`);
+          }
+        }
+      });
+    });
+  }
+}
+
+/** @type {import('webpack').Configuration} */
+const tuiConfig = {
+  ...extensionConfig,
+  name: "tui",
+  entry: { main: "./src/tui/main.ts" },
+  output: { ...extensionConfig.output, path: path.join(__dirname, "dist/tui") },
+  externals: WS_OPTIONAL_ADDONS,
+  node: { __dirname: false, __filename: false },
+  // pi-tui builds its own `require` for optional native helpers, which are not
+  // shipped; webpack must leave that call alone instead of trying to follow it.
+  module: { ...extensionConfig.module, parser: { javascript: { createRequire: false } } },
+  plugins: [
+    // pi-tui is ESM and looks for its optional clipboard helper beside its own
+    // file. In this CommonJS bundle that is the bundle, not the build machine.
+    new webpack.DefinePlugin({ "import.meta.url": "require('node:url').pathToFileURL(__filename).href" }),
+    new TuiBoundaryGate(),
+  ],
 };
 
 /**
@@ -252,4 +293,4 @@ function withCache(config) {
   return { ...config, cache: { type: "filesystem", name: String(config.name), buildDependencies: { config: [__filename] } } };
 }
 
-module.exports = [extensionConfig, webviewConfig, overviewConfig, agentsViewConfig, serverConfig, webappConfig].map(withCache);
+module.exports = [extensionConfig, webviewConfig, overviewConfig, agentsViewConfig, serverConfig, webappConfig, tuiConfig].map(withCache);

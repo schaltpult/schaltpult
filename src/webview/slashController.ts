@@ -3,15 +3,10 @@
 // hint); standard DOM parentage only. Chat-scoped typed intents keep a
 // disposed controller inert.
 
+import { isSlashPrefix, rankMatches, type SlashCommandLite } from "../presentation/slashCommands.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import { createPopupState, stepIndex, type PopupState } from "./keyNav.js";
-
-export interface SlashCommandLite {
-  name: string;
-  description: string;
-  inputHint?: string;
-}
 
 export interface SlashIntents {
   draft(text: string): void;
@@ -42,24 +37,6 @@ export interface SlashController {
 }
 
 let nextSlashId = 0;
-
-/** Only a bare command name is a prefix: any whitespace starts the arguments. */
-const isSlashPrefix = (value: string): boolean => /^\/\S*$/.test(value);
-
-/** Exact name, then name prefix, then substring; agent order within a rank. */
-function rankMatches(commands: SlashCommandLite[], query: string): SlashCommandLite[] {
-  const exact: SlashCommandLite[] = [];
-  const prefix: SlashCommandLite[] = [];
-  const rest: SlashCommandLite[] = [];
-  for (const cmd of commands) {
-    const name = cmd.name.toLowerCase();
-    if (!name.includes(query)) continue;
-    if (name === query) exact.push(cmd);
-    else if (name.startsWith(query)) prefix.push(cmd);
-    else rest.push(cmd);
-  }
-  return [...exact, ...prefix, ...rest];
-}
 
 export function createSlashController(opts: {
   chatId: string;

@@ -207,6 +207,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     post(showChatFrame({
       chatId,
       cwd: entry.cwd,
+      showUnseenMarker: true,
       draft: draft || null,
       anchorItemId: anchor?.anchorItemId ?? null,
       pinned: anchor?.pinned ?? false,

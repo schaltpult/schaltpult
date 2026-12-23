@@ -169,6 +169,16 @@ function mapField(name: string, label: string, prop: Record<string, unknown>): E
   }
 }
 
+/** What a form shows first: the agent's defaults, then what this user already
+ * entered. */
+export function initialFormValues(fields: readonly ElicitationFieldView[], entered: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> {
+  const values: Record<string, unknown> = {};
+  for (const field of fields) {
+    if (field.defaultValue !== undefined) values[field.name] = field.defaultValue;
+  }
+  return Object.assign(values, entered ?? {});
+}
+
 export type FormValidation =
   | { ok: true; values: Record<string, unknown> }
   | { ok: false; errors: Record<string, string> };

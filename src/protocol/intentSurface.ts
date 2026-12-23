@@ -16,6 +16,8 @@ export const PANEL_COMMANDS = [
   "chat/queue-clear",
   "chat/queue-resume",
   "chat/queue-show",
+  // The messages sent earlier in this project, to search in.
+  "chat/prompts",
   "chat/cancel-load",
   "chat/stop",
   "chat/replacement-dismiss",
@@ -30,6 +32,8 @@ export const PANEL_COMMANDS = [
   // Renderer callers were replaced by chat/attach-client-file;
   // retained for the host-owned native-dialog path (see panel.ts handler).
   "chat/attach",
+  "chat/save-markdown",
+  "chat/edit-message",
   "chat/attach-paste-image",
   "chat/attach-paste-uri",
   "chat/attach-client-file",
@@ -111,6 +115,7 @@ export const OVERVIEW_COMMANDS = [
   "overview/start",
   "overview/next-input",
   "overview/rename",
+  "overview/pin",
   "overview/cancel-turn",
   "overview/restart-request",
   "overview/close-request",

@@ -6,14 +6,13 @@
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { THEMES } from "../../webview/standalone/tokens.js";
 import { isThemeId, type ThemeChoice } from "../appearance.js";
-import type { CatalogRecord } from "../catalogRecord.js";
+import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
 import { RESET_COMMAND_TITLE } from "./resetFeature.js";
 import { createCommandPalette, type PaletteEntry } from "../commandPalette.js";
 import type { EscapeStack } from "../escapeStack.js";
 import { compareRecents } from "../recentOrder.js";
 import { type DrawerKey, type ShellController } from "../shell.js";
-import type { LauncherCatalogEntry } from "../launcherState.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 type RecentRecord = {
   id: string;
   displayName: string;

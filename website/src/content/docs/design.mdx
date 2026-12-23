@@ -12,6 +12,10 @@ own platform glue (VS Code APIs or loopback HTTP/WebSocket), state and process
 lifecycle. Host differences are explicit and named rather than second
 implementations.
 
+The terminal client is not a third host. It is a client of the standalone server,
+like a browser tab: it reuses the browser's connection and chat model and draws
+them in a terminal. A browser and terminal clients share the same live chats.
+
 ## Host-owned state
 
 The host owns all authoritative state: conversations, agent processes, timelines,

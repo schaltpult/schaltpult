@@ -29,6 +29,7 @@ export const OVERVIEW_ROOTS_COMMANDS = [
   "overview/toggle-expand",
   "overview/toggle-idle-group",
   "overview/rename",
+  "overview/pin",
   "overview/next-input",
   "overview/start",
   "overview/close-request",
@@ -170,6 +171,12 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
           chatId,
           originTabId: ctx.tabId,
         });
+        return;
+      }
+      case "overview/pin": {
+        // The recorder announces the change to every connection.
+        const { projectId, chatId } = authorized.target;
+        ctx.authorizedRuntime(projectId).application()?.service.pinChat(chatId, authorized.intent.pinned);
         return;
       }
       case "overview/next-input": {

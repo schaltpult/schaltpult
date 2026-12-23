@@ -57,6 +57,7 @@ export type OverviewProviderDeps = {
     find(): void;
     nextInput(): void;
     rename(chatId: string, title: string): void;
+    pin(chatId: string, pinned: boolean): void;
     cancelTurn(chatId: string): void;
     /** Arm the shared host-owned Restart confirmation for the named
      * chat (the SAME conversationRecovery lease — never a second
@@ -162,6 +163,9 @@ export function createOverviewProvider(
               return;
             case "overview/rename":
               deps.actions.rename(intent.chatId, intent.title);
+              return;
+            case "overview/pin":
+              deps.actions.pin(intent.chatId, intent.pinned);
               return;
             case "overview/cancel-turn":
               deps.actions.cancelTurn(intent.chatId);

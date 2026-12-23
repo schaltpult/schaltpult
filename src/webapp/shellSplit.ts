@@ -101,14 +101,15 @@ export function stepRail(current: number, key: string, shift: boolean): number {
 }
 
 /**
- * Vertical split step. ArrowUp grows Agents, ArrowDown grows Running; reset
+ * Vertical split step. Agents sits above the split: ArrowDown grows it, ArrowUp
+ * grows Running; reset
  * keys return the 50/50 block size for this rail height. Only the step
  * arithmetic is shared; the bound depends on the rail height.
  */
 export function stepSplit(current: number, key: string, shift: boolean, railHeight: number): number {
   if (isSplitterResetKey(key)) return clampAgentsHeight(null, railHeight);
   const step = splitterStepSize(shift);
-  if (key === "ArrowUp") return clampAgentsHeight(current + step, railHeight);
-  if (key === "ArrowDown") return clampAgentsHeight(current - step, railHeight);
+  if (key === "ArrowUp") return clampAgentsHeight(current - step, railHeight);
+  if (key === "ArrowDown") return clampAgentsHeight(current + step, railHeight);
   return current;
 }

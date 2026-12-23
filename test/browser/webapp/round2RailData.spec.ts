@@ -134,7 +134,7 @@ test("browser agent rows hide the Global badge, show no scope chip without a pro
   } finally { await ctx.dispose(); }
 });
 
-test("Running agents precedes Agents in the rail and a project-scoped row keeps its badge", async ({ page }) => {
+test("Agents precedes Running agents in the rail and a project-scoped row keeps its badge", async ({ page }) => {
   const ctx: Ctx = await railServer({ projectOverride: true });
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -149,14 +149,14 @@ test("Running agents precedes Agents in the rail and a project-scoped row keeps 
       const children = Array.from(rail.children).map(child => child.id);
       return {
         children,
-        runningFirst: (running.compareDocumentPosition(agents) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+        agentsFirst: (agents.compareDocumentPosition(running) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
         runningTop: running.getBoundingClientRect().top,
         agentsTop: agents.getBoundingClientRect().top,
       };
     });
-    expect(order.runningFirst, JSON.stringify(order.children)).toBe(true);
-    expect(order.runningTop).toBeLessThan(order.agentsTop);
-    await expect(page.locator("#rail-split")).toHaveAttribute("aria-label", "Resize running agents and agents");
+    expect(order.agentsFirst, JSON.stringify(order.children)).toBe(true);
+    expect(order.agentsTop).toBeLessThan(order.runningTop);
+    await expect(page.locator("#rail-split")).toHaveAttribute("aria-label", "Resize agents and running agents");
 
     const alpha = agentRows(page).filter({ hasText: "Alpha Agent" });
     await expect(alpha.locator(".row-scope")).toHaveText("This project");

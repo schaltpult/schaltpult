@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "schaltpult-dev",
   "license": "AGPL-3.0-or-later",
   "repository": {
@@ -32,25 +32,32 @@
   "scripts": {
     "build:vscode": "webpack --config-name extension --config-name webview --config-name overview --config-name agentsView",
     "build:webapp": "webpack --config-name server --config-name webapp",
+    "build:tui": "webpack --config-name server --config-name tui",
+    "start:tui": "node dist/tui/main.js",
     "start:web": "node dist/server/main.js",
     "set-webapp-auth": "node dist/server/main.js --set-auth",
     "website:shots": "node scripts/website/shots.mjs",
     "build:website": "node scripts/screenshots/ensure.mjs && npm --prefix website run build",
     "build:website-incl-assets": "npm run screenshots && npm run videos && npm run tutorials && npm run build:website",
-    "screenshots": "npm run build:vscode && npm run build:webapp && playwright test --config config/playwright.screenshots.config.ts",
+    "screenshots": "npm run build:vscode && npm run build:webapp && npm run build:tui && playwright test --config config/playwright.screenshots.config.ts",
     "screenshots:webapp": "npm run build:webapp && playwright test --config config/playwright.screenshots.config.ts webapp.shot.ts",
     "screenshots:mobile": "npm run build:webapp && playwright test --config config/playwright.screenshots.config.ts mobile.shot.ts",
     "screenshots:vscode": "npm run build:vscode && playwright test --config config/playwright.screenshots.config.ts vscode.shot.ts",
-    "videos": "npm run build:vscode && npm run build:webapp && playwright test --config config/playwright.videos.config.ts",
+    "screenshots:tui": "npm run build:tui && playwright test --config config/playwright.screenshots.config.ts tui.shot.ts",
+    "videos": "npm run build:vscode && npm run build:webapp && npm run build:tui && playwright test --config config/playwright.videos.config.ts",
     "videos:webapp": "npm run build:webapp && playwright test --config config/playwright.videos.config.ts webapp.video.ts",
     "videos:mobile": "npm run build:webapp && playwright test --config config/playwright.videos.config.ts mobile.video.ts",
     "videos:vscode": "npm run build:vscode && playwright test --config config/playwright.videos.config.ts vscode.video.ts",
-    "tutorials": "npm run build:vscode && npm run build:webapp && playwright test --config config/playwright.tutorials.config.ts && node scripts/tutorials/generate.mjs",
+    "videos:tui": "npm run build:tui && playwright test --config config/playwright.videos.config.ts tui.video.ts",
+    "tutorials": "npm run build:vscode && npm run build:webapp && npm run build:tui && playwright test --config config/playwright.tutorials.config.ts && node scripts/tutorials/generate.mjs",
     "tutorials:webapp": "npm run build:webapp && playwright test --config config/playwright.tutorials.config.ts webapp.tutorial.ts && node scripts/tutorials/generate.mjs webapp",
     "tutorials:vscode": "npm run build:vscode && playwright test --config config/playwright.tutorials.config.ts vscode.tutorial.ts && node scripts/tutorials/generate.mjs vscode",
+    "tutorials:tui": "npm run build:tui && playwright test --config config/playwright.tutorials.config.ts tui.tutorial.ts && node scripts/tutorials/generate.mjs tui",
     "package": "npm run build:vscode && node scripts/package-vsix.mjs",
     "package:webapp": "npm run build:webapp && node scripts/package-webapp.mjs",
-    "package:all": "npm run package && npm run package:webapp",
+    "package:tui": "webpack --config-name server --config-name webapp --config-name tui && node scripts/package-tui.mjs",
+    "package:all": "npm run package && npm run package:webapp && npm run package:tui",
+    "package:release": "npm run build:vscode && node scripts/package-vsix.mjs --release && npm run package:webapp && npm run package:tui",
     "test:soak": "node scripts/tsc-test.mjs && mocha --config config/.mocharc.soak.json",
     "typecheck": "tsc --noEmit",
     "test:unit:all": "node scripts/tsc-test.mjs && mocha --config config/.mocharc.json",
@@ -63,10 +70,12 @@
     "test:vscode": "playwright test --config config/playwright.soakBudgets.config.ts --fail-on-flaky-tests && playwright test --config config/playwright.config.ts --fail-on-flaky-tests",
     "test:exhaustive": "npm run test:unit:exhaustive && npm run test:webapp",
     "test:full": "npm run build:vscode && npm run test:unit:all && npm run test:vscode && npm run test:webapp && npm run test:soak",
+    "test:tui": "node scripts/tsc-test.mjs && mocha --no-config --timeout 10000 --require dist-test/test/support/processGuard.js \"dist-test/test/tui*.test.js\"",
     "test:manifest:check": "node scripts/tsc-test.mjs && node scripts/test-tiers.mjs manifest --check --no-build"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
+    "@earendil-works/pi-tui": "1.11.0",
     "marked": "^18.1.1",
     "ws": "8.23.4",
     "zod": "^4.6.7"
@@ -82,6 +91,7 @@
     "@types/ws": "8.18.2",
     "@vscode/test-electron": "^3",
     "@vscode/vsce": "^4",
+    "@xterm/headless": "5.5.0",
     "mocha": "^12.0.3",
     "sinon": "^22",
     "ts-loader": "^10.0.0",
@@ -336,6 +346,26 @@
           "default": "queue",
           "markdownDescription": "Busy-send mode when an agent connected with ACP v2 is working. `queue` holds the message in the queue until the turn ends; `sendNow` sends it at once and the agent decides whether to insert it into the current work or hold it. The composer's send-action button offers the other mode (`Send now` or `Queue`), and Alt+Enter sends with that other mode. Applies only where the control is shown: ACP v2 connections while busy. On ACP v1 messages always queue."
         },
+        "schaltpult.promptHistory": {
+          "order": 10,
+          "type": "string",
+          "enum": [
+            "save",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Messages you send are saved with this workspace, for `Search earlier messages` in the chat's View menu.",
+            "Nothing is saved, and what was saved is removed."
+          ],
+          "default": "save",
+          "markdownDescription": "Whether the messages you send are saved for `Search earlier messages`. They are kept by VS Code for this workspace, up to 300. Choose `off` when your messages hold secrets."
+        },
+        "schaltpult.notifyWhenFinished": {
+          "order": 11,
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show a notification when an agent finishes or stops with an error while its chat is not in view. A question of the agent is always notified."
+        },
         "schaltpult.inactivityWarningSeconds": {
           "order": 4,
           "type": "number",
@@ -382,7 +412,7 @@
           "markdownDescription": "Where the chat opens by default. `sidebar` shows it in the Chat view in the sidebar; `editor` opens it in an editor tab. In a workspace with no remembered location, revealing the chat uses this default, and opening the Chat view with `editor` moves it into a tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing this setting applies immediately without taking focus and replaces the workspace's remembered location. Malformed values fall back to `sidebar`."
         },
         "schaltpult.logLevel": {
-          "order": 10,
+          "order": 12,
           "type": "string",
           "enum": ["error", "warn", "info", "debug"],
           "enumDescriptions": [

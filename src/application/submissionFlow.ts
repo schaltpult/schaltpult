@@ -121,6 +121,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
       } else {
         deps.history?.onActivity(entry.agentName, entry.cwd, sessionId);
       }
+      if (!recorded) deps.history?.onPrompt?.(entry.agentName, entry.cwd, sessionId, text);
       recorded = true;
     };
     try {

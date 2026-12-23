@@ -14,7 +14,7 @@ good practice for any agents. You've been warned.
 
 [![Schaltpult chat in the VS Code sidebar](https://schaltpult.github.io/marketplace/vscode-chat.png)](https://schaltpult.github.io/gallery/vscode/)
 
-1. Install the VSIX  (VSCode Marketplace: https://marketplace.visualstudio.com/items?itemName=schaltpult-dev.schaltpult)
+1. Install the VSIX  (VSCode Marketplace: https://marketplace.visualstudio.com/items?itemName=schaltpult-dev.schaltpult, Open VSX: https://open-vsx.org/extension/schaltpult-dev/schaltpult)
 2. Open the **Schaltpult** view in the Activity Bar.
 3. Define at least one agent: run **Schaltpult: Add Agent Configuration** from the
    Command Palette, or set `schaltpult.agents` in your settings. For example:
@@ -44,6 +44,9 @@ Full specification: `docs/VSCODE.md`.
 The same agent chats in a browser instead of a webview panel: a local server
 serves the app over loopback HTTP + WebSocket and spawns the same agent child
 processes. Full specification: `docs/WEBAPP.md`.
+
+The same server also has a terminal client for Linux (`npm run build:tui`, then
+`npm run start:tui`). Full specification: `docs/TUI.md`.
 
 > **Run it sandboxed.** The server spawns real agent processes under its user
 > account and credentials. There are no per-user accounts; an optional
@@ -288,9 +291,9 @@ it and run `node server/main.js`; no build step is needed.
   (Playwright suite; its pre-step typechecks and
   builds the server + webapp).
 - Website tutorials: `npm run tutorials` (or `tutorials:vscode` /
-  `tutorials:webapp`) captures the step screenshots for VS Code and the web app
-  and regenerates `website/src/content/docs/tutorials/*.mdx` from
-  `scripts/tutorials/content.mjs`.
+  `tutorials:webapp` / `tutorials:tui`) captures the step screenshots for VS
+  Code, the web app and the terminal client and regenerates
+  `website/src/content/docs/tutorials/*.mdx` from `scripts/tutorials/content.mjs`.
 - Website: `npm run build:website` builds `website/dist` (generating missing
   screenshots/videos/tutorials once), `npm run build:website-incl-assets`
   regenerates every screenshot, video and tutorial surface first, and
@@ -307,6 +310,7 @@ it and run `node server/main.js`; no build step is needed.
 - Troubleshooting: `docs/TROUBLESHOOTING.md`
 - VS Code extension specification: `docs/VSCODE.md`
 - Standalone web app specification: `docs/WEBAPP.md`
+- Terminal client specification: `docs/TUI.md`
 - ACP feature matrix: `docs/ACP-FEATURE-MATRIX.md` (condensed version on the
   website: https://schaltpult.github.io/reference/acp-support/)
 - Release/packaging guide: `docs/RELEASE.md`

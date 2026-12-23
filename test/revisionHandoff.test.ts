@@ -1,9 +1,9 @@
 // Q-7: the pure core of the webapp's root/child revision handoff. No DOM, no
 // transport: `accept` returns forward, drop or a resync request the caller posts.
 import assert from "node:assert/strict";
-import { createChildFrameClassifier } from "../src/webapp/childFrames.js";
-import { createRevisionHandoff } from "../src/webapp/features/revisionHandoff.js";
-import { createRevisionTracker } from "../src/webapp/resumeInstall.js";
+import { createChildFrameClassifier } from "../src/client/childFrames.js";
+import { createRevisionHandoff } from "../src/client/revisionHandoff.js";
+import { createRevisionTracker } from "../src/client/resumeInstall.js";
 
 const root = { chatId: "r1", childId: undefined };
 const child = { chatId: "r1", childId: "c1" };

@@ -14,6 +14,7 @@ export type ShutdownCtx = {
   readonly capabilityCache: { flush(): Promise<unknown> };
   readonly optionsCache: { flush(): Promise<unknown> };
   readonly modelFavorites: { flush(): Promise<unknown> };
+  readonly promptHistory: { flush(): Promise<unknown> };
   readonly commandsCache: { flush(): Promise<unknown> };
   readonly consent: { flush(): Promise<unknown> };
   readonly panel: { flushMessageDismissals(): Promise<unknown> };
@@ -30,7 +31,7 @@ export function resetShutdownCompletion(): void {
 
 export function createShutdown(ctx: ShutdownCtx): () => Promise<void> {
   const {
-    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites,
+    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory,
     commandsCache, consent, panel, log,
   } = ctx;
   return () => {
@@ -69,6 +70,7 @@ export function createShutdown(ctx: ShutdownCtx): () => Promise<void> {
       capabilityCache.flush(),
       optionsCache.flush(),
       modelFavorites.flush(),
+      promptHistory.flush(),
       commandsCache.flush(),
       consent.flush(),
       panel.flushMessageDismissals(),

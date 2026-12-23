@@ -82,7 +82,7 @@ async function selectProject(page: Page, dir: string): Promise<string> {
 async function openSettings(page: Page): Promise<void> {
   if (await page.locator("#settings-panel").isHidden()) await clickHeaderMenu(page, "Settings");
   await expect(page.locator("#settings-panel")).toBeVisible();
-  await expect(page.locator("#settings-list li.settings-row")).toHaveCount(4);
+  await expect(page.locator("#settings-list li.settings-row")).toHaveCount(5);
   await expect(page.locator("#settings-permissions")).toBeVisible();
   await expect(page.locator("#settings-conversation")).toBeVisible();
   await expect(page.locator("#settings-logging")).toBeVisible();

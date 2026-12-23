@@ -9,7 +9,7 @@ import { applyDisclosureOpen } from "./disclosure.js";
 import { createDisclosureGlyph, type DisclosureGlyph } from "./disclosureGlyph.js";
 import { cssEscape } from "./cssEscape.js";
 import { icon } from "./icons.js";
-import { diffTotals } from "./toolDiff.js";
+import { diffTotals } from "../presentation/diffView.js";
 import type { ToolRowItem } from "./toolRowTypes.js";
 
 export interface ToolRunGroup {

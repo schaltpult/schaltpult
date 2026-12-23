@@ -69,7 +69,7 @@ test("at 390 the bottom tab bar replaces the rail and the chat owns the viewport
     expect(Math.round(geometry.nav!.x)).toBe(0);
     expect(Math.round(geometry.nav!.width)).toBe(390);
     expect(Math.round(geometry.nav!.height)).toBeGreaterThanOrEqual(44);
-    expect(geometry.visibleIds).toEqual(["strip-running", "strip-agents", "strip-files", "strip-projects", "strip-more"]);
+    expect(geometry.visibleIds).toEqual(["strip-agents", "strip-running", "strip-files", "strip-projects", "strip-more"]);
     // The short labels are visible under the icons.
     await expect(page.locator("#shell-strip-nav")).toContainText("Running");
     await expect(page.locator("#shell-strip-nav")).toContainText("More");

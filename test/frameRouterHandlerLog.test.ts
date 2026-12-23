@@ -1,6 +1,6 @@
 // The web app frame router must log a handler exception before closing the socket.
 import assert from "node:assert/strict";
-import { createFrameRouter, type FrameRouterCtx } from "../src/webapp/frameRouter.js";
+import { createFrameRouter, type FrameRouterCtx } from "../src/client/frameRouter.js";
 
 describe("webapp frame router handler failures", () => {
   it("logs the handler exception before closing the socket", () => {

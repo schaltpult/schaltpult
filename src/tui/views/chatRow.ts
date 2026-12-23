@@ -1,0 +1,238 @@
+// One transcript row. It keeps its lines until its item changes, so a streamed
+// token renders one row and not the whole transcript.
+
+import { Markdown, truncateToWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import type { PlanItem, TimelineItem, ToolItem } from "../../timeline/types.js";
+import { cleanLine, cleanText } from "../sanitize.js";
+import type { Theme } from "../theme.js";
+import { diffTotals } from "../../presentation/diffView.js";
+import type { DisplayModeKind, VisibilityMode } from "../../wire/visibilityMode.js";
+import { COPY_WORD, toolDetails, type CopyTarget } from "./toolDetails.js";
+
+const TOOL_STATUS: Readonly<Record<ToolItem["status"], readonly [symbol: string, word: string]>> = {
+  running: ["…", "running"],
+  done: ["✓", "done"],
+  failed: ["✗", "failed"],
+  "cancel-requested": ["…", "cancelling"],
+};
+
+const UNREAD_LINES = 2;
+function unreadLine(width: number): string {
+  const text = "── New since you left ";
+  return truncateToWidth(text + "─".repeat(Math.max(0, width - text.length)), width);
+}
+
+/** Markdown keeps its parsed blocks between updates of one message. */
+type Body = { text: string; view: Markdown };
+
+/** What the rows of one transcript share. */
+export type RowContext = {
+  readonly theme: Theme;
+  mode(kind: DisplayModeKind): VisibilityMode;
+  copy(text: string): void;
+};
+
+export class ChatRow implements Component {
+  private item: TimelineItem;
+  private body: Body | undefined;
+  private width = -1;
+  private lines: readonly string[] = [];
+  private notes: readonly string[] = [];
+  private unread = false;
+
+  /** The user opened or closed this row; it wins over the display mode. */
+  private choice: boolean | undefined;
+  /** Where a click copies, by drawn line. */
+  private copies: readonly CopyTarget[] = [];
+  private readonly theme: Theme;
+
+  constructor(item: TimelineItem, private readonly context: RowContext) {
+    this.item = item;
+    this.theme = context.theme;
+  }
+
+  /** Lines at the last draw. */
+  get height(): number { return this.lines.length; }
+  get fromUser(): boolean { return this.item.type === "user"; }
+
+  /** Lines below the row, already cleaned: the answers given after it. */
+  setNotes(notes: readonly string[]): void {
+    if (notes.length === this.notes.length && notes.every((note, index) => note === this.notes[index])) return;
+    this.notes = notes;
+    this.width = -1;
+  }
+
+  /** Text the user has not seen begins with this row. */
+  setUnread(unread: boolean): void {
+    if (unread === this.unread) return;
+    this.unread = unread;
+    this.width = -1;
+  }
+
+  /** The display modes changed: they decide again for every row. */
+  modeChanged(): void {
+    this.choice = undefined;
+    if (this.item.type === "tool" || this.item.type === "thought") this.width = -1;
+  }
+
+  private mode(): VisibilityMode { return this.context.mode(this.item.type === "thought" ? "reasoning" : "tool"); }
+
+  /** Details of a tool or thought; the modes mean what they mean in the web app. */
+  private get open(): boolean {
+    if (this.choice !== undefined) return this.choice;
+    const mode = this.mode();
+    if (mode !== "auto") return mode === "show";
+    return this.item.type === "thought" ? this.item.endedAt === undefined : this.item.type === "tool" && this.item.status === "failed";
+  }
+
+  /** A failed tool stays visible as one line. */
+  private get hidden(): boolean {
+    const { item } = this;
+    return (item.type === "thought" || (item.type === "tool" && item.status !== "failed")) && this.mode() === "hide";
+  }
+
+  private opens(): boolean { return this.item.type === "tool" || (this.item.type === "thought" && this.item.text.trim() !== ""); }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "click" || event.button !== "left") return undefined;
+    const y = event.y - (this.unread ? UNREAD_LINES : 0);
+    const target = this.copies.find(({ line, from }) => line === y && event.x >= from && event.x < from + COPY_WORD.length);
+    if (target !== undefined) {
+      this.context.copy(target.text);
+      return { handled: true };
+    }
+    if (y !== 1 || this.hidden || !this.opens()) return undefined;
+    this.choice = !this.open;
+    this.width = -1;
+    return { handled: true };
+  }
+
+  update(item: TimelineItem): void {
+    if (item === this.item) return;
+    this.item = item;
+    this.width = -1;
+  }
+
+  invalidate(): void {
+    this.width = -1;
+    this.body?.view.invalidate();
+  }
+
+  render(width: number): readonly string[] {
+    if (width !== this.width) {
+      this.copies = [];
+      const lines = [...(this.hidden ? [] : this.content(width)), ...this.notes.flatMap(note => wrapTextWithAnsi(note, width))];
+      // One blank line before every row separates speakers without a frame.
+      const row = lines.length === 0 ? [] : ["", ...lines];
+      this.lines = this.unread ? ["", this.theme.accent(unreadLine(width)), ...row] : row;
+      this.width = width;
+    }
+    return this.lines;
+  }
+
+  private content(width: number): readonly string[] {
+    const { item, theme } = this;
+    switch (item.type) {
+      case "user":
+        return [
+          this.speaker("You", theme.accent, item.text),
+          ...this.plain(item.text, width),
+          ...(item.attachments ?? []).map(file => theme.dim(truncateToWidth(`[${cleanLine(file.kind) || "file"}: ${cleanLine(file.name)}]`, width))),
+        ];
+      case "agent":
+        return [this.speaker("Agent", text => text, item.text), ...this.markdown(item.text, width)];
+      case "thought":
+        return [
+          theme.dim(`${this.sign()}${item.endedAt === undefined ? "Thinking…" : "Thought"}`),
+          ...(this.open ? this.plain(item.text, width).map(line => theme.dim(line)) : []),
+        ];
+      case "tool":
+        return this.tool(item, width);
+      case "plan":
+        return this.plan(item, width);
+      case "sessionMessage":
+        return [theme.bold(truncateToWidth(cleanLine(item.label), width)), ...this.plain(item.content, width)];
+      case "notice":
+        return this.labelled(item.tone === "error" ? "Error" : item.tone === "warning" ? "Warning" : "Note",
+          item.tone, [item.text, item.subLine].filter(Boolean).join("\n"), width);
+      case "crash":
+        return this.labelled("Crashed", "error", item.text, width);
+      case "stderr":
+        return this.labelled("Agent log", undefined, item.text, width).map(line => theme.dim(line));
+      case "image":
+        return [theme.dim(truncateToWidth(`[Image: ${cleanLine(item.alt ?? item.title ?? "")} ${item.width}x${item.height}]`, width))];
+      case "placeholder":
+        return [theme.dim(truncateToWidth(`[${cleanLine(item.label)}]`, width))];
+      default:
+        // A newer server may send rows this client does not know yet.
+        return [theme.dim(truncateToWidth(`[Not shown here: ${cleanLine(String((item as { type: unknown }).type))}]`, width))];
+    }
+  }
+
+  /** Who speaks, and a word to click that copies the whole text. */
+  private speaker(name: string, style: (text: string) => string, text: string): string {
+    if (text.trim() === "") return this.theme.bold(style(name));
+    this.copies = [{ line: 1, from: name.length + 2, text }];
+    return `${this.theme.bold(style(name))}  ${this.theme.dim(COPY_WORD)}`;
+  }
+
+  /** `+` can be opened, `-` can be closed. */
+  private sign(): string { return this.opens() ? this.open ? "- " : "+ " : ""; }
+
+  private plain(text: string, width: number): string[] {
+    return wrapTextWithAnsi(cleanText(text).trimEnd(), width);
+  }
+
+  private markdown(raw: string, width: number): readonly string[] {
+    const text = cleanText(raw);
+    if (this.body === undefined) {
+      this.body = { text, view: new Markdown(text, 0, 0, this.theme.markdown, undefined, { renderLatex: false }) };
+    } else if (this.body.text !== text) {
+      this.body.text = text;
+      this.body.view.setText(text);
+    }
+    return this.body.view.render(width);
+  }
+
+  private labelled(label: string, tone: "error" | "warning" | undefined, text: string, width: number): string[] {
+    const style = tone === "error" ? this.theme.error : tone === "warning" ? this.theme.warning : this.theme.dim;
+    return [style(label), ...this.plain(text, width)];
+  }
+
+  private tool(item: ToolItem, width: number): string[] {
+    const { theme } = this;
+    const [symbol, word] = TOOL_STATUS[item.status] ?? ["?", cleanLine(String(item.status))];
+    const style = item.status === "failed" ? theme.error : item.status === "done" ? theme.success : theme.warning;
+    const diffs = item.diffs?.length ?? 0;
+    const totals = diffTotals(item);
+    const facts = [word, ...(diffs === 0 ? [] : [`${diffs} changed file${diffs === 1 ? "" : "s"} +${totals.added} -${totals.removed}`])].join(", ");
+    const details = this.open ? toolDetails(item, theme, width) : undefined;
+    // Below the blank line and the title.
+    this.copies = (details?.copies ?? []).map(target => ({ ...target, line: target.line + 2 }));
+    // The state comes first: a long title must not push it out of sight.
+    return [
+      truncateToWidth(`${this.sign()}${style(symbol)} ${theme.dim(`${facts}:`)} ${cleanLine(item.title)}`, width),
+      ...(details?.lines ?? []),
+    ];
+  }
+
+  private plan(item: PlanItem, width: number): string[] {
+    const head = this.theme.bold("Plan");
+    if (item.markdownHtml !== undefined) return [head, ...this.plain(textOfHtml(item.markdownHtml), width)];
+    if (item.entries.length === 0) return [head, this.theme.dim(truncateToWidth(cleanLine(item.emptyLabel), width))];
+    return [head, ...item.entries.flatMap(entry =>
+      wrapTextWithAnsi(`${cleanLine(entry.glyph)} ${cleanLine(entry.content)} (${cleanLine(entry.statusLabel)})`, width))];
+  }
+}
+
+const ENTITIES: Readonly<Record<string, string>> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&#x27;": "'", "&nbsp;": " ", "&amp;": "&" };
+
+/** The readable text of a host-rendered plan; its source is not on the wire. */
+function textOfHtml(html: string): string {
+  return html
+    .replace(/<li[^>]*>/g, "- ")
+    .replace(/<br\s*\/?>|<\/(?:p|li|h[1-6]|pre|tr|blockquote)>/g, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:lt|gt|quot|#39|#x27|nbsp|amp);/g, entity => ENTITIES[entity]!)
+    .replace(/\n{2,}/g, "\n");
+}

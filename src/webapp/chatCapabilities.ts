@@ -7,7 +7,7 @@ type CopyText = (text: string) => Promise<"copied" | "copy-failed">;
  * 54 Phase Nyquist: the browser shell's renderer capabilities are a pure,
  * testable seam. The VSIX mount shares only the presentation (CHAT_PRESENTATION).
  */
-export function createWebappChatCapabilities(copyText: CopyText): InteractionCapabilities {
+export function createWebappChatCapabilities(copyText: CopyText, saveText?: InteractionCapabilities["saveText"]): InteractionCapabilities {
   return {
     autoApprove: true,
     openLocation: true,
@@ -20,5 +20,7 @@ export function createWebappChatCapabilities(copyText: CopyText): InteractionCap
     externalViewMenu: true,
     childOwnerDesignation: true,
     copyText,
+    ...(saveText === undefined ? {} : { saveText }),
+    promptSearchKey: true,
   };
 }

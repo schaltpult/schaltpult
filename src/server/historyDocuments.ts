@@ -1,12 +1,13 @@
 // The durable, versioned, project-keyed documents the standalone server
 // keeps under the application state root: history.json,
-// session-capabilities.json, session-options.json and session-commands.json.
+// session-capabilities.json, session-options.json, session-commands.json and
+// prompt-history.json.
 // Each document holds one envelope (`{version:1, projects:{<projectId>: <project slice>}}`)
 // and is written through one FIFO mutation tail with same-directory temp +
 // fsync + atomic rename. The shipped historyStore/capabilityCache/
 // optionsCache/commandsCache are reused byte-for-byte over a project-scoped
-// WorkspaceStateLike view; no transcript, message, env, token or operation id
-// has a path into any document. Reads are defensive: ENOENT is an empty ready
+// WorkspaceStateLike view; no transcript, env, token or operation id has a
+// path into any document, and sent messages only into prompt-history.json. Reads are defensive: ENOENT is an empty ready
 // document, a content defect is an explicit error state with no write path, and
 // a read fault keeps the last good projection answerable. No DOM, vscode or
 // webview imports.
@@ -30,6 +31,7 @@ import {
   type ReconcileInput,
 } from "../chat/historyStore.js";
 import { OPTIONS_CACHE_STORAGE_KEY, createOptionsCache, type OptionsCache } from "../chat/optionsCache.js";
+import { createPromptHistory, PROMPT_HISTORY_STORAGE_KEY, type PromptHistory } from "../chat/promptHistory.js";
 import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
 import type { StateDirInput } from "./agentDefinitionStoreSupport.js";
@@ -43,6 +45,7 @@ const HISTORY_FILE = "history.json";
 const SESSION_CAPABILITIES_FILE = "session-capabilities.json";
 const SESSION_OPTIONS_FILE = "session-options.json";
 const SESSION_COMMANDS_FILE = "session-commands.json";
+const PROMPT_HISTORY_FILE = "prompt-history.json";
 
 /** Top-level document envelope version (inner stores version their own payloads). */
 const HISTORY_DOCUMENT_VERSION = 1;
@@ -55,6 +58,7 @@ export type ProjectHistoryStores = {
   readonly capabilities: CapabilityCache;
   readonly options: OptionsCache;
   readonly commands: CommandsCache;
+  readonly prompts: PromptHistory;
   /** The per-project recorder always provides `forget`: the Agents session's
    * forget goes through it (the notifying seam), so a wiring that omitted it
    * must fail to compile instead of silently doing nothing. */
@@ -76,6 +80,7 @@ export type HistoryDocumentsState = {
   capabilities: DocumentState;
   options: DocumentState;
   commands: DocumentState;
+  prompts: DocumentState;
 };
 
 /** `failed` lists the document files whose drop write was rejected. */
@@ -90,6 +95,8 @@ export type HistoryDocuments = {
    * Never rejects; a write that did not land is reported by file name so the
    * caller can say the namespace may still be on disk. */
   dropProject(projectId: string): Promise<DropProjectResult>;
+  /** The setting changed: remove the prompts of every project that keeps none. */
+  applyPromptSetting(): void;
   /** Await every queued document write; never rejects. */
   flush(): Promise<void>;
   state(): HistoryDocumentsState;
@@ -105,6 +112,8 @@ export type HistoryDocumentsOptions = {
   /** The agent definition fingerprint per project and agent; gates the options
    * cache like the capability cache. Absent = no gating (tests). */
   fingerprintFor?(projectId: string, agentName: string): string | undefined;
+  /** Does this project save sent prompts? Absent = yes (tests). */
+  savesPrompts?(projectId: string): boolean;
 };
 
 type ReadResult =
@@ -115,6 +124,7 @@ type Document = {
   readonly fileName: string;
   readProject(projectId: string): unknown;
   hasProject(projectId: string): boolean;
+  projectIds(): readonly string[];
   writeProject(projectId: string, slice: unknown): Promise<void> | undefined;
   removeProject(projectId: string): Promise<void> | undefined;
   state(): DocumentState;
@@ -212,6 +222,7 @@ function createDocument(options: {
     hasProject(projectId) {
       return Object.hasOwn(projects, projectId);
     },
+    projectIds: () => Object.keys(projects),
     writeProject(projectId, slice) {
       if (publicState.kind !== "ready" || !options.resolved.ok) return undefined;
       setOwnValue(projects, projectId, slice);
@@ -272,6 +283,7 @@ function regroupHistory(value: unknown): { version: 1; agents: Record<string, En
       ...(typeof raw.firstPrompt === "string" ? { firstPrompt: raw.firstPrompt } : {}),
       createdAt: raw.createdAt,
       lastActiveAt: raw.lastActiveAt,
+      ...(raw.pinned === true ? { pinned: true as const } : {}),
     };
     const list = getOwnValue(agents, agentName) ?? [];
     list.push(entry);
@@ -316,12 +328,14 @@ function buildStores(
     capabilities: WorkspaceStateLike;
     options: WorkspaceStateLike;
     commands: WorkspaceStateLike;
+    prompts: WorkspaceStateLike;
   },
   log: Log,
   options: {
     flushMs?: number;
     timerFactory?(): HistoryTimer;
     fingerprintOf?(agentName: string): string | undefined;
+    savesPrompts?(): boolean;
     flushDocuments(): Promise<void>;
   },
 ): ProjectHistoryStores {
@@ -374,6 +388,8 @@ function buildStores(
     flush: () => rawCommands.flush(),
   };
 
+  const prompts = createPromptHistory(views.prompts, { enabled: options.savesPrompts ?? (() => true), log });
+
   const base = createHistoryRecorder(history);
   const recorder: ProjectHistoryStores["recorder"] = {
     onSessionNew(agentName, cwd, sessionId, firstPrompt) {
@@ -392,13 +408,19 @@ function buildStores(
       history.forget(agentName, cwd, sessionId);
       notify();
     },
+    onPin(agentName, cwd, sessionId, pinned) {
+      history.pin(agentName, cwd, sessionId, pinned);
+      notify();
+    },
+    isPinned: (agentName, cwd, sessionId) => history.entryFor(agentName, cwd, sessionId)?.pinned === true,
+    onPrompt: (agentName, cwd, sessionId, text) => prompts.record({ agentName, cwd, sessionId, text }),
     titleOf(agentName, cwd, sessionId) {
       return history.entryFor(agentName, cwd, sessionId)?.title;
     },
   };
 
   async function flush(): Promise<void> {
-    const results = await Promise.allSettled([history.dispose(), rawCapabilities.flush(), rawOptions.flush(), rawCommands.flush()]);
+    const results = await Promise.allSettled([history.dispose(), rawCapabilities.flush(), rawOptions.flush(), rawCommands.flush(), prompts.flush()]);
     for (const result of results) {
       if (result.status === "rejected") log.error(`historyDocuments: flush failed: ${errorMessage(result.reason)}`);
     }
@@ -411,6 +433,7 @@ function buildStores(
     capabilities,
     options: optionsCache,
     commands: commandsCache,
+    prompts,
     recorder,
     onChange(listener) {
       return listeners.on(listener);
@@ -434,6 +457,7 @@ export function createMemoryHistoryStores(projectId: string): ProjectHistoryStor
       capabilities: identityView(map, CAPABILITY_CACHE_STORAGE_KEY),
       options: identityView(map, OPTIONS_CACHE_STORAGE_KEY),
       commands: identityView(map, COMMANDS_CACHE_STORAGE_KEY),
+      prompts: identityView(map, PROMPT_HISTORY_STORAGE_KEY),
     },
     noopLog,
     { flushDocuments: async () => {} },
@@ -446,7 +470,8 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
   const capabilitiesDoc = createDocument({ fileName: SESSION_CAPABILITIES_FILE, resolved, log: options.log });
   const optionsDoc = createDocument({ fileName: SESSION_OPTIONS_FILE, resolved, log: options.log });
   const commandsDoc = createDocument({ fileName: SESSION_COMMANDS_FILE, resolved, log: options.log });
-  const documents = [historyDoc, capabilitiesDoc, optionsDoc, commandsDoc];
+  const promptsDoc = createDocument({ fileName: PROMPT_HISTORY_FILE, resolved, log: options.log });
+  const documents = [historyDoc, capabilitiesDoc, optionsDoc, commandsDoc, promptsDoc];
   const stores = new Map<string, ProjectHistoryStores>();
   // A dropped project's slice must not be resurrected by a stale store's
   // pending debounced write: each store set is bound to the epoch it was minted
@@ -498,12 +523,17 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
           read: (slice) => slice,
           write: (value) => value,
         }, current, onStale),
+        prompts: documentView(promptsDoc, projectId, PROMPT_HISTORY_STORAGE_KEY, {
+          read: (slice) => slice,
+          write: (value) => value,
+        }, current, onStale),
       },
       options.log,
       {
         ...(options.flushMs === undefined ? {} : { flushMs: options.flushMs }),
         ...(options.timerFactory === undefined ? {} : { timerFactory: options.timerFactory }),
         ...fingerprintOption,
+        savesPrompts: () => options.savesPrompts?.(projectId) ?? true,
         flushDocuments,
       },
     );
@@ -537,6 +567,14 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
       });
       return { ok: failed.length === 0, failed };
     },
+    applyPromptSetting() {
+      for (const store of stores.values()) store.prompts.settingChanged();
+      for (const projectId of promptsDoc.projectIds()) {
+        if (stores.has(projectId) || options.savesPrompts?.(projectId) !== false) continue;
+        // The document logs a failed write itself.
+        promptsDoc.removeProject(projectId)?.catch(() => {});
+      }
+    },
     async flush() {
       await flushDocuments();
     },
@@ -546,6 +584,7 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
         capabilities: capabilitiesDoc.state(),
         options: optionsDoc.state(),
         commands: commandsDoc.state(),
+        prompts: promptsDoc.state(),
       };
     },
   };

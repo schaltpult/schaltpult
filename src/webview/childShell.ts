@@ -2,6 +2,7 @@
 // moved bodies are the pre-split text; the mount-scope state they read and
 // write is the shared `ctx.viewState` record (N-2).
 
+import { reviewAction } from "./chatActions.js";
 import type { HostMessage } from "../wire/protocol.js";
 import { h } from "./dom.js";
 import { createQuestionTimeline } from "./questionTimeline.js";
@@ -15,7 +16,7 @@ import type { ViewPreferences } from "./viewPreferences.js";
 import type { createChildStrip } from "./childStrip.js";
 import { syncScrollbarWidth } from "./scrollbarWidth.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
-import { tearDownChatView } from "./chatSurface.js";
+import { mountReviewPanel, tearDownChatView } from "./chatSurface.js";
 
 /** Mount-scope state and services the child shell closes over. The per-chat
  * state is the one `ChatViewState` record `mountChatView` also reads and
@@ -85,6 +86,7 @@ function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>):
           ...(crumb.childId !== undefined ? { childId: crumb.childId } : {}),
         }),
       onCancel: () => ctx.emit("child/cancel-work", { chatId: m.chatId, childId: m.childId }),
+      ...(m.unavailable === true ? {} : { actions: [reviewAction(ctx.viewState)] }),
     },
   );
   app.appendChild(built.strip);
@@ -127,10 +129,15 @@ function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>):
       visibility: ctx.chatVisibility, // W-03 — the child scope keys its own modes
       emit: ctx.emit,
       onCrashSeen: () => undefined, // Error: recovery stays root-owned
+      onToolsChanged: () => ctx.viewState.handles.reviewPanel?.changed(),
       onViewport: (state) => {
         syncScrollbarWidth(app, timeline);
         ctx.viewState.handles.jumpToLatest?.update(state);
       },
+    });
+    mountReviewPanel(ctx, {
+      middle, timeline, scope: m.childId, directory: undefined,
+      restoreFocus: () => timeline.focus(),
     });
     // The same control, the same factory — the child
     // transcript gets the identical deliberate-return affordance.

@@ -12,6 +12,7 @@ const CATALOG = {
   autoApprovePermissions: { allowedScopes: ["global", "project"] },
   busySendMode: { allowedScopes: ["global", "project"] },
   inactivityWarningSeconds: { allowedScopes: ["global", "project"] },
+  promptHistory: { allowedScopes: ["global", "project"] },
   logLevel: { allowedScopes: ["global"] },
 } as const satisfies Record<string, SettingsKeyMetadata>;
 

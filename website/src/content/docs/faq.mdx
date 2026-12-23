@@ -15,11 +15,15 @@ It's never been tested. Using WSL is highly recommended in that case. Using WSL 
 
 ## Do I need VS Code? Is there a phone or desktop app?
 
-No. The standalone web app runs the same chat experience in a browser, on desktop and phone. There is no separate native app for desktop, iOS or Android, and no PWA; on a phone the web app uses its responsive narrow layout.
+No. The standalone web app runs the same chat experience in a browser, on desktop and phone. There is also a [terminal client](/guides/tui/) for Linux. There is no separate native app for desktop, iOS or Android, and no PWA; on a phone the web app uses its responsive narrow layout.
 
 ## Can I use it from my phone?
 
 Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). The server still runs on your computer, so connect the phone and server over a VPN — **WireGuard in particular** — and reach it through the tunnel. **Do not open or port-forward the Schaltpult port:** it has no per-user accounts and speaks plain HTTP (the optional single-operator password gate does not add TLS). See [Security and sandboxing](/security/). The phone layout is tested with Chromium mobile emulation, not on physical phones.
+
+## Can I use it in a terminal or over SSH?
+
+Yes, on Linux, with the [terminal client](/guides/tui/). Over SSH, run it on the computer where the server and the agents run. Pasting images from the clipboard does not work over SSH; attach a file by its path instead.
 
 ## How about a desktop app (say, using Tauri or Electron)?
 

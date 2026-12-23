@@ -1,7 +1,7 @@
 // 54-11 (FILE-05/FILE-06): the shell's local backstop for a captured command
 // that cannot reach an open socket. Pure rows only — no DOM, no socket.
 import assert from "node:assert/strict";
-import { capturedOfflineFrame } from "../src/webapp/capturedOffline.js";
+import { capturedOfflineFrame } from "../src/client/capturedOffline.js";
 
 const keys = (value: Record<string, unknown>): string[] => Object.keys(value).sort();
 

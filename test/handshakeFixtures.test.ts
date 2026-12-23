@@ -287,7 +287,7 @@ function unreadOf(h: HostHarness, chatId: string): boolean {
 function rowsFromPosts(posts: Record<string, unknown>[]): Element[] {
   const dom = renderer(false);
   for (const p of posts) dom.receive(p);
-  return dom.rows();
+  return dom.rows().filter(row => !row.className.includes("chat-unseen-marker"));
 }
 
 const serialize = serializeTree;

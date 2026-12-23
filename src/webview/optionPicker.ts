@@ -8,6 +8,7 @@
 // the input node, the typed query, the open list and the active row survive.
 // Changing the picker id or variant is unsupported — mount sites rebuild.
 
+import { filterTokens, matchesTokens } from "../presentation/textFilter.js";
 import type { PanelPicker } from "../presentation/sessionOptions.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
@@ -54,14 +55,9 @@ export interface OptionPickerOptions {
 
 type PickerValue = PanelPicker["values"][number];
 
-function tokensOf(query: string): string[] {
-  return query.trim().toLowerCase().split(/\s+/).filter((t) => t.length > 0);
-}
-
 /** Every token must occur in label + raw value + group (case-insensitive). */
 function matches(value: PickerValue, tokens: string[]): boolean {
-  const hay = [value.label, value.value, value.group ?? ""].join("\u0000").toLowerCase();
-  return tokens.every((t) => hay.includes(t));
+  return matchesTokens([value.label, value.value, value.group ?? ""], tokens);
 }
 
 interface OptionPickerInstance {
@@ -239,7 +235,7 @@ function positionOverlay(inst: OptionPickerInstance): void {
 }
 
 function render(inst: OptionPickerInstance, resetActive: boolean): void {
-  const tokens = tokensOf(inst.query);
+  const tokens = filterTokens(inst.query);
   const advertised = new Set(inst.picker.values.map((v) => v.value));
   const favorited = new Set(
     (inst.favorites?.values ?? []).filter((value) => advertised.has(value)),

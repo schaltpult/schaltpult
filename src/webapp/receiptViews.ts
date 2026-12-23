@@ -5,6 +5,7 @@
 // The tab-private rejected-work slot. One row per
 // rejected submission, labelled by the conversation title and an ordinal; the
 // action id lives in a private closure, never in the DOM.
+import type { ReceiptViews, RejectedRow } from "../client/receipts.js";
 import { messageText } from "../messages/catalog.js";
 
 /** UI-SPEC §13 #12/#13: the exact sentence for a count; empty means no notice. */
@@ -24,18 +25,6 @@ function rejectedActionName(title: string, sequence: number, count: number): str
     ? `Restore unsent message ${sequence} of ${count} from ${title}`
     : `Restore unsent message from ${title}`;
 }
-
-/** One slot row. The action id is behavior, the title and ordinal are copy. */
-export type RejectedRow = { chatId: string; actionId: string; title: string; sequence: number; count: number };
-
-export type ReceiptViews = {
-  /** 0 hides the notice with no placeholder and no reserved space. */
-  renderDelivery(count: number): void;
-  /** The whole slot, in acceptance order; ordinals and count are per chat. */
-  renderRejected(rows: readonly RejectedRow[]): void;
-  /** Back to a plain row after a refusal or a cancelled presentation. */
-  clearRestoring(): void;
-};
 
 export type ReceiptViewsOptions = {
   deliveryNotice: HTMLElement;

@@ -4,6 +4,7 @@
 // major.minor and its own build counter (0.2.<z>) since vsce accepts only semver.
 // The counter belongs to one release: it restarts when package.json's major.minor
 // changes and never falls behind package.json's patch.
+// --release packages exactly package.json's version instead of the next build.
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -24,7 +25,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const counterFile = resolve(process.cwd(), ".vsix-version");
   const pkg = JSON.parse(readFileSync(resolve(process.cwd(), "package.json"), "utf8"));
   const last = existsSync(counterFile) ? readFileSync(counterFile, "utf8").trim() : "";
-  const next = nextBuildVersion(pkg.version, last);
+  const next = process.argv.includes("--release") ? pkg.version : nextBuildVersion(pkg.version, last);
   writeFileSync(counterFile, `${next}\n`);
   mkdirSync(resolve(process.cwd(), "artifacts"), { recursive: true });
   execSync(`npx vsce package ${next} --no-dependencies --no-update-package-json --readme-path MARKETPLACE.md --out artifacts/schaltpult-${next}.vsix`, { stdio: "inherit" });

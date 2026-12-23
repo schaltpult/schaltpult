@@ -3,26 +3,16 @@
 // field matches exactly, but the SERVER re-checks the phrase from the intent.
 // No module-scope mutable state.
 
-import { APP_RESET_ALL_COMMAND, buildResetCopy, isResetPhrase, RESET_PHRASE } from "../../wire/resetPhrase.js";
+import { APP_RESET_ALL_COMMAND, isResetPhrase, RESET_PHRASE } from "../../wire/resetPhrase.js";
+import { WEB_RESET_COPY } from "../../presentation/standaloneResetCopy.js";
 import { isImeComposing } from "../../webview/ime.js";
-import { framesOf, type ShellFrameHandler } from "../frameHandler.js";
+import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { clearResetBrowserKeys, RESET_NOTICE_KEY } from "../resetKeys.js";
 
 export const RESET_COMMAND_TITLE = "Schaltpult: Reset Settings and State...";
 const RESET_PROBE_TIMEOUT_MS = 15_000;
 const RESET_PROBE_INTERVAL_MS = 500;
-
-export const WEB_RESET_COPY = buildResetCopy({
-  title: "Reset Schaltpult settings and state",
-  upFront: ["The Schaltpult server restarts at the end. If the restart fails, the server stops and you have to start it again."],
-  removes: [
-    "Removes Schaltpult settings, agent definitions and stored state for every project on this server.",
-    "Browser preferences are cleared in connected tabs only. The project list is kept.",
-  ],
-  keeps: [],
-  endsWith: ["Open chats and unsaved edits in every connected tab are lost and their agents are terminated."],
-});
 
 export type ResetFeatureCtx = {
   /** Send one raw frame on the live socket; false when it is not open. */

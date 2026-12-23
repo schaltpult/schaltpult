@@ -6,6 +6,7 @@
 
 import type { InteractionCapabilities } from "./interactionForms.js";
 import type { ChatViewState } from "./chatViewState.js";
+import { frameInScope } from "../client/chatModel.js";
 import { resolveAnchorRow } from "./toolRun.js";
 
 type Item = Record<string, unknown> & { type?: string; id?: string };
@@ -59,13 +60,10 @@ let showUnseenMarker = false;
 
 /** Snapshot replay: the full timeline replaces the current one. */
 function renderSnapshot(m: { chatId: string; childId?: string; rev: number; items: Item[]; firstUnseenItemId?: string | null; anchorItemId?: string; pinned?: boolean }): void {
-  if (m.chatId !== viewState.session.currentChatId) return;
   // The same three-way scope guard as live ops — a root
   // snapshot never re-shells a displayed child, and a child snapshot never
   // replaces the root timeline.
-  if (m.childId !== undefined) {
-    if (viewState.session.childSelection === null || viewState.session.childSelection.childId !== m.childId) return;
-  } else if (viewState.session.childSelection !== null) return;
+  if (!frameInScope(viewState, m)) return;
   if (viewState.handles.timelineView === null) return;
   // A host re-present is a changed fact — Reconnect is live again.
   viewState.handles.timelineView.resetReconnect();

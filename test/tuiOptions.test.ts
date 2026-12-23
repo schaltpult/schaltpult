@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import { LOGIN_URL_VARIABLE, parseLoginLink, parseOptions, UsageError } from "../src/tui/options.js";
+
+const TOKEN = "A".repeat(43);
+const parse = (args: string[], env: NodeJS.ProcessEnv = {}) => parseOptions(args, env, "/work");
+const refused = (args: string[], env: NodeJS.ProcessEnv, pattern: RegExp): void => {
+  assert.throws(() => parse(args, env), (error: unknown) => {
+    assert.ok(error instanceof UsageError);
+    assert.match(error.message, pattern);
+    // A refusal ends up on screen and in shell logs.
+    assert.doesNotMatch(error.message, /AAAA|hunter2/);
+    return true;
+  });
+};
+
+describe("terminal client options", () => {
+  it("starts its own server without a target", () => {
+    assert.deepEqual(parse([]), { kind: "run", target: { kind: "own", serverArgs: [] } });
+    assert.deepEqual(parse(["--config", "a.json", "--project", "p"]), {
+      kind: "run", target: { kind: "own", serverArgs: ["--config", "/work/a.json"] }, project: "/work/p",
+    });
+  });
+
+  it("connects to a named server and leaves its paths alone", () => {
+    assert.deepEqual(parse(["--server", "http://box:8080/", "--project", "/srv/p"]), {
+      kind: "run", target: { kind: "remote", origin: "http://box:8080" }, project: "/srv/p",
+    });
+  });
+
+  it("takes a login link from the environment only", () => {
+    const link = `http://127.0.0.1:9/#${TOKEN}`;
+    assert.deepEqual(parse([], { [LOGIN_URL_VARIABLE]: link }), {
+      kind: "run", target: { kind: "remote", origin: "http://127.0.0.1:9", token: TOKEN },
+    });
+    refused(["--server", link], {}, /address only/);
+    refused([link], {}, /Do not pass a login link/);
+    refused(["--server", "http://other:1"], { [LOGIN_URL_VARIABLE]: link }, /another address/);
+    refused([], { [LOGIN_URL_VARIABLE]: "http://127.0.0.1:9/" }, /not a Schaltpult login link/);
+  });
+
+  it("refuses what it cannot do", () => {
+    refused(["--server", "https://box"], {}, /does not speak https/);
+    refused(["--server", "http://me:hunter2@box"], {}, /username or password/);
+    refused(["--server", "http://box", "--config", "a"], {}, /--config/);
+    refused(["--project"], {}, /needs a value/);
+    refused(["--nope"], {}, /Unknown option/);
+  });
+
+  it("reads a login link only when its token has the server's form", () => {
+    assert.deepEqual(parseLoginLink(` http://127.0.0.1:9/#${TOKEN}\n`), { origin: "http://127.0.0.1:9", token: TOKEN });
+    assert.equal(parseLoginLink("http://127.0.0.1:9/#short"), undefined);
+    assert.equal(parseLoginLink("alice"), undefined);
+  });
+});

@@ -3,22 +3,21 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { loadWebviewModule, minimalContext } from "./support/fakeDom.js";
 
 type Presented = { calls: string[]; starting: boolean; clears: number; display: string };
 
 function setup(mounted: boolean): { state: Presented; present(record: Record<string, unknown>): string } {
   const env = minimalContext();
-  const chat = new Element("section");
-  chat.dataset.display = "consent";
-  env.root.append(chat);
   const state: Presented = { calls: [], starting: true, clears: 0, display: "consent" };
   const module = loadWebviewModule(
     env.context,
-    join(__dirname, "..", "src", "webapp", "features", "viewPresentationFeature.js"),
+    join(__dirname, "..", "src", "client", "viewPresentation.js"),
   ) as { createViewPresentationFeature(ctx: Record<string, unknown>): { present(record: Record<string, unknown>): string } };
   const feature = module.createViewPresentationFeature({
-    shell: { regions: { chat, resumeEnded: new Element("div") } },
+    showChatSurface: () => {},
+    display: () => state.display,
+    clearEndedSurfaces: () => {},
     navigation: { accepts: () => true, settle: () => {} },
     chatMount: { switchRoot: () => {}, ensure: () => {}, consumeFocusAfterSwitch: () => {}, applyRestoredDraft: () => {} },
     ack: { beginPresentation: () => {}, forgetDisplayedChild: () => {}, scheduleMeasure: () => {} },
@@ -28,14 +27,9 @@ function setup(mounted: boolean): { state: Presented; present(record: Record<str
       clearPendingPrompt: () => { state.clears += 1; state.calls.push("clear-pending"); },
     },
     stop: {
-      stopEnded: { hidden: false },
-      stopExpired: { hidden: false },
-      stoppedWork: { hidden: false },
-      stoppedWorkHasAction: () => false,
       resetForChat: () => {},
       onChatPresented: () => {},
     },
-    receipts: { clearResumeEnded: () => {} },
     failed: { onChatPresented: () => {} },
     projects: { renderRecents: () => {} },
     chatView: () => mounted ? {} : undefined,

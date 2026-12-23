@@ -15,6 +15,8 @@ import { isPlainObject } from "../util/guards.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
 import { settingsEntryRevision } from "./settings.js";
+import { LOCAL_SERVER_FILE } from "../util/localServer.js";
+import type { StateDirResult } from "../util/stateDir.js";
 
 export type MutationAccepted = {
   ok: true;
@@ -169,10 +171,6 @@ export function validateAgentDefinitionEntry(
   return { ok: true, agentDefinition: parsed.value };
 }
 
-export type StateDirResult =
-  | { kind: "ready"; stateDir: string; diagnostics: string[] }
-  | { kind: "error"; detail: string; diagnostics: string[] };
-
 /** A caller-provided path or an already-resolved explicit state-root answer. */
 export type StateDirInput = string | StateDirResult;
 
@@ -220,14 +218,15 @@ export const STATE_DIR_RESET_FILES: readonly string[] = [
   "session-capabilities.json",
   "session-options.json",
   "session-commands.json",
+  "prompt-history.json",
   "consent.json",
   "model-favorites.json",
   "message-dismissals.json",
 ];
 
 /** State-dir files reset-all keeps: the project catalog (the counterpart of VS Code's
- * recent-workspaces list). */
-export const STATE_DIR_KEPT_FILES: readonly string[] = ["projects.json"];
+ * recent-workspaces list), and the running server's own record, which it removes itself. */
+export const STATE_DIR_KEPT_FILES: readonly string[] = ["projects.json", LOCAL_SERVER_FILE];
 
 /** Config-dir files reset-all deletes (agents.json is the --config path's own
  * basename; settings.json sits beside it). */

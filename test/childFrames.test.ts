@@ -7,7 +7,7 @@
 // Root frames pass through untouched, and a foreign child never touches the
 // displayed child's base.
 import assert from "node:assert/strict";
-import { childKey, classifyChildFrame, createChildFrameClassifier } from "../src/webapp/childFrames.js";
+import { childKey, classifyChildFrame, createChildFrameClassifier } from "../src/client/childFrames.js";
 
 const displayed = { chatId: "root-1", childId: "c1" };
 

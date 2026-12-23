@@ -2,7 +2,7 @@ import { startStandalone, type ConfigSource } from "./server.js";
 import { defaultAuthPath } from "./authFile.js";
 import { resolveStartupCredential, startupAuthNotices } from "./startupAuth.js";
 import { runSetWebappAuth } from "./setWebappAuth.js";
-import { resolveStateDir } from "./projectCatalog.js";
+import { resolveStateDir } from "../util/stateDir.js";
 import { resolveStandaloneClientVersion, type BrowserElicitationSupport } from "./standalonePorts.js";
 import { networkInterfaces } from "node:os";
 import {
@@ -178,6 +178,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
     ...(handoff === undefined ? {} : { authHandoff: handoff.auth, listenRetryMs: BIND_RETRY_MS }),
     ...(credential === undefined ? {} : { credential }),
     resetHooks,
+    announceLocal: true,
     config,
     clientVersion: await resolveStandaloneClientVersion(),
     stateDir: resolveStateDir(env),

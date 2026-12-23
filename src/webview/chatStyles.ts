@@ -287,6 +287,64 @@ export const CHAT_TRANSCRIPT_RULES = `
     }
     .diff-view-mode:hover { background: var(--ui-surface-widget); color: var(--ui-text); }
     .diff-view-mode[hidden] { display: none; }
+    /* "Review changes" covers the transcript, not the composer. */
+    .review-panel {
+      position: absolute; inset: 0; z-index: 2;
+      display: flex; flex-direction: column; min-height: 0;
+      background: var(--ui-surface-panel); color: var(--ui-text);
+      border-block-start: 1px solid var(--ui-border);
+    }
+    .review-head {
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-md);
+      padding: var(--ui-space-md) var(--ui-space-lg);
+      border-block-end: 1px solid var(--ui-border);
+    }
+    /* Not only covered: some themes have no panel background. */
+    .middle:has(> .review-panel) > :not(.review-panel) { visibility: hidden; }
+    .review-panel .tool-diffstat { display: inline-flex; flex: none; gap: var(--ui-space-xs); font-family: var(--ui-font-mono); font-size: var(--ui-text-compact); }
+    .review-panel .tool-diffstat[hidden] { display: none; }
+    .review-panel .diffstat-add { color: var(--ui-success); }
+    .review-panel .diffstat-del { color: var(--ui-failed); }
+    .row.tool.review-edit .diff-head { justify-content: flex-end; margin: 0; }
+    .prompt-search .review-title { flex: 1; }
+    .prompt-search-input {
+      margin: var(--ui-space-md) var(--ui-space-lg) 0; padding: var(--ui-space-sm) var(--ui-space-md);
+      border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md);
+      background: var(--ui-surface-widget); color: var(--ui-text); font: inherit;
+    }
+    .prompt-search-input:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -1px; }
+    .prompt-search > .review-note { margin: var(--ui-space-sm) var(--ui-space-lg) 0; }
+    .prompt-row { padding: var(--ui-space-sm) var(--ui-space-md); border-radius: var(--ui-radius-md); cursor: pointer; }
+    .prompt-row:hover, .prompt-row[aria-selected="true"] { background: var(--ui-hover); }
+    .prompt-row[aria-selected="true"] { box-shadow: inset 2px 0 var(--ui-focus); }
+    .prompt-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .prompt-row-about { color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+    .review-title { margin: 0; font-size: var(--ui-text-sm); font-weight: 600; }
+    .review-summary { flex: 1; color: var(--ui-text-muted); font-size: var(--ui-text-compact); }
+    .review-back { flex: none; font-size: var(--ui-text-compact); }
+    .review-waiting { margin: 0; padding: var(--ui-space-sm) var(--ui-space-lg); background: var(--ui-accent-soft); font-size: var(--ui-text-compact); }
+    .review-waiting[hidden], .review-note[hidden], .review-file-body[hidden] { display: none; }
+    .review-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--ui-space-md) var(--ui-space-lg); }
+    .review-note, .review-empty { margin: 0 0 var(--ui-space-md); color: var(--ui-text-muted); font-size: var(--ui-text-compact); }
+    .review-empty:has(+ .review-files[data-empty="false"]) { display: none; }
+    .review-file { margin-block-end: var(--ui-space-md); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-card); background: var(--ui-surface-widget); }
+    .review-file-heading { margin: 0; font: inherit; }
+    .review-file-toggle {
+      display: flex; align-items: center; gap: var(--ui-space-md); width: 100%; min-height: 32px;
+      padding: 0 var(--ui-space-lg); border: 0; border-radius: var(--ui-radius-card);
+      background: transparent; color: var(--ui-text); font: inherit; text-align: start; cursor: pointer;
+    }
+    .review-file-toggle:hover { background: var(--ui-hover); }
+    .review-file-toggle:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
+    .review-file-mark { flex: none; width: 1em; color: var(--ui-text-muted); }
+    /* The end of a path names the file, so a long one wraps. */
+    .review-file-path { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--ui-text-compact); }
+    .review-file-kind { flex: none; color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+    .review-file-body { padding: 0 var(--ui-space-lg) var(--ui-space-md); }
+    .row.tool.review-edit { margin: 0; padding: var(--ui-space-sm) 0; border: 0; border-block-start: 1px solid var(--ui-border); border-radius: 0; background: transparent; }
+    .review-edit-head { display: flex; align-items: center; gap: var(--ui-space-md); font-size: var(--ui-text-compact); color: var(--ui-text-muted); }
+    .review-edit-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .review-edit .diff-unified { max-height: 60vh; }
     .diff-viewer .diff-unified { max-height: none; }
     /* R2-5 (F9): the inline diff's header carries the path and the view
        toggle; the scrollable body starts below it. */

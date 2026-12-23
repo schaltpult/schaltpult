@@ -9,15 +9,17 @@ import { relativeTime } from "../util/format.js";
 import { RUNTIME_TAG_HEADER } from "../wire/resetPhrase.js";
 import { createEmitter } from "../util/emitter.js";
 import { createEscapeStack } from "./escapeStack.js";
+import { browserNotifications, createNotificationsFeature } from "./features/notificationsFeature.js";
 import { createAppearanceFeature } from "./features/appearanceFeature.js";
-import { createAttentionFeature, type PendingAuthority } from "./features/attentionFeature.js";
+import type { PendingAuthority } from "../client/answerAuthority.js";
+import { createAttentionFeature } from "./features/attentionFeature.js";
 import { createConfigurationFeature } from "./features/configurationFeature.js";
 import { createDiagnosticsFeature } from "./features/diagnosticsFeature.js";
 import { createLauncherFeature } from "./features/launcherFeature.js";
 import { createLoginFeature } from "./features/loginFeature.js";
 import { createPaletteFeature } from "./features/paletteFeature.js";
 import { createReadAckFeature } from "./features/readAckFeature.js";
-import { createReceiptsFeature } from "./features/receiptsFeature.js";
+import { createReceiptsFeature } from "../client/receipts.js";
 import { createSearchFeature } from "./features/searchFeature.js";
 import { createDuplicateFeature } from "./features/duplicateFeature.js";
 import { createDisplayModesFeature } from "./features/displayModesFeature.js";
@@ -26,41 +28,43 @@ import { createFilesFeature } from "./features/filesFeature.js";
 import { createSettingsFeature } from "./features/settingsFeature.js";
 import { createResetFeature } from "./features/resetFeature.js";
 import { createStopFeature } from "./features/stopFeature.js";
-import { createViewPresentationFeature } from "./features/viewPresentationFeature.js";
-import { createRevisionHandoff } from "./features/revisionHandoff.js";
+import { createViewPresentationFeature } from "../client/viewPresentation.js";
+import { createRevisionHandoff } from "../client/revisionHandoff.js";
 import { createChatHeadFeature } from "./features/chatHeadFeature.js";
 import { createChatMountFeature, type ChatView } from "./features/chatMountFeature.js";
-import { createCommandBridge } from "./features/commandBridge.js";
+import { createCommandBridge } from "../client/commandBridge.js";
 import { createEmptySurfaceFeature } from "./features/emptySurfaceFeature.js";
 import { createProjectsFeature } from "./features/projectsFeature.js";
-import { createTabLifecycleFeature } from "./features/tabLifecycleFeature.js";
+import { createTabLifecycleFeature } from "../client/tabLifecycle.js";
 import { isImeComposing } from "../webview/ime.js";
-import type { ChatDisplay } from "./ackGate.js";
-import { createHostMessageFeed } from "../webview/hostMessages.js";
-import type { ShellFrameHandler } from "./frameHandler.js";
+import type { ChatDisplay } from "../client/ackGate.js";
+import { createHostMessageFeed } from "../client/hostMessages.js";
+import type { ShellFrameHandler } from "../client/frameHandler.js";
 import { icon } from "../webview/icons.js";
-import { readResumeToken } from "./resumeToken.js";
-import { createConnectionFeature, type ConnectionState } from "./connectionFeature.js";
-import { createLocalDraft, createRevisionTracker } from "./resumeInstall.js";
-import { createChildFrameClassifier } from "./childFrames.js";
+import { readResumeToken } from "../client/resumeToken.js";
+import { createConnectionRecord } from "../client/connection.js";
+import type { SurfaceState } from "../client/ports.js";
+import { browserHttp, browserTimers, openBrowserSocket } from "./browserPorts.js";
+import { createConnectionFeature } from "./connectionFeature.js";
+import { createReceiptViews } from "./receiptViews.js";
+import { createLocalDraft, createRevisionTracker } from "../client/resumeInstall.js";
+import { createChildFrameClassifier } from "../client/childFrames.js";
 import {
-  cardById,
   createShell,
   type DrawerKey,
 } from "./shell.js";
-import { createNavigation } from "./navigation.js";
+import { createNavigation } from "../client/navigation.js";
+import { cardById } from "../client/overviewLookup.js";
 import { messageText } from "../messages/catalog.js";
 import { createMessagePointers, type MessagePointers } from "./messagePointers.js";
 import { createSectionMessages } from "./sectionMessages.js";
-import { createLocalStatus, LOCAL_KEYS } from "./localMessages.js";
+import { createLocalStatus, LOCAL_KEYS } from "../client/localMessages.js";
 import { fieldsOf } from "../util/guards.js";
-import type { ViewSessionState } from "./viewSessionState.js";
-
-type State = "connecting" | "authorized" | "unauthorized" | "disconnected";
+import type { ViewSessionState } from "../client/viewSessionState.js";
 
 export type WebappApp = {
   start(): Promise<void>;
-  show(state: State): void;
+  show(state: SurfaceState): void;
 };
 
 /** The composition root: builds the shell and every feature, then exposes the
@@ -94,23 +98,7 @@ export function createApp(root: HTMLElement): WebappApp {
     restoring: false,
     awaitingNextInput: false,
   };
-  const connection: ConnectionState = {
-    /** The strip hides until the connection is authorized. */
-    state: "connecting",
-    socket: undefined,
-    /** The one reconnect authority for this tab; absent until the
-     * initial session check admits the connection. */
-    reconnect: undefined,
-    /** Only the newest probe may act — a superseded one must never repaint. */
-    probeSeq: 0,
-    probeFailures: 0,
-    /** The strip row whose activation the host has not answered yet;
-     * focus moves once, only on that confirmed presentation. */
-    pendingStripFocusChatId: undefined,
-    /** The last host roots snapshot — the one projection the search,
-     * launcher prefill and chat title read (never a second card store). */
-    lastOverviewSnapshot: undefined,
-  };
+  const connection = createConnectionRecord();
   const shell = createShell({
     root,
     on: {
@@ -275,11 +263,39 @@ export function createApp(root: HTMLElement): WebappApp {
   /** The root and child revision handoff of every snapshot and op frame. */
   const revisionHandoff = createRevisionHandoff({ revisions, childFrames });
 
+  function presentedComposer(): HTMLTextAreaElement | null {
+    return shell.regions.chatMount.querySelector<HTMLTextAreaElement>("[data-role='composer-input']");
+  }
+
   /** Receipts, the rejected slot and the resume-ended surface. The
    * factory allocates only; `mount()` creates the receipt views after the chat
    * features mounted. */
   const receipts = createReceiptsFeature({
-    shell,
+    messages: shell.messages,
+    /** The one delivery-uncertain surface. Presence and a count only. */
+    createViews: onRestore => createReceiptViews({
+      deliveryNotice: shell.regions.deliveryNotice,
+      deliveryText: shell.regions.deliveryText,
+      rejectedWork: shell.regions.rejectedWork,
+      rejectedList: shell.regions.rejectedWorkList,
+      rejectedOverflow: shell.regions.rejectedWorkOverflow,
+      onRestore,
+    }),
+    composer: {
+      text: () => presentedComposer()?.value,
+      focusEnd: () => {
+        const input = presentedComposer();
+        if (input === null) return;
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+      },
+    },
+    showEnded: title => {
+      const focusedInMount = document.activeElement !== null && shell.regions.chatMount.contains(document.activeElement);
+      shell.regions.resumeEnded.textContent = messageText("tab.ended-with-title", { title });
+      shell.regions.resumeEnded.hidden = false;
+      return () => { if (focusedInMount) document.getElementById("new-conversation")?.focus(); };
+    },
     session,
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
     setDisplay,
@@ -359,7 +375,7 @@ export function createApp(root: HTMLElement): WebappApp {
     session,
     stoppedChatId: () => stop.stoppedChatId(),
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    presentedComposer: () => receipts.presentedComposer(),
+    presentedComposer,
     requestRootActivation,
     postToHost,
     deliverLocal,
@@ -612,6 +628,13 @@ export function createApp(root: HTMLElement): WebappApp {
   /** The shared Running agents component mounts once in the rail; the
    * server snapshot reaches it through this adapter (no renderer fork). */
   const overviewListeners = createEmitter<[OverviewSnapshot]>({ snapshot: false });
+  const notifications = createNotificationsFeature({
+    storage: browserStorage(),
+    api: browserNotifications(),
+    inFront: () => document.visibilityState === "visible" && document.hasFocus(),
+    openChat: requestRootActivation,
+  });
+  overviewListeners.on(snapshot => notifications.observe(snapshot.cards));
   mountOverviewView({
     root: shell.regions.runningMount,
     currentProjectDirectory: () => (session.selection.kind === "present" ? session.selection.canonicalDir : undefined),
@@ -762,6 +785,7 @@ export function createApp(root: HTMLElement): WebappApp {
   });
   settings.mount();
   appearance.mountPanel(settings.settingsShell);
+  notifications.mountPanel(settings.settingsShell);
 
   /** The request this document was opened with, captured before any
    * replaceState. It outranks the tab's stored project hint. */
@@ -770,7 +794,13 @@ export function createApp(root: HTMLElement): WebappApp {
   /** N-7: boot, the refresh restore, the clone-ticket and resume state, the
    * authorized handshake and the `tab/*` lifecycle frames. */
   const tabLifecycle = createTabLifecycleFeature({
-    shell,
+    http: browserHttp,
+    timers: browserTimers,
+    sessionStorage,
+    bootFragment: () => location.hash.slice(1),
+    clearBootFragment: () => history.replaceState(null, "", location.pathname + location.search),
+    setConnection: state => shell.setConnection(state),
+    agentManagementOpen: () => shell.drawerKey() === "agent-management",
     localStatus,
     localDraft,
     bootProjectHint,
@@ -803,7 +833,7 @@ export function createApp(root: HTMLElement): WebappApp {
     renderPendingStrip: () => search.renderPendingStrip(),
     scheduleAckMeasure: () => ack.scheduleMeasure(),
     applySelectionState: (projectId, canonicalDir) => projects.applySelectionState(projectId, canonicalDir),
-    loadLauncherAgents: (projectId, messageElement) => projects.loadLauncherAgents(projectId, messageElement),
+    loadLauncherAgents: projectId => projects.loadLauncherAgents(projectId, document.getElementById("project-message")),
     renderNoConversationSurface: () => projects.renderNoConversationSurface(),
     showRefusal: reason => projects.showRefusal(reason),
     applyConfigurationPreselect: () => configuration.applyPreselect(),
@@ -891,7 +921,7 @@ export function createApp(root: HTMLElement): WebappApp {
     clearLoadingConversation();
   }
 
-  function show(state: State) {
+  function show(state: SurfaceState) {
     connection.state = state;
     shell.setState(state);
     projects.setAuthorized(state === "authorized");
@@ -1003,13 +1033,23 @@ export function createApp(root: HTMLElement): WebappApp {
   /** Q-7: consent, welcome, the superseded `show-chat` drop, the mount swap
    * and the refresh memory of the message pipeline. */
   const viewPresentation = createViewPresentationFeature({
-    shell,
+    showChatSurface: () => shell.showSurface("chat"),
+    display: () => shell.regions.chat.dataset.display as ChatDisplay | undefined,
+    clearEndedSurfaces: () => {
+      stop.stopEnded.hidden = true;
+      stop.stopExpired.hidden = true;
+      // A live root replaces the ended surface.
+      shell.regions.resumeEnded.hidden = true;
+      receipts.clearResumeEnded();
+      // The host-confirmed chat supersedes an empty stopped-work surface;
+      // retained work with remaining actions stays reachable.
+      stop.stoppedWork.hidden = !stop.stoppedWorkHasAction();
+    },
     navigation,
     chatMount,
     ack,
     launcher,
     stop,
-    receipts,
     failed,
     projects,
     chatView: () => chatView,
@@ -1029,6 +1069,15 @@ export function createApp(root: HTMLElement): WebappApp {
     shell,
     session,
     connection,
+    http: browserHttp,
+    openClientSocket: openBrowserSocket,
+    composerPresented: () => presentedComposer() !== null,
+    showRefusedNotice: text => {
+      const message = document.querySelector<HTMLElement>("#project-message");
+      if (message === null) return;
+      message.dataset.result = "refused";
+      message.textContent = text;
+    },
     chatView: () => chatView,
     receipts,
     localDraft,

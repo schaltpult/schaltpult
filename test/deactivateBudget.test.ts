@@ -22,6 +22,8 @@ function createVscodeStub() {
   EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
     workspace: {
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
       isTrusted: true,
       workspaceFolders: undefined,

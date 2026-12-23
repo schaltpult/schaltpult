@@ -2,7 +2,7 @@
 // generator (website/src/content/docs/tutorials/*.mdx).
 // @ts-check
 
-/** @typedef {"webapp" | "vscode"} TutorialSurface */
+/** @typedef {"webapp" | "vscode" | "tui"} TutorialSurface */
 /** @typedef {{ id: string, title: string, body: string, image: string }} TutorialStep */
 /** @typedef {{ title: string, description: string, intro: string, outro: string, steps: readonly TutorialStep[] }} Tutorial */
 
@@ -109,7 +109,14 @@ export const TUTORIALS = {
           "Expand an agent in the **Agents** view to list its saved sessions. Select a session to reopen it in the chat; an agent that advertises `session/load` or `session/resume` replays or restores the conversation. Use **Refresh Sessions** to list again, and **Forget Session** to remove local metadata only.",
       },
       {
-        id: "14-agent-management",
+        id: "14-earlier",
+        title: "Find an earlier message and work with the chat",
+        image: "Earlier messages",
+        body:
+          "The View menu (the eye) works with the whole chat. **Search earlier messages…** finds what you sent in any chat of this folder and puts it into the message box without sending it. **Save as Markdown…** writes the conversation to a file, and **Write in an editor tab…** gives a long message a full editor: save the tab to put the text into the box. <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.\n\nSent messages are saved for the search and can contain secrets; set `schaltpult.promptHistory` to `off` to remove them. The menu of a **Running agents** card pins a chat to the top.",
+      },
+      {
+        id: "15-agent-management",
         title: "Add or edit an agent",
         image: "Add agent form",
         body:
@@ -225,11 +232,134 @@ export const TUTORIALS = {
           "Expand an agent in the **Agents** list to load its saved sessions. Select a session to reopen it: an agent that advertises `session/load` or `session/resume` restores the conversation in the chat and adds it to **Running agents**. If the session is gone or the agent cannot load it, the chat names the failure and keeps the recovery choices visible.",
       },
       {
-        id: "15-agent-management",
+        id: "15-earlier",
+        title: "Find an earlier message and work with the chat",
+        image: "Earlier messages",
+        body:
+          "The View menu (the eye) works with the whole chat. **Search earlier messages…**, or <Kbd>Alt+R</Kbd>, finds what you sent in any chat of the project and puts it into the message box without sending it. **Save as Markdown…** downloads the conversation, and <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.\n\nSent messages are saved on the server for the search and can contain secrets; set **Saved messages** to **Off** in the settings to remove them. The menu of a **Running agents** card pins a chat to the top.",
+      },
+      {
+        id: "16-agent-management",
         title: "Manage agents and overrides",
         image: "Agent management drawer",
         body:
           "Open **Agent management** in the header to see every agent definition with its scope: global or this project. Edit a definition's literal command, argument list, environment, protocol and `hiddenOptions`, or save a project override without changing the global file. Changing the command, arguments or environment asks for consent again on the next launch.",
+      },
+    ],
+  },
+  tui: {
+    title: "Terminal client tutorial",
+    description:
+      "A step-by-step tour of the Schaltpult terminal client: open a project, start an agent, review its edits, answer its requests and reopen sessions.",
+    intro:
+      "This tour walks through a conversation with an Agent Client Protocol (ACP) agent in the terminal client. For installation, see [Getting started](/getting-started/#terminal-client).",
+    outro:
+      "The [Terminal client guide](/guides/tui/) lists every key and covers remote servers, subagents, forking, unsent text and the limitations.",
+    steps: [
+      {
+        id: "01-project",
+        title: "Start the client and open a project",
+        image: "Project list",
+        body:
+          "From a checkout, run `npm run build:tui` once, then `npm run start:tui`. A downloaded tarball needs no build: extract it and run `bin/schaltpult-tui`. The client joins the Schaltpult server that already runs on this computer, or starts its own.\n\nChoose a saved project, the current directory or another one with <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd>, or click it. Everything in this tour works with the keyboard and with the mouse.",
+      },
+      {
+        id: "02-new-chat",
+        title: "Pick an agent",
+        image: "Agents of the project",
+        body:
+          "Press <Kbd>F4</Kbd> and choose an agent. The keys are named in the last line, where you can also click them, and <Kbd>F1</Kbd> lists all of them. The **Agents** pane at the top left shows the same agents, with **Chats** below it.",
+      },
+      {
+        id: "03-consent",
+        title: "Approve the first launch",
+        image: "First-run consent",
+        body:
+          "Before an agent runs for the first time, the client shows its command, arguments, environment variable names and directory. Read them, then choose **Allow and start** to run the agent under your account and credentials.",
+      },
+      {
+        id: "04-chat",
+        title: "Send a prompt",
+        image: "Chat turn",
+        body:
+          "Type a prompt and press <Kbd>Enter</Kbd>. <Kbd>Alt+Enter</Kbd> starts a new line. The plan, the tool calls and the Markdown answer stream into the transcript, which follows new text until you scroll up. <Kbd>End</Kbd> follows again.",
+      },
+      {
+        id: "05-details",
+        title: "Review tool calls and diffs",
+        image: "Edit diff",
+        body:
+          "Tool calls and thoughts take one line each. Click one to open it, or press <Kbd>F6</Kbd> to show the details of all of them. File edits show their diff in place. Scroll with the wheel or <Kbd>PgUp</Kbd> and <Kbd>PgDn</Kbd>.",
+      },
+      {
+        id: "06-permission",
+        title: "Answer a permission request",
+        image: "Permission request",
+        body:
+          "A request appears above the message box and never takes the keyboard from what you are typing. Press <Kbd>Tab</Kbd> to go to it, choose an answer and press <Kbd>Enter</Kbd>, or click the answer. The chat list and the last line flag every chat that needs your input; <Kbd>F7</Kbd> goes to the next one.",
+      },
+      {
+        id: "07-queue",
+        title: "Queue a message while the agent works",
+        image: "Queued message",
+        body:
+          "While the agent works, <Kbd>Enter</Kbd> queues your message and it is sent when the turn ends. The queue is shown above the message box; **Queued messages** in the menu removes one or all. If the agent supports it, <Kbd>Alt+S</Kbd> sends the message into the running turn instead.",
+      },
+      {
+        id: "08-stop",
+        title: "Stop the turn",
+        image: "Stop the agent",
+        body:
+          "Press <Kbd>Esc</Kbd> twice to stop the agent. The first press only asks, so a stray <Kbd>Esc</Kbd> does not end a long run. Queued messages then wait: open **Queued messages** in the menu and choose **Send the queue** or **Discard all**.",
+      },
+      {
+        id: "09-mention",
+        title: "Mention a project file",
+        image: "File completion",
+        body:
+          "Type `@` and the start of a name to complete a path from the project root, one folder at a time. <Kbd>Tab</Kbd> takes the selected entry. A `/` at the start of the message lists the commands of the agent. To send a file itself, use **Attach files** in the menu, or <Kbd>Ctrl+V</Kbd> for an image in the clipboard. Over SSH that needs a terminal with the kitty clipboard protocol (OSC 5522).",
+      },
+      {
+        id: "10-menu",
+        title: "Open the menu",
+        image: "Menu",
+        body:
+          "<Kbd>F5</Kbd> opens everything else about the chat: the model and other options of the agent, automatic approval, attachments, renaming, saved sessions, project files and messages. <Kbd>Esc</Kbd> goes back one page.",
+      },
+      {
+        id: "11-files",
+        title: "Read project files",
+        image: "Project file",
+        body:
+          "Choose **Project files** in the menu and open a file to read it with line numbers. When the server runs on this computer, <Kbd>e</Kbd> opens the file in `$VISUAL` or `$EDITOR`, and closing the editor brings you back.",
+      },
+      {
+        id: "12-parallel",
+        title: "Run a second chat",
+        image: "Two chats",
+        body:
+          "Press <Kbd>F4</Kbd> again to start another chat; the first one keeps running. <Kbd>F2</Kbd> goes to the chat list, and a click opens a chat directly. Unsent text stays with its chat.",
+      },
+      {
+        id: "13-earlier",
+        title: "Find an earlier message",
+        image: "Earlier messages",
+        body:
+          "Press <Kbd>Ctrl+R</Kbd> to search what you sent before, in any chat of the project. Type a part of it; <Kbd>Enter</Kbd> puts it into the message box without sending it. For a long message, <Kbd>Alt+E</Kbd> opens the box in your editor. <Kbd>Shift+Up</Kbd> and <Kbd>Shift+Down</Kbd> go through your messages in the transcript.\n\nThe server saves sent messages for the search, and they can contain secrets. **Saving sent messages…** in the menu turns that off and removes them. The menu also pins a chat to the top of the list and saves one as Markdown.",
+      },
+      {
+        id: "14-history",
+        title: "Reopen a saved session",
+        image: "Saved sessions in the Agents pane",
+        body:
+          "Choose an agent in the **Agents** pane to list its saved sessions, then choose a session to reopen it. **New chat…** starts a fresh one. Agents that cannot list sessions say so in the pane.",
+      },
+      {
+        id: "15-layout",
+        title: "Arrange the screen",
+        image: "Resized panes",
+        body:
+          "Drag the border beside the chat, or the one between **Agents** and **Chats**, to resize the panes. A double click on a border restores the automatic size, and <Kbd>F8</Kbd> hides the Agents pane. The client remembers the layout.\n\nPress <Kbd>Ctrl+C</Kbd> twice to quit. A server that the client started ends with it, and the client says first how many running chats will stop. Chats on a server that it joined keep running, and you can continue them in the browser. The next start goes on in the same project and chat; `--choose` shows the project list instead.",
       },
     ],
   },

@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startStandalone } from "../src/server/server.js";
-import { resolveStateDir } from "../src/server/projectCatalog.js";
+import { resolveStateDir } from "../src/util/stateDir.js";
 import type { StateDirInput } from "../src/server/agentDefinitionStoreSupport.js";
 
 type ProjectRow = {

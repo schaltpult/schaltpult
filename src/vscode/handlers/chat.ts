@@ -12,7 +12,7 @@ import type { MessageCenter } from "../../messages/messageCenter.js";
 import type { PanelDeps } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
-import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
+import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
 import { clearFavoriteFailure, clearFieldFailures, clearOptionFailure, favoriteFailure } from "../../messages/optionFailures.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 
@@ -120,6 +120,11 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
         const entry = ctx.deps.registry.get(intent.chatId);
         const outcome = entry === undefined ? { present: false as const } : readQueuedPromptText(entry.chat, intent.id);
         ctx.post(queuedPromptTextFrame(intent.chatId, intent.id, outcome));
+        return;
+      },
+      "chat/prompts": (intent) => {
+        const { promptHistory, history } = ctx.deps;
+        if (promptHistory !== undefined) ctx.post(earlierPromptsFrame(intent.chatId, promptHistory, (...session) => history?.titleOf?.(...session)));
         return;
       },
       "chat/cancel-load": () => {

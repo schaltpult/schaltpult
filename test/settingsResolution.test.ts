@@ -34,7 +34,7 @@ describe("effective settings defaults", () => {
 
   it("ignores keys outside the two known settings", () => {
     const effective = resolveEffectiveSettings({ global: { future: 1 }, project: { other: true } });
-    assert.deepEqual(Object.keys(effective).sort(), ["autoApprovePermissions", "busySendMode", "inactivity", "inactivityWarningSeconds", "logLevel"]);
+    assert.deepEqual(Object.keys(effective).sort(), ["autoApprovePermissions", "busySendMode", "inactivity", "inactivityWarningSeconds", "logLevel", "promptHistory"]);
     assert.equal(effective.logLevel.value, "info");
     assert.equal(effective.logLevel.scope, "default");
     assert.equal(effective.logLevel.entryRevision, null);

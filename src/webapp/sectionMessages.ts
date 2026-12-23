@@ -8,7 +8,7 @@ import { messageText } from "../messages/catalog.js";
 import type { MessageAnchor, MessageCode } from "../messages/model.js";
 import { SECTION_CARDS, SECTION_KEYS, statusMessage } from "../webview/legacyMessages.js";
 import type { ShellController } from "./shell.js";
-import type { ViewSessionState } from "./viewSessionState.js";
+import type { ViewSessionState } from "../client/viewSessionState.js";
 /** The catalog entry of each section's pointer: its heading, an info-level sticky pointer
  * that never keeps a newer status sentence (Sending…, a stop outcome) off the line. The
  * headings are the ones the sections already show (shell.ts builds the same strings). */

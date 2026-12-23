@@ -337,6 +337,9 @@ export type MessagesSnapshotFrame = { t: "messages"; list: UserMessage[] };
  * malformed field resolves to `auto` in the renderer. */
 export type DisplayDefaultsView = { reasoningMode?: string; toolMode?: string };
 
+/** One message the user sent before; `saving` off means there are none. */
+export type EarlierPrompt = { text: string; at: number; title?: string };
+
 export type HostMessage =
   /** Browser-safe shared-component snapshots. Type-only variants —
    * the chat mount's update switch tolerates messages it does not own. */
@@ -735,6 +738,8 @@ export type HostMessage =
       | { status: "present"; text: string }
       | { status: "absent" }
     ))
+  /** Connection-scoped answer to `chat/prompts`, newest first. */
+  | { t: "chat-prompts"; chatId: string; prompts: readonly EarlierPrompt[]; saving: boolean }
   /** Shell-local acceptance answer for this connection's
    * pending send. Never host-posted; the browser delivers it directly. */
   | { t: "submission-state"; chatId: string; state: "accepted" | "refused" | "unconfirmed" }

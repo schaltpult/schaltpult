@@ -190,6 +190,8 @@ function createHarness(opts: HarnessOpts = {}): Harness {
       file: (p: string) => folderUri(p),
     },
     workspace: {
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
       isTrusted: true,
       workspaceFolders: opts.workspaceFolders,

@@ -94,7 +94,7 @@ describe("escape scoping audit (06.3-10 §14.4, AO-16)", () => {
       setLocalUiOpen: (open) => { localUi.push(open); },
       actions: {
         start: () => undefined, find: () => undefined, nextInput: () => undefined,
-        rename: () => undefined, cancelTurn: () => undefined, closeRequest: () => undefined,
+        rename: () => undefined, pin: () => undefined, cancelTurn: () => undefined, closeRequest: () => undefined,
  restartRequest: () => undefined,
         closeConfirm: () => undefined, closeCancel: () => undefined,
       },

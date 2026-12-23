@@ -11,20 +11,17 @@ import {
 } from "./chatVisibility.js";
 import type { AuthAccountView } from "../wire/protocol.js";
 import { MODE_CYCLE, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
+import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 import { createViewMenu, type ViewMenu } from "./viewMenu.js";
-
-const MODE_LABEL: Record<VisibilityMode, string> = {
-  auto: "Auto-collapse", collapsed: "Collapsed", show: "Show", hide: "Hide",
-};
 
 const REASONING_HELP = "Auto-collapse expands running reasoning and folds it when it finishes; Collapsed folds every reasoning row until you expand it.";
 const TOOL_HELP = "Auto-collapse folds tool output and opens a failed call once; Hide keeps failed calls visible as a failure notice.";
 
 const GROUPS: readonly { kind: DisplayModeKind; subject: string; help: string }[] = [
-  { kind: "reasoning", subject: "Reasoning", help: REASONING_HELP },
-  { kind: "tool", subject: "Tool calls", help: TOOL_HELP },
+  { kind: "reasoning", subject: MODE_SUBJECT.reasoning, help: REASONING_HELP },
+  { kind: "tool", subject: MODE_SUBJECT.tool, help: TOOL_HELP },
 ];
 
 export type VisibilityModeSelect = (kind: DisplayModeKind, mode: VisibilityMode) => void;
@@ -39,6 +36,16 @@ export type VisibilityControls = {
   dispose(): void;
 };
 
+/** An item that does something with the chat, above "Fork chat". */
+export type ViewMenuAction = {
+  readonly role: string;
+  readonly label: string;
+  readonly help: string;
+  /** It opens something that takes the focus. */
+  readonly opens?: boolean;
+  run(): void;
+};
+
 /** The account items' actions; absent = this menu never shows an account. */
 export type AccountActions = { signIn(): void; signOut(): void };
 
@@ -50,6 +57,7 @@ export function buildVisibilityGroups(
   onSelect?: VisibilityModeSelect,
   onFork?: () => void,
   accountActions?: AccountActions,
+  actions: readonly ViewMenuAction[] = [],
 ): VisibilityControls {
   const element = h("div", "view-menu-groups");
   const entries: { kind: DisplayModeKind; mode: VisibilityMode; button: HTMLButtonElement }[] = [];
@@ -94,6 +102,23 @@ export function buildVisibilityGroups(
       entries.push({ kind: group.kind, mode, button });
     }
     element.appendChild(groupEl);
+  }
+
+  if (actions.length > 0) {
+    const group = h("div", "view-menu-group");
+    for (const action of actions) {
+      const button = h("button", "view-menu-item") as HTMLButtonElement;
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.setAttribute("tabindex", "-1");
+      button.dataset.role = action.role;
+      button.dataset.menuAction = action.opens === true ? "leave" : "true";
+      button.textContent = action.label;
+      button.title = action.help;
+      button.addEventListener("click", action.run);
+      group.appendChild(button);
+    }
+    element.appendChild(group);
   }
 
   // The item leaves the DOM when it is not offered: the menu's focus chain is its buttons.
@@ -216,6 +241,7 @@ export function buildVisibilityControls(
   onSelect?: VisibilityModeSelect,
   onFork?: () => void,
   accountActions?: AccountActions,
+  actions: readonly ViewMenuAction[] = [],
 ): VisibilityControls {
   const span = h("span", "banner-controls view-menu-controls");
   const toggle = h("button", "view-menu-toggle") as HTMLButtonElement;
@@ -231,9 +257,11 @@ export function buildVisibilityControls(
   menu.dataset.role = "view-menu";
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", "View options");
+  // A browser makes a scrolling box a Tab stop of its own; Tab must leave the menu.
+  menu.tabIndex = -1;
   menu.hidden = true;
   const body = h("div", "view-menu-body");
-  const groups = buildVisibilityGroups(key, chatVisibility, onSelect, onFork, accountActions);
+  const groups = buildVisibilityGroups(key, chatVisibility, onSelect, onFork, accountActions, actions);
   body.appendChild(groups.span);
   menu.appendChild(body);
   span.append(toggle, menu);

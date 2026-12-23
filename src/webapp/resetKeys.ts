@@ -11,7 +11,8 @@ import {
   THEME_STORAGE_KEY,
 } from "./appearance.js";
 import { DISPLAY_MODES_STORAGE_KEY } from "./displayModes.js";
-import { PENDING_ACTIONS_KEY, RESUME_KEY } from "./resumeToken.js";
+import { NOTIFICATIONS_STORAGE_KEY } from "./features/notificationsFeature.js";
+import { PENDING_ACTIONS_KEY, RESUME_KEY } from "../client/resumeToken.js";
 import { AGENTS_HEIGHT_KEY, DRAWER_KEY, RAIL_WIDTH_KEY } from "./shell.js";
 
 /** Owned by main.ts / chatMountFeature.ts (private there; a test pins the literals). */
@@ -28,6 +29,7 @@ export const RESET_LOCAL_STORAGE_KEYS: readonly string[] = [
   DENSITY_STORAGE_KEY,
   DISPLAY_MODES_STORAGE_KEY,
   COMPOSER_HEIGHT_KEY,
+  NOTIFICATIONS_STORAGE_KEY,
 ];
 
 export const RESET_SESSION_STORAGE_KEYS: readonly string[] = [

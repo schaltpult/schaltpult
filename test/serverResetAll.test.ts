@@ -24,6 +24,7 @@ import { validateAppResetIntent } from "../src/wire/intentValidator.js";
 import { RUNTIME_TAG_HEADER } from "../src/wire/resetPhrase.js";
 import { startStandalone } from "../src/server/server.js";
 import { connectClient } from "./support/wsClient.js";
+import { LOCAL_SERVER_FILE } from "../src/util/localServer.js";
 import { noopLog } from "../src/util/log.js";
 
 async function tempRoot(): Promise<string> {
@@ -36,7 +37,7 @@ describe("reset-all file list", () => {
     const targets: Array<{ file: string; name: string }> = [];
     for (const file of globSync("src/server/**/*.ts")) {
       const source = readFileSync(file, "utf8");
-      const constants = new Map<string, string>();
+      const constants = new Map<string, string>([["LOCAL_SERVER_FILE", LOCAL_SERVER_FILE]]); // imported, not declared here
       for (const match of source.matchAll(/const ([A-Z_]+) = "([^"]+\.json)"/g)) constants.set(match[1], match[2]);
       for (const match of source.matchAll(/writeAtomicFile\(\s*[^,]+,\s*([^,]+),/g)) {
         const arg = match[1].trim();

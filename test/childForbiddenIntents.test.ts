@@ -145,6 +145,7 @@ const ROOT_ENVELOPES: Record<string, Entry> = {
   "chat/queue-remove": { envelope: { chatId: "c1", id: "q-1" }, rootOnly: true },
   "chat/queue-clear": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/queue-resume": { envelope: { chatId: "c1" }, rootOnly: true },
+  "chat/prompts": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/queue-show": { envelope: { chatId: "c1", id: "q-1" }, rootOnly: true },
   "chat/stop": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/close-stop": { envelope: { chatId: "c1" }, rootOnly: false },

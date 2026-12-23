@@ -219,7 +219,11 @@ The Chat view hosts the shared chat renderer:
   panel, slash completion, queue strip, permission/elicitation cards, auth
   card, recovery cards, inactivity warning, child strip and child view.
   The banner's **View options** menu carries the Reasoning and Tool calls
-  display modes, **Fork chat** while the agent offers one, and the **Agent
+  display modes, **Review changes** (every file the chat's tools changed, with
+  a **Review diff** editor per edit; see `docs/WEBAPP.md`), your previous and
+  next message (`Alt+Up`, `Alt+Down`), **Search earlier messages**, **Save as
+  Markdown** (VS Code's save dialog), **Write in an editor tab** (saving the tab
+  puts the text into the message box; nothing goes to disk), **Fork chat** while the agent offers one, and the **Agent
   account** section when the agent reports status or accepts sign-out.
 - Chat confirmations are inline, chat-scoped cards (consent, stop and close,
   recovery, restart, overwrite/removal confirmation on the welcome surface).
@@ -279,6 +283,8 @@ configuration layering (user/profile, workspace, workspace folder).
 | `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to **Schaltpult Traffic**. Frames can include sensitive content. |
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` renders a card per request; `allowAll` auto-answers with the agent's first allow option and records an audit card. A per-chat toggle can override it for one chat. |
 | `schaltpult.busySendMode` | `queue` | Busy-send mode on ACP v2 while busy: `queue` holds until the turn ends; `sendNow` sends immediately and lets the agent decide to insert or hold. The send-action button and Alt+Enter send with the other mode. Hidden on ACP v1/unknown, where messages always queue. |
+| `schaltpult.promptHistory` | `save` | Whether sent messages are kept in this workspace's storage for **Search earlier messages**: the newest 300, at most 10,000 characters each. They can contain secrets. `off` also removes the saved ones. |
+| `schaltpult.notifyWhenFinished` | `false` | Show a notification when an agent finishes or fails while its chat is not in front. |
 | `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful activity before the Chat shows the inactivity warning. Not an ACP deadline. `0` disables it; malformed values fall back to 300 with a diagnostic. |
 | `schaltpult.responseReasoningDisplay` | `auto` | Starting reasoning display mode in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle wins for that conversation and the last toggle is remembered. Malformed values fall back to `auto`. |
 | `schaltpult.responseToolCallDisplay` | `auto` | Same modes for tool calls. With `hide`, a failed call keeps its failure notice. |
@@ -459,10 +465,11 @@ is written inside a repository.
 
 | Store | Key | Contents |
 |---|---|---|
-| workspaceState | `schaltpult.history` | Session metadata per agent and folder: session id, folder, title, first prompt, timestamps. At most 50 entries per agent, newest kept; title and first prompt capped at 120 UTF-16 code units. Metadata only — never a transcript or message body. |
+| workspaceState | `schaltpult.history` | Session metadata per agent and folder: session id, folder, title, first prompt, timestamps. At most 50 entries per agent, newest kept; pinned ones always kept; title and first prompt capped at 120 UTF-16 code units. Metadata only — never a transcript or message body. |
 | workspaceState | `schaltpult.capabilityCache` | Last advertised session capabilities per agent, plus the negotiated ACP protocol version per launch-definition fingerprint (version 2; a version 1 payload reads as no protocol known). |
 | workspaceState | `schaltpult.optionsCache` | Last session options snapshot per agent, keyed to the launch-definition fingerprint captured with it. |
 | workspaceState | `schaltpult.commandsCache` | Last advertised slash commands per agent. |
+| workspaceState | `schaltpult.promptHistory` | Texts of sent messages, unless the setting is `off`. |
 | workspaceState | `schaltpult.modelFavorites` | Agent-scoped model favorites (per agent and config id). |
 | workspaceState | `schaltpult.messageDismissals` | Dismissed host messages (`key`, episode, expiry). |
 | workspaceState | `schaltpult.chatLocation` | `sidebar` or `editor`. |

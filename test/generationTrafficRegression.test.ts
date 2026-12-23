@@ -198,6 +198,8 @@ function production() {
   const vscode = {
     EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string) => key === "logTraffic" ? settings.logTraffic : undefined }),
+      registerFileSystemProvider: () => ({ dispose: () => undefined }),
+      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
       registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
       onDidChangeConfiguration: (cb: typeof configCallback) => { configCallback = cb; return { dispose() {} }; }, onDidChangeWorkspaceFolders: () => ({ dispose() {} }) },
     env: { createTelemetryLogger: () => ({ logUsage: () => undefined, logError: () => undefined }) },

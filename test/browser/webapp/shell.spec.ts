@@ -91,9 +91,9 @@ test("separators step by keyboard, expose their value and persist it", async ({ 
     await split.focus();
     const splitBefore = Number(await split.getAttribute("aria-valuenow"));
     await page.keyboard.press("ArrowDown");
-    await expect(split).toHaveAttribute("aria-valuenow", String(splitBefore - 8));
+    await expect(split).toHaveAttribute("aria-valuenow", String(splitBefore + 8));
     await page.keyboard.press("Shift+ArrowDown");
-    await expect(split).toHaveAttribute("aria-valuenow", String(splitBefore - 40));
+    await expect(split).toHaveAttribute("aria-valuenow", String(splitBefore + 40));
 
     // Re-persist a known pair, reload, and read the restored values back.
     await rail.focus();
@@ -378,7 +378,7 @@ test("the strip places Files before the classed separator", async ({ page }) => 
     const order = await page.evaluate(() => Array.from(
       (document.querySelector("#shell-strip-nav") as HTMLElement).children,
     ).map(child => child.id || child.className));
-    expect(order.slice(0, 4)).toEqual(["strip-running", "strip-agents", "strip-files", "shell-strip-separator"]);
+    expect(order.slice(0, 4)).toEqual(["strip-agents", "strip-running", "strip-files", "shell-strip-separator"]);
     await expect(page.locator("#strip-files")).toHaveAttribute("aria-controls", "shell-drawer");
     // The tab bar shows at most five buttons: the drawer extras move into More.
     await expect(page.locator("#strip-agent-management")).toBeHidden();

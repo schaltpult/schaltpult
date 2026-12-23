@@ -6,7 +6,7 @@ description: What Schaltpult does and does not protect, and how to run it safely
 import { Aside } from '@astrojs/starlight/components';
 
 <Aside type="caution" title="Run it in a sandbox">
-Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated virtual machine**. Both surfaces spawn real agent processes that run locally under your user account and credentials. Keep backups. This is good practice for any agent, and it matters most with untrusted repositories or untrusted agents.
+Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated virtual machine**. All surfaces spawn real agent processes that run locally under your user account and credentials. Keep backups. This is good practice for any agent, and it matters most with untrusted repositories or untrusted agents.
 </Aside>
 
 ## Local execution
@@ -21,6 +21,7 @@ Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated 
 - **Loopback by default.** The server binds loopback only and is not reachable from other hosts. The loopback default is a convenience, not a security boundary.
 - **One-time token.** The first navigation carries a 256-bit one-time fragment token: the server prints the URL containing it on stdout at startup (`http://<host>:<port>/#<token>`, one line per bound address when binding a wildcard host). The page exchanges it for a host-only, `HttpOnly`, `SameSite=Strict` session cookie. The token is single use, and a server restart rotates the cookie.
 - **Optional password sign-in.** Off unless a credential file is configured. `npm run set-webapp-auth` writes `~/.config/schaltpult/auth.json` (mode `0600`) with a username and scrypt hash, enforcing at least 16 characters (or generating a 128-bit password). When enabled, a browser without a valid session sees a sign-in form; the token URL still works once per runtime. Sessions are a bounded in-memory set (up to 16), and logout is global.
+- **Terminal client.** A [terminal client](/guides/tui/) of the same user joins the running server without a sign-in. The server writes its address and a random key to `server.json` in the state root (mode `0600`, removed on shutdown); both sides prove that they know the key and neither sends it. Any process that can read your state files can do the same. For another server the client asks for the password or a login link.
 - **Request checks.** Session access requires an exact `Host` and `Origin` match and a non-cross-site fetch. There is no CORS or preflight surface.
 - **Access is not launch authority.** A valid cookie alone spawns nothing: launching an agent still needs project-scoped consent for the exact command, arguments and environment.
 

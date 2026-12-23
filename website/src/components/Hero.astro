@@ -1,72 +1,125 @@
 ---
-// Splash hero: Starlight's title, tagline and actions over the demo video.
+// Splash hero: title, tagline and actions. The landing page adds the web app and
+// phone screenshots over the logo strokes; the 404 page shows the text alone.
 // Overrides @astrojs/starlight/components/Hero.astro via astro.config.mjs.
 import { LinkButton } from '@astrojs/starlight/components';
-import HeroVideo from './HeroVideo.astro';
+import ThemedShot from './ThemedShot.astro';
 
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, actions = [] } = data.hero || {};
+const landing = Astro.url.pathname === '/';
 ---
 
 <section class="hero">
-  <div class="copy">
-    <span class="eyebrow">Agent Client Protocol client</span>
+  <div class="inner">
     <h1 id="_top" data-page-title set:html={title} />
-    {tagline && <div class="tagline" set:html={tagline} />}
-    {actions.length > 0 && (
-      <div class="actions">
-        {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
-          <LinkButton href={href} variant={variant} icon={icon?.name} class:list={[className]} {...attrs}>
-            {text}
-            {icon?.html && <Fragment set:html={icon.html} />}
-          </LinkButton>
-        ))}
+    <div class="lead">
+      {tagline && <div class="tagline" set:html={tagline} />}
+      {actions.length > 0 && (
+        <div class="actions">
+          {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
+            <LinkButton href={href} variant={variant} icon={icon?.name} class:list={[className]} {...attrs}>
+              {text}
+              {icon?.html && <Fragment set:html={icon.html} />}
+            </LinkButton>
+          ))}
+        </div>
+      )}
+    </div>
+    {landing && (
+      <div class="stage">
+        <svg class="strokes" aria-hidden="true" viewBox="0 0 1280 620" preserveAspectRatio="xMidYMid slice" fill="none" stroke="var(--sp-accent)" stroke-width="58">
+          <path d="M-900 90H2200M-900 320H1000M-900 550H1180"></path>
+          <circle cx="1130" cy="320" r="102"></circle>
+        </svg>
+        <div class="desktop">
+          <ThemedShot surface="webapp" id="07-permission" alt="Web app with an agent waiting for permission" sizes="(min-width: 76rem) 64rem, 87vw" eager />
+        </div>
+        <div class="phone">
+          <ThemedShot surface="mobile" id="07-permission" alt="The same permission request on a phone" sizes="(min-width: 76rem) 19rem, 25vw" eager />
+        </div>
       </div>
     )}
   </div>
-  <HeroVideo />
 </section>
 
 <style>
   .hero {
-    display: flex;
-    flex-direction: column;
-    gap: 32px;
-    padding-block: 40px 0;
+    overflow-x: clip;
+    background: var(--site-landing);
   }
-  .copy {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 16px;
-  }
-  .eyebrow {
-    padding: 2px 10px;
-    border-radius: var(--sp-radius-pill);
-    background: var(--sp-accent-soft);
-    color: var(--sp-text);
-    font-size: 12px;
-    font-weight: 500;
+  .inner {
+    max-width: 76rem;
+    margin-inline: auto;
+    padding: clamp(40px, 6vw, 72px) 24px 96px;
   }
   h1 {
-    max-width: 640px;
+    max-width: 900px;
     margin: 0;
-    font-size: clamp(1.75rem, 1.1rem + 2.6vw, 2.5rem);
-    line-height: 1.15;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    color: var(--sp-text);
+    color: var(--site-heading);
+    font-size: clamp(2.625rem, 6.2vw, 4.75rem);
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    text-wrap: balance;
+  }
+  .lead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 24px 48px;
+    margin-top: 26px;
   }
   .tagline {
-    max-width: 560px;
-    font-size: 16px;
-    line-height: 1.55;
-    color: var(--sp-text-2);
+    flex: 1 1 440px;
+    min-width: 0;
+    max-width: 600px;
+    color: var(--site-soft);
+    font-size: 1.25rem;
+    line-height: 1.5;
+  }
+  @media (max-width: 40rem) {
+    .tagline {
+      flex-basis: 100%;
+    }
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    padding-top: 4px;
+    gap: 12px;
+  }
+  .stage {
+    position: relative;
+    margin-top: 56px;
+    padding: 0 13% 9% 0;
+  }
+  .strokes {
+    position: absolute;
+    top: 4%;
+    left: 50%;
+    width: 100vw;
+    height: 100%;
+    transform: translateX(-50%);
+  }
+  .stage :global(img) {
+    width: 100%;
+    height: auto;
+  }
+  .desktop {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px;
+    box-shadow: var(--site-shot-shadow);
+    line-height: 0;
+  }
+  .phone {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 25%;
+    overflow: hidden;
+    border-radius: clamp(10px, 1.8vw, 22px);
+    box-shadow: 0 0 0 clamp(3px, 0.55vw, 7px) #000, 0 0 0 clamp(4px, 0.63vw, 8px) var(--sp-border-strong), var(--site-shot-shadow);
+    line-height: 0;
   }
 </style>

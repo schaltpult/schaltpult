@@ -192,6 +192,8 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
   const onBodyClick = (event: Event): void => {
     const item = (event.target as HTMLElement | null)?.closest?.("button") as HTMLElement | null | undefined;
     if (item?.dataset.menuAction === "true") close(true);
+    // This action moved the focus to what it opened.
+    if (item?.dataset.menuAction === "leave") close(false);
   };
 
   body.addEventListener("click", onBodyClick);

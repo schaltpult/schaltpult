@@ -15,7 +15,7 @@ import { createArgumentListEditor } from "../../webview/argumentList.js";
 import { buildConfigurationDom } from "./configurationDom.js";
 import { createConfigurationFrameHandlers, parseAdvertisedOptions, type ConfigurationPendingState } from "./configurationFrames.js";
 import { createConfigurationRaw } from "./configurationRaw.js";
-import { framesOf, type ShellFrameHandler } from "../frameHandler.js";
+import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
 import type { ShellController } from "../shell.js";
 import { renderStatusChip } from "../statusChip.js";
@@ -28,7 +28,7 @@ import {
   type ConfigurationFacts,
   type ConfigurationViewState,
 } from "./configurationView.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `showRefusal` and `refreshLauncher` are main's until 8F7/8F5;
  * the drawer is opened through main's `openShellDrawer`. */

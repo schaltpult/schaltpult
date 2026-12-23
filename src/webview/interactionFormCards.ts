@@ -6,21 +6,13 @@
 import type {
   ElicitationFieldView,
   PendingInteractionCard,
-  UrlWarning,
 } from "../wire/protocol.js";
+import { reviewLine, unsupportedFieldsText, urlWarningText } from "../presentation/elicitationCopy.js";
 import { isTwoStepForm } from "../presentation/elicitationForm.js";
 import { h } from "./dom.js";
 import { appendUrlText, consumeEscape, mountCardMessage } from "./cardParts.js";
 
 type PendingElicitationCard = Extract<PendingInteractionCard, { kind: "elicitation" }>;
-
-/** Renderer-owned wording for host-computed warning codes. */
-const URL_WARNING_COPY: Record<UrlWarning, string> = {
-  "non-https": "This address is not HTTPS.",
-  punycode: "This address uses punycode and may disguise its destination.",
-  userinfo: "This address contains text before the site name.",
-  "ip-literal": "This address points to a numeric IP address.",
-};
 
 /** Own-property read: an absent optional field named like an inherited
  * Object.prototype member (toString, valueOf, …) must read as blank. */
@@ -56,12 +48,6 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
   } = port;
 
   type FieldElements = { err: HTMLElement; input: HTMLElement | undefined };
-
-/** Review summary shows labels; the wire value alone can be an opaque index. */
-function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
-  const hit = f.options?.find((o) => o.value === v);
-  return hit !== undefined ? hit.label : String(v);
-}
 
   function appendGroupField(
     card: HTMLElement,
@@ -255,7 +241,7 @@ function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
         const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
         if (v === undefined) continue;
         const line = h("div", "mono");
-        line.textContent = `${f.label}: ${Array.isArray(v) ? v.map((item) => optionLabelOf(f, item)).join(", ") : optionLabelOf(f, v)}`;
+        line.textContent = reviewLine(f, v);
         review.appendChild(line);
       }
       card.appendChild(review);
@@ -285,9 +271,7 @@ function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
         card.querySelectorAll<HTMLInputElement>("input").forEach((input) => { input.disabled = true; });
         const notice = h("div", "form-unsupported");
         notice.setAttribute("role", "note");
-        notice.textContent =
-          `This question needs fields this client cannot display: ${unsupported.join(", ")}. `
-          + "Decline or cancel instead.";
+        notice.textContent = unsupportedFieldsText(unsupported);
         card.appendChild(notice);
       }
       const send = h("button", "opt opt-allow");
@@ -344,7 +328,7 @@ function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
       block.setAttribute("role", "note");
       for (const code of warnings) {
         const line = h("div");
-        line.textContent = URL_WARNING_COPY[code] ?? "This address has an unusual form.";
+        line.textContent = urlWarningText(code);
         block.appendChild(line);
       }
       card.appendChild(block);

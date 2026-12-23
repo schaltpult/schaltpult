@@ -110,7 +110,7 @@ function wireOverview(h: HostHarness) {
       start: () => undefined,
       find: () => undefined,
       nextInput: () => undefined,
-      rename: () => undefined,
+      rename: () => undefined, pin: () => undefined,
       cancelTurn: () => undefined,
       restartRequest: () => undefined,
       closeRequest: () => undefined,
@@ -148,7 +148,7 @@ const deliveredOps = (h: HostHarness, chatId: string) =>
 const domRows = (h: HostHarness): Element[] => {
   const dom = fakeRenderer(false);
   for (const p of h.posts) dom.receive(p);
-  return dom.rows();
+  return dom.rows().filter(row => !row.className.includes("chat-unseen-marker"));
 };
 
 function assertRowsMatchSnapshot(rows: Element[], items: TimelineItem[], label = ""): void {

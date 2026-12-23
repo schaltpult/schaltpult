@@ -2,6 +2,7 @@
 // modules share. Extracted from panel.ts and the handler modules so the
 // children no longer import their contract from the parent they were cut from.
 
+import type { PromptHistory } from "../chat/promptHistory.js";
 import type { ChatService, OpenSessionOutcome, SessionRef } from "../application/chatService.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { ChatRegistry } from "../chat/chatRegistry.js";
@@ -87,12 +88,18 @@ export type PanelDeps = {
   /** Session-metadata recorder — session/new, first prompt,
    * custom title, session title, activity. Optional: absent = no persistence. */
   history?: HistoryRecorder;
+  /** Sent prompts of this workspace; absent = nothing to search. */
+  promptHistory?: Pick<PromptHistory, "list" | "enabled">;
   /** Most-recently-used agent name for the given cwd (host-computed
    * from the local history store; welcome-launcher default only). */
   recentAgent?(cwd: string | undefined): string | undefined;
   /** Native folder picker for the unified launcher's
    * Change folder… action. Absent = the action is inert (logged). */
   pickFolder?(): Promise<string | undefined>;
+  /** Ask where to save a text, and save it. */
+  saveFile?(name: string, text: string): Promise<void>;
+  /** Open a message in an editor tab; saving it comes back as `setMessage`. */
+  editMessage?(chatId: string, name: string, text: string): Promise<void>;
   /** Native multi-file picker for chat/attach.
    * Absent = attaching is inert (logged) — no webview file surface ever. */
   pickAttachments?(): Promise<{ fsPath: string; size?: number }[] | undefined>;
@@ -213,6 +220,7 @@ export type PanelHandle = {
     nextInput(): void;
     /** §10.2 rename — the same shared title write as chat/rename. */
     rename(chatId: string, title: string): void;
+    pin(chatId: string, pinned: boolean): void;
     /** §10.3 cancel the NAMED chat's turn without selecting it. */
     cancelTurn(chatId: string): void;
     /** Arm the shared Restart confirmation for the NAMED chat
@@ -228,6 +236,10 @@ export type PanelHandle = {
    * through the coordinator's activate; no route selects a conversation on
    * its own. No-op for an unknown/closed chat. */
   activateChat(chatId: string, origin: ActivationOrigin): void;
+  /** Is this chat on screen right now? */
+  isDisplayed(chatId: string): boolean;
+  /** Replace the text in a chat's message box; false when the chat is closed. */
+  setMessage(chatId: string, text: string): boolean;
   /** The Agents tree's "Grant access…" leaf — route to the
    * existing inline consent card for that agent (full local-code warning).
    * Declining cancels only the tree lookup; granting flows through the

@@ -3,9 +3,9 @@
 // mutable state.
 
 import type { ShellController } from "../shell.js";
-import { framesOf, type ShellFrameHandler } from "../frameHandler.js";
+import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import { createFilesView, type FilesFrame, type FilesView } from "../filesView.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { changedPathsFromItems, resolveProjectPath, toolCwdOf, type ToolPathLocation } from "../../files/toolPaths.js";
 import { createToolCallRecords } from "../toolCallRecords.js";
 import { isPlainObject } from "../../util/guards.js";

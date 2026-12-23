@@ -1,49 +1,16 @@
 ---
 title: Gallery
-description: Screenshots of Schaltpult in VS Code and in the browser, on desktop and phone.
+description: Watch a full turn on each surface, then look closer.
+tableOfContents: false
 ---
 
-import { LinkCard, CardGrid } from '@astrojs/starlight/components';
-import Gallery from '../../../components/Gallery.astro';
+import DemoVideo from '../../../components/DemoVideo.astro';
+import SurfaceCards from '../../../components/SurfaceCards.astro';
 
-Screenshots follow the site theme. The web app is shown in Catppuccin Mocha (dark) and Latte (light); the VS Code extension in Dark Modern and Light Modern. Click any image to enlarge it, then use the arrow keys to move between shots.
+<DemoVideo />
 
-<CardGrid>
-  <LinkCard title="VS Code extension" description="The Activity Bar views and chat panel." href="/gallery/vscode/" />
-  <LinkCard title="Web app" description="The standalone browser app." href="/gallery/webapp/" />
-  <LinkCard title="Mobile web app" description="The web app at phone size, on a 1080 × 1920 screen." href="/gallery/mobile/" />
-</CardGrid>
+## Screenshots
 
-## VS Code
+<SurfaceCards />
 
-<Gallery surface="vscode" limit={3} />
-
-## Web app
-
-<Gallery surface="webapp" limit={3} />
-
-## Mobile web app
-
-<Gallery surface="mobile" limit={3} />
-
-## Regenerating screenshots
-
-Every image on these pages is generated from the real product: the web app against a real server in Chromium (at 1920 × 1080 on desktop, and a 360 × 640 phone viewport at 3× for the 1080 × 1920 mobile gallery), and the extension inside a real VS Code, both driven by a scripted demo agent. From the repository root (not `website/`):
-
-```sh
-npm run screenshots          # every surface
-npm run screenshots:webapp   # desktop web app only
-npm run screenshots:mobile   # phone web app only
-npm run screenshots:vscode   # VS Code only
-```
-
-The hero videos are generated from the same real product runs, also not committed:
-
-```sh
-npm run videos          # every hero video
-npm run videos:webapp   # desktop web app clip only
-npm run videos:mobile   # phone-sized web app clip only
-npm run videos:vscode   # VS Code clip only
-```
-
-The screenshots and videos are not committed (they are gitignored). `npm run build:website` generates a surface only when its files are missing and otherwise keeps the existing ones; refreshing them is always a manual `npm run screenshots`, `npm run videos` or `npm run tutorials`. `npm run build:website-incl-assets` regenerates every screenshot, video and tutorial surface and then rebuilds the site. The first VS Code run downloads the pinned VS Code version into `.vscode-test/`. The scripts run `build:vscode` / `build:webapp` first. A shot is rewritten only when it differs visibly from the existing image; the PNGs go to `website/src/assets/screenshots/`, the captions to `website/src/data/screenshots/`, the WebM clips to `website/src/assets/videos/` and the tutorial shots to `website/src/assets/tutorials/`.
+Videos and screenshots come from the real product, driven by a scripted demo agent, and follow the site theme.

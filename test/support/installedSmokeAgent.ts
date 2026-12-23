@@ -218,7 +218,7 @@ const app = agent({ name: 'installed-smoke' })
       // One real usage report per prompt: authoritative host facts only.
       await connection.client.notify(methods.client.session.update, {
         sessionId,
-        update: { sessionUpdate: 'usage_update', used: 12345, size: 200000, cost: { amount: 0.25, currency: 'USD' } },
+        update: { sessionUpdate: 'usage_update', used: 12345, size: 200000, cost: { amount: 0.25, currency: process.env.SMOKE_CURRENCY ?? 'USD' } },
       });
     }
     if (exitOnPrompt) {

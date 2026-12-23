@@ -4,7 +4,7 @@
 
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
-import { recoveryConsequences, recoveryCopy, restartCopy } from "./recoveryCopy.js";
+import { recoveryChoices, recoveryConsequences, recoveryCopy, RESTART_DETAIL, restartCopy, STALLED_DETAIL, STALLED_RESTART_DETAIL, stalledCopy } from "../presentation/recoveryCopy.js";
 
 /** What the recovery cards read from the mount. */
 export type RecoveryCardsCtx = {
@@ -54,30 +54,14 @@ function renderRecoveryCard(): void {
   detail.title = ctx.viewState.recovery.recoveryCard.cwd; // full folder path beyond the label
   card.appendChild(detail);
   const actions = h("div", "btn-row");
-  if (ctx.viewState.recovery.recoveryCard.confirmNewSession === true) {
-    const start = h("button", "btn-primary");
-    start.textContent = "Start a new session";
-    start.addEventListener("click", () => ctx.emit("recovery/new-session-confirm", { chatId: ctx.viewState.session.currentChatId }));
-    const keep = h("button", "btn-secondary");
-    keep.textContent = "Keep this chat";
-    keep.addEventListener("click", () => {
-      ctx.viewState.recovery.recoveryFocusPending = "dismiss";
-      ctx.emit("recovery/new-session-cancel", { chatId: ctx.viewState.session.currentChatId });
+  for (const choice of recoveryChoices(ctx.viewState.recovery.recoveryCard)) {
+    const button = h("button", choice.primary === true ? "btn-primary" : "btn-secondary");
+    button.textContent = choice.label;
+    button.addEventListener("click", () => {
+      if (choice.command === "recovery/new-session-cancel") ctx.viewState.recovery.recoveryFocusPending = "dismiss";
+      ctx.emit(choice.command, { chatId: ctx.viewState.session.currentChatId });
     });
-    actions.append(start, keep);
-  } else {
-    // Retry is offered ONLY where the original establishment is retained —
-    // unsupported and proven-gone states offer no misleading retry.
-    if (ctx.viewState.recovery.recoveryCard.kind === "open-failed" || ctx.viewState.recovery.recoveryCard.kind === "restore-failed") {
-      const retry = h("button", "btn-secondary");
-      retry.textContent = ctx.viewState.recovery.recoveryCard.kind === "open-failed" ? "Retry opening this session" : "Reconnect and restore";
-      retry.addEventListener("click", () => ctx.emit("recovery/retry", { chatId: ctx.viewState.session.currentChatId }));
-      actions.appendChild(retry);
-    }
-    const fresh = h("button", "btn-secondary");
-    fresh.textContent = "Start a new session";
-    fresh.addEventListener("click", () => ctx.emit("recovery/new-session", { chatId: ctx.viewState.session.currentChatId }));
-    actions.appendChild(fresh);
+    actions.appendChild(button);
   }
   card.appendChild(actions);
   ctx.byId("timeline")?.appendChild(card);
@@ -102,6 +86,7 @@ function renderRecoveryCard(): void {
 
 function renderRestartCard(): void {
   const existing = ctx.byId("restart-card");
+  const focusedButton = existing == null ? -1 : [...existing.querySelectorAll("button")].findIndex(button => button === document.activeElement);
   // A focused control that this render removes falls to the composer.
   if (existing != null && document.activeElement != null && existing.contains(document.activeElement)) ctx.viewState.recovery.restartFallbackFocus = true;
   existing?.remove();
@@ -127,8 +112,7 @@ function renderRestartCard(): void {
   msg.textContent = restartCopy(ctx.viewState.recovery.restartState);
   card.appendChild(msg);
   const detail = h("div", "detail");
-  detail.textContent =
-    "Transcript and unsent message are kept; the session is restored when the agent supports it.";
+  detail.textContent = RESTART_DETAIL;
   card.appendChild(detail);
   const actions = h("div", "btn-row");
   const now = h("button", "btn-primary");
@@ -156,6 +140,9 @@ function renderRestartCard(): void {
   if (ctx.viewState.recovery.restartFocusPending) {
     ctx.viewState.recovery.restartFocusPending = false;
     now.focus();
+  } else {
+    // A turn update draws the card again under the user's hands.
+    [now, keep][focusedButton]?.focus();
   }
   ctx.viewState.recovery.restartFallbackFocus = false;
   ctx.composerUpdate();
@@ -180,19 +167,13 @@ function renderStalledCard(): void {
   const card = h("div", "consent");
   card.dataset.role = "stalled-card";
   const msg = h("div", "msg");
-  msg.textContent =
-    `No agent activity for ${Math.round(ctx.viewState.recovery.stalledHealth.secondsSinceProgress)}s ` +
-    `(inactivity warning after ${ctx.viewState.recovery.stalledHealth.thresholdSeconds}s). ` +
-    "The agent may still be working — this is not proof of a problem.";
+  msg.textContent = stalledCopy(ctx.viewState.recovery.stalledHealth);
   card.appendChild(msg);
   const detail = h("div", "detail stalled-inactivity-detail");
-  detail.textContent =
-    "Time waiting for your input or sign-in is not counted. You can keep waiting, cancel the turn, or restart the conversation.";
+  detail.textContent = STALLED_DETAIL;
   card.appendChild(detail);
   const restartDetail = h("div", "detail stalled-restart-detail");
-  restartDetail.textContent =
-    "Restart stops this turn and starts a fresh agent process for the same conversation. " +
-    "It restores the saved session when the agent supports it and never resends your prompt.";
+  restartDetail.textContent = STALLED_RESTART_DETAIL;
   card.appendChild(restartDetail);
   const actions = h("div", "btn-row");
   const cancel = h("button", "btn-secondary");

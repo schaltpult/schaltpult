@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 1900,
-    "E": 6657,
+    "P": 1967,
+    "E": 6776,
     "R": 388
   },
   "defaulted": [],
@@ -1161,6 +1161,9 @@
       "cards match the composer width on wide hosts": "E",
       "wide renderer fills the chat with the transcript row and composer; narrow matches": "E"
     },
+    "test/browser/chatComforts.spec.ts": {
+      "asks the host, and puts the chosen earlier message into the box": "E"
+    },
     "test/browser/chatMount.spec.ts": {
       "disposed mount rejects detached control events and late host messages": "E",
       "matching forms in sibling mounts retain independent radio selections and labels": "E",
@@ -1341,11 +1344,15 @@
       "320px: consequence lines wrap and recovery actions stay in view": "E",
       "Space and Escape dismiss the confirmation without cancelling the turn; Escape restores composer focus": "E",
       "a live turn with an unarmed restart push renders no timeline card": "E",
+      "a redraw of the restart confirmation keeps the focus on the same button": "E",
       "kind none dismisses the card and re-enables sending": "E",
       "recovery keeps a ready draft and chips on a real Enter, then sends them after clearing": "E",
       "restore failure names the kept conversation and offers Reconnect and restore": "E",
       "retryable open failure renders the approved copy with Retry and Start a new session": "E",
       "the host-armed confirmation names the chat; Keep waiting disarms without effects": "E"
+    },
+    "test/browser/reviewPanel.spec.ts": {
+      "lists every changed file with its diffs, follows new edits and returns to the chat": "E"
     },
     "test/browser/scrollRestore.spec.ts": {
       "first-unseen wins over the saved anchor on switch-back": "E",
@@ -1492,6 +1499,10 @@
     "test/browser/webapp/chatColumn.spec.ts": {
       "the chat fills the region at wide and narrow widths": "E",
       "the chat head shares the composer gutters and cards match its width across wide windows": "E"
+    },
+    "test/browser/webapp/chatComforts.spec.ts": {
+      "notifications are off until the user allows them": "E",
+      "the View menu searches earlier messages and saves the chat; keys jump; a card pins": "E"
     },
     "test/browser/webapp/childAnswers.spec.ts": {
       "Allow all answers a child permission at receipt while a child form stays explicit": "E",
@@ -1962,6 +1973,9 @@
       "the read-ack gate starts closed after a resume install": "E",
       "the return cue survives a reconnect and the reader does not move": "E"
     },
+    "test/browser/webapp/reviewChanges.spec.ts": {
+      "the View menu opens the changes of the chat, and Escape returns to it": "E"
+    },
     "test/browser/webapp/roots.spec.ts": {
       "launcher projects the real catalog and cancels back to the prior selection": "E",
       "next-input reveals the pending owner, never answers, and reports a truthful no-target": "E",
@@ -2011,7 +2025,7 @@
       "with no conversation the rail drops its duplicate start and count, and agent rows rest unhighlighted": "E"
     },
     "test/browser/webapp/round2RailData.spec.ts": {
-      "Running agents precedes Agents in the rail and a project-scoped row keeps its badge": "E",
+      "Agents precedes Running agents in the rail and a project-scoped row keeps its badge": "E",
       "browser agent rows hide the Global badge, show no scope chip without a project override, and keep the path in the tooltip": "E",
       "two conversations in one project omit the repeated project label and each card carries its relative activity time": "E"
     },
@@ -2488,6 +2502,11 @@
       "getCatalog > user entries are merged and sorted by name": "P",
       "getCatalog > user entry without a string command is skipped": "E"
     },
+    "test/changeReview.test.ts": {
+      "review of a chat's changes > a created and then deleted file is deleted, and malformed rows are skipped": "P",
+      "review of a chat's changes > groups the edits of all tools by file, in order, and leaves out failed ones": "P",
+      "review of a chat's changes > splits a patch over several files and loses no section": "P"
+    },
     "test/chatAggregate.test.ts": {
       "51-01 queue owner > the queued head reaches settlement with its actionId intact": "E",
       "ChatAggregate > a -32000 prompt failure still moves the chat to auth-required": "E",
@@ -2566,6 +2585,21 @@
       "aggregate card messages (4D) > stalled warning > settling the turn, and closing the chat, withdraw the warning": "E",
       "aggregate card messages (4D) > stalled warning > the chat/dismiss-health route marks the episode dismissed in the center and keeps it dismissed": "E",
       "aggregate card messages (4D) > stalled warning > the message/dismiss route marks the same episode dismissed on the chat, so the card goes too": "E"
+    },
+    "test/chatComforts.test.ts": {
+      "a chat as Markdown > offers nothing without a message, and a name every file system takes": "P",
+      "a chat as Markdown > writes both sides and one line per tool, without output, logs or reasoning": "P",
+      "a message in an editor tab > keeps the text in the tab when the box cannot take it": "P",
+      "a message in an editor tab > puts the saved text into the box without the editor's last line break": "P",
+      "events of a chat > says nothing about the first look, the user's own stop, or a turn with more in the queue": "P",
+      "events of a chat > tells the end of a turn, a failure and a question once": "P",
+      "notifications of the browser > shows nothing without the opt-in, without permission, or in front": "P",
+      "notifications of the browser > shows one while the page is not in front, and a click opens the chat": "P",
+      "pinned sessions > stay when the list is cut, survive activity, and can be unpinned": "P",
+      "saved messages > finds by words of the text and of the chat's title, in any order": "P",
+      "saved messages > keeps the newest first, each text once, across a restart": "P",
+      "saved messages > limits number and length": "P",
+      "saved messages > removes what is saved when the setting is off, and saves nothing": "P"
     },
     "test/chatCommands.test.ts": {
       "chatCommands answerElicitation > a child-owned card answers for its own child only": "E",
@@ -3302,6 +3336,30 @@
       "classifyError text fallbacks > session-gone prose on -32603 is agent.session-gone": "P",
       "classifyError text fallbacks > text fallbacks do not apply to non-RequestError throws": "P"
     },
+    "test/clientBoundary.test.ts": {
+      "shared client core boundary > imports no host directory, not even for types": "P",
+      "shared client core boundary > names no browser global": "P",
+      "shared client core boundary > reaches no package or Node builtin through its runtime imports": "P"
+    },
+    "test/clientChatModel.test.ts": {
+      "client chat model > a frame of another chat changes nothing": "P",
+      "client chat model > a queue push carries its optional facts only when the host sent them": "P",
+      "client chat model > a refused attachment is marked in place and reported once": "P",
+      "client chat model > an interactions push replaces every card and the retained form values": "P",
+      "client chat model > an opener failure stays until the same interaction opens": "P",
+      "client chat model > an options push confirms, keeps or drops each optimistic pick": "P",
+      "client chat model > recovery and restart report only the transition that arms a confirmation": "P",
+      "client chat model > switching chats resets the chat's facts but keeps recovery facts of the chat they name": "P",
+      "client chat model > transcript frames belong to the displayed child or to the root, never both": "P",
+      "client chat model > turn frames carry the cancel identity and report readiness and new turns": "P"
+    },
+    "test/clientConnection.test.ts": {
+      "shared client connection without a DOM > binds its project, becomes live on the first base and forwards frames": "P",
+      "shared client connection without a DOM > drops a duplicate op and asks for one resync per gap": "P",
+      "shared client connection without a DOM > ends in the signed-out state when the session is gone": "P",
+      "shared client connection without a DOM > reconnects, resumes the mounted chat and never repeats a lost send": "P",
+      "shared client connection without a DOM > stops retrying after another tab took over": "P"
+    },
     "test/clientFile.test.ts": {
       "chat/attach-client-file intent authorization (T-9-14) > accepts a member chat with bounded base64 + name": "E",
       "chat/attach-client-file intent authorization (T-9-14) > checks base64 length BEFORE decode: 11,200,000-char bound rejects oversized payloads": "E",
@@ -3332,6 +3390,11 @@
       "client message sink (4C) > clears only a key it raised; a host-owned key is left alone": "P",
       "client message sink (4C) > composes the catalog sentence, severity, lifetime and dismissal for a fixed code": "P",
       "client message sink (4C) > takes parameters and an explicit key, and a repeat replaces in place": "P"
+    },
+    "test/clientTranscript.test.ts": {
+      "client transcript > a repeated append replaces the row instead of doubling it": "P",
+      "client transcript > appends, patches and removes by id and keeps the arrival order": "P",
+      "client transcript > ignores ops for unknown rows and rows without an id": "P"
     },
     "test/cloneAuthority.test.ts": {
       "clone authority: tab/clone is connection-level > accepts a ticket on an unbound connection with an explicit null project": "P",
@@ -5271,6 +5334,15 @@
       "lineDiff (UI refresh stage 3c) > stays at the cap boundary": "E",
       "lineDiff (UI refresh stage 3c) > the trailing-newline edge adds nothing and a real blank line does": "E",
       "lineDiff (UI refresh stage 3c) > two distant changes give two hunks": "E"
+    },
+    "test/localServer.test.ts": {
+      "local server record > does not trust, or give the key to, a program on the port of a dead server": "E",
+      "local server record > joins the running server without a login and shares one session": "E",
+      "local server record > reads the record only from a private regular file": "E",
+      "local server record > refuses a wrong key, and a server that announced nothing": "E",
+      "local server record > replaces the record a crashed server left, and removes its own": "E",
+      "local server record > tells a silent server from an absent one": "E",
+      "local server record > warns a second server and keeps the first one's record": "E"
     },
     "test/locationContentProvider.test.ts": {
       "captured location content provider > F43: caps stored captures like the diff provider; re-requesting an evicted open document returns undefined": "E",
@@ -9127,6 +9199,7 @@
       "strict unknown-key policy over every command (FIX-25) > agentOverview overview/find: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentOverview overview/local-ui: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentOverview overview/next-input: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > agentOverview overview/pin: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentOverview overview/ready: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentOverview overview/rename: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentOverview overview/restart-request: an extra unknown key rejects naming the key": "E",
@@ -9151,7 +9224,7 @@
       "strict unknown-key policy over every command (FIX-25) > agentsView agents/retry: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > agentsView agents/toggle-expand: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > chat/option-favorite: the four-key payload is recognized and a forged key is named": "E",
-      "strict unknown-key policy over every command (FIX-25) > covers every command of every surface (97 rows)": "E",
+      "strict unknown-key policy over every command (FIX-25) > covers every command of every surface (101 rows)": "E",
       "strict unknown-key policy over every command (FIX-25) > known-key control: the same payloads without the forged key never fail on an unexpected-field reason": "P",
       "strict unknown-key policy over every command (FIX-25) > panel agent-form/back: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel agent-form/override-accept: an extra unknown key rejects naming the key": "E",
@@ -9174,6 +9247,7 @@
       "strict unknown-key policy over every command (FIX-25) > panel chat/close-stop: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/dismiss-health: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/draft: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/edit-message: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/elicitation-answer: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/fork: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/open-inactivity-settings: an extra unknown key rejects naming the key": "E",
@@ -9181,6 +9255,7 @@
       "strict unknown-key policy over every command (FIX-25) > panel chat/option-select: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/permission-answer: an extra unknown key rejects naming the key": "P",
       "strict unknown-key policy over every command (FIX-25) > panel chat/popup-state: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/prompts: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/queue-clear: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/queue-remove: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/queue-resume: an extra unknown key rejects naming the key": "E",
@@ -9188,6 +9263,7 @@
       "strict unknown-key policy over every command (FIX-25) > panel chat/reconnect: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/replacement-dismiss: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/rewind: an extra unknown key rejects naming the key": "E",
+      "strict unknown-key policy over every command (FIX-25) > panel chat/save-markdown: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/send: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/stop: an extra unknown key rejects naming the key": "E",
       "strict unknown-key policy over every command (FIX-25) > panel chat/url-open: an extra unknown key rejects naming the key": "E",
@@ -10228,6 +10304,160 @@
       "traffic decoding > traffic log base64 redaction (09-06, T-9-15) > traffic logging off: the tap skips frame redaction entirely": "E",
       "traffic decoding > traffic log base64 redaction (09-06, T-9-15) > truncation is generic: any long base64 run in any field (blob, nested resources) is truncated": "E",
       "traffic decoding > traffic log base64 redaction (09-06, T-9-15) > values at or under 4096 chars and base64-free frames are logged unchanged": "E"
+    },
+    "test/tuiApp.test.ts": {
+      "terminal client > asks before it quits, restores the terminal and leaves no transcript behind": "E",
+      "terminal client > explains why a directory cannot be opened and offers the list again": "E",
+      "terminal client > holds the scroll position while text arrives, and End follows again": "E",
+      "terminal client > marks a chat read only after a key in a focused terminal": "E",
+      "terminal client > reconnects after a lost connection and shows what it missed": "E",
+      "terminal client > refuses a wrong password with the reason and asks again": "E",
+      "terminal client > returns to the sign-in when the server ends the session": "E",
+      "terminal client > shows hostile text as text": "E",
+      "terminal client > signs in by password without showing it, and opens a chat that is also open in the browser": "E",
+      "terminal client > stays usable from 40 to 200 columns, and says so when it is too small": "E"
+    },
+    "test/tuiChat.test.ts": {
+      "terminal client: chats > asks before it stops a working chat, and keeps it by default": "E",
+      "terminal client: chats > asks for permission without taking the keyboard, and records the answer": "E",
+      "terminal client: chats > changes a session option and stops and closes the chat from the menu": "E",
+      "terminal client: chats > completes agent commands and project files": "E",
+      "terminal client: chats > fills a form, refuses a wrong value and sends the answer after a review": "E",
+      "terminal client: chats > keeps an unsent text per chat, and Ctrl+C empties the box before it quits": "E",
+      "terminal client: chats > offers a message back that was refused for a sign-in": "E",
+      "terminal client: chats > offers to reconnect an agent that crashed": "E",
+      "terminal client: chats > opens and closes the details of tools": "E",
+      "terminal client: chats > queues while the agent works, and the menu removes a queued message": "E",
+      "terminal client: chats > sends a message, writes several lines and brings earlier messages back": "E",
+      "terminal client: chats > shows an agent's usage report without letting the terminal act on it": "E",
+      "terminal client: chats > shows pasted control sequences without letting the terminal act on them": "E",
+      "terminal client: chats > shows the exact command before a start, and Esc starts nothing": "E",
+      "terminal client: chats > shows the whole address before it opens a link": "E",
+      "terminal client: chats > stops the turn on the second Esc only": "E"
+    },
+    "test/tuiClipboard.test.ts": {
+      "terminal client: clipboard over OSC 5522 > asks once for support, then for a PNG, and collects the chunks": "E",
+      "terminal client: clipboard over OSC 5522 > knows a terminal without the protocol, whether it says so or not": "E",
+      "terminal client: clipboard over OSC 5522 > leaves the user's keys alone while it waits": "E",
+      "terminal client: clipboard over OSC 5522 > puts a packet together that stalled on its way, wherever it was cut": "E",
+      "terminal client: clipboard over OSC 5522 > reports an empty clipboard, a refusal, damaged data, too much data and silence": "E",
+      "terminal client: clipboard over OSC 5522 > takes 8 MB in the pieces a terminal delivers": "E"
+    },
+    "test/tuiComforts.test.ts": {
+      "terminal client: comforts > finds an earlier message of another chat and puts it into the box without sending it": "E",
+      "terminal client: comforts > goes on in the last project and chat, unless the user asks for the list or starts in another project": "E",
+      "terminal client: comforts > jumps between the user's messages, also from the menu": "E",
+      "terminal client: comforts > marks new text and rings while the terminal is in the background": "E",
+      "terminal client: comforts > names and uses the user's own keys, and says what is wrong with them": "E",
+      "terminal client: comforts > pins a chat to the top and unpins it": "E",
+      "terminal client: comforts > saves the chat as Markdown and never over another file": "E",
+      "terminal client: comforts > stays quiet when notifications are off": "E",
+      "terminal client: comforts > stops saving messages and removes the saved ones": "E",
+      "terminal client: comforts > writes the message in the editor, and keeps the text when the editor fails": "E"
+    },
+    "test/tuiGuards.test.ts": {
+      "terminal client guards > a click cannot answer a question that has just appeared, also without the focus": "P",
+      "terminal client guards > an undelivered message is asked for once after a reconnect, and a gone chat is named": "P",
+      "terminal client guards > completion lists only directories that a listing has shown": "P",
+      "terminal client guards > only one client has the start lock, and one left behind does not block": "P",
+      "terminal client guards > tells a too large clipboard image, a silent program and no image apart": "P",
+      "terminal client guards > the saved sessions stop loading when the list has arrived empty": "P"
+    },
+    "test/tuiMenu.test.ts": {
+      "terminal client: menu and mouse > Ctrl+C in a subagent's view keeps the unsent text of its chat": "E",
+      "terminal client: menu and mouse > F7 says when no chat needs an answer, and goes to the one that does": "E",
+      "terminal client: menu and mouse > answers a subagent's permission request in its view": "E",
+      "terminal client: menu and mouse > attaches a file by path and the clipboard image, sends them and removes one": "E",
+      "terminal client: menu and mouse > copies answers, code and tool texts, by click and from the menu": "E",
+      "terminal client: menu and mouse > does not attach the clipboard image to a chat that was opened while it was read": "E",
+      "terminal client: menu and mouse > does not reset without the exact phrase": "E",
+      "terminal client: menu and mouse > finds a chat by its agent, and filters a menu by letters": "E",
+      "terminal client: menu and mouse > forks a whole chat": "E",
+      "terminal client: menu and mouse > keeps the unsent text of a stopped chat and of a quit client, and puts it back": "E",
+      "terminal client: menu and mouse > lists a subagent, opens it, and Esc goes back to the chat": "E",
+      "terminal client: menu and mouse > marks a model as a favourite and lists it first": "E",
+      "terminal client: menu and mouse > names what cannot be attached": "E",
+      "terminal client: menu and mouse > opens a saved session, forks at an answer and goes back before a message": "E",
+      "terminal client: menu and mouse > renames a chat": "E",
+      "terminal client: menu and mouse > returns to the place where the user was reading, per chat": "E",
+      "terminal client: menu and mouse > reviews the changed files one after the other": "E",
+      "terminal client: menu and mouse > says why an agent did not start, with its own output": "E",
+      "terminal client: menu and mouse > shows a project file, scrolls it and hands it to the editor": "E",
+      "terminal client: menu and mouse > shows the agents above the chats: sessions, a new chat, hiding, and borders to drag": "E",
+      "terminal client: menu and mouse > shows, folds and hides tool calls as chosen, and remembers it": "E",
+      "terminal client: menu and mouse > starts a chat in another directory, and Esc keeps the project": "E",
+      "terminal client: menu and mouse > starts and uses a chat with the mouse, and typing goes to the message box after a click in the list": "E",
+      "terminal client: menu and mouse > takes the clipboard image from the terminal where no desktop is": "E",
+      "terminal client: menu and mouse > tells the terminal what the agents do": "E",
+      "terminal client: menu and mouse > two clients do not lose each other's kept texts": "E"
+    },
+    "test/tuiOptions.test.ts": {
+      "terminal client options > connects to a named server and leaves its paths alone": "P",
+      "terminal client options > reads a login link only when its token has the server's form": "P",
+      "terminal client options > refuses what it cannot do": "P",
+      "terminal client options > starts its own server without a target": "P",
+      "terminal client options > takes a login link from the environment only": "P"
+    },
+    "test/tuiProcess.test.ts": {
+      "terminal client process > Ctrl+C in the external editor ends only the editor": "E",
+      "terminal client process > ends with a sentence when its server dies": "E",
+      "terminal client process > joins a server that already runs, without a login, and leaves it running": "E",
+      "terminal client process > joins again after it reset a server that it did not start": "E",
+      "terminal client process > leaves no server when it is killed outright": "E",
+      "terminal client process > quits on Ctrl+C twice, and the login link appears nowhere": "E",
+      "terminal client process > resets its own server and continues with a fresh one": "E",
+      "terminal client process > restores the terminal and stops the server on SIGHUP": "E",
+      "terminal client process > restores the terminal and stops the server on SIGTERM": "E",
+      "terminal client process > two clients that start together use one server": "E"
+    },
+    "test/tuiSanitize.test.ts": {
+      "terminal text cleaning > cleans C1 forms": "P",
+      "terminal text cleaning > cleans a clipboard write": "P",
+      "terminal text cleaning > cleans a link with its hidden target": "P",
+      "terminal text cleaning > cleans a lone surrogate": "P",
+      "terminal text cleaning > cleans a sequence inside a sequence": "P",
+      "terminal text cleaning > cleans an unfinished sequence": "P",
+      "terminal text cleaning > cleans carriage returns and tabs": "P",
+      "terminal text cleaning > cleans colours and cursor moves": "P",
+      "terminal text cleaning > cleans device control and private strings": "P",
+      "terminal text cleaning > cleans direction overrides": "P",
+      "terminal text cleaning > cleans ordinary text": "P",
+      "terminal text cleaning > does not let a Markdown entity decode to a control character": "P",
+      "terminal text cleaning > keeps one line for one-line places": "P",
+      "terminal text cleaning > links only to http and https, and shows the target": "P",
+      "terminal text cleaning > never leaves an active character, whatever the order of removals": "P",
+      "terminal text cleaning > stays linear on input made to be slow": "P",
+      "terminal text cleaning > uses no colour when NO_COLOR is set": "P"
+    },
+    "test/tuiSettings.test.ts": {
+      "terminal client: own keys and colours > gives a usual key of another action away, and says when none is left": "E",
+      "terminal client: own keys and colours > leaves out a capital letter, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out a key chosen twice, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out a key that is Enter, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out a letter that is typed, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out a number, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out an unknown action, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out no key at all, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out something that is no key, and the usual keys stay": "E",
+      "terminal client: own keys and colours > leaves out the key that quits, and the usual keys stay": "E",
+      "terminal client: own keys and colours > remembers the last place, and drops a broken one": "E",
+      "terminal client: own keys and colours > starts without a file and with a broken one, and never overwrites one": "E",
+      "terminal client: own keys and colours > the usual table is complete and without two uses of one key": "E",
+      "terminal client: own keys and colours > uses the chosen colours, but none with NO_COLOR": "E",
+      "terminal client: own keys and colours > uses the chosen keys, and names them in the help and the status line": "E",
+      "terminal client: the line of new text > marks the first row of each absence, not what the user sees arrive": "E",
+      "terminal client: the line of new text > stays when the server takes its mark away, until the chat is left or answered": "E",
+      "terminal client: the message in an editor > gives the text in a private file and removes it, also after a failure": "E"
+    },
+    "test/tuiShared.test.ts": {
+      "shared client rules > Enter and the other key always do different things while sending now is offered": "E",
+      "shared client rules > a failed sign-in with one method offers one retry": "E",
+      "shared client rules > a receipt names the choice only when it says more than the verb": "E",
+      "shared client rules > a sent text leaves the box only when the host accepts it": "E",
+      "shared client rules > copied text keeps tabs and loses what a terminal would act on": "P",
+      "shared client rules > finds code blocks in lists, with longer fences and while they are written": "P",
+      "shared client rules > names agents by their display name and says what they run": "E",
+      "shared client rules > text to decide on shows what would be invisible": "E"
     },
     "test/turnCancellation.e2e.test.ts": {
       "turn cancellation e2e > crash during cancelRequested releases UI and pending requests without false cancellation; Reconnect isolates late results": "P",

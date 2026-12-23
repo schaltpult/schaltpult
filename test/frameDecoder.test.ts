@@ -4,7 +4,7 @@
 // not undefined. The decoder keeps that shallow contract for wire frames:
 // a plain object with a string tag is a frame, everything else is ignored.
 import assert from "node:assert/strict";
-import { decodeFrame } from "../src/webapp/frameDecoder.js";
+import { decodeFrame } from "../src/client/frameDecoder.js";
 
 describe("7G decodeFrame (socket frame boundary)", () => {
   it("accepts a plain object with a string tag and returns the same object", () => {

@@ -349,9 +349,9 @@ test("the four pane title bands share one baseline at 1440", async ({ page }) =>
     }
     const offsets = geometry.map(item => item.offset);
     expect(Math.max(...offsets) - Math.min(...offsets), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
-    // The rail stacks Agents below Running agents, so only the three titles on
+    // The rail stacks Running agents below Agents, so only the three titles on
     // the shell body's top line can share an absolute y; those must.
-    const topLine = geometry.filter(item => item.id !== "agents-heading").map(item => item.top);
+    const topLine = geometry.filter(item => item.id !== "running-heading").map(item => item.top);
     expect(Math.max(...topLine) - Math.min(...topLine), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
   } finally { await ctx.dispose(); }
 });

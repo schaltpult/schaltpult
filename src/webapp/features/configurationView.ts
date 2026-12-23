@@ -7,7 +7,7 @@ import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import { agentDefinitionToManagementForm, type ManagementFormValues } from "../../discovery/agentConfig.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
 import { SCOPE_LABELS } from "../scopeLabels.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 
 export type AgentDefinition = {
   command: string;

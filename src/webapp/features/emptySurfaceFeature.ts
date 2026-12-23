@@ -6,8 +6,8 @@ import { emptyState, type EmptyStateOptions } from "../emptyState.js";
 import { PROJECT_DIRECTORY_PLACEHOLDER } from "../projectDirectory.js";
 import { compareRecents } from "../recentOrder.js";
 import type { DrawerKey, ShellController } from "../shell.js";
-import type { CatalogRecord } from "../catalogRecord.js";
-import type { ViewSessionState } from "../viewSessionState.js";
+import type { CatalogRecord } from "../../client/agentChoices.js";
+import type { ViewSessionState } from "../../client/viewSessionState.js";
 type PreSelection = { projectId: string; canonicalDir: string; displayName: string };
 
 type RecentRecord = {
