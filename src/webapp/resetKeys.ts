@@ -12,7 +12,10 @@ import {
 } from "./appearance.js";
 import { DISPLAY_MODES_STORAGE_KEY } from "./displayModes.js";
 import { NOTIFICATIONS_STORAGE_KEY } from "./features/notificationsFeature.js";
+import { COLLAPSED_GROUPS_KEY, OTHER_SUBAGENTS_STORAGE_KEY } from "./features/runningGroupsFeature.js";
 import { PENDING_ACTIONS_KEY, RESUME_KEY } from "../client/resumeToken.js";
+import { INPUT_ROUND_KEY } from "../client/nextInput.js";
+import { SWITCH_TARGET_KEY } from "../client/switchTarget.js";
 import { AGENTS_HEIGHT_KEY, DRAWER_KEY, RAIL_WIDTH_KEY } from "./shell.js";
 
 /** Owned by main.ts / chatMountFeature.ts (private there; a test pins the literals). */
@@ -30,6 +33,7 @@ export const RESET_LOCAL_STORAGE_KEYS: readonly string[] = [
   DISPLAY_MODES_STORAGE_KEY,
   COMPOSER_HEIGHT_KEY,
   NOTIFICATIONS_STORAGE_KEY,
+  OTHER_SUBAGENTS_STORAGE_KEY,
 ];
 
 export const RESET_SESSION_STORAGE_KEYS: readonly string[] = [
@@ -41,6 +45,9 @@ export const RESET_SESSION_STORAGE_KEYS: readonly string[] = [
   RESUME_KEY,
   PENDING_ACTIONS_KEY,
   FILES_HINT_KEY,
+  SWITCH_TARGET_KEY,
+  COLLAPSED_GROUPS_KEY,
+  INPUT_ROUND_KEY,
 ];
 
 /** Remove exactly the listed keys; unrelated keys on the origin survive. */

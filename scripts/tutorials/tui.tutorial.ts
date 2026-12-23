@@ -2,9 +2,10 @@
 // Catppuccin's terminal colours, Mocha (dark) and Latte (light). Real program
 // on a pseudo-terminal, scripted demo agent.
 // Run: npm run tutorials:tui (needs `npm run build:tui`).
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { FIRST_PROMPT, SECOND_PROMPT } from "../screenshots/shared";
-import { KEYS, captureTui, openTuiGallery } from "../screenshots/tuiSession";
+import { FIRST_PROMPT, OTHER_PROJECT_NAME, PROJECT_NAME, SECOND_PROMPT } from "../screenshots/shared";
+import { KEYS, captureTui, openOtherProject, openTuiGallery } from "../screenshots/tuiSession";
 import { TUTORIALS } from "./content.mjs";
 
 const STEP_IDS = TUTORIALS.tui.steps.map((step: { id: string }) => step.id);
@@ -51,7 +52,7 @@ for (const scheme of ["dark", "light"] as const) {
       press(KEYS.f6);
       await waitFor("Details are shown");
       await page.waitForTimeout(HINT_MS);
-      await session.wheelUpTo(/- ?const delay = 1000/);
+      await session.wheelUpTo(/✓ done, 1 changed file/);
       await capture("05-details", "- ✓ done, 1 changed file", 10);
       press(KEYS.f6);
       await waitFor("Details are hidden");
@@ -133,16 +134,30 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor("Update the retry delay test");
       await capture("14-history", "Agents", 14);
 
+      await openOtherProject(session);
+      press(KEYS.f3);
+      await waitFor("Another directory…");
+      await click(join(session.root, PROJECT_NAME));
+      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*Needs input`));
+      await page.waitForTimeout(HINT_MS);
+      await capture("15-all-projects", "Agents", 14);
+      press(KEYS.f7);
+      await waitFor(new RegExp(`^${OTHER_PROJECT_NAME} ▾[\\s\\S]*Always allow edits`));
+      press(KEYS.f3);
+      await waitFor("Another directory…");
+      await capture("16-switch-project", "Projects", 9);
+      press(KEYS.escape);
+
       const row = 16;
       const border = session.text().split("\n")[row]!.indexOf("│");
       const from = session.cell(border, row);
-      const to = session.cell(border + 12, row);
+      const to = session.cell(border + 16, row);
       await page.mouse.move(from.x, from.y);
       await page.mouse.down();
       await page.mouse.move(to.x, to.y, { steps: 4 });
       await page.mouse.up();
       await waitFor("Harden the retry loop in the http client");
-      await capture("15-layout", "Agents", 14);
+      await capture("17-layout", "Agents", 14);
 
       expect(captured).toEqual(STEP_IDS);
     } finally {

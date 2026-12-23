@@ -30,6 +30,7 @@ export type TargetKind =
   | "read"
   | "duplicate"
   | "clone"
+  | "release"
   | "resync"
   | "receipt"
   | "failed-work"
@@ -164,6 +165,10 @@ export const COMMAND_TABLE = {
   "overview/next-input": { surface: browser, target: "connection", project: optional, child: "overview" },
   "roots/ack": { surface: browser, target: "read", project: required, child: "authority-owned" },
   "tab/duplicate": { surface: browser, target: "duplicate", project: required },
+  "tab/release": { surface: browser, target: "release", project: required },
+  "agents/browse": { surface: browser, target: "connection", project: connectionLevel },
+  "projects/feed-subscribe": { surface: browser, target: "connection", project: connectionLevel },
+  "projects/feed-unsubscribe": { surface: browser, target: "connection", project: connectionLevel },
   "tab/clone": { surface: browser, target: "clone", project: connectionLevel },
   "chat/resync": { surface: browser, target: "resync", project: required },
   "receipt/read": { surface: browser, target: "receipt", project: required },

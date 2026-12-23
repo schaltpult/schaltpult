@@ -1,6 +1,6 @@
 ---
 // Splash hero: title, tagline and actions. The landing page adds the web app and
-// phone screenshots over the logo strokes; the 404 page shows the text alone.
+// phone screenshots; the 404 page shows the text alone.
 // Overrides @astrojs/starlight/components/Hero.astro via astro.config.mjs.
 import { LinkButton } from '@astrojs/starlight/components';
 import ThemedShot from './ThemedShot.astro';
@@ -28,10 +28,6 @@ const landing = Astro.url.pathname === '/';
     </div>
     {landing && (
       <div class="stage">
-        <svg class="strokes" aria-hidden="true" viewBox="0 0 1280 620" preserveAspectRatio="xMidYMid slice" fill="none" stroke="var(--sp-accent)" stroke-width="46" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M-900 60H1170a60 60 0 0 1 60 60V480a60 60 0 0 1-60 60H290L200 618V540H-900M-900 210H1010M-900 390H1130"></path>
-          <circle cx="1090" cy="210" r="66"></circle>
-        </svg>
         <div class="desktop">
           <ThemedShot surface="webapp" id="07-permission" alt="Web app with an agent waiting for permission" sizes="(min-width: 76rem) 64rem, 87vw" eager />
         </div>
@@ -92,16 +88,6 @@ const landing = Astro.url.pathname === '/';
     position: relative;
     margin-top: 56px;
     padding: 0 13% 9% 0;
-  }
-  .strokes {
-    position: absolute;
-    top: 4%;
-    left: 50%;
-    width: 100vw;
-    height: 100%;
-    transform: translateX(-50%);
-    /* The tail of the bubble hangs below the stage. */
-    overflow: visible;
   }
   .stage :global(img) {
     width: 100%;

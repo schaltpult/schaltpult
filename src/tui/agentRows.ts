@@ -1,7 +1,9 @@
 // The project's agents and their saved sessions, as rows of the Agents pane
 // and of the menu's "Saved sessions" page.
 
+import { basename } from "node:path";
 import type { AgentsRowConfirm, AgentsRowView } from "../agentsView/contract.js";
+import type { AgentProject } from "../client/agentProjects.js";
 import type { Dialog, MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
@@ -10,7 +12,10 @@ import type { PromptRow } from "./views/promptPanel.js";
 
 type RowHost = Pick<MenuHost, "close" | "copy">;
 
-function historyRows(client: TuiClient, theme: Theme, host: RowHost): (row: AgentsRowView) => MenuEntry {
+/** Where the rows of one project come from and where their commands go. */
+type Source = { readonly projectId: string; send(command: string, extra?: Readonly<Record<string, unknown>>): void };
+
+function historyRows(source: Source, theme: Theme, host: RowHost): (row: AgentsRowView) => MenuEntry {
   const words = (value: string): PromptRow => ({ kind: "text", text: value });
   const answer = (label: string, run: () => void = () => {}): PromptRow => ({ kind: "choice", label, run: () => { host.close(); run(); } });
 
@@ -27,11 +32,13 @@ function historyRows(client: TuiClient, theme: Theme, host: RowHost): (row: Agen
 
   function historyRow(row: AgentsRowView): MenuEntry {
     const { agentName, cwd, sessionId } = row;
-    const post = (name: string, extra: Readonly<Record<string, unknown>> = {}) => () => client.projectCommand(name, { agentName, ...extra });
+    const post = (name: string, extra: Readonly<Record<string, unknown>> = {}) => () => source.send(name, { agentName, ...extra });
     const base = {
       id: row.id,
       label: `${row.level === 2 ? "  " : row.expanded === true ? "- " : "+ "}${cleanLine(row.label)}`,
       detail: `${row.level === 2 ? "    " : "  "}${cleanLine(row.status?.text ?? row.description ?? "")}`,
+      level: row.level === 2 ? 2 : 1,
+      ...(row.commandHint === "schaltpult.loadMoreSessions" ? { unlisted: true } : {}),
       ...(row.spinner === true ? { mark: theme.dim("loading") } : {}),
       stays: true,
     };
@@ -65,31 +72,85 @@ function historyRows(client: TuiClient, theme: Theme, host: RowHost): (row: Agen
   return historyRow;
 }
 
+type RowsOf = (rows: readonly AgentsRowView[], source: Source) => MenuEntry[];
+
+/** Below its project's header, so that the next header stands out. */
+const indented = (entries: readonly MenuEntry[]): MenuEntry[] =>
+  entries.map(entry => ({ ...entry, label: `  ${entry.label}`, ...(entry.detail === undefined ? {} : { detail: `  ${entry.detail}` }) }));
+
+/** A header per project with its rows when it is unfolded, by name: going to
+ * another project moves nothing. With one project there are no headers. */
+function byProject(client: TuiClient, theme: Theme, rowsOf: RowsOf): MenuEntry[] {
+  const { projectId, canonicalDir } = client.project;
+  const projects = client.agentProjects;
+  const own = withProject(projectId, rowsOf(client.history()?.rows ?? [], { projectId, send: client.projectCommand }));
+  const others = projects.list();
+  if (others.length === 0) return own;
+  const { unfolded, index } = projects.own();
+  const groups = others.map(project => {
+    const { name, directory, directoryHint, expanded } = project;
+    return [
+      header(theme, { projectId: project.projectId, name, hint: directoryHint ?? directory, unfolded: expanded, toggle: () => projects.setExpanded(project.projectId, !expanded) }),
+      ...(expanded ? indented(otherRows(client, theme, project, rowsOf)) : []),
+    ];
+  });
+  const name = projects.saved().find(project => project.projectId === projectId)?.name ?? basename(canonicalDir);
+  groups.splice(index, 0, [
+    { ...header(theme, { projectId, name, hint: "Open project", unfolded, toggle: projects.foldOwn }), mark: theme.accent("open") },
+    ...(unfolded ? indented(own) : []),
+  ]);
+  return groups.flat();
+}
+
+/** Row ids are unique in one project only. */
+const withProject = (projectId: string, entries: readonly MenuEntry[]): MenuEntry[] =>
+  entries.map(entry => ({ ...entry, id: `${projectId}:${entry.id}` }));
+
+function header(theme: Theme, { projectId, name, hint, unfolded, toggle }: { projectId: string; name: string; hint: string; unfolded: boolean; toggle(): void }): MenuEntry {
+  return {
+    id: `project:${projectId}`,
+    level: 0,
+    label: theme.bold(`${unfolded ? "▾" : "▸"} ${cleanLine(name)}`),
+    detail: `  ${cleanLine(hint)}`,
+    stays: true,
+    run: toggle,
+  };
+}
+
+function otherRows(client: TuiClient, theme: Theme, { projectId, snapshot, problem }: AgentProject, rowsOf: RowsOf): MenuEntry[] {
+  const note = (text: string): MenuEntry[] => [{ id: `project-note:${projectId}`, level: 1, label: theme.dim(text), stays: true }];
+  if (problem !== undefined) return note(problem);
+  if (snapshot === undefined) return note("Loading…");
+  if (snapshot.rows.length === 0) return note("No agents");
+  return withProject(projectId, rowsOf(snapshot.rows, { projectId, send: (command, extra) => { client.agentProjects.send(projectId, command, extra); } }));
+}
+
 /** Every agent with everything that can be done with its sessions. */
 export function historyPage(client: TuiClient, theme: Theme, host: RowHost): MenuPage {
-  const entry = historyRows(client, theme, host);
   return {
     title: "Saved sessions by agent",
     empty: () => client.history() === undefined ? "Loading…" : "This project has no agents.",
-    entries: () => (client.history()?.rows ?? []).map(entry),
+    entries: () => byProject(client, theme, (rows, source) => rows.map(historyRows(source, theme, host))),
   };
 }
 
 /** One line per row; an open agent also offers a new chat, and choosing a
  * session opens it. The menu page has the rarer actions. */
-export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost, startChat: (agentKey: string) => void): readonly MenuEntry[] {
-  const entry = historyRows(client, theme, host);
-  return (client.history()?.rows ?? []).flatMap((row): MenuEntry[] => {
-    const { detail: _detail, open: _open, ...base } = entry(row);
-    const line: MenuEntry = { ...base, ...(row.status === undefined ? {} : { label: `${base.label}: ${cleanLine(row.status.text)}` }) };
-    if (row.type === "session") {
-      const { agentName, cwd, sessionId } = row;
-      return [row.openable === false
-        ? { ...line, stays: true, mark: theme.dim("not openable") }
-        : { ...line, run: () => client.projectCommand("agents/open-session", { agentName, cwd, sessionId }) }];
-    }
-    const { agentName } = row;
-    if (row.type !== "agent" || row.expanded !== true || agentName === undefined) return [line];
-    return [line, { id: `new:${agentName}`, label: "  New chat…", run: () => startChat(agentName) }];
-  });
+export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost, startChat: (agentKey: string, projectId: string) => void): readonly MenuEntry[] {
+  return byProject(client, theme, (rows, source) => {
+    const entry = historyRows(source, theme, host);
+    return rows.flatMap((row): MenuEntry[] => {
+      const { detail: _detail, open: _open, ...base } = entry(row);
+      const line: MenuEntry = { ...base, ...(row.status === undefined ? {} : { label: `${base.label}: ${cleanLine(row.status.text)}` }) };
+      if (row.type === "session") {
+        const { agentName, cwd, sessionId } = row;
+        return [row.openable === false
+          ? { ...line, stays: true, mark: theme.dim("not openable") }
+          : { ...line, run: () => source.send("agents/open-session", { agentName, cwd, sessionId }) }];
+      }
+      const { agentName } = row;
+      if (row.type !== "agent" || row.expanded !== true || agentName === undefined) return [line];
+      return [line, { id: `new:${agentName}`, label: "  New chat…", level: 2, run: () => startChat(agentName, source.projectId) }];
+    });
+  }).map(({ detail: _detail, ...entry }) => entry);
 }

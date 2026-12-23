@@ -19,8 +19,13 @@ export function mountAgentsView(args: {
   bridge: ViewBridge<AgentsIntent, AgentsSnapshot>;
   capabilities?: AgentsCapabilities;
   scopeBadges?: ScopeBadges;
+  /** What the view scrolls in, when that is not its own list. */
+  scrollHost?: HTMLElement;
+  label?: string;
+  /** False: the host has a filter box of its own. */
+  filterBox?: boolean;
 }): { readonly view: AgentsComponent; dispose(): void } {
-  const { root, bridge, capabilities, scopeBadges } = args;
+  const { root, bridge, capabilities, scopeBadges, scrollHost, label, filterBox } = args;
 
   const intents: AgentsIntents = {
     ready: () => bridge.ready(),
@@ -56,5 +61,5 @@ export function mountAgentsView(args: {
     chooseFolderHint: (agentName) => bridge.post({ command: "agents/choose-folder-hint", agentName }),
   };
 
-  return mountView({ root, bridge, create: () => createAgentsView({ intents, capabilities, scopeBadges }) });
+  return mountView({ root, bridge, create: () => createAgentsView({ intents, capabilities, scopeBadges, scrollHost, label, filterBox }) });
 }

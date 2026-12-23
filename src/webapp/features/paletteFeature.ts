@@ -4,6 +4,8 @@
 // only owns its toggle and the Ctrl-K listener.
 
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
+import type { ProjectGroup } from "../../agentOverview/projectFeed.js";
+import type { OtherTarget } from "../../webview/overviewGroups.js";
 import { THEMES } from "../../webview/standalone/tokens.js";
 import { isThemeId, type ThemeChoice } from "../appearance.js";
 import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
@@ -25,6 +27,8 @@ type RecentRecord = {
  * live value. The launcher entries are callbacks because the launcher and the
  * project catalog are separate modules. */
 export type PaletteFeatureCtx = {
+  /** Ends the shortcut. */
+  readonly signal: AbortSignal;
   readonly shell: ShellController;
   readonly escapeStack: EscapeStack;
   
@@ -35,6 +39,8 @@ export type PaletteFeatureCtx = {
   connectionIsLive(): boolean;
   chatIsLive(): boolean;
   requestRootActivation(chatId: string): void;
+  otherProjects?(): readonly ProjectGroup[];
+  openOther?(target: OtherTarget): void;
   openRecent(projectId: string): Promise<void>;
   openLauncher(sourceChatId?: string): void;
   selectLauncherAgent(agentKey: string, card?: HTMLButtonElement): void;
@@ -46,6 +52,7 @@ export type PaletteFeatureCtx = {
 };
 
 export type PaletteFeature = {
+  dispose(): void;
   mount(): void;
   open(): void;
   close(restoreFocus?: boolean): void;
@@ -88,17 +95,16 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
     const selection = ctx.session.selection;
     const catalogEntries = ctx.catalogEntries();
     const entries: PaletteEntry[] = [];
-    // A live chat pins this tab's project, so opening another one is not offered.
-    if (!ctx.chatIsLive()) {
-      for (const record of [...recentRecords].sort(compareRecents)) {
-        entries.push({
-          id: `project:${record.id}`,
-          kind: "project",
-          title: record.displayName,
-          detail: record.canonicalDir,
-          keywords: "open project",
-        });
-      }
+    for (const record of [...recentRecords].sort(compareRecents)) {
+      // Beside a chat its own project is open already.
+      if (ctx.chatIsLive() && selection.kind === "present" && record.id === selection.projectId) continue;
+      entries.push({
+        id: `project:${record.id}`,
+        kind: "project",
+        title: record.displayName,
+        detail: record.canonicalDir,
+        keywords: "open project",
+      });
     }
     for (const card of lastOverviewSnapshot?.cards ?? []) {
       entries.push({
@@ -108,6 +114,17 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
         detail: `${card.agentDisplayName} · ${card.directoryLabel}`,
         keywords: "open conversation chat",
       });
+    }
+    for (const group of ctx.otherProjects?.() ?? []) {
+      for (const card of group.cards) {
+        entries.push({
+          id: `other-conversation:${JSON.stringify([group.projectId, card.chatId])}`,
+          kind: "conversation",
+          title: card.title,
+          detail: `Project ${group.name} · ${card.agentDisplayName}`,
+          keywords: "open conversation chat project",
+        });
+      }
     }
     if (ctx.connectionIsLive() && selection.kind === "present" && catalogEntries?.projectId === selection.projectId) {
       for (const agent of ctx.launcherEntries(catalogEntries.entries)) {
@@ -154,6 +171,11 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
     // so a launcher opened from here captures its usual restore target.
     closePalette(true);
     if (entry.kind === "project") { void ctx.openRecent(value); return; }
+    if (entry.id.startsWith("other-conversation:")) {
+      const [projectId, chatId] = JSON.parse(value) as [string, string];
+      ctx.openOther?.({ projectId, chatId });
+      return;
+    }
     if (entry.kind === "conversation") { ctx.requestRootActivation(value); return; }
     if (entry.kind === "new-conversation") {
       ctx.openLauncher();
@@ -182,10 +204,11 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
       event.preventDefault();
       if (palette.isOpen()) return;
       openPalette();
-    });
+    }, { signal: ctx.signal });
   }
 
   return {
+    dispose: () => palette.dispose(),
     mount,
     open: openPalette,
     close: closePalette,

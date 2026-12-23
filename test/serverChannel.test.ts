@@ -180,7 +180,7 @@ describe("standalone channel", () => {
     const frame = await firstFrame();
     // 48-01 (TAB-02): the frame now names this connection's tabId — the origin
     // stamp for cross-tab notices and the identity the browser compares against.
-    assert.deepEqual(Object.keys(frame).sort(), ["runtimeId", "status", "tabId", "type"]);
+    assert.deepEqual(Object.keys(frame).sort(), ["features", "runtimeId", "status", "tabId", "type"]);
     assert.equal(frame.type, "session/status");
     assert.equal(frame.status, "authorized");
     assert.match(String(frame.runtimeId), /^[A-Za-z0-9_-]{22}$/);
@@ -526,6 +526,7 @@ describe("standalone channel: settings surface (SET-01/04)", () => {
       onFailedWorkChange: () => () => {},
       onQueuedReceipt: () => () => {},
       // 49-07: the connection resolves one tab context on its first bind.
+      hold: () => () => {},
       tabContexts: () => createTabContextStore({ projectId: "p1" }),
       // 55-07: the channel subscribes the context to the runtime byte store.
       bytes: () => createByteOwnership({ runtimeTag: "fa4e0000" }),

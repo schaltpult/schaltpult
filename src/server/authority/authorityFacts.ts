@@ -25,6 +25,7 @@ export function createAuthorityFacts(port: AuthorityFactsPort): () => AuthorityF
   function authorityFacts(): AuthorityFacts {
     return {
       lease: () => conn.lease,
+      browsing: () => conn.browsing,
       tabId: () => tabId,
       boundProjectId: () => conn.boundProjectId,
       projectExists: projectId => deps.projects.get(projectId) !== undefined,

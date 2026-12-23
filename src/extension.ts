@@ -1132,7 +1132,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const chatEvents = createChatEventWatcher();
   context.subscriptions.push({
     dispose: panel.overview.subscribe((snapshot) => {
-      for (const event of chatEvents.observe(snapshot.cards)) {
+      for (const event of chatEvents.observe(snapshot.cards.map(card => ({ projectId: "", projectName: "", card })))) {
         if (event.kind === "needs-answer" || config().get("notifyWhenFinished") !== true) continue;
         if (vscode.window.state.focused && panel.isDisplayed(event.chatId)) continue;
         void attentionPort.show(`${event.title}: ${CHAT_EVENT_TEXT[event.kind]}`, [OPEN_CHAT_LABEL]).then((choice) => {

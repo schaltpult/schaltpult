@@ -200,4 +200,38 @@ describe("agents shared component", () => {
     assert.equal(source.includes("window.addEventListener"), false);
     assert.equal(source.includes("document.getElementById"), false);
   });
+
+  it("filters agents and sessions, keeps the agent above a match, and opens it with Enter", () => {
+    const h = harness();
+    const root = h.ctx.mountPoint("agents-mount");
+    const mounted = mountModule(h.ctx).mountAgentsView({ root, bridge: h.bridge });
+    const box = root.querySelector(".agents-filter")!;
+    assert.equal(box.hasAttribute("hidden"), true, "nothing to filter yet");
+    const agent = (name: string, expanded: boolean): AgentsRowView => ({ ...agentRow, id: `agent:${name}`, label: name, agentName: name, expanded });
+    const session = (name: string, label: string): AgentsRowView => ({ ...localSessionRow, id: `s:${name}:${label}`, label, agentName: name, sessionId: label });
+    const rows = [
+      agent("claude", true), session("claude", "Fix login"), session("claude", "Write docs"),
+      { id: "more", type: "load-more", level: 2, label: "Load more…", agentName: "claude" } as AgentsRowView,
+      agent("codex", true), session("codex", "Login page"), agent("folded", false), session("folded", "Login too"),
+    ];
+    h.emit(snapshotOf(1, rows));
+    const input = root.querySelector(".agents-filter-input")!;
+    const shown = (): string[] => root.querySelector(".agents-list")!.children.filter((el: Element) => !el.hasAttribute("hidden")).map((el: Element) => el.dataset.rowId!);
+    const type = (text: string): void => { input.value = text; input.dispatch("input"); };
+    assert.equal(box.hasAttribute("hidden"), false);
+    assert.equal(shown().length, 7);
+    type("LOGIN");
+    assert.deepEqual(shown(), ["agent:claude", "s:claude:Fix login", "more", "agent:codex", "s:codex:Login page"]);
+    type("codex login");
+    assert.deepEqual(shown(), ["agent:claude", "more", "agent:codex", "s:codex:Login page"]);
+    h.emit(snapshotOf(2, [...rows, agent("codex two", true), session("codex two", "Another login")]));
+    assert.equal(shown().at(-1), "s:codex two:Another login", "new rows are filtered as well");
+    const key = (name: string): Record<string, unknown> => ({ key: name, preventDefault() {}, stopPropagation() {} });
+    input.dispatch("keydown", key("Enter"));
+    assert.deepEqual(JSON.parse(JSON.stringify(h.sent)), [{ command: "agents/open-session", agentName: "codex", cwd: "/ws", sessionId: "Login page" }]);
+    input.dispatch("keydown", key("Escape"));
+    assert.equal(input.value, "");
+    assert.equal(shown().length, 9);
+    mounted.dispose();
+  });
 });

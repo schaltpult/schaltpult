@@ -225,7 +225,8 @@ test("the clone restores selection, anchor, draft and pending form values and su
     // The clone's own wire: tab/clone first, then no prompt/answer/stop/cancel
     // and no session start. Nothing is submitted by copying a tab.
     const cloneSent = sockets.sent.filter(record => record.socket !== sockets.sourceSocket()).map(record => record.frame);
-    expect(cloneSent[0]?.command).toBe("tab/clone");
+    // The feed of all projects is read-only and belongs to no tab context.
+    expect(cloneSent.find(frame => frame.command !== "projects/feed-subscribe")?.command).toBe("tab/clone");
     const forbidden = new Set([
       "chat/send", "chat/permission-answer", "chat/elicitation-answer",
       "chat/stop", "chat/cancel", "welcome/click",

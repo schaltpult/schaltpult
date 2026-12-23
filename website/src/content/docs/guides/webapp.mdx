@@ -38,7 +38,19 @@ A project is a saved directory. The project catalog lives in the application sta
 - Any lexical or symlink alias that resolves to the same canonical directory reopens the same project.
 - A missing directory keeps its row, badged `missing`, until you forget it. A moved directory becomes a new project when you select its new path.
 - Different projects have independent runtimes, consent grants, agent processes, diagnostics and metadata. A live chat keeps the working directory captured when it started.
-- One browser tab hosts exactly one project, and several projects can run concurrently in separate tabs.
+- The header names the open project, its directory and its git branch.
+
+### Several projects at once
+
+One browser tab shows one project at a time, but its panes cover every project on the server. An agent keeps working when you go to another project.
+
+- **Running agents** has a group for every project with an open conversation. Click a conversation in another group to go to that project and conversation. The `+` of a group starts a new conversation there.
+- **Agents** has a group for every saved project. Unfold one to see its agents and saved sessions, and open a session from there.
+- Going to another project does not reload the page, and coming back shows the conversation, unsent text and scroll position you left. <Kbd>Ctrl</Kbd>-click a conversation to open it in a new tab instead.
+- The bell, **Next needing input**, desktop notifications, **Search conversations** and the command palette cover all projects.
+- In **Settings**, under **Running agents**, **Subagents in other projects** chooses whether the subagents of other projects are shown as a count with those that wait listed (the default) or all active.
+
+On a phone the same groups are in the **Agents** and **Running agents** drawers.
 
 ## Roots: parallel conversations
 
@@ -128,7 +140,7 @@ When an agent announces child sessions, they appear as nested rows under their p
 
 ## History
 
-The Agents/history tree lists saved sessions for the selected project folder and reopens one only when you ask. Expanding an agent row starts one listing for that tab only; nothing is listed at page load.
+The Agents/history tree lists every saved project, grouped by name; the open project starts unfolded and the others folded. Unfolding a project lists its agents, and expanding an agent lists its saved sessions there, with the same consent and sign-in as in the project itself, for that tab only; nothing is listed at page load. Opening a session goes to its project.
 
 - Rows come from exactly one source: the agent's own `session/list` (after you grant discovery access for its exact launch), or local metadata for agents that can load or resume.
 - Pagination is explicit through **Load more...**. Listing starts an agent process, so it needs the same exact consent as a launch.

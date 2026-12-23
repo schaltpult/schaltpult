@@ -22,7 +22,10 @@ type RecentRecord = {
 export type EmptySurfaceFeatureCtx = {
   readonly shell: ShellController;
   
-  readonly session: Pick<ViewSessionState, "selection">;preselection(): PreSelection | undefined;
+  readonly session: Pick<ViewSessionState, "selection">;
+  /** The chat of another project that is being opened now. */
+  opening(): { readonly name: string; readonly chatTitle?: string } | undefined;
+  preselection(): PreSelection | undefined;
   catalogEntries(): { readonly projectId: string; readonly entries: readonly CatalogRecord[] } | undefined;
   recentRecords(): readonly RecentRecord[];
   directoryAvailable(directory: string): boolean;
@@ -137,7 +140,11 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       ? catalogEntries.entries
       : undefined;
     let state: EmptyStateOptions;
-    if (preselection !== undefined) {
+    const opening = ctx.opening();
+    if (opening !== undefined) {
+      empty.dataset.kind = "opening";
+      state = { icon: "folder-open", title: `Opening ${opening.chatTitle ?? opening.name}…`, body: `Project ${opening.name}` };
+    } else if (preselection !== undefined) {
       // The hint is never authority; this one explicit action is.
       const target = preselection.projectId;
       empty.dataset.kind = "preselected";

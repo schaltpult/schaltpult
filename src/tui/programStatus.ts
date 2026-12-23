@@ -2,12 +2,21 @@
 // or window list can show that an agent works or waits for the user.
 
 import type { ProgramStatus } from "@earendil-works/pi-tui";
-import type { CardSummary } from "../agentOverview/contract.js";
+import type { AgentGroupsModel } from "../agentOverview/agentGroups.js";
+import type { CardPrimaryState } from "../agentOverview/contract.js";
 
 const chats = (count: number): string => `${count} ${count === 1 ? "chat" : "chats"}`;
 
+type StatusCard = { readonly primary: CardPrimaryState; readonly children?: readonly { readonly needsInput: boolean }[] };
+
+/** The chats of all projects. */
+export function statusCards(model: AgentGroupsModel): StatusCard[] {
+  return model.groups.flatMap((group): readonly StatusCard[] => group.open ? group.cards
+    : group.rows.map(({ card }) => ({ primary: card.primary, children: card.activeChildren ?? [] })));
+}
+
 /** Counts only: titles and questions stay inside the window. */
-export function programStatus(cards: readonly CardSummary[]): ProgramStatus {
+export function programStatus(cards: readonly StatusCard[]): ProgramStatus {
   const app = "schaltpult";
   const signIn = cards.filter(card => card.primary === "sign-in-required").length;
   const asking = cards.filter(card => card.primary === "needs-input" || card.children?.some(child => child.needsInput)).length;

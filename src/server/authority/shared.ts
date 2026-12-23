@@ -175,7 +175,7 @@ export function panelChatTargetCommand(
 /** Target kinds whose project may be absent (the table lets the command run unclaimed). */
 type OptionalProjectKind = "configuration" | "settings" | "traffic" | "report" | "diagnostics";
 /** Target kinds that always name a project; the authorizer is wrapped in `projectBound`. */
-type BoundProjectKind = "project" | "files" | "duplicate";
+type BoundProjectKind = "project" | "files" | "duplicate" | "release";
 
 /** The target kind the command table declares for `C`: a combinator call that
  * names any other kind fails to compile, as the old literal targets did. */

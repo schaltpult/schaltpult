@@ -40,6 +40,9 @@ export type MenuEntry = {
   readonly stays?: boolean;
   /** The mark is a switch of its own. */
   toggle?(): void;
+  /** For the filter of the Agents pane; see `ListRow`. */
+  readonly level?: number;
+  readonly unlisted?: boolean;
 };
 
 export type MenuPage = {
@@ -49,6 +52,8 @@ export type MenuPage = {
   readonly keys?: string;
   /** A sentence below the title. */
   note?(): string;
+  /** Below the first line, where the project is named. */
+  readonly dropDown?: boolean;
   /** Read on every change, so an open page never offers what is gone. */
   entries(): readonly MenuEntry[];
   /** The entry in effect now. */
@@ -83,6 +88,9 @@ export type MenuHost = {
   newFilePath(name: string): string;
   /** This client's own choices. */
   view(): ViewSettings;
+  /** Chats and subagents that wait, in all projects. */
+  waiting(): number;
+  nextInput(): void;
   setView(change: Partial<ViewSettings>): void;
   /** Open the file with the user's keys and colours; absent without one. */
   editSettings?(): void;
@@ -380,10 +388,12 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     return {
       title: "This terminal client",
       entries: () => {
-        const { quiet = false, askProject = false } = host.view();
+        const { quiet = false, askProject = false, otherSubagents, scrollbars = true } = host.view();
         return [
           toggle("notify", "Bell and notification when an agent finishes or needs you, while this terminal is in the background", !quiet, { quiet: !quiet }),
           toggle("reopen", "Start with the project and chat of the last time", !askProject, { askProject: !askProject }),
+          toggle("other-subagents", "List all active subagents of other projects, not only those that wait for you", otherSubagents === "all", { otherSubagents: otherSubagents === "all" ? "waiting" : "all" }),
+          toggle("scrollbars", "Show scrollbars where there is more than fits", scrollbars, { scrollbars: !scrollbars }),
           ...(host.editSettings === undefined ? [] : [{ id: "settings", label: "Edit your keys and colours…", detail: "They count from the next start of this client", run: host.editSettings }]),
         ];
       },
@@ -490,6 +500,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       ...DISPLAY_MODE_KINDS.map(kind => ({ id: `display:${kind}`, label: `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`, mark: MODE_LABEL[host.displayMode(kind)], open: () => displayPage(kind) })),
       { id: "history", label: "Saved sessions…", open: () => historyPage(client, theme, host) },
       { id: "files", label: "Project files…", open: () => filesPage("") },
+      ...(host.waiting() === 0 ? [] : [{ id: "next-input", label: "Go to the next chat that needs input", mark: String(host.waiting()), run: host.nextInput }]),
       { id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage },
       ...(host.keptTexts().length === 0 ? [] : [{ id: "kept", label: "Unsent texts…", mark: String(host.keptTexts().length), open: keptPage }]),
       { id: "client", label: "This terminal client…", open: clientPage },

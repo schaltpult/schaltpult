@@ -171,6 +171,8 @@ export type CommandPaletteOptions = {
 };
 
 export type CommandPalette = {
+  /** It lives outside the shell. */
+  dispose(): void;
   readonly element: HTMLElement;
   open(): void;
   close(restoreFocus?: boolean): void;
@@ -357,6 +359,7 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   });
 
   return {
+    dispose: () => backdrop.remove(),
     element: backdrop,
     open() {
       if (opened) return;

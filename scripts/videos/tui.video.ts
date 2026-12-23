@@ -3,9 +3,10 @@
 // pseudo-terminal with the paced scripted demo agent; captions, pointer and
 // end card are drawn by the video helper.
 // Run: npm run videos:tui (needs `npm run build:tui`).
+import { join } from "node:path";
 import { test } from "@playwright/test";
-import { FIRST_PROMPT, SECOND_PROMPT } from "../screenshots/shared";
-import { KEYS, openTuiGallery } from "../screenshots/tuiSession";
+import { FIRST_PROMPT, OTHER_PROJECT_NAME, PROJECT_NAME, SECOND_PROMPT } from "../screenshots/shared";
+import { KEYS, openOtherProject, openTuiGallery } from "../screenshots/tuiSession";
 import { startVideo } from "./video";
 
 for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, async ({ browser }) => {
@@ -52,7 +53,7 @@ for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, a
       await video.caption("F6 opens the details, with diffs in place.");
       press(KEYS.f6);
       await video.pause(700);
-      await session.wheelUpTo(/- ?const delay = 1000/, 60);
+      await session.wheelUpTo(/✓ done, 1 changed file/, 60);
       await video.pause(1900);
       press(KEYS.f6);
       press(KEYS.end);
@@ -78,6 +79,21 @@ for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, a
       const border = session.text().split("\n")[row]!.indexOf("│");
       await video.drag(session.cell(border, row), session.cell(border + 12, row));
       await video.pause(1300);
+
+      // 7: a second project.
+      await video.caption("Open another project; the first one keeps working.", { side: "right" });
+      await openOtherProject(session);
+      await video.pause(1200);
+      await video.caption("See the chats of all projects, and go to the one that waits.", { side: "right" });
+      await click(`${OTHER_PROJECT_NAME} ▾`);
+      await waitFor("Another directory…");
+      await video.pause(900);
+      await click(join(session.root, PROJECT_NAME));
+      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*Needs input`));
+      await video.pause(1500);
+      press(KEYS.f7);
+      await waitFor(new RegExp(`^${OTHER_PROJECT_NAME} ▾[\\s\\S]*Always allow edits`));
+      await video.pause(1500);
 
       await video.endCard({ title: "Schaltpult", tagline: "AI coding agents as chat, in your terminal." }, 3200);
       const result = await video.stop();

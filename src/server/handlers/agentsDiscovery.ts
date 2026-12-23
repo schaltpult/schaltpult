@@ -62,7 +62,7 @@ export type AgentsDiscoveryHandlersCtx = {
   activationPorts(runtime: ProjectRuntime): ActivationPorts;
   ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
   ensureAuthSubscribed(runtime: ProjectRuntime): void;
-  readonly state: Pick<ConnectionState, "view" | "focusedChatId" | "viewContext" | "lease">;
+  readonly state: Pick<ConnectionState, "view" | "focusedChatId" | "viewContext" | "lease" | "browsing">;
 } & Pick<ConnectionAccess, "runSafely" | "centerOf" | "viewportExtras">;
 
 export type AgentsDiscoveryHandlers = {
@@ -70,18 +70,23 @@ export type AgentsDiscoveryHandlers = {
 };
 
 export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): AgentsDiscoveryHandlers {
+  /** Show an opened session; a connection that only browses the project tells
+   * its client where the chat is, and the client goes there. */
+  function presentOpened(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void {
+    if (ctx.state.browsing) ctx.post({ t: "agents/opened", projectId: runtime.projectId, chatId });
+    else ctx.presentLiveChat(runtime, application, chatId);
+  }
+
   /** The shared effects' row status, written through the Agents session. */
   function noteOutcomeStatus(agentName: string, effects: ReturnType<typeof openSessionOutcomeEffects>): void {
     if (effects.rowStatus !== undefined) ctx.agentsSession.noteStatus(agentName, AGENTS_STATUS_TEXT[effects.rowStatus]);
   }
 
   /** The shared catalogue notice, raised at the project center for this tab. */
-  function raiseNotice(projectId: string, key: OpenSessionMessageKey): void {
+  function raiseNotice(projectId: string, key: OpenSessionMessageKey, everyTab = false): void {
     const center = ctx.centerOf(projectId);
     if (center === undefined) return;
-    hostStatusSink(center).raise(key, { kind: "project", projectId }, undefined, {
-      targetTabId: ctx.tabId,
-    });
+    hostStatusSink(center).raise(key, { kind: "project", projectId }, undefined, everyTab ? {} : { targetTabId: ctx.tabId });
   }
 
   async function openSavedSession(projectId: string, agentName: string, cwd: string, sessionId: string): Promise<void> {
@@ -128,7 +133,7 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
         onRegistered: chatId => {
           openingChatId = chatId;
           ctx.loadOverlays.set(chatId, label);
-          ctx.presentLiveChat(runtime, application, chatId);
+          presentOpened(runtime, application, chatId);
         },
         onOverlay: (chatId, up) => {
           if (up) ctx.loadOverlays.set(chatId, label);
@@ -154,12 +159,15 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
       const unmoved = openingChatId === undefined
         && selected?.chatId === selectedAtClick?.chatId
         && selected?.childId === selectedAtClick?.childId;
+      // A client that browses was told at registration, and may have stayed.
+      const told = ctx.state.browsing && openingChatId === chatId;
       if (
+        !told &&
         (unmoved || mayPresentCompletedChat(selected?.chatId, chatId, selected?.childId)) &&
         !(ctx.state.view === "show-chat" && ctx.state.focusedChatId === chatId) &&
         application.registry.get(chatId) !== undefined
       ) {
-        ctx.presentLiveChat(runtime, application, chatId);
+        presentOpened(runtime, application, chatId);
       }
       ctx.postAgents();
     };
@@ -188,7 +196,11 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
           ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
         });
         noteOutcomeStatus(agentName, effects);
-        if (effects.noticeKey !== undefined) ctx.send({ ...noticeFrame(effects.noticeKey), tone: "error" });
+        if (effects.noticeKey !== undefined) {
+          // The client that asked is in the project by now, on another connection.
+          if (ctx.state.browsing) { if (openingChatId !== undefined) raiseNotice(projectId, effects.noticeKey, true); }
+          else ctx.send({ ...noticeFrame(effects.noticeKey), tone: "error" });
+        }
         ctx.postAgents();
         return;
       }

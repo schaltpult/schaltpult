@@ -37,7 +37,7 @@ The connection is plain HTTP. Reach a server on another computer through an SSH 
 
 <Gallery surface="tui" ids={['01-chat']} />
 
-The project's agents are at the top left, the chat list below them, and the chat on the right. Below them are one line for messages and one for the connection, counts and keys. The client needs at least 40 columns by 10 rows. Below 90 columns the chat list opens with <Kbd>F2</Kbd> and the agents with <Kbd>F8</Kbd>, each in a window of its own.
+The first line names the project, its git branch and its directory. Below it, the agents are at the left, the chat list under them, and the chat on the right. At the bottom are one line for messages and one for the connection, counts and keys. The client needs at least 40 columns by 10 rows. Below 90 columns the chat list opens with <Kbd>F2</Kbd> and the agents with <Kbd>F8</Kbd>, each in a window of its own.
 
 **Agents.** Choose an agent to see its saved sessions and **New chat…**; choose a session to open it. <Kbd>F8</Kbd> hides the pane or shows it again. Drag the border below the pane or the one beside the chat to resize them; a double click on a border restores the automatic size. The client remembers all of this.
 
@@ -46,10 +46,20 @@ The project's agents are at the top left, the chat list below them, and the chat
 - Tool calls, diffs and thoughts take one line each. <Kbd>F6</Kbd> or a click shows their details. **Display of reasoning** and **Display of tool calls** in the menu choose what is open or hidden from the start.
 - Click `copy` beside a speaker to copy the text. **Copy from this chat…** in the menu also lists code blocks and tool output.
 - **Review changes…** in the menu lists every file the agent's tools changed; <Kbd>Enter</Kbd> shows its diffs, `n` and `p` go to the next and previous file.
-- <Kbd>F3</Kbd> chooses another project. Chats of the previous one keep running. **In another project or directory…** in the <Kbd>F4</Kbd> list does the same and then starts a chat there.
 - **New since you left** marks where text begins that arrived while you were away.
 - **Pin this chat to the top** in the menu keeps a chat first in the list, in the web app and VS Code too.
 - In every menu, type letters to filter the entries. Click `☆` beside a model to make it a favourite.
+
+### Several projects at once
+
+The client shows one project at a time, but its chat list covers every project with a running chat and its **Agents** pane lists every saved project. Chats keep running when you go to another project, and your unsent text waits for you there.
+
+- <Kbd>F3</Kbd> or a click on the first line opens the list of projects. **Another directory…** opens a new one.
+- When another project has a running chat, the chat list has a header for each project with one. Choose a chat of another project to go there. <Kbd>Enter</Kbd> or a click on a header folds it, and its `+` or <Kbd>Ctrl+F</Kbd> starts a chat in that project.
+- The **Agents** pane has a header for every saved project. Unfold one to see its agents and saved sessions.
+- <Kbd>F7</Kbd> goes to the next chat that needs your answer, and <Kbd>F9</Kbd> finds chats, in every project.
+- **In another project or directory…** in the <Kbd>F4</Kbd> list goes to a project and starts a chat there.
+- **This terminal client** in the menu chooses whether all active subagents of other projects are listed or only those that wait for you.
 
 ## Keys
 
@@ -137,11 +147,11 @@ Subagents are listed under their chat. Open one to read its transcript and answe
 
 ## Status in your terminal
 
-Terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501) are told whether an agent works, a chat needs your answer, or nothing runs. Only counts are sent, never titles or questions.
+Terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501) are told whether an agent in any project works, a chat needs your answer, or nothing runs. Only counts are sent, never titles or questions.
 
 ## Notifications
 
-While the terminal is in the background, a bell and a desktop notification tell you that an agent finished, failed or needs you. The text never contains titles. Your terminal must report its focus and support OSC 9; inside zellij or tmux you may get only the bell. **This terminal client** in the menu turns it off.
+While the terminal is in the background, a bell and a desktop notification tell you that an agent in any project finished, failed or needs you. The text says whether it was in another project and never contains titles or project names. Your terminal must report its focus and support OSC 9; inside zellij or tmux you may get only the bell. **This terminal client** in the menu turns it off.
 
 ## Problems
 

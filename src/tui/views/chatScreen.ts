@@ -1,14 +1,17 @@
 // The screen for one project: chat list, transcript, messages, status.
 
+import { basename } from "node:path";
 import { HStack, ScrollView, type StackEntry, truncateToWidth, visibleWidth, VStack, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
-import { PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
-import type { CardPrimaryState, CardSummary } from "../../agentOverview/contract.js";
+import type { CardSummary } from "../../agentOverview/contract.js";
 import type { TranscriptChange } from "../../client/transcript.js";
 import { counts, selectLine, TRANSIENT_MS } from "../../presentation/messagePlacement.js";
 import { AUTO_APPROVAL_COPY, elicitationOutcome, permissionReceipt } from "../../presentation/interactionReceipts.js";
 import { contextText } from "../../presentation/usageText.js";
 import { messageText } from "../../messages/catalog.js";
-import { searchOverview } from "../../agentOverview/search.js";
+import { otherProjects, type AgentGroupsModel } from "../../agentOverview/agentGroups.js";
+import type { SwitchTarget } from "../../client/switchTarget.js";
+import { headerRow, indented, otherHitRow, otherRows, stateMark, targetOf } from "./groupRows.js";
+import { searchOtherProjects, searchOverview } from "../../agentOverview/search.js";
 import type { DisplayModeKind, VisibilityMode } from "../../wire/visibilityMode.js";
 import type { ClientTimers } from "../../client/ports.js";
 import type { TuiClient } from "../client.js";
@@ -40,9 +43,6 @@ const CONNECTION_WORDS = {
   offline: "Offline",
 } as const;
 
-const PROBLEM_STATES: ReadonlySet<CardPrimaryState> = new Set([
-  "crashed", "error", "session-creation-failed", "session-unavailable", "open-failed", "restore-failed", "state-unavailable",
-]);
 
 /** Undefined: the size this screen chooses. */
 export type PaneSizes = { readonly columnWidth?: number | undefined; readonly agentsHeight?: number | undefined };
@@ -65,9 +65,19 @@ export type ChatScreenOptions = {
   agentRows(): readonly ListRow[];
   onAgentRow(id: string): void;
   rows(): number;
+  scrollbars(): boolean;
   displayMode(kind: DisplayModeKind): VisibilityMode;
   onCopy(text: string): void;
   onOpen(chatId: string, childId?: string): void;
+  /** All projects with chats, for the list. */
+  groups(): AgentGroupsModel;
+  onOpenOther(target: SwitchTarget): void;
+  onCollapse(projectId: string, collapsed: boolean): void;
+  onNewChat(projectId: string): void;
+  /** Another project is being opened, and this screen shows until then. */
+  leaving(): boolean;
+  /** The project line was clicked. */
+  onProjects(): void;
   /** A key name in the status line was clicked. */
   onHint(action: KeyAction): void;
   composer: Component;
@@ -96,13 +106,20 @@ export type ChatScreen = {
   dispose(): void;
 };
 
+/** The line at the top that names the project. */
+export const PROJECT_LINE_HEIGHT = 1;
+
 export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   const { theme, client, timers, keys } = options;
   const transcript = new TranscriptView(client.feed.transcript, { theme, mode: options.displayMode, copy: options.onCopy });
-  const scroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto" });
+  const scroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto", scrollbarTrackStyle: () => " ", scrollbarThumbStyle: theme.accent });
   const list = new ListView({
-    theme, title: `Chats (${keys.name("find")}: find)`, empty: "No chats in this project",
+    theme, title: `Chats (${keys.name("find")}: find)`, empty: "No chats in this project", scrollbars: options.scrollbars,
     height: () => options.listHeight() - (agentsVisible() ? agentsHeight() + 1 : 0), onOpen: open,
+    onToggle: id => {
+      const row = targetOf(id);
+      if (row?.kind === "group") options.onNewChat(row.projectId);
+    },
   });
   let agentRows: readonly ListRow[] = [];
   const agentsVisible = (): boolean => options.listDocked() && options.agentsShown();
@@ -114,7 +131,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   };
   const columnWidth = (): number => clamp(options.sizes().columnWidth ?? LIST_WIDTH, MIN_LIST_WIDTH, options.columns() - DIVIDER_WIDTH - MIN_CHAT_WIDTH);
   const agents = new ListView({
-    theme, title: "Agents", empty: "No agents", height: agentsHeight, onOpen: options.onAgentRow,
+    theme, title: "Agents (type to filter)", filter: "tree", empty: "No agents", height: agentsHeight, scrollbars: options.scrollbars, onOpen: options.onAgentRow,
   });
   let shownChat: string | undefined;
   /** Where the user was reading, per chat; absent: at the newest text. */
@@ -122,15 +139,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   let expiry: unknown;
 
   function row(card: CardSummary): ListRow {
-    const word = PRIMARY_STATE_LABELS[card.primary] ?? cleanLine(card.primary);
-    const style = card.primary === "needs-input" ? theme.warning
-      : PROBLEM_STATES.has(card.primary) ? theme.error
-      : card.primary === "ready" ? theme.dim : theme.accent;
     return {
       id: card.chatId,
       label: `${card.unread ? "* " : ""}${cleanLine(card.title)}`,
       detail: `${card.pinned === true ? "Pinned, " : ""}${cleanLine(card.agentDisplayName)}, ${cleanLine(card.directoryLabel)}`,
-      mark: style(word),
+      mark: stateMark(card.primary, theme),
     };
   }
 
@@ -146,21 +159,50 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     });
   }
 
+  const ownRows = (): ListRow[] => client.cards().flatMap(card => [row(card), ...childRows(card)]);
+
+  /** The open project alone needs no header. */
+  function listRows(): ListRow[] {
+    const model = options.groups();
+    if (!model.showHeaders) return ownRows();
+    return model.groups.flatMap(group => [
+      headerRow(group, model, theme),
+      ...(group.collapsed ? [] : indented(group.open ? ownRows() : otherRows(group, theme))),
+    ]);
+  }
+
   function find(query: string): readonly ListRow[] {
-    if (query.trim() === "") return client.cards().flatMap(card => [row(card), ...childRows(card)]);
-    return searchOverview(client.cards(), query).map(hit => hit.kind === "root" ? row(hit.card) : {
+    const others = options.groups().groups.filter(group => !group.open);
+    if (query.trim() === "") return [...ownRows(), ...others.flatMap(group => otherRows(group, theme, true))];
+    const own = searchOverview(client.cards(), query).map(hit => hit.kind === "root" ? row(hit.card) : {
       id: rowId(hit.card.chatId, hit.row.childId),
       label: cleanLine(hit.row.title),
       detail: `Subagent of ${cleanLine(hit.card.title)}: ${cleanLine(hit.ancestryLabel)}`,
     });
+    const { groups } = client.projects();
+    return [...own, ...searchOtherProjects(otherProjects(groups, client.project.projectId), query).map(hit => otherHitRow(hit, theme))];
   }
 
   function open(id: string): void {
+    const elsewhere = targetOf(id);
+    if (elsewhere?.kind === "other") return options.onOpenOther(elsewhere.target);
+    if (elsewhere !== undefined) {
+      const group = options.groups().groups.find(candidate => candidate.projectId === elsewhere.projectId);
+      return options.onCollapse(elsewhere.projectId, group?.collapsed !== true);
+    }
     const [chatId = "", childId] = id.split(SEPARATOR);
     if (childId === undefined) return options.onOpen(chatId);
     const group = client.cards().find(card => card.chatId === chatId)?.children?.find(child => child.childId === childId);
     if (group?.idleGroup !== undefined) { client.projectCommand("overview/toggle-idle-group", { chatId, childId }); return; }
     options.onOpen(chatId, childId);
+  }
+
+  /** Where the user is: the project, its directory and its branch. */
+  function projectLine(): string {
+    const { projectId, canonicalDir } = client.project;
+    const name = client.agentProjects.saved().find(saved => saved.projectId === projectId)?.name ?? basename(canonicalDir);
+    const branch = client.branch();
+    return `${theme.bold(cleanLine(name))} ${theme.accent("▾")}  ${branch === undefined ? "" : `${theme.accent(cleanLine(branch))}  `}${theme.dim(cleanLine(canonicalDir))}`;
   }
 
   function title(): string[] {
@@ -237,7 +279,10 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const entries = client.messages();
     const chatId = client.feed.model.session.currentChatId;
     const message = selectLine(entries, Date.now(), { projectId: client.project.projectId, ...(chatId === "" ? {} : { chatId }) });
-    if (message === undefined) return [];
+    if (message === undefined) {
+      const { waitingElsewhere: count, current } = options.groups();
+      return count === 0 || !current ? [] : [theme.warning(`${count} waiting in other projects`)];
+    }
     if (message.lifetime === "transient" && expiry === undefined) {
       expiry = timers.schedule(Math.max(0, message.createdAt + TRANSIENT_MS - Date.now()) + 1, () => {
         expiry = undefined;
@@ -251,6 +296,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   }
 
   function status(): string {
+    if (options.leaving()) return `${theme.warning("Opening the project…")} | `;
     const state = client.connection();
     const overview = client.overview()?.counts;
     const word = CONNECTION_WORDS[state as keyof typeof CONNECTION_WORDS] ?? cleanLine(state);
@@ -265,6 +311,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
 
   const hasTranscript = (): boolean => client.feed.surface() === "chat" || client.feed.surface() === "child";
   const root = new VStack([
+    { component: new ProjectLine(projectLine, options.onProjects), shrink: 0 },
     {
       component: new Columns(columnWidth, [
         {
@@ -273,8 +320,8 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
             {
               component: new Border(
                 width => [theme.dim("─".repeat(width))],
-                // The pane starts at the top edge of the screen.
-                (event, done) => options.onResize({ agentsHeight: event?.screenY }, done),
+                // The pane starts below the project line at the top edge of the screen.
+                (event, done) => options.onResize({ agentsHeight: event === undefined ? undefined : event.screenY - PROJECT_LINE_HEIGHT }, done),
               ),
               shrink: 0, visible: agentsVisible,
             },
@@ -337,11 +384,12 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
         const place = places.get(shown);
         scroll.returnTo(place === undefined ? undefined : { ready: () => !transcript.empty, line: () => transcript.lineOf(place), done: () => { timers.schedule(0, options.requestRender); } });
       }
+      scroll.setScrollbar(options.scrollbars() ? "always" : "auto");
       agentRows = options.agentRows();
       agents.setRows(agentRows);
       const { childSelection } = client.feed.model.session;
       const current = childSelection !== null ? rowId(childSelection.chatId, childSelection.childId) : currentChatId === "" ? undefined : currentChatId;
-      list.setRows(client.cards().flatMap(card => [row(card), ...childRows(card)]), current);
+      list.setRows(listRows(), current);
     },
     dispose() {
       if (expiry !== undefined) timers.cancel(expiry);
@@ -358,6 +406,9 @@ type Return = { ready(): boolean; line(): number | undefined; done(): void };
  * that there is nothing to scroll in. */
 class ReturningScroll extends ScrollView {
   private target: Return | undefined;
+  private overflows = false;
+  /** The column stays reserved, so the text never wraps anew for the bar. */
+  override get isScrollbarVisible(): boolean { return this.overflows && super.isScrollbarVisible; }
   get returning(): boolean { return this.target !== undefined; }
   returnTo(target: Return | undefined): void { this.target = target; }
 
@@ -367,6 +418,7 @@ class ReturningScroll extends ScrollView {
   }
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
+    this.overflows = contentHeight > viewportHeight;
     super.updateLayout(contentHeight, viewportHeight, requestRender);
     if (this.target?.ready() !== true) return;
     const { target } = this;
@@ -423,6 +475,18 @@ class FixedHeight implements Component {
 }
 
 /** The last line: facts first, then the keys, which can also be clicked. */
+/** The first line of the screen; a click anywhere on it offers the projects. */
+class ProjectLine implements Component {
+  constructor(private readonly text: () => string, private readonly onOpen: () => void) {}
+  invalidate(): void {}
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type !== "click" || event.button !== "left") return undefined;
+    this.onOpen();
+    return { handled: true };
+  }
+  render(width: number): string[] { return [truncateToWidth(this.text(), width)]; }
+}
+
 class StatusBar implements Component {
   private targets: { from: number; to: number; action: KeyAction }[] = [];
   constructor(private readonly facts: () => string, private readonly hints: ReturnType<Keymap["statusHints"]>, private readonly theme: Theme, private readonly onHint: (action: KeyAction) => void) {}

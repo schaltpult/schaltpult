@@ -61,6 +61,19 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
     </div>
   </section>
 
+  <section class="projects">
+    <div class="inner">
+      <div class="seat">
+        <div class="text">
+          <h2>All your projects in one place</h2>
+          <p>See every running agent on the server, grouped by project, and spot the one that waits for you. One click takes you there, and the others keep working.</p>
+          <p class="how">In the web app and the terminal client: <a href="/guides/webapp/#several-projects-at-once">Web app guide</a> · <a href="/guides/tui/#several-projects-at-once">Terminal client guide</a></p>
+        </div>
+        <div class="picture"><ThemedShot surface="webapp" id="10-all-projects" alt="Running agents of two projects in the web app, one of them waiting for an answer" sizes={SIZES} /></div>
+      </div>
+    </div>
+  </section>
+
   <section class="agents">
     <div class="inner">
       <h2>Bring the agent you already like</h2>
@@ -170,6 +183,9 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
     display: flex;
     flex-direction: column;
     gap: 88px;
+    padding-block: clamp(64px, 8vw, 104px);
+  }
+  .projects .inner {
     padding-block: clamp(64px, 8vw, 104px);
   }
   .intro {

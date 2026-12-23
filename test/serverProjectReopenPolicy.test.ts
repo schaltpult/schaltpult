@@ -76,15 +76,10 @@ describe("phase 41 reopen policy gaps", () => {
       assert.equal(listed.body.projects.length, 2);
       assert.equal(listed.body.projects.filter(row => row.id === oldId)[0]?.directory, "missing");
 
-      // This process still owns the old runtime, so the row is in use until restart.
-      const inUse = await server.call<ForgetBody>("/api/projects/forget", { method: "POST", body: { projectId: oldId } });
-      assert.equal(inUse.status, 409);
-      assert.equal(inUse.body.error, "project-in-use");
     } finally {
       await server.runtime.dispose();
     }
 
-    // After restart the old runtime is gone; the retained missing row is forgettable.
     const restarted = await boot(stateDir);
     try {
       const forgotten = await restarted.call<ForgetBody>("/api/projects/forget", { method: "POST", body: { projectId: oldId } });
@@ -172,6 +167,7 @@ describe("phase 41 reopen policy gaps", () => {
     try {
       const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: savedPath } });
       const projectId = selected.body.projectId;
+      server.runtime.server.projects.get(projectId)!.hold(); // as a connection does
       await rm(savedPath, { recursive: true, force: true });
       await mkdir(otherPath);
       await symlink(otherPath, savedPath);

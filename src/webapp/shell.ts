@@ -152,6 +152,8 @@ export type ShellController = {
    * or `data-display`. */
   setConnection(state: ConnectionState): void;
   setProject(label: { name: string; path: string } | undefined): void;
+  /** The git branch of the open project; undefined hides it. */
+  setBranch(branch: string | undefined): void;
   /** The one message bar of the window. */
   readonly messages: MessageBarHandle;
   /** Exactly one of the four chat-body surfaces is visible at a time. */
@@ -262,7 +264,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   const { root } = args;
 
   const {
-    header, projectName, projectPath, projectsToggle, switcherName, headerActions, headerMore,
+    header, projectName, projectPath, projectBranch, projectBranchName, projectsToggle, switcherName, headerActions, headerMore,
     paletteToggle,
   } = buildHeader();
 
@@ -571,8 +573,10 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     applySizes();
   };
   applyNarrow();
+  let narrowQuery: MediaQueryList | undefined;
   try {
-    window.matchMedia("(max-width: 600px)").addEventListener?.("change", applyNarrow);
+    narrowQuery = window.matchMedia("(max-width: 600px)");
+    narrowQuery.addEventListener?.("change", applyNarrow);
   } catch {
     /* no media list in this environment */
   }
@@ -841,6 +845,11 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     setConnection(state) {
       root.dataset.connection = state;
     },
+    setBranch(branch) {
+      projectBranchName.textContent = branch ?? "";
+      projectBranch.title = branch === undefined ? "" : `Git branch: ${branch}`;
+      projectBranch.hidden = branch === undefined;
+    },
     setProject(label) {
       const name = label?.name ?? "No project selected";
       projectLabel = label?.name;
@@ -945,6 +954,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
       } catch {
         /* no viewport in this environment */
       }
+      narrowQuery?.removeEventListener?.("change", applyNarrow);
       viewMenuController.dispose();
       closeDrawer(false);
       messages.dispose();

@@ -1,10 +1,13 @@
 // A keyboard list that draws only the rows that fit. The host says how tall it
 // may be, so the same list works in a pane and in an overlay.
 
+import { stripVTControlCharacters } from "node:util";
 import { decodePrintableKey, matchesKey, truncateToWidth, visibleWidth, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { filterTokens, matchesTokens } from "../../presentation/textFilter.js";
+import { filterTree } from "../../presentation/treeFilter.js";
 import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
+import { Scrollbar } from "./scrollbar.js";
 
 export type ListRow = {
   readonly id: string;
@@ -16,19 +19,29 @@ export type ListRow = {
   readonly detail?: string;
   /** The mark is a switch: a click on it or Ctrl+F reports it. */
   readonly toggles?: boolean;
+  /** For the filter "tree": the row belongs to the last row before it with a
+   * lower level. */
+  readonly level?: number;
+  /** Stays in the filter "tree": what it stands for is not in the list yet. */
+  readonly unlisted?: boolean;
 };
+
+export type ListPlace = { readonly selected: string | undefined; readonly top: number; readonly detached: boolean; readonly query: string };
 
 export type ListViewOptions = {
   theme: Theme;
   title: string;
   empty: string | (() => string);
   height(): number;
+  /** Whether a list that is longer than its place has a scrollbar. */
+  scrollbars(): boolean;
   onOpen(id: string): void;
   onToggle?(id: string): void;
   /** Lines below the title. */
   note?(width: number): readonly string[];
-  /** Letters filter the rows. A function finds the rows itself. */
-  filter?: true | ((query: string) => readonly ListRow[]);
+  /** Letters filter the rows. "tree" also finds words of the rows above an
+   * entry and keeps those rows. A function finds the rows itself. */
+  filter?: true | "tree" | ((query: string) => readonly ListRow[]);
 };
 
 /** What a key or a paste adds to the filter. */
@@ -36,6 +49,12 @@ function typed(data: string): string {
   if (data.startsWith("\x1b[200~")) return cleanLine(data.slice(6).replace("\x1b[201~", ""));
   const text = decodePrintableKey(data) ?? data;
   return /[\x00-\x1f\x7f-\x9f]/.test(text) ? "" : text;
+}
+
+function foundInTree(all: readonly ListRow[], query: string): { readonly rows: readonly ListRow[]; readonly first: string | undefined } {
+  const { shown, first } = filterTree(all.map(row => ({ level: row.level ?? 0, words: stripVTControlCharacters(row.label), unlisted: row.unlisted })), filterTokens(query));
+  const rows = all.filter((_, at) => shown[at]);
+  return { rows, first: (first === undefined ? rows[0] : all[first])?.id };
 }
 
 export class ListView implements Component, Focusable {
@@ -50,15 +69,23 @@ export class ListView implements Component, Focusable {
   private selected: string | undefined;
   private current: string | undefined;
   private top = 0;
+  /** The wheel moved the view away from the selection, until a key or another
+   * open entry brings it back. */
+  private detached = false;
   /** Row id per rendered line, for the mouse. */
   private lineIds: (string | undefined)[] = [];
 
-  constructor(private readonly options: ListViewOptions) {}
+  private readonly bar: Scrollbar;
+
+  constructor(private readonly options: ListViewOptions) { this.bar = new Scrollbar(options.theme, options.scrollbars); }
 
   /** `current` is the open entry; the selection follows it until the user moves. */
   setRows(rows: readonly ListRow[], current?: string): void {
     const previous = this.index();
-    if (current !== this.current) this.selected = current;
+    if (current !== this.current) {
+      this.selected = current;
+      this.detached = false;
+    }
     this.current = current;
     this.all = rows;
     this.rows = this.filtered();
@@ -70,6 +97,7 @@ export class ListView implements Component, Focusable {
   private filtered(): readonly ListRow[] {
     const { filter } = this.options;
     if (filter === undefined || this.query.trim() === "") return this.all;
+    if (filter === "tree") return foundInTree(this.all, this.query).rows;
     if (filter !== true) return filter(this.query);
     const tokens = filterTokens(this.query);
     return this.all.filter(row => matchesTokens([row.label, row.detail ?? ""], tokens));
@@ -80,9 +108,21 @@ export class ListView implements Component, Focusable {
     if (this.options.filter === undefined) return;
     const next = matchesKey(data, "backspace") ? [...this.query].slice(0, -1).join("") : matchesKey(data, "ctrl+u") ? "" : this.query + typed(data);
     if (next === this.query) return;
+    this.detached = false;
     this.query = next;
     this.rows = this.filtered();
-    this.selected = this.rows[0]?.id;
+    if (this.options.filter !== "tree") this.selected = this.rows[0]?.id;
+    // Without a filter the entry that was found stays selected.
+    else if (next.trim() !== "") this.selected = foundInTree(this.all, next).first;
+  }
+
+  /** Show everything again; false when nothing was filtered. */
+  clearFilter(): boolean {
+    if (this.query === "") return false;
+    this.query = "";
+    this.detached = false;
+    this.rows = this.filtered();
+    return true;
   }
 
   private toggle(id: string | undefined): boolean {
@@ -91,11 +131,22 @@ export class ListView implements Component, Focusable {
     return true;
   }
 
+  /** Where the user was in the list, for the list that takes its place. */
+  place(): ListPlace { return { selected: this.selected, top: this.top, detached: this.detached, query: this.query }; }
+  /** Before the first rows. */
+  restore({ selected, top, detached, query }: ListPlace): void {
+    this.query = query;
+    this.selected = selected;
+    this.top = top;
+    this.detached = detached;
+  }
+
   selectedId(): string | undefined { return this.selected; }
 
   private index(): number { return this.rows.findIndex(row => row.id === this.selected); }
 
   private move(to: number): void {
+    this.detached = false;
     this.selected = this.rows[Math.min(Math.max(to, 0), this.rows.length - 1)]?.id;
   }
 
@@ -113,8 +164,17 @@ export class ListView implements Component, Focusable {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const bar = this.bar.mouse(event);
+    if (bar !== undefined) {
+      if (bar.top !== undefined) {
+        this.detached = true;
+        this.top = bar.top;
+      }
+      return { handled: true, render: true, ...(event.type === "press" ? { capture: true } : {}) };
+    }
     if (event.type === "wheel") {
-      this.move(this.index() + Math.sign(event.wheelDelta ?? 0));
+      this.detached = true;
+      this.top += Math.sign(event.wheelDelta ?? 0) * (this.rowHeight() === 2 ? 1 : 2);
       return { handled: true };
     }
     if (event.type !== "click" || event.button !== "left") return undefined;
@@ -135,7 +195,6 @@ export class ListView implements Component, Focusable {
   render(width: number): string[] {
     const { theme, title } = this.options;
     const empty = typeof this.options.empty === "string" ? this.options.empty : this.options.empty();
-    this.width = width;
     const height = Math.max(1, this.options.height());
     const heading = truncateToWidth(title, width);
     const lines = [this.focused ? theme.bold(theme.accent(heading)) : theme.bold(heading)];
@@ -152,22 +211,29 @@ export class ListView implements Component, Focusable {
     const rowHeight = this.rowHeight();
     const fit = Math.max(1, Math.floor((height - lines.length) / rowHeight));
     const at = Math.max(0, this.index());
-    this.top = Math.min(Math.max(this.top, at - fit + 1, 0), at, Math.max(0, this.rows.length - fit));
+    const first = lines.length;
+    const inner = this.bar.room(width, this.rows.length > fit);
+    this.width = inner;
+    // Without rows there is no place to keep the view at yet.
+    const last = this.rows.length === 0 ? this.top : Math.max(0, this.rows.length - fit);
+    if (this.detached) this.top = Math.min(Math.max(this.top, 0), last);
+    else if (this.rows.length > 0) this.top = Math.min(Math.max(this.top, at - fit + 1, 0), at, last);
     for (const row of this.rows.slice(this.top, this.top + fit)) {
       const mark = row.mark ?? "";
       const markWidth = mark === "" ? 0 : visibleWidth(mark) + 1;
       // `>` marks the open entry and reverse the selection: neither is colour only.
       const lead = row.id === this.current ? "> " : "  ";
-      const room = Math.max(1, width - lead.length - markWidth);
+      const room = Math.max(1, inner - lead.length - markWidth);
       const label = truncateToWidth(row.label, room, "…", true);
       const selected = row.id === this.selected && this.focused;
       lines.push(`${selected ? theme.reverse(lead + label) : lead + label}${mark === "" ? "" : ` ${mark}`}`);
       this.lineIds.push(row.id);
       if (rowHeight === 2) {
-        lines.push(theme.dim(truncateToWidth(`  ${row.detail ?? ""}`, width)));
+        lines.push(theme.dim(truncateToWidth(`  ${row.detail ?? ""}`, inner)));
         this.lineIds.push(row.id);
       }
     }
-    return lines.slice(0, height).map(line => truncateToWidth(line, width));
+    const drawn = lines.slice(0, height).map((line, index) => truncateToWidth(line, index < first ? width : inner));
+    return this.bar.draw(drawn, Math.min(first, drawn.length), { total: this.rows.length, fit, top: this.top });
   }
 }

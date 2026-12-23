@@ -26,6 +26,8 @@ export type ComposerOptions = {
   tell(text: string): void;
 };
 
+const draftOf = (text: string): string => text.slice(0, MESSAGE_CAP);
+
 export class ComposerView implements Component, Focusable, ComposerPort {
   private editor: Editor;
   private isFocused = false;
@@ -62,7 +64,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     editor.onChange = () => {
       if (this.filling) return;
       this.edited = true;
-      this.options.command("chat/draft", { text: this.text() });
+      this.sendDraft();
     };
     editor.focused = this.isFocused;
     return editor;
@@ -73,7 +75,10 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     return { ...session, recoveryBlocked: recovery.recoveryCard !== null, loadOverlayUp: session.loadOverlay.up, owner: "active-chat" as const };
   }
 
-  text(): string { return this.editor.getExpandedText().slice(0, MESSAGE_CAP); }
+  text(): string { return this.editor.getExpandedText(); }
+  /** The server refuses a longer draft, so of a very long text it has the
+   * beginning; the whole text stays here. */
+  private sendDraft(): void { this.options.command("chat/draft", { text: draftOf(this.text()) }); }
   /** The text this client holds for `chatId`: the displayed box or a stored one. */
   textOf(chatId: string): string {
     return chatId === this.chatId ? this.text() : this.drafts.get(chatId) ?? "";
@@ -105,7 +110,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     this.remember(text);
     this.setText("");
     this.edited = false;
-    this.options.command("chat/draft", { text: "" });
+    this.sendDraft();
     return true;
   }
 
@@ -121,7 +126,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     if (this.chatId === undefined || this.options.feed.surface() !== "chat" || this.text() !== "") return false;
     this.setText(text);
     this.edited = true;
-    this.options.command("chat/draft", { text: this.text() });
+    this.sendDraft();
     return true;
   }
 
@@ -139,7 +144,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     if (text === this.text()) return;
     this.setText(text);
     this.edited = true;
-    this.options.command("chat/draft", { text: this.text() });
+    this.sendDraft();
   }
 
   private left(chatId: string): void {
@@ -177,7 +182,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
         this.editor.addToHistory(this.text());
         this.setText("");
         this.edited = false;
-        this.options.command("chat/draft", { text: "" });
+        this.sendDraft();
         return;
       }
       case "prompt-error":
@@ -200,16 +205,17 @@ export class ComposerView implements Component, Focusable, ComposerPort {
       this.chatId = chatId;
       this.edited = false;
       this.historyLoaded = false;
-      const stored = draft === "" ? this.drafts.get(chatId) : undefined;
+      const known = this.drafts.get(chatId);
+      const stored = draft === "" || (known !== undefined && known.length > MESSAGE_CAP && draft === draftOf(known)) ? known : undefined;
       this.drafts.delete(chatId);
       this.setText(stored ?? draft);
       if (stored !== undefined && stored !== "") {
         this.edited = true;
-        this.options.command("chat/draft", { text: stored });
+        this.sendDraft();
       }
     } else if (this.edited || this.submission.state() !== "idle") {
-      if (this.edited && this.submission.state() === "idle" && this.text() !== draft) this.options.command("chat/draft", { text: this.text() });
-    } else if (this.text() !== draft) {
+      if (this.edited && this.submission.state() === "idle" && draftOf(this.text()) !== draft) this.sendDraft();
+    } else if (draftOf(this.text()) !== draft) {
       this.setText(draft);
     }
   }

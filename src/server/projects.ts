@@ -35,7 +35,7 @@ import type {
   ActivationPorts,
   FailedWorkChange,
   ForgetOutcome,
-  OpenResult,
+  AcquireResult, OpenResult,
   ProjectRuntime,
   SelectResult,
 } from "./projectTypes.js";
@@ -86,6 +86,9 @@ export function createProjectRuntimes(
 ) {
   const byCanonical = new Map<string, ProjectRuntime>();
   const byId = new Map<string, ProjectRuntime>();
+  const activated = createEmitter<[ProjectRuntime]>();
+  /** Forgotten, or about to be. Ids are never used again. */
+  const gone = new Set<string>();
 
   /**
    * Build and register the one runtime for a persisted record. Synchronous by
@@ -101,6 +104,7 @@ export function createProjectRuntimes(
     let disposed = false;
     /** 47: in-flight launches by server-side agent name. */
     const launching = new Set<string>();
+    const holds = new Set<symbol>();
     // The application is constructed once, but the effective catalog can be
     // replaced by any later activation (another tab/launcher). The captured
     // wrapper reads the latest provider, so a project is never frozen to the
@@ -181,6 +185,7 @@ export function createProjectRuntimes(
     const runtime: ProjectRuntime = {
       projectId,
       canonicalDir: canonical,
+      displayName: record.displayName,
       lifecycle: () => lifecycle,
       consent: options.consent?.(projectId) ?? createProjectConsentStore(),
       catalog: () => catalogProvider(),
@@ -272,6 +277,7 @@ export function createProjectRuntimes(
         unsubscribeChatScopes = clearRetiredChatScopes(app.registry, (scope) =>
           options.messages?.existing(projectId)?.clearScope(scope) ?? 0);
         lifecycle = "active";
+        activated.emit(runtime);
         return { application: app, created: true };
       },
       application: () => app,
@@ -311,6 +317,13 @@ export function createProjectRuntimes(
           bytes.dispose();
         });
       },
+      hold() {
+        const hold = Symbol();
+        holds.add(hold);
+        return () => { holds.delete(hold); };
+      },
+      idle: () => app === undefined && holds.size === 0 && launching.size === 0
+        && (discoveryOperations === undefined || discoveryOperations.operations().length === 0),
       tabContexts: () => tabContexts,
       dispose() {
         if (disposed) return;
@@ -347,6 +360,31 @@ export function createProjectRuntimes(
     return { ok: true, record, persisted: false, diagnostic };
   }
 
+  /**
+   * Reopen a saved project by its persisted id. Only the saved
+   * canonical directory is followed — `realpath` must match it exactly and
+   * `stat` must report a directory. A retargeted alias or absent directory
+   * refuses; it never re-points the record or follows the new target.
+   */
+  async function acquire(projectId: string): Promise<AcquireResult> {
+    const snapshot = await catalog.load();
+    if (snapshot.state !== "ready") return { ok: false, reason: "catalog-error" };
+    const record = snapshot.projects.find(candidate => candidate.id === projectId);
+    if (record === undefined) return { ok: false, reason: "unknown-project" };
+    try {
+      const canonical = await realpath(record.canonicalDir);
+      if (canonical !== record.canonicalDir) return { ok: false, reason: "project-missing" };
+      const info = await stat(canonical);
+      if (!info.isDirectory()) return { ok: false, reason: "project-missing" };
+    } catch {
+      return { ok: false, reason: "project-missing" };
+    }
+    // Synchronous from here: lookup and insert cannot interleave.
+    if (gone.has(projectId)) return { ok: false, reason: "unknown-project" };
+    const runtime = byId.get(record.id) ?? byCanonical.get(record.canonicalDir) ?? createRuntime(record);
+    return { ok: true, record, runtime };
+  }
+
   return {
     /** Validated canonical selection; same canonical dir ⇒ same runtime, never a spawn. */
     async select(input: string): Promise<SelectResult> {
@@ -365,7 +403,7 @@ export function createProjectRuntimes(
       }
       if (!info.isDirectory()) return { ok: false, reason: "not-directory" };
       const existing = byCanonical.get(canonical);
-      if (existing) return { ok: true, projectId: existing.projectId, canonicalDir: canonical, existed: true };
+      if (existing && !gone.has(existing.projectId)) return { ok: true, projectId: existing.projectId, canonicalDir: canonical, existed: true };
       const ensured = await catalog.ensureProject({ chosenPath: input, canonicalDir: canonical });
       if (!ensured.ok) return { ok: false, reason: ensured.reason, diagnostic: ensured.diagnostic };
       // A concurrent selection of the same record may have won the insert while
@@ -376,51 +414,54 @@ export function createProjectRuntimes(
       return { ok: true, projectId: ensured.record.id, canonicalDir: canonical, existed: !ensured.created };
     },
 
-    /**
-     * Reopen a saved project by its persisted id. Only the saved
-     * canonical directory is followed — `realpath` must match it exactly and
-     * `stat` must report a directory. A retargeted alias or absent directory
-     * refuses; it never re-points the record or follows the new target.
-     */
+    /** For a client that looks at a project without going there: the time it was
+     * last opened stays. */
+    acquire,
     async open(projectId: string): Promise<OpenResult> {
-      const snapshot = await catalog.load();
-      if (snapshot.state !== "ready") return { ok: false, reason: "catalog-error" };
-      const record = snapshot.projects.find(candidate => candidate.id === projectId);
-      if (record === undefined) return { ok: false, reason: "unknown-project" };
-      try {
-        const canonical = await realpath(record.canonicalDir);
-        if (canonical !== record.canonicalDir) return { ok: false, reason: "project-missing" };
-        const info = await stat(canonical);
-        if (!info.isDirectory()) return { ok: false, reason: "project-missing" };
-      } catch {
-        return { ok: false, reason: "project-missing" };
-      }
-      // Synchronous from here: lookup and insert cannot interleave.
-      byId.get(record.id) ?? byCanonical.get(record.canonicalDir) ?? createRuntime(record);
-      return afterTouch(record, await catalog.touchOpenedAt(record.id));
+      const acquired = await acquire(projectId);
+      if (!acquired.ok) return acquired;
+      return afterTouch(acquired.record, await catalog.touchOpenedAt(projectId));
     },
 
     /**
-     * Forget only a provably dead row. Any runtime (any lifecycle) or a
+     * Forget only a provably dead row. A runtime that something uses or a
      * directory still present at the canonical path is in use and refuses; the
-     * row is removed only after the durable write succeeded.
+     * row, and the runtime that only browsing left behind, go after the durable
+     * write succeeded.
      */
     async forget(projectId: string): Promise<ForgetOutcome> {
-      if (byId.has(projectId)) return { ok: false, reason: "project-in-use" };
+      if (byId.get(projectId)?.idle() === false) return { ok: false, reason: "project-in-use" };
       const snapshot = await catalog.load();
       if (snapshot.state !== "ready") return { ok: false, reason: "catalog-error" };
       const record = snapshot.projects.find(candidate => candidate.id === projectId);
       if (record === undefined) return { ok: false, reason: "unknown-project" };
       // Same canonical-identity rule as open: a retargeted alias is dead.
       if (await canonicalDirectoryState(record.canonicalDir) === "available") return { ok: false, reason: "project-in-use" };
-      const result: ForgetResult = await catalog.forget(projectId);
-      if (result.ok) return { ok: true };
+      // Checked again after the awaits; from here on nobody gets the runtime.
+      const runtime = byId.get(projectId);
+      if (runtime?.idle() === false) return { ok: false, reason: "project-in-use" };
+      if (gone.has(projectId)) return { ok: false, reason: "unknown-project" };
+      gone.add(projectId);
+      let result: ForgetResult | undefined;
+      try {
+        result = await catalog.forget(projectId);
+      } finally {
+        if (result?.ok !== true) gone.delete(projectId);
+      }
+      if (result.ok) {
+        if (runtime !== undefined) {
+          byId.delete(projectId);
+          byCanonical.delete(runtime.canonicalDir);
+          runtime.dispose();
+        }
+        return { ok: true };
+      }
       if (result.reason === "not-found") return { ok: false, reason: "unknown-project" };
       return { ok: false, reason: result.reason === "catalog-error" ? "catalog-error" : "write-failed" };
     },
 
     get(projectId: string): ProjectRuntime | undefined {
-      return byId.get(projectId);
+      return gone.has(projectId) ? undefined : byId.get(projectId);
     },
     /** Every selected runtime — shutdown must never skip a project. */
     all(): ProjectRuntime[] {
@@ -431,6 +472,8 @@ export function createProjectRuntimes(
       return byId.get(projectId)?.canonicalDir;
     },
     size: () => byCanonical.size,
+    /** A project got its application: `application()` answers from now on. */
+    onActivated: (listener: (runtime: ProjectRuntime) => void): (() => void) => activated.on(listener),
   };
 }
 

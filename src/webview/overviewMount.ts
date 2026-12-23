@@ -9,6 +9,7 @@
 
 import type { OverviewIntent, OverviewSnapshot } from "../agentOverview/contract.js";
 import { createOverview, type OverviewClock, type OverviewComponent, type OverviewIntents, type OverviewLayout } from "./overviewComponent.js";
+import type { OverviewGroupsOptions } from "./overviewGroups.js";
 import { mountView } from "./mountView.js";
 import type { ViewBridge } from "./viewBridge.js";
 
@@ -27,6 +28,8 @@ export function mountOverviewView(args: {
   layout?: OverviewLayout;
   /** Browser-only: current project directory for the card's agent line. */
   currentProjectDirectory?: () => string | undefined;
+  /** Browser-only: the other projects of the pane. */
+  groups?: OverviewGroupsOptions;
 }): { readonly view: OverviewComponent; dispose(): void } {
   const { root, bridge } = args;
 
@@ -67,6 +70,7 @@ export function mountOverviewView(args: {
       intents,
       layout: args.layout,
       currentProjectDirectory: args.currentProjectDirectory,
+      ...(args.groups === undefined ? {} : { groups: args.groups }),
       ...(args.clock ?? {}),
     }),
   });

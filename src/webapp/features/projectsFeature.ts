@@ -4,6 +4,7 @@
 // `catalogEntries`, `preselection`) is private state with one writer; the
 // launcher/palette read it through main's ctx forwarders.
 
+import type { ClientHttp } from "../../client/ports.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import { launcherEntries, type CatalogRecord, type LauncherCatalogEntry } from "../../client/agentChoices.js";
 import { projectDisplayName } from "../projectName.js";
@@ -14,6 +15,8 @@ import { LOCAL_KEYS } from "../../client/localMessages.js";
 import { messageText } from "../../messages/catalog.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
 import { fieldsOf } from "../../util/guards.js";
+import type { SwitchTarget } from "../../client/switchTarget.js";
+import type { SwitchOutcome } from "./projectSwitchFeature.js";
 import { icon } from "../../webview/icons.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 export type RecentRecord = {
@@ -35,6 +38,7 @@ type PreSelection = { projectId: string; canonicalDir: string; displayName: stri
  * `rememberProject` stays main's storage helper; `applyLauncherCatalog` is the
  * launcher feature's projection of the same catalog. */
 export type ProjectsFeatureCtx = {
+  readonly http: ClientHttp;
   readonly shell: ShellController;
   /** The window's local message sink. */
   readonly localStatus: StatusSink;
@@ -44,6 +48,9 @@ export type ProjectsFeatureCtx = {
   
   readonly session: Pick<ViewSessionState, "selection">;chatView(): { retire(): void } | undefined;
   chatIsLive(): boolean;
+  /** Opening that project means that this tab leaves the one it shows. */
+  leavesProjectFor(projectId: string): boolean;
+  switchProject(target: SwitchTarget): Promise<SwitchOutcome>;
   connectionIsLive(): boolean;
   postToHost(message: Record<string, unknown>): void;
   openDrawer(key: DrawerKey): void;
@@ -62,6 +69,8 @@ export type ProjectsFeatureCtx = {
   rememberProject(projectId: string, canonicalDir: string): void;
   /** The tab-local last-project key; main owns the storage helper. */
   readonly lastProjectKey: string;
+  /** What an earlier app of this page had listed. */
+  readonly knownRecents?: readonly RecentRecord[];
   relativeTimeLabel(value: string): string;
   freshBootstrap(): boolean;
   bootProjectHint(): string | null;
@@ -102,8 +111,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   // The saved-project recents surface. Catalog values are untrusted
   // strings — they are always written with textContent, never markup.
   // The projects shell is body-owned so recents survive the shared
-  // renderer taking over #app for a live chat (the one-project-per-tab lock
-  // must leave the per-row new-tab action reachable).
+  // renderer taking over #app for a live chat.
   const projectsShell = document.createElement("section");
   projectsShell.id = "projects-shell";
   projectsShell.hidden = true;
@@ -124,13 +132,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   const catalogErrorEl = document.createElement("p");
   catalogErrorEl.id = "catalog-error";
   catalogErrorEl.hidden = true;
-  // The lock sentence leads the drawer while a conversation pins the
-  // tab; it is outside the add form, which the disclosure then collapses.
-  const projectFormLock = document.createElement("p");
-  projectFormLock.id = "project-form-lock";
-  projectFormLock.hidden = true;
-  projectFormLock.textContent = "This tab is in a conversation. Open another project in a new tab.";
-  projectsShell.append(projectsLink, projectFormLock, recentsList, catalogErrorEl);
+  projectsShell.append(projectsLink, recentsList, catalogErrorEl);
   // The project add form lives in the Projects drawer.
   const projectForm = document.createElement("form");
   projectForm.id = "project-form";
@@ -152,9 +154,8 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   selectProjectButton.id = "select-project";
   selectProjectButton.type = "submit";
   selectProjectButton.textContent = "Open project";
-  projectDirectory.setAttribute("aria-describedby", "project-form-lock");
   projectForm.append(projectFormHeading, projectFormLabel, projectDirectory, selectProjectButton);
-  // With the tab pinned to a project the add form is secondary, so it
+  // Beside a conversation the add form is secondary, so it
   // starts collapsed behind one disclosure. The form itself is unchanged.
   const projectFormToggle = document.createElement("button");
   projectFormToggle.id = "project-form-toggle";
@@ -208,12 +209,6 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     button: HTMLButtonElement,
     message: HTMLElement,
   ): Promise<void> {
-    // A live chat pins this tab's project; switching requires a new tab.
-    if (ctx.chatIsLive()) {
-      message.dataset.result = "locked";
-      message.textContent = "This tab is in a conversation. Open the project in a new tab.";
-      return;
-    }
     if (!ctx.connectionIsLive()) {
       message.dataset.result = "refused";
       message.textContent = messageText("launch.connection-lost");
@@ -227,14 +222,23 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     delete message.dataset.detailError;
     message.textContent = "Opening project…";
     try {
-      const response = await fetch("/api/projects/select", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ directory: input.value }) });
+      const response = await ctx.http("/api/projects/select", { method: "POST", json: { directory: input.value } });
       if (!response.ok) {
-        const detail = await response.json().catch(() => ({ error: "refused" }));
+        const detail = fieldsOf(await response.json().catch(() => ({ error: "refused" })));
         message.dataset.result = "refused";
         message.textContent = `Refused: ${detail.error}`;
         return;
       }
       const chosen = await response.json() as { projectId: string; canonicalDir: string; existed: boolean };
+      if (ctx.chatIsLive() && !ctx.leavesProjectFor(chosen.projectId)) {
+        message.dataset.result = "selected";
+        message.textContent = "This project is already open here.";
+        return;
+      }
+      if (ctx.leavesProjectFor(chosen.projectId)) {
+        showSwitchOutcome(await ctx.switchProject({ projectId: chosen.projectId }), message);
+        return;
+      }
       // Apply the confirmed selection before any detail read: a slow or failed
       // catalog/recents fetch must never leave the surface claiming no project.
       adoptProjectSelection(chosen.projectId, chosen.canonicalDir);
@@ -256,26 +260,22 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     } finally {
       projectOpenInFlight = false;
       syncProjectFormState();
-      if (button !== selectProjectButton) button.disabled = ctx.chatIsLive();
+      if (button !== selectProjectButton) button.disabled = false;
     }
   }
 
-  /** A chat can mount after this drawer was opened; the lock must follow.
-   * The same flip retires per-row same-tab Open, which is not live-safe. */
+  /** A chat can mount after this drawer was opened; the form then steps back. */
   let recentsLive = false;
   function syncProjectFormState(): void {
     const live = ctx.chatIsLive();
-    projectDirectory.disabled = live;
-    selectProjectButton.disabled = live || projectOpenInFlight;
-    projectFormLock.hidden = !live;
+    selectProjectButton.disabled = projectOpenInFlight;
     projectFormToggle.hidden = !live;
     if (live === recentsLive) return;
     recentsLive = live;
-    // The disclosure owns the form only in the pinned case; otherwise the form
+    // The disclosure owns the form only beside a conversation; otherwise the form
     // is the drawer's primary action and stays open. Set on the flip only: this
     // runs on every overview snapshot and must not undo the user's expand.
     setProjectFormExpanded(!live);
-    renderRecents(recentRecords);
   }
 
   function mount(): void {
@@ -291,7 +291,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   }
 
   /** The latest catalog list, reused for the one-time startup hint. */
-  let recentRecords: RecentRecord[] = [];
+  let recentRecords: RecentRecord[] = [...ctx.knownRecents ?? []];
   let initialHintApplied = false;
 
   function createBadge(kind: "missing" | "running", text: string): HTMLSpanElement {
@@ -304,7 +304,6 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   }
 
   function renderRecents(records: RecentRecord[]): void {
-    const live = ctx.chatIsLive();
     // The row for the project this tab already has open says so
     // instead of offering a second same-tab Open.
     const selection = ctx.session.selection;
@@ -341,7 +340,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
         label.dataset.tone = "accent";
         label.textContent = "Current";
         row.append(label);
-      } else if (!live) {
+      } else {
         const open = document.createElement("button");
         open.type = "button";
         open.className = "open-recent";
@@ -391,11 +390,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   async function forgetRecent(projectId: string, row: HTMLElement): Promise<void> {
     const message = document.getElementById("project-message");
     try {
-      const response = await fetch("/api/projects/forget", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId }),
-      });
+      const response = await ctx.http("/api/projects/forget", { method: "POST", json: { projectId } });
       if (response.ok) {
         row.remove();
         recentRecords = recentRecords.filter(record => record.id !== projectId);
@@ -430,7 +425,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   async function loadRecents(): Promise<void> {
     if (!recentsList || ctx.chatView()) return;
     try {
-      const response = await fetch("/api/projects");
+      const response = await ctx.http("/api/projects");
       if (!response.ok) { showCatalogError(`Project catalog unavailable (${response.status})`); return; }
       const data = await response.json() as {
         catalog?: { state?: unknown; diagnostics?: unknown; error?: { detail?: unknown } };
@@ -556,7 +551,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   async function loadLauncherAgents(projectId: string, message: HTMLElement | null): Promise<void> {
     // A slow earlier request must never overwrite newer facts.
     const seq = ++launcherRequestSeq;
-    const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/catalog`);
+    const response = await ctx.http(`/api/projects/${encodeURIComponent(projectId)}/catalog`);
     if (seq !== launcherRequestSeq) return;
     if (!response.ok) {
       if (message) {
@@ -639,8 +634,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
 
   /** Reopening a recent is a metadata operation — no spawn, no chat. */
   async function openRecent(projectId: string, trigger?: HTMLButtonElement): Promise<void> {
-    // A live chat pins this tab's project; switching requires a new tab.
-    if (ctx.chatIsLive() || projectOpenInFlight) return;
+    if (projectOpenInFlight) return;
     projectOpenInFlight = true;
     const triggerText = trigger?.textContent ?? "";
     if (trigger) { trigger.disabled = true; trigger.textContent = "Opening…"; }
@@ -652,9 +646,13 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
       message.textContent = "Opening project…";
     }
     try {
-      const response = await fetch("/api/projects/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId }) });
+      if (ctx.leavesProjectFor(projectId)) {
+        showSwitchOutcome(await ctx.switchProject({ projectId }), message);
+        return;
+      }
+      const response = await ctx.http("/api/projects/open", { method: "POST", json: { projectId } });
       if (!response.ok) {
-        const detail = await response.json().catch(() => ({ error: "refused" }));
+        const detail = fieldsOf(await response.json().catch(() => ({ error: "refused" })));
         showRefusal(typeof detail.error === "string" ? detail.error : "refused");
         return;
       }
@@ -671,6 +669,15 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
       projectOpenInFlight = false;
       if (trigger) { trigger.disabled = false; trigger.textContent = triggerText; }
       syncProjectFormState();
+    }
+  }
+
+  /** A tab that leaves keeps its "Opening project…" until it is gone. */
+  function showSwitchOutcome(outcome: SwitchOutcome, message: HTMLElement | null): void {
+    if (outcome.kind === "refused") return showRefusal(outcome.reason);
+    if (outcome.kind === "stayed" && message !== null) {
+      message.dataset.result = "";
+      message.textContent = "";
     }
   }
 

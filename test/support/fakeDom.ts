@@ -486,6 +486,8 @@ export function minimalContext(): MinimalContext {
       HTMLElement: Element,
       // Real-browser parity: web modules mint opaque ids with getRandomValues.
       crypto: globalThis.crypto,
+      AbortController: globalThis.AbortController,
+      AbortSignal: globalThis.AbortSignal,
       // 8F7: the projects surface reads an <input> with `instanceof` (server
       // directory field); the harness element is the node type.
       HTMLInputElement: Element,

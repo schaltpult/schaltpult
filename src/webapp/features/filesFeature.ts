@@ -21,6 +21,7 @@ export type FilesFeatureCtx = {
 
 export type FilesFeature = {
   mount(): void;
+  dispose(): void;
   handleMessage(message: FilesFrame): void;
   readonly frames: ReadonlyMap<string, ShellFrameHandler>;
   onVisibilityChange(): void;
@@ -303,6 +304,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
 
   return {
     mount,
+    dispose: () => filesView.dispose(),
     handleMessage: handleFilesMessage,
     frames,
     onVisibilityChange,

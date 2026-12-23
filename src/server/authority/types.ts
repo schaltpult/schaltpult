@@ -19,6 +19,8 @@ export type AuthorityLease = "active" | "disconnected" | "superseded";
 
 /** Live server facts the authority layer checks against — never client claims. */
 export type AuthorityFacts = {
+  /** This connection only shows the Agents pane of a project. */
+  browsing?(): boolean;
   /** The connection's own lease (transport close releases it only). */
   lease(): AuthorityLease;
   /** This connection's tab identity; a forged tabId is refused. */
@@ -108,6 +110,8 @@ export type CommandTarget =
   /** Duplication is project-bound; the handler mints the
    * one-use ticket from this connection's own context. */
   | { kind: "duplicate"; projectId: string }
+  /** The client leaves the project with this connection. */
+  | { kind: "release"; projectId: string }
   /** Consumption is connection-level. The explicit null
    * project keeps the dispatch-time binding out of a clone envelope — the
    * handler binds only after a successful consume. */
@@ -146,6 +150,19 @@ export type AuthorizedCommand = {
   /** Project-bound mint; no panel intent, no payload. */
   command: "tab/duplicate";
   target: Extract<CommandTarget, { kind: "duplicate" }>;
+} | {
+  /** The last command of a connection; no panel intent, no payload. */
+  command: "tab/release";
+  target: Extract<CommandTarget, { kind: "release" }>;
+} | {
+  /** Makes this connection the Agents pane of one project, for good. */
+  command: "agents/browse";
+  target: Extract<CommandTarget, { kind: "connection" }>;
+  browse: string;
+} | {
+  /** Reads across projects; the session is the whole authority. */
+  command: "projects/feed-subscribe" | "projects/feed-unsubscribe";
+  target: Extract<CommandTarget, { kind: "connection" }>;
 } | {
   /** Connection-level consume; the ticket is the authority. */
   command: "tab/clone";

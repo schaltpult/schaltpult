@@ -63,9 +63,8 @@ test("saved projects list newest first and reopen one without spawning", async (
     await expect(rows.nth(1).locator(".open-recent")).toHaveCount(1);
 
     await page.locator(`#recents li[data-project-id="${firstId}"] .open-recent`).click();
-    await expect(page.locator("#project-message")).toHaveAttribute("data-result", "selected");
-    await expect(page.locator("#canonical-dir")).toHaveText(firstCanonical);
     await expect(app).toHaveAttribute("data-project", firstId);
+    await expect(page.locator("#canonical-dir")).toHaveText(firstCanonical);
     await expect(page.locator("#directory")).toHaveValue("");
     await expect(page.locator("#directory")).toHaveAttribute("placeholder", "Absolute path, e.g. /home/you/code/my-project");
     await expect(page.locator("#launcher-agent option[value='demo-agent']")).toHaveCount(1);
@@ -402,7 +401,7 @@ async function sendPrompt(target: import("@playwright/test").Page, text: string)
   await composerOf(target).press("Enter");
 }
 
-test("a live chat locks same-tab open while new-tab entry stays available", async ({ page }) => {
+test("beside a live chat every other project can be opened here or in a new tab", async ({ page }) => {
   const ctx = await smokeServer();
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -414,8 +413,7 @@ test("a live chat locks same-tab open while new-tab entry stays available", asyn
     await selectProject(page, two);
     await launchChat(page);
     await page.locator("#projects-toggle").click();
-    // Every recent keeps a per-row new-tab action; same-tab Open is gone once
-    // a chat is live. Per-row controls are class-based, not document ids.
+    // Per-row controls are class-based, not document ids.
     const rows = page.locator("#recents li[data-project-id]");
     await expect(rows).toHaveCount(2);
     for (let index = 0; index < 2; index += 1) {
@@ -424,19 +422,12 @@ test("a live chat locks same-tab open while new-tab entry stays available", asyn
       // Round 3: the new-tab action is a labelled external-link icon; the
       // tab's own project still says Current.
       await expect(row.locator(".open-in-new-tab")).toHaveAttribute("aria-label", /^Open .+ in new tab$/);
-      const openRecent = row.locator(".open-recent");
-      const count = await openRecent.count();
-      if (count > 0) await expect(openRecent).toBeDisabled();
     }
+    await expect(page.locator("#recents .open-recent")).toHaveCount(1);
+    await expect(page.locator("#recents .open-recent")).toBeEnabled();
     await expect(page.locator("#recents .recents-current")).toHaveCount(1);
-    // R2-7 (F6/F7): one leading sentence, then the saved list; the directory
-    // form is collapsed behind its disclosure instead of appearing active.
-    const lock = page.locator("#project-form-lock");
-    await expect(lock).toBeVisible();
-    await expect(lock).toContainText("Open another project in a new tab");
-    const lockBox = (await lock.boundingBox())!;
-    const listBox = (await rows.first().boundingBox())!;
-    expect(lockBox.y).toBeLessThan(listBox.y);
+    // R2-7 (F6/F7): the saved list leads; the directory form is collapsed
+    // behind its disclosure.
     const form = page.locator("#project-form");
     await expect(form).toBeHidden();
     const addToggle = page.locator("#project-form-toggle");
@@ -445,13 +436,8 @@ test("a live chat locks same-tab open while new-tab entry stays available", asyn
     await addToggle.click();
     await expect(addToggle).toHaveAttribute("aria-expanded", "true");
     await expect(form).toBeVisible();
-    await expect(page.locator("#directory")).toBeDisabled();
-    await expect(page.locator("#select-project")).toBeDisabled();
-    await page.locator("#project-form").evaluate(form => {
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
-    await expect(page.locator("#project-message")).toHaveAttribute("data-result", "locked");
-    await expect(page.locator("#project-message")).toContainText("new tab");
+    await expect(page.locator("#directory")).toBeEditable();
+    await expect(page.locator("#select-project")).toBeEnabled();
     await expect(page.locator("#recents [id]")).toHaveCount(0);
     // The singleton shell Projects link opens `/` in a new tab.
     const link = page.locator("#projects-link");

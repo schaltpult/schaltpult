@@ -21,6 +21,8 @@ export type ChatView = ReturnType<typeof mountChatView>;
  * live value. `chatView` stays in main (eight readers outside this module);
  * `setChatView` is its only write here. */
 export type ChatMountFeatureCtx = {
+  /** The user came here by a switch of project: the first chat takes the keyboard. */
+  readonly focusFirstChat?: boolean;
   readonly shell: ShellController;
   readonly escapeStack: EscapeStack;
   readonly bridge: Emitter<[unknown]>;
@@ -115,12 +117,9 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
           return composerHeight === undefined ? undefined : { composerHeight };
         },
         setState: writeStoredComposerHeight,
-        // The mount handshake is only needed before this tab has
-        // presented anything. A root switch already has a host-confirmed
-        // selection, so re-pinging would add a navigation frame for no effect.
-        ready: () => {
-          if (ctx.session.currentChatId === undefined) ctx.postToHost({ command: "webview/ready" });
-        },
+        // A mount exists because the server presented something: that frame is on
+        // its way to it, and asking again would show the same chat twice.
+        ready: () => {},
       },
     }));
     shell.showSurface("chat");
@@ -129,9 +128,11 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
   /** Replace ONLY the Chat region's mount. Focus is restored to
    * the new composer only when the previously focused node lived inside the old
    * mount and was therefore removed. */
-  let focusAfterSwitch = false;
+  let focusAfterSwitch = ctx.focusFirstChat === true;
+  let awaitingFirstChat = focusAfterSwitch;
   function switchChatMount(): void {
     const focused = typeof document !== "undefined" ? document.activeElement : null;
+    awaitingFirstChat = false;
     focusAfterSwitch = focused !== null && shell.regions.chatMount.contains(focused);
     // The outgoing root's base is no longer installed here; the
     // next presentation of it re-establishes one with its own snapshot.
@@ -171,10 +172,13 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
   }
 
   function consumeFocusAfterSwitch(): void {
-    if (focusAfterSwitch) {
-      focusAfterSwitch = false;
-      focusChatComposer();
-    }
+    if (!focusAfterSwitch) return;
+    focusChatComposer();
+    if (!awaitingFirstChat) { focusAfterSwitch = false; return; }
+    // After a page load the composer can still be hidden behind the loading
+    // surface: try again with the next frame, unless the user went elsewhere.
+    const focused = document.activeElement;
+    if (focused !== null && focused !== document.body) awaitingFirstChat = focusAfterSwitch = false;
   }
 
   return {

@@ -266,7 +266,7 @@ describe("terminal client: menu and mouse", function () {
     const viewSettingsPath = join(server.runtime.root, "kept", "tui-view.json");
     const join1 = (): VirtualTerminal => { tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath }); return tui.terminal; };
     const terminal = join1();
-    await terminal.waitForText(/^Agents[\s\S]*\+ Scripted[\s\S]*\nChats/);
+    await terminal.waitForText(/^project-\S+ ▾[^\n]*\nAgents[\s\S]*\+ Scripted[\s\S]*\nChats/);
     await start(terminal);
     await terminal.click("+ Scripted");
     await terminal.waitForText("New chat…");
@@ -282,7 +282,7 @@ describe("terminal client: menu and mouse", function () {
       terminal.press(`\x1b[<32;${to[0] + 1};${to[1] + 1}M`);
       terminal.press(`\x1b[<0;${to[0] + 1};${to[1] + 1}m`);
     };
-    const border = async (): Promise<number> => (await terminal.screen())[0]!.indexOf("│");
+    const border = async (): Promise<number> => (await terminal.screen())[1]!.indexOf("│");
     const chatsAt = async (): Promise<number> => (await terminal.screen()).findIndex(row => row.startsWith("Chats"));
     const settles = async (read: () => Promise<number>, wanted: number): Promise<void> => {
       for (let tries = 0; tries < 60 && await read() !== wanted; tries++) await new Promise(resolve => setTimeout(resolve, 25));
@@ -301,13 +301,13 @@ describe("terminal client: menu and mouse", function () {
 
     terminal.press("\x1b[19~"); // F8
     await terminal.waitForNoText("+ Echo");
-    await settles(chatsAt, 0);
+    await settles(chatsAt, 1);
     await tui!.quit();
     const again = join1();
-    await again.waitForText(/^Chats/);
-    assert.equal((await again.screen())[0]!.indexOf("│"), 50);
+    await again.waitForText(/\nChats/);
+    assert.equal((await again.screen())[1]!.indexOf("│"), 50);
     await again.click("F8 agents");
-    await again.waitForText(/^Agents[\s\S]*\nChats/);
+    await again.waitForText(/^project-\S+ ▾[^\n]*\nAgents[\s\S]*\nChats/);
     assert.equal((await again.screen()).findIndex(row => row.startsWith("Chats")), 13);
   });
 

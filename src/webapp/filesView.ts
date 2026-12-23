@@ -3,7 +3,7 @@
 // refusal bodies — is inserted with textContent/createTextNode only; the module
 // carries no markup sink, no embedded document and no link attributes.
 
-import { FILES_DEFAULT_WIDTH, FILES_HINT_KEY, FILES_HINT_VERSION, type FilesEntryView, type FilesRefusal } from "../files/contract.js";
+import { FILES_DEFAULT_WIDTH, FILES_HINT_VERSION, type FilesEntryView, type FilesRefusal } from "../files/contract.js";
 import { refusalCopy } from "../files/refusalCopy.js";
 import type { FilesRefusalCopy } from "../files/refusalCopy.js";
 import type { HostMessage } from "../wire/protocol.js";
@@ -11,7 +11,7 @@ import { icon } from "../webview/icons.js";
 import { emptyState } from "./emptyState.js";
 import { basename } from "../util/format.js";
 import {
-  clampFilesWidth, clampTreeHeight, decodeFilesHint, decodeTreeHeight, encodeFilesHint,
+  clampFilesWidth, clampTreeHeight, decodeTreeHeight, readFilesHint, writeFilesHint,
   FILES_TREE_HEIGHT_KEY, FILES_TREE_MIN, isProjectRelativePath, lineSlice, sortEntries,
   stepTreeHeight, toggleExpanded, treeHeightMax, visibleEntries, type FilesHint,
 } from "./filesState.js";
@@ -277,7 +277,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       filesWidth,
     };
     try {
-      storage.setItem(FILES_HINT_KEY, encodeFilesHint(hint));
+      writeFilesHint(storage, hint);
     } catch {
       // storage is a hint only
     }
@@ -930,7 +930,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     }
   }
 
-  const initialHint = decodeFilesHint(storage?.getItem(FILES_HINT_KEY) ?? null, projectId);
+  const initialHint = readFilesHint(storage, projectId);
   applyHint(initialHint);
   applyTreeHeight();
   renderTree();
@@ -947,7 +947,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       projectId = next;
       // A switch discards the old project's navigation and starts from the new
       // project's own hint (a foreign projectId decodes to defaults).
-      const hint = decodeFilesHint(storage?.getItem(FILES_HINT_KEY) ?? null, projectId);
+      const hint = readFilesHint(storage, projectId);
       resetNavigation();
       changedFiles = new Set();
       changedDirs = new Set();

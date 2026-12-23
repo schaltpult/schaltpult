@@ -1,6 +1,7 @@
 // Username/password sign-in for the standalone browser app. Webapp-only:
 // VS Code has no equivalent. Copy stays local to this feature (not a catalog entry).
 
+import type { ClientHttp } from "../../client/ports.js";
 import type { ShellController } from "../shell.js";
 
 const ERROR_INVALID = "Invalid username or password.";
@@ -8,6 +9,7 @@ const ERROR_RATE_LIMITED = "Too many attempts — wait a moment and try again.";
 const ERROR_GENERIC = "Sign-in failed. Try again.";
 
 export type LoginFeatureCtx = {
+  readonly http: ClientHttp;
   readonly shell: ShellController;
   /** Called once the session cookie is set; enters the authorized boot. */
   onSignedIn(): void | Promise<void>;
@@ -95,11 +97,7 @@ export function createLoginFeature(ctx: LoginFeatureCtx): LoginFeature {
     setBusy(true);
     clearError();
     try {
-      const response = await fetch("/api/session/password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: username.value, password: password.value }),
-      });
+      const response = await ctx.http("/api/session/password", { method: "POST", json: { username: username.value, password: password.value } });
       if (gen !== generation) return;
       if (response.ok) {
         password.value = "";

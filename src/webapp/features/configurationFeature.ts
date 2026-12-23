@@ -2,6 +2,7 @@
 // the pre-split text; only module-scope reads became `ctx.*`. No module-scope
 // mutable state.
 
+import type { ClientHttp } from "../../client/ports.js";
 import type { AgentProtocol } from "../../domain/agentProtocol.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import {
@@ -33,6 +34,7 @@ import type { ViewSessionState } from "../../client/viewSessionState.js";
  * live value. `showRefusal` and `refreshLauncher` are main's until 8F7/8F5;
  * the drawer is opened through main's `openShellDrawer`. */
 export type ConfigurationFeatureCtx = {
+  readonly http: ClientHttp;
   readonly shell: ShellController;
   readonly drawerHome: HTMLElement;
   
@@ -53,6 +55,8 @@ export type ConfigurationFeature = {
   applyPreselect(): void;
   refresh(): Promise<void>;
   isOpen(): boolean;
+  /** The form holds edits that were not saved. */
+  hasUnsavedEdits(): boolean;
   scopeForAgent(agentKey: string): "global" | "project" | undefined;
   setAuthorized(authorized: boolean): void;
 };
@@ -465,7 +469,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     }
     const projectId = selection.projectId;
     try {
-      const response = await fetch(`/api/projects/${encodeURIComponent(projectId)}/configuration`);
+      const response = await ctx.http(`/api/projects/${encodeURIComponent(projectId)}/configuration`);
       if (!response.ok) {
         setConfigurationStatus(`Refused: configuration unavailable (${response.status})`, "refused");
         return;
@@ -645,6 +649,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     applyPreselect: applyConfigurationPreselect,
     refresh: refreshConfiguration,
     isOpen,
+    hasUnsavedEdits: () => state.configurationDraft?.dirty === true,
     scopeForAgent,
     setAuthorized,
   };

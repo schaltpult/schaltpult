@@ -1,6 +1,9 @@
 {
   "hostMessage": [
     "agents",
+    "agents/browse-refused",
+    "agents/browsing",
+    "agents/opened",
     "app/reset-done",
     "app/reset-refused",
     "attachment-refused",
@@ -36,6 +39,7 @@
     "open-location-result",
     "option-error",
     "overview",
+    "projects/feed",
     "prompt-error",
     "queued-prompt-text",
     "queued-prompts",
@@ -166,6 +170,7 @@
     "open-location-result": "none",
     "option-error": "none",
     "overview": "none",
+    "projects/feed": "none",
     "prompt-error": "none",
     "queued-prompt-text": "none",
     "queued-prompts": "none",

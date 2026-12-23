@@ -21,16 +21,18 @@ export type PendingRequestsStripOptions = {
   overflow: HTMLElement;
   status: HTMLElement;
   /** `childId` is present iff the row opens a child. */
-  onOpen(chatId: string, childId?: string): void;
+  onOpen(chatId: string, childId?: string, projectId?: string): void;
   focusFallback(): HTMLElement | null;
 };
 
 /** Rows are keyed by owner pair: a root row and its child rows coexist. */
 function rowKey(data: PendingStripRow): string {
-  return data.childId === undefined ? data.chatId : `${data.chatId}\u0000${data.childId}`;
+  const own = data.childId === undefined ? data.chatId : `${data.chatId}\u0000${data.childId}`;
+  return data.project === undefined ? own : `${data.project.projectId}\u0000${data.childId === undefined ? "root" : "child"}\u0000${own}`;
 }
 
 type RowView = {
+  key: string;
   row: HTMLLIElement;
   title: HTMLSpanElement;
   meta: HTMLSpanElement;
@@ -48,6 +50,7 @@ export function createPendingRequestsStrip(opts: PendingRequestsStripOptions): P
     row.className = "pending-request-row";
     row.dataset.chatId = data.chatId;
     if (data.childId !== undefined) row.dataset.childId = data.childId;
+    if (data.project !== undefined) row.dataset.projectId = data.project.projectId;
     const main = document.createElement("div");
     main.className = "pending-request-main";
     const title = document.createElement("span");
@@ -67,9 +70,9 @@ export function createPendingRequestsStrip(opts: PendingRequestsStripOptions): P
     open.className = "pending-request-open";
     open.dataset.chatId = data.chatId;
     open.textContent = "Open";
-    open.addEventListener("click", () => opts.onOpen(data.chatId, data.childId));
+    open.addEventListener("click", () => opts.onOpen(data.chatId, data.childId, data.project?.projectId));
     row.append(main, open);
-    return { row, title, meta, agent, summary, open };
+    return { key: rowKey(data), row, title, meta, agent, summary, open };
   }
 
   function patch(view: RowView, data: PendingStripRow): void {
@@ -83,13 +86,14 @@ export function createPendingRequestsStrip(opts: PendingRequestsStripOptions): P
     if (view.row.dataset.requestCount !== count) view.row.dataset.requestCount = count;
     if (view.title.textContent !== data.title) view.title.textContent = data.title;
     if (view.title.title !== data.title) view.title.title = data.title;
-    if (view.agent.textContent !== data.agentDisplayName) view.agent.textContent = data.agentDisplayName;
+    const agent = data.project === undefined ? data.agentDisplayName : `Project ${data.project.name} · ${data.agentDisplayName}`;
+    if (view.agent.textContent !== agent) view.agent.textContent = agent;
     if (view.summary.textContent !== data.summary) view.summary.textContent = data.summary;
-    const metaText = `${data.agentDisplayName} · ${data.summary}`;
+    const metaText = `${agent} · ${data.summary}`;
     if (view.meta.title !== metaText) view.meta.title = metaText;
     const label = data.childId === undefined
-      ? `Open ${data.title}, ${data.agentDisplayName}`
-      : `Open subagent ${data.title}, ${data.agentDisplayName}`;
+      ? `Open ${data.title}, ${agent}`
+      : `Open subagent ${data.title}, ${agent}`;
     if (view.open.getAttribute("aria-label") !== label) view.open.setAttribute("aria-label", label);
   }
 
@@ -145,8 +149,7 @@ export function createPendingRequestsStrip(opts: PendingRequestsStripOptions): P
   }
 
   function rowKeyOf(view: RowView): string {
-    const childId = view.row.dataset.childId;
-    return childId === undefined ? view.row.dataset.chatId ?? "" : `${view.row.dataset.chatId ?? ""}\u0000${childId}`;
+    return view.key;
   }
 
   return {

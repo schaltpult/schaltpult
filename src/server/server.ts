@@ -31,6 +31,7 @@ import { createConsentFile } from "./consentFile.js";
 import { createAgentDefinitionResolver } from "./agentDefinitions.js";
 import { createProjectEvents, toManagementSnapshot } from "./projectEvents.js";
 import { advertisedOptionsField } from "./advertisedOptions.js";
+import { readGitHead } from "./gitBranch.js";
 import { toCatalogEntry } from "../discovery/catalog.js";
 import { createStandalonePorts, type BrowserElicitationSupport } from "./standalonePorts.js";
 import { createDiscoveryOperations } from "./discoveryOperations.js";
@@ -376,13 +377,14 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     const pathname = url.split("?")[0];
     const route = `${req.method} ${pathname}`;
     const catalogMatch = pathname.match(/^\/api\/projects\/([A-Za-z0-9_-]+)\/catalog$/);
+    const branchMatch = pathname.match(/^\/api\/projects\/([A-Za-z0-9_-]+)\/branch$/);
     // The authorized management projection; env is included
     // here and nowhere else. Session-only, like every project route.
     const configurationMatch = pathname.match(/^\/api\/projects\/([A-Za-z0-9_-]+)\/configuration$/);
     const entry = routes[route];
     const access = entry?.access;
     const send = (status: number, body: string, type = "application/json") => { res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
-    if (entry === undefined && !catalogMatch && !configurationMatch) { send(404, '{"error":"not found"}'); return; }
+    if (entry === undefined && !catalogMatch && !branchMatch && !configurationMatch) { send(404, '{"error":"not found"}'); return; }
     const address = server.address();
     if (!address || typeof address === "string") { send(403, '{"error":"forbidden"}'); return; }
     const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts);
@@ -409,6 +411,14 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
         store: { state: store.state },
         diagnostics: store.diagnostics,
       }));
+      return;
+    }
+    if (branchMatch) {
+      const snapshot = await catalog.load();
+      const record = snapshot.state === "ready" ? snapshot.projects.find(project => project.id === branchMatch[1]) : undefined;
+      if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+      const head = await readGitHead(record.canonicalDir);
+      send(200, JSON.stringify(head === undefined ? { branch: null } : { branch: head.name, detached: head.detached }));
       return;
     }
     if (catalogMatch) {

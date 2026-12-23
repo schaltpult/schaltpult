@@ -19,6 +19,8 @@ import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
 import { backgroundRunningText, backgroundTaskText, queuedLossText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { relativeTime } from "../util/format.js";
+import { otherCounts } from "../agentOverview/agentGroups.js";
+import { createOverviewGroups, type OverviewGroupsOptions } from "./overviewGroups.js";
 import { h, setText, toggleHidden } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import { isNavigationKey, stepIndex } from "./keyNav.js";
@@ -103,6 +105,8 @@ export function createOverview(opts: {
   /** Browser-only: the current project's directory; a card whose directory
    * matches omits the redundant project label from its agent line. */
   currentProjectDirectory?: () => string | undefined;
+  /** Browser-only: the chats of the other projects, one group per project. */
+  groups?: OverviewGroupsOptions;
 } & OverviewClock): OverviewComponent {
   const { intents } = opts;
   const now = opts.now ?? (() => Date.now());
@@ -136,7 +140,14 @@ export function createOverview(opts: {
   list.setAttribute("aria-label", "Conversations");
   const empty = h("div", "overview-empty");
   empty.dataset.role = "overview-empty";
-  root.append(countsLine, status, list, empty);
+  const groups = opts.groups === undefined ? undefined : createOverviewGroups(opts.groups, {
+    own: [list, empty],
+    walkKeys: (event, element) => walkKeys(event, element),
+    announce: text => { status.textContent = text; },
+    timeOf: at => formatActivityTime(at, now()),
+  });
+  if (groups === undefined) root.append(countsLine, status, list, empty);
+  else root.append(countsLine, status, groups.root);
 
   const cards = new Map<string, CardEls>();
   const ui: OverviewUiState = {
@@ -155,6 +166,7 @@ export function createOverview(opts: {
     pendingCards: [],
     disposed: false,
   };
+  let lastCounts: OverviewSnapshot["counts"] = { open: 0 };
   let timeRefresh: unknown;
   let timeRefreshStarted = false;
 
@@ -177,6 +189,34 @@ export function createOverview(opts: {
   });
 
   renderEmpty("loading");
+
+  /** Rows of other projects changed: the open project's rows, the focus and an
+   * open rename field stay as they are. */
+  function updateGroups(): void {
+    if (groups === undefined || ui.disposed) return;
+    const active = document.activeElement as HTMLElement | null;
+    const before = chain();
+    const at = active === null ? -1 : before.indexOf(active);
+    const home = at < 0 ? null : active!.closest(".agent-group");
+    groups.update();
+    renderCounts(lastCounts);
+    const after = chain();
+    if (at < 0) {
+      if (!after.some(element => element.getAttribute("tabindex") === "0")) setRovingFocus(after[0] ?? null);
+      return;
+    }
+    if (after.includes(active!)) {
+      setRovingFocus(active);
+      if (document.activeElement !== active) active!.focus(); // its row was moved
+      return;
+    }
+    // Next in the group, then before it, which ends at the group's header.
+    const left = [...before.slice(at + 1), ...before.slice(0, at).reverse()].filter(element => after.includes(element));
+    const next = left.find(element => element.closest(".agent-group") === home) ?? left[0];
+    if (next !== undefined) focusChainEl(next);
+  }
+  const offGroups = opts.groups?.subscribe(updateGroups);
+  updateGroups();
 
   function orderIds(): string[] {
     return [...cards.keys()];
@@ -206,9 +246,13 @@ export function createOverview(opts: {
     focusChainEl(els.button);
   }
 
+  function chain(): HTMLElement[] {
+    return groups === undefined ? ownChain() : groups.chain(ownChain());
+  }
+
   /** The flattened roving chain — card → disclosure → visible child
    * rows → next card (§14.3 interleave). */
-  function chain(): HTMLElement[] {
+  function ownChain(): HTMLElement[] {
     const out: HTMLElement[] = [];
     for (const els of cards.values()) {
       out.push(els.button);
@@ -325,7 +369,23 @@ export function createOverview(opts: {
     refreshLocalUi();
   }
 
-  function renderCounts(counts: OverviewSnapshot["counts"]): void {
+  /** The line counts what the pane shows: every project. */
+  function allCounts(own: OverviewSnapshot["counts"]): OverviewSnapshot["counts"] {
+    if (opts.groups === undefined) return own;
+    const others = otherCounts(opts.groups.model());
+    return {
+      ...own,
+      open: own.open + others.open,
+      working: (own.working ?? 0) + others.working,
+      needsInput: (own.needsInput ?? 0) + others.needsInput,
+      errors: (own.errors ?? 0) + others.errors,
+      subagents: (own.subagents ?? 0) + others.subagents,
+    };
+  }
+
+  function renderCounts(own: OverviewSnapshot["counts"]): void {
+    lastCounts = own;
+    const counts = allCounts(own);
     // Open always visible; zero optional categories omitted.
     const parts = [`${counts.open} open`];
     if (counts.working) parts.push(`${counts.working} working`);
@@ -623,6 +683,7 @@ export function createOverview(opts: {
   function dispose(): void {
     if (ui.localUiOpen) intents.localUi(false); // never leave the host context key stale
     ui.disposed = true;
+    offGroups?.();
     if (timeRefreshStarted && timeRefresh !== undefined) stopInterval(timeRefresh);
     timeRefresh = undefined;
     timeRefreshStarted = false;

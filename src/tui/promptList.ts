@@ -8,7 +8,7 @@ import { ListView, type ListRow } from "./views/listView.js";
 
 export type EarlierPrompts = { readonly prompts: readonly EarlierPrompt[]; readonly saving: boolean };
 
-export function promptList(theme: Theme, height: () => number, choose: (text: string) => void): { list: ListView; show(found: EarlierPrompts): void } {
+export function promptList(theme: Theme, height: () => number, scrollbars: () => boolean, choose: (text: string) => void): { list: ListView; show(found: EarlierPrompts): void } {
   let prompts: readonly EarlierPrompt[] = [];
   const rows = (query: string): readonly ListRow[] => searchPrompts(prompts, query).map(prompt => ({
     id: String(prompts.indexOf(prompt)),
@@ -17,7 +17,7 @@ export function promptList(theme: Theme, height: () => number, choose: (text: st
   }));
   let empty: string = PROMPT_SEARCH_COPY.loading;
   const list = new ListView({
-    theme, title: `${PROMPT_SEARCH_COPY.title}: type a part of one`, empty: () => empty, height, filter: rows,
+    theme, title: `${PROMPT_SEARCH_COPY.title}: type a part of one`, empty: () => empty, height, scrollbars, filter: rows,
     onOpen: id => { const prompt = prompts[Number(id)]; if (prompt !== undefined) choose(prompt.text); },
   });
   return {

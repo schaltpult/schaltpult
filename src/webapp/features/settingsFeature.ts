@@ -43,6 +43,8 @@ export type SettingsFeature = {
   close(): void;
   /** The old `!settingsPanel.hidden` read. */
   isOpen(): boolean;
+  /** A row holds a value that was not saved. */
+  hasUnsavedEdits(): boolean;
   requestRead(): void;
   setAuthorized(authorized: boolean): void;
   /** Connection loss: the pending write's answer is gone; drafts stay usable. */
@@ -1187,6 +1189,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     open,
     close,
     isOpen,
+    hasUnsavedEdits: () => [...settingsDrafts.values()].some(draft => draft.dirty),
     requestRead,
     setAuthorized,
     resetTransient,

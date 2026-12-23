@@ -46,7 +46,7 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText("Ready |");
     terminal.type(prompt);
     terminal.press(KEYS.enter);
-    await terminal.waitForText(new RegExp(`Agent  copy\\s*\\n.*${prompt}`));
+    await terminal.waitForText(new RegExp(`Agent  copy[\\s┃]*\\n.*${prompt}`));
   }
 
   /** A chat the browser began; the answer names the prompt. */

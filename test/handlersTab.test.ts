@@ -21,7 +21,7 @@ import type { Log } from "../src/util/log.js";
 const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
 
 
-type TabAuthorized = Extract<AuthorizedCommand, { command: "tab/duplicate" | "tab/clone" | "webview/ready" }>;
+type TabAuthorized = Extract<AuthorizedCommand, { command: "tab/duplicate" | "tab/clone" | "tab/release" | "webview/ready" }>;
 
 type Harness = {
   project: FakeProject;
@@ -33,6 +33,7 @@ type Harness = {
   resumed: string[];
   receipts: number;
   welcome: number;
+  released: number;
   bound: string[];
   unbound: number;
   resumeTokens: Array<string | undefined>;
@@ -79,6 +80,7 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
   let displayedChild: { chatId: string; childId: string } | undefined;
   let receipts = 0;
   let welcome = 0;
+  let released = 0;
   let unbound = 0;
   let bindingFrozen = false;
   let pendingResumeToken: string | undefined;
@@ -133,6 +135,10 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
       localCodeWarning: "",
       npxNote: null,
     }),
+    restoreChild: (_runtime, _application, chatId, childId) => {
+      presentedChildren.push({ chatId, childId });
+    },
+    release: () => { released += 1; },
     postReceipts: () => { receipts += 1; },
     resumeSurface: (_runtime, _application, mountedChatId) => { resumed.push(mountedChatId ?? ""); },
     headerOf: () => null,
@@ -153,6 +159,7 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
     resumed,
     get receipts() { return receipts; },
     get welcome() { return welcome; },
+    get released() { return released; },
     bound,
     get unbound() { return unbound; },
     resumeTokens,
@@ -284,6 +291,31 @@ describe("tab handlers (8E3)", () => {
     const retired = harness();
     retired.handle(readyCommand("p1"), { restoreChatId: "ghost" });
     assert.equal((retired.posted[0] as { t?: string }).t, "notice");
+  });
+
+  it("webview/ready shows the chat and subagent to open instead of the recorded surface", () => {
+    const h = harness();
+    h.setResolution({ resumed: true });
+    h.handle(readyCommand("p1"), { openChatId: "chat-1", openChildId: "child-1" });
+    assert.deepEqual(h.presented, ["chat-1"]);
+    assert.deepEqual(h.presentedChildren, [{ chatId: "chat-1", childId: "child-1" }]);
+    assert.deepEqual(h.resumed, [], "the recorded chat is never shown on the way");
+    assert.equal(h.receipts, 1);
+  });
+
+  it("webview/ready says that the chat to open is gone and shows the recorded surface", () => {
+    const h = harness();
+    h.setResolution({ resumed: true });
+    h.handle(readyCommand("p1"), { openChatId: "ghost" });
+    assert.deepEqual(h.presented, []);
+    assert.equal(h.resumed.length, 1);
+    assert.equal((h.posted[0] as { t?: string }).t, "notice");
+  });
+
+  it("tab/release ends the connection", () => {
+    const h = harness();
+    h.handle({ command: "tab/release", target: { kind: "release", projectId: "p1" } }, {});
+    assert.equal(h.released, 1);
   });
 
   it("webview/ready reloadRestore returns to the launcher", () => {

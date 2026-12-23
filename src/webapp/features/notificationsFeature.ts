@@ -2,8 +2,8 @@
 // needs an answer while the page is not in front. Without the opt-in nothing
 // is asked of the browser and nothing is shown.
 
-import type { CardSummary } from "../../agentOverview/contract.js";
-import { CHAT_EVENT_TEXT, createChatEventWatcher } from "../../presentation/chatEvents.js";
+import type { AgentGroupsModel } from "../../agentOverview/agentGroups.js";
+import { CHAT_EVENT_TEXT, createChatEventWatcher, watchedChats } from "../../presentation/chatEvents.js";
 import type { AppearanceStorage } from "../appearance.js";
 
 export const NOTIFICATIONS_STORAGE_KEY = "schaltpult.notifications";
@@ -26,12 +26,12 @@ export type NotificationsFeatureCtx = {
   /** Undefined where the browser has none, for example over plain HTTP. */
   readonly api: NotificationApi | undefined;
   inFront(): boolean;
-  openChat(chatId: string): void;
+  openChat(projectId: string, chatId: string): void;
 };
 
 export type NotificationsFeature = {
   mountPanel(settingsShell: HTMLElement): void;
-  observe(cards: readonly CardSummary[]): void;
+  observe(model: AgentGroupsModel): void;
 };
 
 export function browserNotifications(): NotificationApi | undefined {
@@ -61,18 +61,21 @@ export function createNotificationsFeature(ctx: NotificationsFeatureCtx): Notifi
   }
 
   return {
-    observe(cards) {
-      const events = watcher.observe(cards); // always, so that turning it on reports nothing old
+    observe(model) {
+      const events = watcher.observe(watchedChats(model)); // always, so that turning it on reports nothing old
       const { api } = ctx;
       if (api === undefined || api.permission !== "granted" || ctx.inFront() || !wanted()) return;
       for (const event of events) {
         try {
           // The tag makes one notification of what several tabs report.
-          const shown = api.show(event.title, { body: CHAT_EVENT_TEXT[event.kind], tag: `schaltpult:${event.chatId}` });
+          const shown = api.show(event.title, {
+            body: model.showHeaders ? `${CHAT_EVENT_TEXT[event.kind]} (project ${event.projectName})` : CHAT_EVENT_TEXT[event.kind],
+            tag: `schaltpult:${event.projectId}:${event.chatId}`,
+          });
           shown.onclick = () => {
             shown.close();
             if (typeof window !== "undefined") window.focus();
-            ctx.openChat(event.chatId);
+            ctx.openChat(event.projectId, event.chatId);
           };
         } catch { /* some mobile browsers have the API but refuse the constructor */ }
       }

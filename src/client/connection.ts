@@ -6,7 +6,7 @@ import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import type { StatusSink } from "../messages/deliveryMessages.js";
 import { createFrameRouter, type FrameRouterCtx } from "./frameRouter.js";
 import { LOCAL_KEYS } from "./localMessages.js";
-import { SOCKET_OPEN, type ClientHttp, type ClientSocket, type OpenClientSocket, type SurfaceState } from "./ports.js";
+import { SOCKET_OPEN, type ClientHttp, type ClientSocket, type ClientTimers, type OpenClientSocket, type SurfaceState } from "./ports.js";
 import type { ReceiptsFeature } from "./receipts.js";
 import type { Reconnect } from "./reconnect.js";
 import type { LocalDraft } from "./resumeInstall.js";
@@ -23,6 +23,9 @@ export type ConnectionRecord = {
   probeFailures: number;
   pendingStripFocusChatId: string | undefined;
   lastOverviewSnapshot: OverviewSnapshot | undefined;
+  /** Set while this client leaves its project for good: the close it asked for
+   * ends here and never reconnects. */
+  released: (() => void) | undefined;
 };
 
 export function createConnectionRecord(): ConnectionRecord {
@@ -42,12 +45,14 @@ export function createConnectionRecord(): ConnectionRecord {
     /** The last host roots snapshot — the one projection the search,
      * launcher prefill and chat title read (never a second card store). */
     lastOverviewSnapshot: undefined,
+    released: undefined,
   };
 }
 
 /** The router ctx minus the install hook, which this module owns. */
 export type ConnectionCtx = Omit<FrameRouterCtx, "noteConnectionInstalled"> & {
   readonly http: ClientHttp;
+  readonly timers: ClientTimers;
   readonly openClientSocket: OpenClientSocket;
   readonly localDraft: Pick<LocalDraft, "settleEpisode">;
   readonly connection: ConnectionRecord;
@@ -74,6 +79,9 @@ export type Connection = {
   connectionIsUsable(): boolean;
   socketOpen(): boolean;
   clearProbeFailures(): void;
+  /** Leave the project: the server frees this client's place there, after
+   * everything sent before. Resolves when it did, or could not be asked. */
+  release(projectId: string): Promise<void>;
 };
 
 export function createConnection(ctx: ConnectionCtx): Connection {
@@ -200,7 +208,24 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     receipts.resetForConnection();
   }
 
+  /** An older server does not know the command, and a dead one never answers. */
+  const RELEASE_TIMEOUT_MS = 1_000;
+  function release(projectId: string): Promise<void> {
+    connection.reconnect?.dispose();
+    const socket = connection.socket;
+    if (socket === undefined || socket.readyState !== SOCKET_OPEN) {
+      socket?.close();
+      return Promise.resolve();
+    }
+    return new Promise(resolve => {
+      const timeout = ctx.timers.schedule(RELEASE_TIMEOUT_MS, () => { socket.close(); resolve(); });
+      connection.released = () => { ctx.timers.cancel(timeout); resolve(); };
+      socket.send(JSON.stringify({ command: "tab/release", projectId }));
+    });
+  }
+
   function onClose(code: number): void {
+    if (connection.released !== undefined) return connection.released();
     ctx.onSocketClosed();
     // A round trip lost with the connection is
     // reported once; the resumed receipt lookup settles it without replay.
@@ -236,5 +261,6 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     connectionIsUsable,
     socketOpen,
     clearProbeFailures,
+    release,
   };
 }

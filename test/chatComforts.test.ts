@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createHistoryStore } from "../src/chat/historyStore.js";
 import { createPromptHistory, MAX_PROMPT_LENGTH, MAX_PROMPTS } from "../src/chat/promptHistory.js";
 import type { CardPrimaryState } from "../src/agentOverview/contract.js";
+import { buildAgentGroups } from "../src/agentOverview/agentGroups.js";
 import { createChatEventWatcher } from "../src/presentation/chatEvents.js";
 import { chatMarkdown, hasMessages, markdownFileName } from "../src/presentation/chatMarkdown.js";
 import { noPromptsText, searchPrompts } from "../src/presentation/promptSearch.js";
@@ -64,7 +65,7 @@ describe("saved messages", () => {
 });
 
 describe("events of a chat", () => {
-  const card = (primary: CardPrimaryState, queued = 0) => [{ chatId: "c", title: "T", primary, queued }];
+  const card = (primary: CardPrimaryState, queued = 0) => [{ projectId: "p", projectName: "P", card: { chatId: "c", title: "T", primary, queued } }];
   function kinds(...states: ReturnType<typeof card>[]): string[] {
     const watcher = createChatEventWatcher();
     return states.flatMap(cards => watcher.observe(cards)).map(event => event.kind);
@@ -161,27 +162,30 @@ describe("a message in an editor tab", () => {
 });
 
 describe("notifications of the browser", () => {
-  const cards = (primary: CardPrimaryState) => [{ chatId: "c", title: "T", primary }] as never;
+  const open = (primary: CardPrimaryState) => ({ projectId: "p", name: "P", directory: "/p", cards: [{ chatId: "c", title: "T", primary }] as never });
+  const elsewhere = (primary: CardPrimaryState) => ({ projectId: "q", name: "Q", directory: "/q", cards: [{ chatId: "c", title: "Far", agentDisplayName: "Echo", primary }] });
+  const model = (own: CardPrimaryState, other?: CardPrimaryState) => buildAgentGroups({
+    open: open(own), feed: other === undefined ? undefined : [elsewhere(other)], current: true, collapsed: new Set(), subagents: "waiting",
+  });
 
-  function fixture(options: { wanted?: boolean; permission?: string; inFront?: boolean } = {}) {
-    const shown: { title: string; body: string; onclick: (() => void) | null }[] = [];
+  function fixture(options: { wanted?: boolean; permission?: string; inFront?: boolean; models?: ReturnType<typeof model>[] } = {}) {
+    const shown: { title: string; body: string; tag: string; onclick: (() => void) | null }[] = [];
     const opened: string[] = [];
     const feature = createNotificationsFeature({
       storage: { getItem: (key: string) => key === NOTIFICATIONS_STORAGE_KEY && options.wanted !== false ? "on" : null, setItem() {}, removeItem() {} } as never,
       api: {
         permission: options.permission ?? "granted",
         requestPermission: async () => "granted",
-        show: (title, { body }) => {
-          const entry = { title, body, onclick: null, close() {} };
+        show: (title, { body, tag }) => {
+          const entry = { title, body, tag, onclick: null, close() {} };
           shown.push(entry);
           return entry;
         },
       },
       inFront: () => options.inFront === true,
-      openChat: chatId => { opened.push(chatId); },
+      openChat: (projectId, chatId) => { opened.push(`${projectId}/${chatId}`); },
     });
-    feature.observe(cards("working"));
-    feature.observe(cards("ready"));
+    for (const one of options.models ?? [model("working"), model("ready")]) feature.observe(one);
     return { shown, opened };
   }
 
@@ -189,7 +193,14 @@ describe("notifications of the browser", () => {
     const { shown, opened } = fixture();
     assert.deepEqual(shown.map(({ title, body }) => [title, body]), [["T", "The agent finished"]]);
     shown[0]!.onclick!();
-    assert.deepEqual(opened, ["c"]);
+    assert.deepEqual(opened, ["p/c"]);
+  });
+
+  it("names the project, keeps equal chat ids apart, and is quiet about a project that just appeared", () => {
+    const { shown, opened } = fixture({ models: [model("ready"), model("ready", "needs-input"), model("ready", "working"), model("ready", "ready")] });
+    assert.deepEqual(shown.map(({ title, body, tag }) => [title, body, tag]), [["Far", "The agent finished (project Q)", "schaltpult:q:c"]]);
+    shown[0]!.onclick!();
+    assert.deepEqual(opened, ["q/c"]);
   });
 
   it("shows nothing without the opt-in, without permission, or in front", () => {

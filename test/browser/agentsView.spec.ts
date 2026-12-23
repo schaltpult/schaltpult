@@ -244,13 +244,15 @@ test("AV-12/AV-13: single tab stop, ↑/↓/→/←/Home/End, Enter activation",
     const s1 = sessionRow(r, "demo-agent", "s1");
     const other = agentRow(r, "other");
 
-    // Exactly one tabbable row; Tab reaches it, next Tab leaves the view.
+    // Exactly one tabbable row; Tab reaches it after the filter box, next Tab leaves the view.
     expect(await r.page.locator(".agents-row[tabindex='0']").count()).toBe(1);
+    await r.page.keyboard.press("Tab");
+    await expect(r.page.locator(".agents-filter-input")).toBeFocused();
     await r.page.keyboard.press("Tab");
     await expect(demoAgent).toBeFocused();
     await r.page.keyboard.press("Tab");
     const outside = await r.page.evaluate(() => !document.querySelector(".agents")!.contains(document.activeElement));
-    expect(outside, "second Tab leaves the agents view").toBe(true);
+    expect(outside, "the next Tab leaves the agents view").toBe(true);
 
     // ↓ to first child, ↓ to live row, ↑ back, End/last visible, Home/first.
     await demoAgent.focus();
@@ -506,6 +508,35 @@ test("F33: Enter and Space activate Forget, Cancel and Grant inside a row withou
       expect(grantSent).toContainEqual({ command: "agents/consent", agentName: "demo-agent", revision: "rev-1" });
       expect(grantSent.some((m) => m.command === "agents/open-session")).toBe(false);
     }
+    expect(r.pageErrors()).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("letters typed in the list filter it, and the box works on its own", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
+  const r = await openAgentsRenderer(ctx);
+  try {
+    await r.snapshot(makeSnapshot(1, TWO_AGENTS));
+    const input = r.page.locator(".agents-filter-input");
+    await expect(input).toBeVisible();
+    const label = (await sessionRow(r, "demo-agent", "s2").locator(".row-label").textContent())!;
+    await agentRow(r, "demo-agent").focus();
+    await r.page.keyboard.type(label);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(label);
+    await expect(sessionRow(r, "demo-agent", "s1")).toBeHidden();
+    await expect(sessionRow(r, "demo-agent", "s2")).toBeVisible();
+    await expect(agentRow(r, "demo-agent")).toBeVisible();
+    await expect(agentRow(r, "other")).toBeHidden();
+    if (process.env.AGENTS_SHOT !== undefined) await r.page.screenshot({ path: process.env.AGENTS_SHOT });
+    await input.press("ArrowDown");
+    await expect(sessionRow(r, "demo-agent", "s2")).toBeFocused();
+    await r.page.keyboard.press("Escape");
+    await expect(input).toHaveValue("");
+    await expect(sessionRow(r, "demo-agent", "s1")).toBeVisible();
+    expect(await intents(r)).toEqual([]);
     expect(r.pageErrors()).toEqual([]);
   } finally {
     await ctx.close();

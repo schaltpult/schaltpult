@@ -333,6 +333,7 @@ test("a root view cannot open a child-only stored location, and a child stays is
 
     // Every sent command belongs to the browser authority's known set.
     const known = new Set([
+  "projects/feed-subscribe",
       "webview/ready", "welcome/click", "consent/accept", "chat/send", "chat/draft",
       "chat/anchor", "chat/stop", "chat/close-stop", "chat/close-keep", "overview/activate",
       "overview/select-child", "child/select", "tool/open-location", "captured/body",

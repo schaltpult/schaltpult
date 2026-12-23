@@ -6,7 +6,7 @@
 import { expect, type Page } from "@playwright/test";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, type Scheme } from "../screenshots/shared";
-import { openWebappGallery } from "../screenshots/webappSession";
+import { goToOtherProject, openWebappGallery, startOtherProject } from "../screenshots/webappSession";
 import { installScrubber } from "./scrubber";
 import { startVideo } from "./video";
 
@@ -100,6 +100,10 @@ for (const scheme of ["dark", "light"] as const) test(`webapp video (${scheme})`
       await video.click(edit.locator(".tool-toggle"));
       await expect(edit.locator(".diff-unified")).toBeHidden();
 
+      // Off camera: an agent of another project is about to ask something.
+      const otherProject = startOtherProject(browser, session, { scheme, viewport: VIEWPORT }, false);
+      otherProject.catch(() => {}); // awaited in scene 7
+
       // 5 — Browse project files beside the conversation.
       await video.caption("Browse the project files beside the conversation.");
       await video.click(page.locator("#files-toggle"));
@@ -127,7 +131,19 @@ for (const scheme of ["dark", "light"] as const) test(`webapp video (${scheme})`
       await expect(page.getByText("Updating the test now.", { exact: false })).toBeVisible({ timeout: 20_000 });
       await video.pause(900);
 
-      // 7 — Command palette: themes are a keystroke away (see PALETTE_THEME).
+      // 7 — Another project's agent waits: go there.
+      const waiting = await otherProject;
+      await video.caption("See the agents of all your projects, and go to the one that waits.");
+      await video.pause(1500);
+      await goToOtherProject(session, () => video.click(waiting), false);
+      const elsewhere = page.locator("#app .permission-card").first();
+      await expect(elsewhere).toBeVisible({ timeout: 15_000 });
+      await video.pause(1500);
+      await video.click(elsewhere.locator(".opts button.opt-allow").first());
+      await expect(page.getByText("Updating the test now.", { exact: false })).toBeVisible({ timeout: 20_000 });
+      await video.pause(900);
+
+      // 8 — Command palette: themes are a keystroke away (see PALETTE_THEME).
       await video.caption("Every command, theme and project is a keystroke away.");
       await page.keyboard.press("Control+K");
       const palette = page.getByRole("dialog", { name: "Command palette" });
@@ -150,7 +166,7 @@ for (const scheme of ["dark", "light"] as const) test(`webapp video (${scheme})`
       }
       await video.pause(1000);
 
-      // 8 — Closing card.
+      // 9 — Closing card.
       await video.endCard({
         title: "Schaltpult",
         tagline: "AI coding agents as chat, in VS Code or your browser.",

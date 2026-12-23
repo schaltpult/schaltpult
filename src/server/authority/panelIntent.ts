@@ -4,6 +4,7 @@
 // then any view gate, then builds the typed target.
 import type { PanelIntent } from "../../wire/intentValidator.js";
 import type { AuthorityVerdict, CommandTarget } from "./types.js";
+import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
 import { CHAT_ID_SHAPE, RECOVERY_IDENTITY_KEYS, RESUME_TOKEN_SHAPE, checkKeys } from "./payloads.js";
 import {
   answerOwner,
@@ -75,6 +76,15 @@ const webviewReady: Authorizer<"webview/ready"> = (envelope, ctx) => {
   const mountedChatId = envelope.mountedChatId;
   if (mountedChatId !== undefined && (typeof mountedChatId !== "string" || !CHAT_ID_SHAPE.test(mountedChatId))) {
     return refuse("malformed mounted chat id");
+  }
+  // The chat a switch of project chose. Its shape only: the handler looks it up.
+  const { openChatId, openChildId } = envelope;
+  if (openChatId !== undefined && (typeof openChatId !== "string" || !CHAT_ID_SHAPE.test(openChatId))) {
+    return refuse("malformed chat id to open");
+  }
+  if (openChildId !== undefined && (openChatId === undefined || typeof openChildId !== "string"
+    || openChildId.length === 0 || openChildId.length > MAX_CHILD_ID_LENGTH)) {
+    return refuse("malformed child id to open");
   }
   const checked = panelIntentOf(envelope, ctx.state);
   if (!checked.ok) return checked;

@@ -23,6 +23,8 @@ import { OVERVIEW_ROOTS_COMMANDS, type OverviewRootsHandlers } from "./overviewR
 import { RECEIPTS_COMMANDS, type ReceiptsHandlers } from "./receipts.js";
 import { SETTINGS_COMMANDS, type SettingsHandlers } from "./settings.js";
 import { SUBAGENT_CONTROL_COMMANDS, type SubagentControlHandlers } from "./subagentControl.js";
+import { AGENTS_BROWSE_COMMANDS, type AgentsBrowseHandlers } from "./agentsBrowse.js";
+import { PROJECT_FEED_COMMANDS, type ProjectFeedHandlers } from "./projectFeed.js";
 import { TAB_COMMANDS, type TabHandlers } from "./tab.js";
 
 /** The instantiated handler module for each family key. */
@@ -43,6 +45,8 @@ export type HandlerFamilyModules = {
   readonly failedStop: FailedStopHandlers;
   readonly tab: TabHandlers;
   readonly messages: MessagesHandlers;
+  readonly projectFeed: ProjectFeedHandlers;
+  readonly agentsBrowse: AgentsBrowseHandlers;
 };
 
 export type HandlerFamilyKey = keyof HandlerFamilyModules;
@@ -84,6 +88,8 @@ const agentsDiscoveryFamily = defineFamily("agentsDiscovery", AGENTS_DISCOVERY_C
 const failedStopFamily = defineFamily("failedStop", FAILED_STOP_COMMANDS);
 const tabFamily = defineFamily("tab", TAB_COMMANDS);
 const messagesFamily = defineFamily("messages", MESSAGES_COMMANDS);
+const agentsBrowseFamily = defineFamily("agentsBrowse", AGENTS_BROWSE_COMMANDS);
+const projectFeedFamily = defineFamily("projectFeed", PROJECT_FEED_COMMANDS);
 
 /** Every handler family: key, command tuple and narrowing predicate. The
  * literal tuple type is kept here so the compile-time guards below see the
@@ -105,6 +111,8 @@ const FAMILY_DEFINITIONS = [
   failedStopFamily,
   tabFamily,
   messagesFamily,
+  projectFeedFamily,
+  agentsBrowseFamily,
 ] as const;
 
 export const HANDLER_FAMILIES: readonly HandlerFamilyDefinition<HandlerFamilyKey, readonly AuthorityCommand[]>[] =
@@ -211,6 +219,14 @@ export function dispatchAuthorized(
     }
     case "messages": {
       if (messagesFamily.isAuthorized(authorized)) return handlers.messages.handle(authorized);
+      return undefined;
+    }
+    case "agentsBrowse": {
+      if (agentsBrowseFamily.isAuthorized(authorized)) return handlers.agentsBrowse.handle(authorized);
+      return undefined;
+    }
+    case "projectFeed": {
+      if (projectFeedFamily.isAuthorized(authorized)) return handlers.projectFeed.handle(authorized);
       return undefined;
     }
   }

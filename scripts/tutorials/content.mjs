@@ -239,7 +239,21 @@ export const TUTORIALS = {
           "The View menu (the eye) works with the whole chat. **Search earlier messages…**, or <Kbd>Alt+R</Kbd>, finds what you sent in any chat of the project and puts it into the message box without sending it. **Save as Markdown…** downloads the conversation, and <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.\n\nSent messages are saved on the server for the search and can contain secrets; set **Saved messages** to **Off** in the settings to remove them. The menu of a **Running agents** card pins a chat to the top.",
       },
       {
-        id: "16-agent-management",
+        id: "16-all-projects",
+        title: "See the agents of all projects",
+        image: "Running agents of two projects",
+        body:
+          "**Running agents** has a group for every project with an open conversation, so you see what works and what waits, wherever you are. The bell in the header counts the requests of all projects. The **Agents** list is grouped the same way: unfold another project to see its agents and saved sessions.",
+      },
+      {
+        id: "17-switch-project",
+        title: "Go to another project",
+        image: "The other project",
+        body:
+          "Select a conversation of another project to go there. The header names the project, its directory and its git branch. The agents of the project you left keep working, and your unsent text waits for you. The project name in the header opens the **Projects** drawer with all saved projects; <Kbd>Ctrl</Kbd>-click a conversation to open it in a new tab instead.",
+      },
+      {
+        id: "18-agent-management",
         title: "Manage agents and overrides",
         image: "Agent management drawer",
         body:
@@ -355,7 +369,21 @@ export const TUTORIALS = {
           "Choose an agent in the **Agents** pane to list its saved sessions, then choose a session to reopen it. **New chat…** starts a fresh one. Agents that cannot list sessions say so in the pane.",
       },
       {
-        id: "15-layout",
+        id: "15-all-projects",
+        title: "See the agents of all projects",
+        image: "Chats of two projects",
+        body:
+          "To work in a second project, press <Kbd>F3</Kbd>, choose **Another directory…** and enter its path. The chat list then has a header for every project with a running chat, and the **Agents** pane has one for every saved project. A chat that waits for your answer says so, in whatever project it is.",
+      },
+      {
+        id: "16-switch-project",
+        title: "Go to another project",
+        image: "Project list below the first line",
+        body:
+          "Choose a chat of another project to go there, or press <Kbd>F7</Kbd> to go to the next chat that waits for you. The first line names the project, its git branch and its directory; click it or press <Kbd>F3</Kbd> for the list of projects. Agents keep working in the projects you leave, and unsent text stays with its chat.",
+      },
+      {
+        id: "17-layout",
         title: "Arrange the screen",
         image: "Resized panes",
         body:

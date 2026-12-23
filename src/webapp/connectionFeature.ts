@@ -9,6 +9,8 @@ import { createConnectionGating, REJECTED_RESTORE_CONTROL_SELECTOR } from "./con
 import type { DiagnosticsFeature } from "./features/diagnosticsFeature.js";
 import type { DuplicateFeature } from "./features/duplicateFeature.js";
 import type { FailedWorkFeature } from "./features/failedWorkFeature.js";
+import type { AgentProjects } from "../client/agentProjects.js";
+import type { ProjectFeed } from "../client/projectFeed.js";
 import type { ShellController } from "./shell.js";
 
 export type ConnectionFeatureCtx = Omit<ConnectionCtx, "onSocketClosed" | "onDisconnected"> & {
@@ -16,11 +18,14 @@ export type ConnectionFeatureCtx = Omit<ConnectionCtx, "onSocketClosed" | "onDis
   readonly shell: Pick<ShellController, "regions" | "messages">;
   readonly duplicate: Pick<DuplicateFeature, "onDisconnected">;
   readonly failed: Pick<FailedWorkFeature, "onSocketClosed">;
+  readonly projectFeed: Pick<ProjectFeed, "disconnected">;
+  readonly agentProjects: Pick<AgentProjects, "disconnected">;
   readonly diagnostics: Pick<DiagnosticsFeature, "failReportInFlight">;
 };
 export type ConnectionFeature = Connection & {
   refreshQueueGating(): void;
   applyConnectionGating(state: ReconnectState): void;
+  dispose(): void;
 };
 
 export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFeature {
@@ -52,7 +57,8 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
     ".overview-next-input",
     ".card-menu",
     ".card-menu-item",
-    ".card-main",
+    ".card:not(.other-card) .card-main", // the others have their own state
+    ".agent-group-open .agent-group-new",
     ".overview-start",
     ".search-result",
     "#pending-requests .pending-request-open",
@@ -88,6 +94,8 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
       // Release the pending activation and remember the
       // recoveries still in flight for the resumed tail.
       failed.onSocketClosed();
+      ctx.projectFeed.disconnected();
+      ctx.agentProjects.disconnected();
     },
     // A disconnect settles the Duplicate busy state silently; the
     // inherited disconnected copy is the status.
@@ -111,5 +119,6 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
     ...client,
     refreshQueueGating,
     applyConnectionGating: state => connectionGating.apply(state),
+    dispose: () => connectionGating.dispose(),
   };
 }

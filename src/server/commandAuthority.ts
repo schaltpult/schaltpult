@@ -81,6 +81,13 @@ export function validateCommandAuthority(envelope: unknown, facts: AuthorityFact
   if (lease !== "active") return refuse(`connection lease is ${lease}`);
   if (envelope.tabId !== undefined && envelope.tabId !== facts.tabId()) return refuse("foreign tab id");
 
+  // A connection that browses the agents of a project does nothing else, and
+  // nothing at all before that project is bound.
+  if (facts.browsing?.() === true && command !== "tab/release"
+    && (command === "agents/browse" || !command.startsWith("agents/") || facts.boundProjectId() === undefined)) {
+    return refuse(`${command} on a connection that browses agents`);
+  }
+
   // Project authority: every route except the connection-level commands.
   let projectId: string | null = null;
   // Read-only commands answer their own refusal so the claim reaches the handler.

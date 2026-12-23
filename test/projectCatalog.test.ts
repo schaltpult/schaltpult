@@ -6,7 +6,7 @@
 // directory — never the developer's home.
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createProjectRuntimes } from "../src/server/projects.js";
@@ -43,6 +43,62 @@ describe("project catalog provider", () => {
     // Reaching the host-deps seam proves the second entry was recognized; a
     // frozen catalog would return `unknown-agent` instead.
     await assert.rejects(application.service.startConversation(second), /host deps used/);
+  });
+});
+
+describe("forgetting a project that has a runtime", () => {
+  async function selected() {
+    const catalog = createProjectCatalog({ stateDir: await tempState(), log: noopLog });
+    const projects = createProjectRuntimes(catalog);
+    const dir = await realpath(await tempProject());
+    const outcome = await projects.select(dir);
+    assert.ok(outcome.ok);
+    return { catalog, projects, dir, projectId: outcome.projectId, runtime: projects.get(outcome.projectId)! };
+  }
+
+  it("refuses while a connection, a launch or an application uses it", async () => {
+    const t = await selected();
+    await rm(t.dir, { recursive: true });
+    const inUse = { ok: false, reason: "project-in-use" };
+    const release = t.runtime.hold();
+    assert.deepEqual(await t.projects.forget(t.projectId), inUse);
+    release();
+    t.runtime.beginLaunch("first");
+    assert.deepEqual(await t.projects.forget(t.projectId), inUse);
+    t.runtime.endLaunch("first");
+    t.runtime.activate({ catalog: () => [first], createHostDeps: hostDeps, log: noopLog });
+    assert.deepEqual(await t.projects.forget(t.projectId), inUse);
+    assert.equal(t.projects.get(t.projectId), t.runtime);
+  });
+
+  it("gives the runtime to nobody while it goes, and gives it back when the write fails", async () => {
+    const t = await selected();
+    await rm(t.dir, { recursive: true });
+    const { forget } = t.catalog;
+    let disposed = 0;
+    const { dispose } = t.runtime;
+    t.runtime.dispose = () => { disposed += 1; dispose(); };
+    let acquired: unknown;
+    const during = async (): Promise<void> => {
+      assert.equal(t.projects.get(t.projectId), undefined);
+      await mkdir(t.dir); // it came back at the worst moment
+      acquired = await t.projects.acquire(t.projectId);
+    };
+    t.catalog.forget = async () => { await during(); return { ok: false, reason: "catalog-write-failed", diagnostic: "" }; };
+    assert.deepEqual(await t.projects.forget(t.projectId), { ok: false, reason: "write-failed" });
+    assert.deepEqual(acquired, { ok: false, reason: "unknown-project" });
+    assert.equal(t.projects.get(t.projectId), t.runtime);
+    assert.equal(disposed, 0);
+
+    await rm(t.dir, { recursive: true });
+    t.catalog.forget = async id => { await during(); return forget(id); };
+    assert.deepEqual(await t.projects.forget(t.projectId), { ok: true });
+    assert.deepEqual(acquired, { ok: false, reason: "unknown-project" });
+    assert.equal(disposed, 1);
+    assert.equal(t.projects.size(), 0);
+    const again = await t.projects.select(t.dir);
+    assert.ok(again.ok);
+    assert.notEqual(again.projectId, t.projectId);
   });
 });
 

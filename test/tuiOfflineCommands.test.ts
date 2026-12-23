@@ -2,10 +2,11 @@
 // and says so; background edits stay silent; pending picks do not outlive a
 // connection loss.
 
+import { createAgentsMemory } from "../src/client/agentProjects.js";
 import assert from "node:assert/strict";
 import type { ComposerPort, TuiClientOptions } from "../src/tui/client.js";
 import { createTuiClient } from "../src/tui/client.js";
-import type { ServerLink } from "../src/tui/nodePorts.js";
+import { createMemoryStore, type ServerLink } from "../src/tui/nodePorts.js";
 import type { ClientSocket, ClientTimers, SocketEvents } from "../src/client/ports.js";
 import type { HostMessage } from "../src/wire/protocol.js";
 
@@ -63,8 +64,11 @@ function setup(initialText = "") {
   } as unknown as ComposerPort;
   const options: TuiClientOptions = {
     link,
+    storage: createMemoryStore(),
     project: { projectId: "p", canonicalDir: "/p" },
     timers,
+    openedElsewhere: () => {},
+    agentsMemory: createAgentsMemory(),
     changed: () => {},
     signedOut: () => {},
     chatVisible: () => true,

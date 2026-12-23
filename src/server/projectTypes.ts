@@ -156,11 +156,15 @@ export type SelectResult =
  * silent re-point. A failed `lastOpenedAt` refresh still opens (the runtime is
  * real) but reports `persisted: false` plus the write diagnostic.
  */
+export type AcquireResult =
+  | { ok: true; record: ProjectRecord; runtime: ProjectRuntime }
+  | { ok: false; reason: "unknown-project" | "project-missing" | "catalog-error" };
+
 export type OpenResult =
   | { ok: true; record: ProjectRecord; persisted: boolean; diagnostic?: string }
   | { ok: false; reason: "unknown-project" | "project-missing" | "catalog-error" };
 
-/** Only a missing/unreachable row with no runtime may be forgotten. */
+/** Only a missing/unreachable row whose runtime, if any, is idle may be forgotten. */
 export type ForgetOutcome =
   | { ok: true }
   | { ok: false; reason: "unknown-project" | "project-in-use" | "catalog-error" | "write-failed" };
@@ -199,6 +203,8 @@ export type StoppedChatsContract = {
 export type ProjectRuntime = {
   readonly projectId: string;
   readonly canonicalDir: string;
+  /** The saved name of the project. */
+  readonly displayName: string;
   lifecycle: () => "selected" | "active";
   consent: ProjectConsentStore;
   /** The live effective catalog for this project — the internal spawn
@@ -255,6 +261,11 @@ export type ProjectRuntime = {
   bytes(): ByteOwnership;
   /** Synchronously initiate retirement of every chat this runtime owns. */
   shutdown(): Promise<void>;
+  /** A connection works with this project, or lists its agents, until the
+   * result is called. */
+  hold(): () => void;
+  /** No application, connection, launch or listing needs this runtime. */
+  idle(): boolean;
   /** The one tab-context store of this project runtime. */
   tabContexts(): TabContextStore;
   /** Release presentation/facts resources; never owns a process. */

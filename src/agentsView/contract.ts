@@ -20,6 +20,9 @@ export type AgentsCommandHint =
   | "schaltpult.grantAgentAccess"
   | "schaltpult.loadMoreSessions";
 
+/** The label of the load-more row while its page is on the way. */
+export const LOADING_MORE_LABEL = "Loading more…";
+
 /** One flat row. Fields are display-opaque; id is the stable model id
  * (`agent:NAME`, `session:NAME:cwd:id`, hint ids like `agent:NAME:load-more`). */
 export type AgentsRowConfirm = {
@@ -147,3 +150,14 @@ export type AgentsIntent =
       sessionId: string;
       outcome: "copied" | "copy-failed";
     };
+
+/** Offered in `session/status`: a connection may show the Agents pane of a
+ * project without presenting that project (`agents/browse`). */
+export const AGENTS_BROWSE_FEATURE = "agents-browse";
+
+export type AgentsBrowseFrame =
+  /** From here on the `agents` frames are those of the project. */
+  | { t: "agents/browsing"; projectId: string }
+  | { t: "agents/browse-refused"; reason: string }
+  /** A chosen session is a chat of the project now, perhaps still loading. */
+  | { t: "agents/opened"; projectId: string; chatId: string };

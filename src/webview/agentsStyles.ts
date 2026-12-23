@@ -7,6 +7,16 @@
 import { vscodeUiTokenBlock } from "./uiTokens.js";
 import { DOCUMENT_FRAME_RESET } from "./documentFrame.js";
 
+/** The filter box; the web app has it outside of the list, over all projects. */
+export const AGENTS_FILTER_RULES = `
+.agents-filter { flex: none; padding: var(--ui-space-xs) var(--ui-space-sm); }
+.agents-filter[hidden], .agents-filter-none[hidden] { display: none; }
+.agents-filter-input { box-sizing: border-box; width: 100%; min-height: var(--ui-control-height); padding: 0 var(--ui-space-sm); font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--ui-border)); border-radius: var(--ui-radius-sm); }
+.agents-filter-input::placeholder { color: var(--ui-text-muted); }
+.agents-filter-input:focus { outline: 1px solid var(--ui-focus); outline-offset: -1px; }
+.agents-filter-none { margin: var(--ui-space-xs) 0 0; color: var(--ui-text-muted); }
+`;
+
 export const AGENTS_RULES = `
 [hidden] { display: none !important; }
 .agents { display: flex; flex-direction: column; height: 100%; overflow: hidden; color: var(--ui-text); }
@@ -79,4 +89,4 @@ export const AGENTS_RULES = `
 `;
 
 /** The VS Code stylesheet: the `--ui-*` token block (VSCODE_UI_TOKENS), then the rules. */
-export const AGENTS_STYLES = `${vscodeUiTokenBlock()}${DOCUMENT_FRAME_RESET}${AGENTS_RULES}`;
+export const AGENTS_STYLES = `${vscodeUiTokenBlock()}${DOCUMENT_FRAME_RESET}${AGENTS_RULES}${AGENTS_FILTER_RULES}`;

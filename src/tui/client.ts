@@ -13,12 +13,16 @@ import { createConnection, createConnectionRecord } from "../client/connection.j
 import { createHostMessageFeed } from "../client/hostMessages.js";
 import { createLocalStatus, LOCAL_KEYS } from "../client/localMessages.js";
 import { createNavigation } from "../client/navigation.js";
-import type { ClientTimers } from "../client/ports.js";
+import type { ClientTimers, KeyValueStore } from "../client/ports.js";
 import { noteAnswerAuthority, type PendingAuthority } from "../client/answerAuthority.js";
 import { framesOf } from "../client/frameHandler.js";
 import { createReadAcks } from "../client/readAcks.js";
 import { createReceiptsFeature, type RejectedRow } from "../client/receipts.js";
 import type { ConnectionState } from "../client/reconnect.js";
+import { createAgentProjects, type AgentProjects, type AgentsMemory } from "../client/agentProjects.js";
+import { createProjectBranch } from "../client/projectBranch.js";
+import { createProjectFeed, type ProjectFeedState } from "../client/projectFeed.js";
+import type { SwitchTarget } from "../client/switchTarget.js";
 import { createLocalDraft, createRevisionTracker } from "../client/resumeInstall.js";
 import { createRevisionHandoff } from "../client/revisionHandoff.js";
 import { createTabLifecycleFeature } from "../client/tabLifecycle.js";
@@ -37,18 +41,27 @@ import { isAllowedUrl } from "../util/safeUrl.js";
 import type { PromptHistoryMode } from "../domain/promptHistoryMode.js";
 import { messageText } from "../messages/catalog.js";
 import { createFailedWork, type FailedWork } from "./failedWork.js";
-import { createMemoryStore, type ServerLink } from "./nodePorts.js";
+import type { ServerLink } from "./nodePorts.js";
 import type { EarlierPrompts } from "./promptList.js";
 import { createUnreadLine } from "./unreadLine.js";
 
 export type Project = { projectId: string; canonicalDir: string };
 
 export type TuiClientOptions = {
+  /** The Agents pane as the client before this one left it. */
+  readonly agentsMemory: AgentsMemory;
+  /** Kept while the program runs: it names what the server holds for this
+   * client in each project. */
+  storage: KeyValueStore;
   link: ServerLink;
   project: Project;
+  /** Show this chat of the project first, not the last one. */
+  target?: SwitchTarget;
   timers: ClientTimers;
   /** Something the screen shows changed. */
   changed(change: TranscriptChange): void;
+  /** A saved session of another project was opened there. */
+  openedElsewhere(target: SwitchTarget): void;
   /** The server no longer accepts this session. */
   signedOut(): void;
   /** Can the user see the chat right now? */
@@ -94,6 +107,8 @@ export type TuiClient = {
   start(): void;
   connection(): ConnectionState;
   overview(): OverviewSnapshot | undefined;
+  /** The chats of all projects, as the server last told. */
+  projects(): ProjectFeedState;
   cards(): readonly CardSummary[];
   messages(): readonly UserMessage[];
   /** What the chat region shows when there is no chat; the server's sentence. */
@@ -115,6 +130,10 @@ export type TuiClient = {
   openChild(chatId: string, childId: string): void;
   /** Saved sessions of the project's agents, once the server listed them. */
   history(): AgentsSnapshot | undefined;
+  /** The agents and saved sessions of the other projects. */
+  readonly agentProjects: Pick<AgentProjects, "list" | "own" | "foldOwn" | "saved" | "setExpanded" | "send">;
+  /** The git branch of the project, when it has one. */
+  branch(): string | undefined;
   /** A command about the project or this connection, not the displayed chat. */
   projectCommand(command: string, extra?: Readonly<Record<string, unknown>>): boolean;
   dismiss(message: UserMessage): void;
@@ -135,7 +154,10 @@ export type TuiClient = {
   uncertain(): number;
   /** The user pressed a key while looking at the chat. */
   interacted(): void;
-  dispose(): void;
+  /** The server still had the drafts and places of this client here. */
+  resumed(): boolean;
+  /** Resolves when the server let go of this client, so that it can come back. */
+  dispose(): Promise<void>;
 };
 
 const PROMPT_SETTING = "promptHistory";
@@ -150,7 +172,7 @@ const OFFLINE_COMMAND_NOTICE = "Not connected to the server. Nothing was changed
 export function createTuiClient(options: TuiClientOptions): TuiClient {
   const { link, project, timers } = options;
   const feed = createChatFeed();
-  const storage = createMemoryStore();
+  const { storage } = options;
   const connection = createConnectionRecord();
   const session: ViewSessionState = {
     selection: { kind: "present", projectId: project.projectId, canonicalDir: project.canonicalDir },
@@ -284,16 +306,47 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     bridge.emit({ t: "draft-recovered", ...draft, source: "restore" });
   }
 
+  /** The server has bound this connection to the project. */
+  let attached = false;
+  const agentProjects = createAgentProjects({
+    http: link.http, timers, openSocket: link.openSocket,
+    openProjectId: () => project.projectId,
+    changed: () => changed(),
+    opened: options.openedElsewhere,
+    memory: options.agentsMemory,
+    isOwnReady: () => attached && connectionState() === "live",
+    sendOwn: (command, extra) => { commands.postToHost({ command, ...extra }); },
+  });
+  const branch = createProjectBranch({
+    http: link.http, timers, projectId: () => connectionState() === "live" ? project.projectId : undefined, changed: () => changed(),
+  });
+  const projectFeed = createProjectFeed(() => {
+    const { groups } = projectFeed.state();
+    options.agentsMemory.groups = groups;
+    agentProjects.noteProjects((groups ?? []).map(group => group.projectId));
+    changed();
+  }, options.agentsMemory.groups);
   const tab = createTabLifecycleFeature({
     http: link.http, timers, sessionStorage: storage, localStatus, localDraft, session,
     bootFragment: () => "", clearBootFragment: noop,
     setConnection: state => {
-      if (state !== "live") clearPendingPicks(feed.model);
+      if (state !== "live") { attached = false; clearPendingPicks(feed.model); }
+      else {
+        agentProjects.ownReady();
+        branch.refresh();
+      }
       changed();
     },
     agentManagementOpen: () => false,
     // The project is chosen before this client exists; nothing is restored.
     bootProjectHint: project.projectId,
+    ...(options.target === undefined ? {} : { switchTarget: options.target }),
+    onAuthorized: (ws, features) => {
+      projectFeed.connected(ws, features);
+      agentProjects.connected(features);
+      branch.refresh();
+    },
+    onAttached: () => { attached = true; agentProjects.ownReady(); },
     lastChatKey: "chat", lastProjectKey: "project",
     socket: () => connection.socket,
     reconnect: () => connection.reconnect,
@@ -471,7 +524,6 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     }
   }, ["settings/management", "settings/saved", "settings/rejected"]);
 
-  let history: AgentsSnapshot | undefined;
   type ResetFrame = Extract<HostMessage, { t: "app/reset-done" | "app/reset-refused" }>;
   const resetFrames = framesOf<ResetFrame>("early", frame => {
     if (frame.t === "app/reset-refused") return options.tell(`Nothing was reset: ${frame.reason}.`);
@@ -487,21 +539,23 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   });
 
   const client = createConnection({
-    http: link.http, openClientSocket: link.openSocket,
+    http: link.http, timers, openClientSocket: link.openSocket,
     session, connection, receipts, localDraft, localStatus, show, navigation, hostMessages,
     tabLifecycle: tab,
     composerPresented: () => feed.surface() === "chat",
     onSocketClosed: () => {
       stopDecision = undefined;
       failed.socketClosed();
+      projectFeed.disconnected();
+      agentProjects.disconnected();
       for (const [path, wait] of fileRequests) { fileRequests.delete(path); wait.settle(undefined); }
       settlePrompts(undefined);
       promptMode = undefined;
       if (starting) startFailed(messageText("launch.connection-lost"));
     },
     onDisconnected: noop,
-    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...settingsFrames]),
-    agentsListeners: { emit: snapshot => { history = snapshot; changed(); } },
+    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...settingsFrames]),
+    agentsListeners: { emit: snapshot => agentProjects.receiveOwn(snapshot) },
     overviewListeners: {
       emit: () => {
         // A project without an open chat gets no view, only its list. Here the
@@ -570,6 +624,9 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     start: () => tab.startAuthorized(),
     connection: connectionState,
     overview: () => connection.lastOverviewSnapshot,
+    projects: projectFeed.state,
+    agentProjects,
+    branch: branch.text,
     cards: () => connection.lastOverviewSnapshot?.cards ?? [],
     messages: messages.entries,
     emptyText: () => emptyText,
@@ -608,11 +665,11 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       navigation.request(chatId);
       commands.postToHost({ command: "overview/select-child", chatId, childId });
     },
-    history: () => history,
+    history: () => agentProjects.own().snapshot,
     projectCommand: (command, extra = {}) => {
       const post = (): void => { commands.postToHost({ command, ...extra }); };
       if (refusedOffline(command, post)) return false;
-      post();
+      if (agentProjects.passesOwn(command, extra)) post();
       return true;
     },
     dismiss(message) {
@@ -637,10 +694,12 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     failed,
     uncertain: () => uncertain,
     interacted: acks.interacted,
+    resumed: tab.resumed,
     dispose() {
       disposed = true;
-      connection.reconnect?.dispose();
-      connection.socket?.close();
+      agentProjects.dispose();
+      branch.dispose();
+      return client.release(project.projectId);
     },
   };
 }

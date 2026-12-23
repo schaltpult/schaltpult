@@ -5,7 +5,6 @@
 // native coordinator stays the native owner — this module never clones it.
 
 import type { ChatHeaderView } from "../wire/protocol.js";
-import { provisionalBinding } from "../connection/sessionBinding.js";
 import {
   BROWSER_EMPTY_BODY,
   BROWSER_ROOTS_ACTIONS,
@@ -14,15 +13,13 @@ import {
   headerForRoot,
   type RootFacts,
 } from "../agentOverview/rootsProjection.js";
-import { disambiguateDirectories, pendingRequestKindsOf, resolveTitle } from "../agentOverview/projection.js";
+import { disambiguateDirectories, resolveTitle } from "../agentOverview/projection.js";
 import type { CardConfirmation, ChildRowSummary, OverviewPermittedAction, OverviewSelection, OverviewSnapshot } from "../agentOverview/contract.js";
 import type { RootAttentionInput, RequestOwner } from "../subagents/attention.js";
 import { attentionDescendantsOf, descendantSummaryOf } from "../agentOverview/childRows.js";
 import type { ProjectRuntime } from "./projectTypes.js";
+import { browserDetailFor, sharedRootFacts } from "./rootChatFacts.js";
 import { createReadStates, type FirstUnseenChange, type ReadStates } from "./readState.js";
-
-/** The browser's truthful signing-in detail — never a terminal instruction. */
-const BROWSER_SIGNING_IN_DETAIL = "Open this conversation to sign in.";
 
 export type RootsPresentationDeps = {
   runtime: Pick<ProjectRuntime, "application" | "titles"> & Partial<Pick<ProjectRuntime, "stores">>;
@@ -102,54 +99,13 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
   const childKey = (chatId: string, childId: string): string => `${chatId}\u0000${childId}`;
 
   function rootFacts(): RootFacts[] {
-    const application = deps.runtime.application();
-    if (application === undefined) return [];
-    const titles = deps.runtime.titles();
-    return application.facts.all().flatMap((facts) => {
-      const entry = application.registry.get(facts.chatId);
-      if (entry === undefined) return [];
-      const state = entry.chat.state();
-      // Child-owned cards never claim the root issued them.
-      const pendingRequests = pendingRequestKindsOf(
-        facts.pendingInteractions,
-        () => entry.chat.pendingInteractions(),
-      );
-      const userTitle = titles.titleOf(entry.chatId);
+    return sharedRootFacts(deps.runtime, deps.displayNameFor).map(({ entry, facts }) => {
       const root: RootFacts = {
-        chatId: entry.chatId,
-        agentName: entry.agentName,
-        agentDisplayName: deps.displayNameFor?.(entry.agentName) ?? entry.agentName,
-        cwd: entry.cwd,
-        lifecycle: state.lifecycle,
-        turn: state.turn,
-        binding: state.binding ?? provisionalBinding(),
-        // The shared first-send fact rides onStateChange to every connection.
-        creatingSession: facts.state?.creatingSession ?? false,
+        ...facts,
         stopping: stopping.has(entry.chatId),
-        pendingRequests,
-        ...(userTitle !== undefined ? { userTitle } : {}),
-        ...(facts.sessionTitle !== undefined ? { sessionTitle: facts.sessionTitle } : {}),
-        pinned: state.sessionId !== undefined && deps.runtime.stores?.().recorder.isPinned?.(entry.agentName, entry.cwd, state.sessionId) === true,
-        ordinal: facts.ordinal,
         unread: readStates.unread(entry.chatId),
         // Only the per-connection boolean crosses this boundary.
         hasDraft: deps.hasDraft?.(entry.chatId) ?? false,
-        queued: entry.chat.queuedProjection().count,
-        background: state.background.length,
-        ...(facts.health?.state === "possibly-stalled"
-          ? {
-              health: {
-                state: "possibly-stalled" as const,
-                thresholdSeconds: facts.health.thresholdSeconds,
-                secondsSinceProgress: facts.health.secondsSinceProgress,
-                dismissed: facts.healthDismissed === true,
-                generation: state.turnIdentity?.status === "active" ? state.turnIdentity.generation : 0,
-                turnToken: state.turnIdentity?.status === "active" ? state.turnIdentity.turnToken : 0,
-              },
-            }
-          : {}),
-        ...(state.lastActivityAt !== undefined ? { lastActivityAt: state.lastActivityAt } : {}),
-        ...(state.sessionId !== undefined ? { sessionId: state.sessionId } : {}),
       };
       // A per-root callback narrows the hint set to commands that are
       // live for this root. A hint is presentation only — the command
@@ -164,14 +120,14 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
       // next-input and the counts line reach a child owner.
       const descendantSummary = descendantSummaryOf(children);
       const identity = entry.chat.connectionIdentity();
-      return [{
+      return {
         ...root,
         permittedActions: permitted,
         generation: identity?.generation ?? 0,
         ...(children.length > 0 ? { children } : {}),
         ...(descendantSummary !== undefined ? { descendantSummary } : {}),
         ...(children.length > 0 ? { descendants: attentionDescendantsOf(children) } : {}),
-      }];
+      };
     });
   }
 
@@ -193,9 +149,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
         selection: deps.selection?.() ?? { t: "none" },
         confirmations: deps.confirmations?.(),
         emptyBody: BROWSER_EMPTY_BODY,
-        // The browser signed-in conversation is in this page, not a terminal.
-        detailFor: (root, detail) =>
-          root.lifecycle.phase === "authenticating" ? BROWSER_SIGNING_IN_DETAIL : detail,
+        detailFor: browserDetailFor,
       }),
       // The browser authority refuses overview/child-cancel, so the
       // shared renderer must not build a row control that can never act.

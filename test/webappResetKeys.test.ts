@@ -24,11 +24,13 @@ describe("web app reset keys", () => {
     assert.deepEqual([...RESET_LOCAL_STORAGE_KEYS].sort(), [
       "schaltpult.composerHeight", "schaltpult.density", "schaltpult.displayModes",
       "schaltpult.notifications",
+      "schaltpult.otherSubagents",
       "schaltpult.theme", "schaltpult.theme.dark", "schaltpult.theme.light",
     ]);
     assert.deepEqual([...RESET_SESSION_STORAGE_KEYS].sort(), [
-      "schaltpult.files.v1", "schaltpult.lastChat", "schaltpult.lastProject", "schaltpult.pendingActions",
+      "schaltpult.collapsedProjects", "schaltpult.files.v1", "schaltpult.inputRound", "schaltpult.lastChat", "schaltpult.lastProject", "schaltpult.pendingActions",
       "schaltpult.resume", "schaltpult.shell.agentsHeight", "schaltpult.shell.drawer", "schaltpult.shell.railWidth",
+      "schaltpult.switchTarget",
     ]);
   });
 

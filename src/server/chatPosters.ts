@@ -9,7 +9,7 @@ import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import { draftKind } from "../application/byteOwnership.js";
 import { projectQueuedPrompts, sendNowFactsOf } from "../presentation/chatSemantics.js";
 import { turnHealthFrame } from "../presentation/turnHealth.js";
-import { deliveryStatusKey, raiseDeliverySending, raiseDeliveryUncertain } from "../messages/deliveryMessages.js";
+import { deliveryStatusKey, raiseDeliverySending, raiseDeliveryUncertain, turnShowsWork } from "../messages/deliveryMessages.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { ConnectionState } from "./connectionState.js";
 import type { ProjectRuntime } from "./projectTypes.js";
@@ -147,8 +147,8 @@ export function createChatPosters(ctx: ChatPostersCtx) {
       rejected: projectRejected(records),
     });
     // The push is the authority for this tab's receipt line (4C): an accepted
-    // record still shows `Sending…`, an uncertain one its count, and neither
-    // survives an acknowledged action.
+    // record still shows `Sending…` until the agent works on it, an uncertain one
+    // its count, and neither survives an acknowledged action.
     const sink = statusSinkFor(projectId);
     if (sink !== undefined && conn.focusedChatId !== "") {
       const key = deliveryStatusKey(tabId, conn.focusedChatId);
@@ -157,7 +157,9 @@ export function createChatPosters(ctx: ChatPostersCtx) {
         record.identity.chatId === conn.focusedChatId
         && record.outcome === "accepted"
         && !application.service.isQueuedSubmission(record.identity.chatId, record.actionId)).length;
-      if (accepted > 0) raiseDeliverySending(sink, key, conn.focusedChatId, tabId);
+      const chat = application.registry.get(conn.focusedChatId)?.chat;
+      const working = chat !== undefined && turnShowsWork(chat.snapshot().items, chat.state().turn.phase !== "idle");
+      if (accepted > 0 && !working) raiseDeliverySending(sink, key, conn.focusedChatId, tabId);
       else {
         // A live uncertain record and an uncertain tombstone each count once.
         const count = uncertainCount(records, conn.focusedChatId)

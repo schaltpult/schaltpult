@@ -8,6 +8,13 @@ import { encodeFilesHint } from "../src/webapp/filesState.js";
 import { createFilesView, type FilesFrame, type FilesView, type FilesViewHandlers } from "../src/webapp/filesView.js";
 import { minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
 
+/** The storage keeps one hint per project; these tests store one. */
+function onlyHint(storage: { get(key: string): string | undefined }): unknown {
+  const hints = JSON.parse(storage.get(FILES_HINT_KEY)!) as unknown[];
+  assert.equal(hints.length, 1);
+  return hints[0];
+}
+
 type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
 type Calls = {
@@ -57,7 +64,7 @@ function mount(options: {
   };
   const projectId = options.projectId === undefined ? "project-1" : options.projectId;
   if (options.hint !== undefined && projectId !== null) {
-    storage.set(FILES_HINT_KEY, encodeFilesHint({
+    storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
       v: FILES_HINT_VERSION,
       projectId,
       selectedPath: null,
@@ -67,7 +74,7 @@ function mount(options: {
       scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
       filesWidth: 360,
       ...options.hint,
-    }));
+    })}]`);
   }
   const handlers: FilesViewHandlers = {
     onList: (path) => calls.lists.push(path),
@@ -435,7 +442,7 @@ describe("files view controls (53-03)", () => {
     assert.equal(rowNamed(h.root, "b.txt")!.getAttribute("aria-selected"), "true", "the highlight moves");
     assert.equal(rowNamed(h.root, "a.txt")!.getAttribute("aria-selected"), null);
     assert.deepEqual(h.calls.reads, [["a.txt", undefined]], "Space never opens a file");
-    assert.equal((JSON.parse(h.storage.get(FILES_HINT_KEY)!) as { selectedPath: string }).selectedPath, "b.txt");
+    assert.equal((onlyHint(h.storage) as { selectedPath: string }).selectedPath, "b.txt");
   });
 
   it("keeps the focused row across a tree re-render (53-WR-04)", () => {
@@ -473,7 +480,7 @@ describe("files view controls (53-03)", () => {
 describe("files view hint (53-03)", () => {
   it("never clobbers a stored hint before a project is bound (53-CR-01)", () => {
     const storage = new Map<string, string>();
-    storage.set(FILES_HINT_KEY, encodeFilesHint({
+    storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
       v: FILES_HINT_VERSION,
       projectId: "project-1",
       selectedPath: "src/main.ts",
@@ -482,16 +489,16 @@ describe("files view hint (53-03)", () => {
       hidden: true,
       scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
       filesWidth: 420,
-    }));
+    })}]`);
     const h = mount({ projectId: null, storage });
     assert.equal(
-      (JSON.parse(storage.get(FILES_HINT_KEY)!) as { projectId: string | null }).projectId,
+      (onlyHint(storage) as { projectId: string | null }).projectId,
       "project-1",
       "mounting unbound must not write a default hint over the tab's real one",
     );
 
     h.view.setProject("project-1");
-    const stored = JSON.parse(storage.get(FILES_HINT_KEY)!) as { projectId: string; wrap: boolean; filesWidth: number };
+    const stored = onlyHint(storage) as { projectId: string; wrap: boolean; filesWidth: number };
     assert.equal(stored.projectId, "project-1");
     assert.equal(stored.wrap, true);
     assert.equal(stored.filesWidth, 420);
@@ -527,19 +534,19 @@ describe("files view hint (53-03)", () => {
     byId(h.root, "files-wrap-toggle")!.click();
 
     const raw = h.storage.get(FILES_HINT_KEY)!;
-    assert.deepEqual(Object.keys(JSON.parse(raw) as Record<string, unknown>).sort(), [
+    assert.deepEqual(Object.keys(onlyHint(h.storage) as Record<string, unknown>).sort(), [
       "expandedDirs", "filesWidth", "hidden", "projectId", "scroll", "selectedPath", "v", "wrap",
     ]);
     assert.equal(raw.includes("SECRET FILE BODY"), false);
     assert.equal(raw.includes("files-body"), false);
-    assert.equal((JSON.parse(raw) as { selectedPath: string }).selectedPath, "a.txt");
+    assert.equal((onlyHint(h.storage) as { selectedPath: string }).selectedPath, "a.txt");
   });
 
   it("drops a stored path whose restore is refused, on both panes", () => {
     const h = mount({ hint: { selectedPath: "gone.ts", expandedDirs: ["gone"] } });
     h.view.update({ t: "files/refused", projectId: "project-1", request: "read", path: "gone.ts", reason: "missing" });
     h.view.update({ t: "files/refused", projectId: "project-1", request: "list", path: "gone", reason: "missing" });
-    const stored = JSON.parse(h.storage.get(FILES_HINT_KEY)!) as { selectedPath: string | null; expandedDirs: string[] };
+    const stored = onlyHint(h.storage) as { selectedPath: string | null; expandedDirs: string[] };
     assert.equal(stored.selectedPath, null);
     assert.deepEqual(stored.expandedDirs, []);
   });
@@ -548,7 +555,7 @@ describe("files view hint (53-03)", () => {
     const h = mount({ hint: { filesWidth: 480 }, viewportWidth: 900, railWidth: 300 });
     h.view.setOpen(false);
     assert.equal(h.storage.has(FILES_HINT_KEY), true);
-    assert.equal((JSON.parse(h.storage.get(FILES_HINT_KEY)!) as { filesWidth: number }).filesWidth, 344);
+    assert.equal((onlyHint(h.storage) as { filesWidth: number }).filesWidth, 344);
   });
 
   it("renders nothing from the hint until the answers arrive", () => {
@@ -566,11 +573,11 @@ describe("files view hint (53-03)", () => {
     byId(h.root, "files-content-scroll")!.scrollTop = 120;
     byId(h.root, "files-content-scroll")!.scrollLeft = 7;
     byId(h.root, "files-tree")!.dispatch("scrollend", {});
-    assert.deepEqual((JSON.parse(h.storage.get(FILES_HINT_KEY)!) as { scroll: unknown }).scroll,
+    assert.deepEqual((onlyHint(h.storage) as { scroll: unknown }).scroll,
       { treeTop: 42, contentTop: 120, contentLeft: 7 });
 
     assert.equal(h.view.setWidth(9_999, 1440, 300), 884);
-    assert.equal((JSON.parse(h.storage.get(FILES_HINT_KEY)!) as { filesWidth: number }).filesWidth, 884);
+    assert.equal((onlyHint(h.storage) as { filesWidth: number }).filesWidth, 884);
   });
 
   it("restores the hint's scroll offsets after the first render (53-WR-12)", () => {
@@ -586,7 +593,7 @@ describe("files view hint (53-03)", () => {
 
   it("keeps a hint's selection while closed and re-reads it on refresh (53-WR-12)", () => {
     const storage = new Map<string, string>();
-    storage.set(FILES_HINT_KEY, encodeFilesHint({
+    storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
       v: FILES_HINT_VERSION,
       projectId: "project-2",
       selectedPath: "a.txt",
@@ -595,10 +602,10 @@ describe("files view hint (53-03)", () => {
       hidden: false,
       scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
       filesWidth: 360,
-    }));
+    })}]`);
     const h = mount({ projectId: null, storage });
     h.view.setProject("project-2");
-    assert.equal((JSON.parse(storage.get(FILES_HINT_KEY)!) as { selectedPath: string | null }).selectedPath, "a.txt");
+    assert.equal((onlyHint(storage) as { selectedPath: string | null }).selectedPath, "a.txt");
     assert.deepEqual(h.calls.reads, [], "a closed region issues no read");
 
     h.view.refresh();
@@ -620,10 +627,9 @@ describe("files view project switch (53-05)", () => {
     assert.deepEqual(rowsOf(h.root), [], "old rows are discarded");
     assert.equal(byId(h.root, "files-content")!.dataset.outcome, "none");
     assert.equal(h.calls.lists.length, listsBefore + 1, "the new project is re-listed once");
-    const hint = JSON.parse(h.storage.get(FILES_HINT_KEY)!) as { projectId: string; selectedPath: string | null };
-    assert.equal(hint.projectId, "project-2");
-    assert.equal(hint.selectedPath, null, "the old selection is discarded");
-    assert.equal(h.storage.get(FILES_HINT_KEY)!.includes("a-only.txt"), false);
+    const hints = JSON.parse(h.storage.get(FILES_HINT_KEY)!) as Array<{ projectId: string; selectedPath: string | null }>;
+    assert.equal(hints.find(hint => hint.projectId === "project-2")?.selectedPath, null, "the old selection is not taken over");
+    assert.equal(hints.find(hint => hint.projectId === "project-1")?.selectedPath, "a-only.txt", "the old project keeps its own");
 
     h.view.update(listing([{ name: "b-only.txt", kind: "file" }]));
     assert.notEqual(rowNamed(h.root, "b-only.txt"), undefined);
@@ -643,7 +649,7 @@ describe("files view project switch (53-05)", () => {
     const h = mount({ projectId: "project-1" });
     h.view.setOpen(true);
     h.calls.lists.length = 0;
-    h.storage.set(FILES_HINT_KEY, encodeFilesHint({
+    h.storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
       v: FILES_HINT_VERSION,
       projectId: "project-2",
       selectedPath: "lib/a.ts",
@@ -652,7 +658,7 @@ describe("files view project switch (53-05)", () => {
       hidden: false,
       scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
       filesWidth: 360,
-    }));
+    })}]`);
     h.view.setProject("project-2");
     assert.deepEqual(h.calls.lists, ["", "src", "src/nested", "lib"], "every expanded folder and ancestor exactly once");
     assert.deepEqual(h.calls.reads, [["lib/a.ts", undefined]]);
@@ -661,7 +667,7 @@ describe("files view project switch (53-05)", () => {
   it("requests nothing on a project switch while the region is closed", () => {
     const h = mount({ projectId: "project-1" });
     h.calls.lists.length = 0;
-    h.storage.set(FILES_HINT_KEY, encodeFilesHint({
+    h.storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
       v: FILES_HINT_VERSION,
       projectId: "project-2",
       selectedPath: "lib/a.ts",
@@ -670,7 +676,7 @@ describe("files view project switch (53-05)", () => {
       hidden: false,
       scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
       filesWidth: 360,
-    }));
+    })}]`);
     h.view.setProject("project-2");
     assert.deepEqual(h.calls.lists, [], "a closed region lists nothing");
     assert.deepEqual(h.calls.reads, [], "a closed region reads nothing");

@@ -70,6 +70,21 @@ export function createStopResume(ctx: StopResumeCtx) {
     ensureFactsSubscribed, ensureAuthSubscribed, recordLaunchOutcome, stopConsequences,
   } = ctx;
 
+  /** Show one child of a chat this connection just presented. A child that is
+   * gone keeps the root and says so; it is never a silent redirect. */
+  function restoreChild(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string): void {
+    const entry = application.registry.get(chatId);
+    if (entry === undefined) return;
+    const tree = entry.chat.subagentTree();
+    const row = tree === undefined ? undefined : flattenSubagentRows(tree).find(candidate => candidate.childId === childId);
+    const node = entry.chat.childNodes().find(candidate => candidate.childId === childId);
+    if (row !== undefined && node !== undefined) {
+      presentChild(runtime, application, chatId, childId, "defer", true);
+    } else {
+      send(noticeFrame("child.recovery", { text: composeChildRecovery({ kind: "unreachable" }) }, { chatId, tone: "warning" }));
+    }
+  }
+
   /** Rehydrate the tab's surface after a resume. A launch
    * outcome is consumed first, then the recorded surface: an ended root is
    * named and never replaced, a still-valid consent is re-posted, and a
@@ -130,20 +145,8 @@ export function createStopResume(ctx: StopResumeCtx) {
       if (mountedChatId === surface.chatId) presentResumedChat(runtime, application, surface.chatId);
       else presentLiveChat(runtime, application, surface.chatId);
       // The child scope is restored from this tab's
-      // host surface, revalidated against the live/retained tree. A child that
-      // is gone keeps the root and says so; it is never a silent redirect.
-      const childId = surface.childId;
-      if (childId !== undefined) {
-        const entry = application.registry.get(surface.chatId)!;
-        const tree = entry.chat.subagentTree();
-        const row = tree === undefined ? undefined : flattenSubagentRows(tree).find(candidate => candidate.childId === childId);
-        const node = entry.chat.childNodes().find(candidate => candidate.childId === childId);
-        if (row !== undefined && node !== undefined) {
-          presentChild(runtime, application, surface.chatId, childId, "defer", true);
-        } else {
-          send(noticeFrame("child.recovery", { text: composeChildRecovery({ kind: "unreachable" }) }, { chatId: surface.chatId, tone: "warning" }));
-        }
-      }
+      // host surface, revalidated against the live/retained tree.
+      if (surface.childId !== undefined) restoreChild(runtime, application, surface.chatId, surface.childId);
       return;
     }
     if (surface.kind === "stopped" && surface.seen === true) {
@@ -359,5 +362,5 @@ export function createStopResume(ctx: StopResumeCtx) {
     }
   }
 
-  return { resumeSurface, startGranted, applyStopOutcome };
+  return { resumeSurface, restoreChild, startGranted, applyStopOutcome };
 }

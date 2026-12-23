@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import { Terminal, type IBufferCell } from "@xterm/headless";
-import { DEMO_AGENT, FOCUS_ASPECT, PROJECT_NAME, VIEWPORT, saveFocus, saveShot, writeDemoProject, type Box, type Scheme, type ShotCollection } from "./shared";
+import { DEMO_AGENT, FOCUS_ASPECT, OTHER_PROJECT_NAME, PROJECT_NAME, OTHER_PROMPT, VIEWPORT, saveFocus, saveShot, writeDemoProject, type Box, type Scheme, type ShotCollection } from "./shared";
 
 // 25 px gives a letter of exactly 15 px; Chromium rounds other widths.
 const COLUMNS = 124;
@@ -34,10 +34,11 @@ const PALETTES: Record<Scheme, { fg: string; bg: string; ansi: readonly string[]
 
 export const KEYS = {
   enter: "\r", ctrlC: "\x03", escape: "\x1b", tab: "\t", end: "\x1b[F",
-  f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~",
+  f3: "\x1bOR", f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~", f7: "\x1b[18~",
 } as const;
 
 export type TuiGallerySession = {
+  readonly root: string;
   readonly page: Page;
   press(data: string): void;
   type(text: string, delayMs?: number): Promise<void>;
@@ -103,6 +104,33 @@ export async function captureTui(session: TuiGallerySession, collection: ShotCol
   } finally {
     await session.page.evaluate(() => { document.getElementById("screen")!.style.clipPath = ""; });
   }
+}
+
+/** Open a second project and leave its agent waiting for an answer. */
+export async function openOtherProject(session: TuiGallerySession): Promise<void> {
+  const { press, type, waitFor, click } = session;
+  const directory = join(session.root, OTHER_PROJECT_NAME);
+  await writeDemoProject(directory);
+  press(KEYS.f3);
+  await waitFor("Another directory…");
+  await click("Another directory…");
+  await waitFor("Open another directory…");
+  await click("Open another directory…");
+  await waitFor("Absolute path");
+  await type(directory, 0);
+  press(KEYS.enter);
+  await waitFor(new RegExp(`^${OTHER_PROJECT_NAME} ▾`));
+  await waitFor("+ Demo Agent");
+  press(KEYS.f4);
+  await waitFor(/Start a new chat with[\s\S]*Demo Agent/);
+  await click("Demo Agent");
+  await waitFor("Allow and start");
+  await pause(500); // the question ignores an early answer
+  await click("Allow and start");
+  await waitFor(/Ready \|/);
+  await type(OTHER_PROMPT, 0);
+  press(KEYS.enter);
+  await waitFor("Always allow edits");
 }
 
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -267,7 +295,7 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       emulator.buffer.active.getLine(emulator.buffer.active.viewportY + row)?.translateToString(true) ?? "");
     const text = (): string => lines().join("\n");
     const session: TuiGallerySession = {
-      page, text, dispose,
+      page, root, text, dispose,
       cell: (column, row) => ({ x: left + (column + 0.5) * CELL.width, y: top + (row + 0.5) * CELL.height }),
       press: data => { program.stdin.write(data); },
       async type(value, delayMs = 0) {

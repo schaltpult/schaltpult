@@ -14,6 +14,7 @@ import type { ShellFrameHandler } from "./frameHandler.js";
 import { SOCKET_OPEN, type ClientHttp, type ClientResponse, type ClientSocket, type ClientTimers, type KeyValueStore, type SurfaceState } from "./ports.js";
 import { parseFragment } from "./cloneBootstrap.js";
 import { createReconnect, type ConnectionState, type Reconnect } from "./reconnect.js";
+import type { SwitchTarget } from "./switchTarget.js";
 import { readResumeToken, writeResumeToken } from "./resumeToken.js";
 import { LOCAL_KEYS } from "./localMessages.js";
 import { localDeliveryKey, raiseTicketStatus, type StatusSink } from "../messages/deliveryMessages.js";
@@ -48,6 +49,15 @@ export type TabLifecycleFeatureCtx = {
   readonly localDraft: ReturnType<typeof createLocalDraft>;
   /** The request this document was opened with (`?project=`). */
   readonly bootProjectHint: string | null;
+  /** A connection is authorized; `features` is what its server offers. */
+  onAuthorized?(ws: ClientSocket, features: readonly string[]): void;
+  /** The server got the handshake that binds this connection to the project:
+   * commands about the project count from here on, and not earlier. */
+  onAttached?(): void;
+  /** What the app before this one knew; asked again only when the server refuses. */
+  readonly passwordLogin?: boolean;
+  /** Where a switch of project sent this document. */
+  readonly switchTarget?: SwitchTarget;
   readonly lastChatKey: string;
   readonly lastProjectKey: string;
   readonly session: Pick<ViewSessionState, "selection" | "currentChatId" | "restoring">;
@@ -106,6 +116,8 @@ export type TabLifecycleFeature = {
   freshBootstrap(): boolean;
   /** This connection's own tabId, advertised in its `session/status` frame. */
   ownTabId(): string | undefined;
+  /** The server still had what this client left in the project. */
+  resumed(): boolean;
 };
 
 export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifecycleFeature {
@@ -124,12 +136,21 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
   let freshBootstrap = false;
   /** This connection's own tabId, advertised in its `session/status` frame. */
   let ownTabId: string | undefined;
+  let resumed = false;
+  /** Names the chat to show once; later connections go on with the mounted one. */
+  let openNext = ctx.switchTarget;
+  function openFields(projectId: string): Record<string, unknown> {
+    const target = openNext;
+    openNext = undefined;
+    if (target?.projectId !== projectId || target.chatId === undefined) return {};
+    return { openChatId: target.chatId, ...(target.childId === undefined ? {} : { openChildId: target.childId }) };
+  }
   /** The initial document's fragment and clone ticket. A reconnect is
    * the same document and must never replay either. */
   let bootFragment: ReturnType<typeof parseFragment> = { kind: "none" };
   let pendingCloneTicket: string | undefined;
   /** Server capability from `GET /api/session`; false until advertised. */
-  let passwordLoginAvailable = false;
+  let passwordLoginAvailable = ctx.passwordLogin === true;
 
   async function refreshLoginMethods(response: ClientResponse): Promise<void> {
     try {
@@ -169,15 +190,18 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     try { chatHint = JSON.parse(sessionStorage.getItem(LAST_CHAT_KEY) ?? "") as typeof chatHint; } catch { chatHint = undefined; }
     // The project hint is authoritative; a chat payload carrying a project id is
     // the fallback for tabs written before the project hint existed.
-    const projectId = typeof projectHint?.projectId === "string"
-      ? projectHint.projectId
+    // A switch of project outranks both: it is where the user wants to be.
+    const target = ctx.switchTarget;
+    const projectId = target !== undefined ? target.projectId
+      : typeof projectHint?.projectId === "string" ? projectHint.projectId
       : typeof chatHint?.projectId === "string" ? chatHint.projectId : undefined;
     if (projectId === undefined) {
       if (chatHint !== undefined) clearStoredChat();
       return;
     }
-    const chatId = typeof chatHint?.chatId === "string" ? chatHint.chatId : undefined;
-    ctx.session.restoring = chatId !== undefined;
+    const token = readResumeToken(sessionStorage, projectId);
+    const chatId = target === undefined && typeof chatHint?.chatId === "string" ? chatHint.chatId : undefined;
+    ctx.session.restoring = chatId !== undefined || target?.chatId !== undefined || (target !== undefined && token !== undefined);
     if (ctx.session.restoring) ctx.setDisplay("loading");
     try {
       const response = await ctx.http("/api/projects/open", { method: "POST", json: { projectId } });
@@ -204,7 +228,6 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       // The stored token, when present, is the resume authority;
       // restoreChatId stays as the selection fallback for an unknown token. The
       // handshake is sent even without either one: it binds this connection.
-      const token = readResumeToken(sessionStorage, record.projectId);
       const socket = ctx.socket();
       if (socket && socket.readyState === SOCKET_OPEN) {
         // Do NOT mount the chat shell optimistically: the host confirms a live
@@ -212,10 +235,12 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
         const envelope: Record<string, unknown> = { command: "webview/ready", projectId: record.projectId };
         if (chatId !== undefined) envelope.restoreChatId = chatId;
         if (token !== undefined) envelope.resumeToken = token;
+        Object.assign(envelope, openFields(record.projectId));
         // A reload is not a request for the project's latest chat — a
         // token-only handshake that resolves fresh restores the launcher.
         envelope.reloadRestore = true;
         socket.send(JSON.stringify(envelope));
+        ctx.onAttached?.();
       } else {
         ctx.session.restoring = false;
       }
@@ -233,12 +258,13 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
   function sendReady(ws: ClientSocket): void {
     const selection = ctx.session.selection;
     if (selection.kind !== "present" || ws.readyState !== SOCKET_OPEN) return;
-    const envelope: Record<string, unknown> = { command: "webview/ready", projectId: selection.projectId };
+    const envelope: Record<string, unknown> = { command: "webview/ready", projectId: selection.projectId, ...openFields(selection.projectId) };
     const token = readResumeToken(sessionStorage, selection.projectId);
     if (token !== undefined) envelope.resumeToken = token;
     const currentChatId = ctx.session.currentChatId;
     if (ctx.chatMounted() && currentChatId !== undefined) envelope.mountedChatId = currentChatId;
     ws.send(JSON.stringify(envelope));
+    ctx.onAttached?.();
   }
 
   async function start() {
@@ -344,6 +370,8 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     const tabId = "tabId" in data ? data.tabId : undefined;
     ownTabId = typeof tabId === "string" && tabId.length > 0 ? tabId : undefined;
     show("authorized");
+    const features: unknown = "features" in data ? data.features : undefined;
+    ctx.onAuthorized?.(ws, Array.isArray(features) ? features.filter((name): name is string => typeof name === "string") : []);
     // A clone tab presents its one-use ticket as the first
     // authoritative command and never restores a stored hint.
     if (pendingCloneTicket !== undefined) {
@@ -388,6 +416,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
   // overwrites the copied one.
   function handleResume(frame: Record<string, unknown>): void {
     const token = frame.token;
+    resumed = frame.status === "resumed";
     const selection = ctx.session.selection;
     if (typeof token === "string" && selection.kind === "present") {
       writeResumeToken(sessionStorage, selection.projectId, token);
@@ -475,5 +504,6 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     frames,
     freshBootstrap: () => freshBootstrap,
     ownTabId: () => ownTabId,
+    resumed: () => resumed,
   };
 }

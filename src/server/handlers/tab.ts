@@ -44,6 +44,7 @@ export type ClonePayload = {
 export const TAB_COMMANDS = [
   "tab/duplicate",
   "tab/clone",
+  "tab/release",
   "webview/ready",
 ] as const;
 
@@ -81,6 +82,10 @@ export type TabHandlersCtx = {
   consentMessage(runtime: ProjectRuntime, pending: ConsentPending): HostMessage & { t: "view"; view: "consent" };
   postReceipts(): void;
   resumeSurface(runtime: ProjectRuntime, application: ChatApplication | undefined, mountedChatId: string | undefined): void;
+  /** Show a child of the chat just presented, or say that it is gone. */
+  restoreChild(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string): void;
+  /** End this connection now: what it owned is free before the socket closes. */
+  release(): void;
   headerOf(chatId: string): ChatHeaderView | null;
   cachedOptionsFor(runtime: ProjectRuntime | undefined, chatId: string): SessionOptionsView | undefined;
   cachedCommandsFor(runtime: ProjectRuntime | undefined, chatId: string): SlashCommandView[] | undefined;
@@ -141,6 +146,28 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
         ctx.state.pendingResumeToken = undefined;
       }
     }
+    const openChatId = typeof envelope.openChatId === "string" ? envelope.openChatId : undefined;
+    if (openChatId === undefined) return presentAfterBind(authorized, envelope, resolution);
+    // The chat the user chose comes instead of the one this tab showed last:
+    // showing that one first could mark it read.
+    const runtime = ctx.state.boundProjectId === wantedProject && wantedProject !== null ? ctx.deps.projects.get(wantedProject) : undefined;
+    const application = runtime?.application();
+    if (runtime !== undefined && application?.registry.get(openChatId) !== undefined) {
+      ctx.presentLiveChat(runtime, application, openChatId);
+      if (typeof envelope.openChildId === "string") ctx.restoreChild(runtime, application, openChatId, envelope.openChildId);
+      if (resolution?.resumed === true) ctx.postReceipts();
+      return;
+    }
+    presentAfterBind(authorized, envelope, resolution);
+    ctx.post(noticeFrame("restore.origin-gone"));
+  }
+
+  /** What a connection shows that names no chat to open. */
+  function presentAfterBind(
+    authorized: Extract<TabAuthorized, { command: "webview/ready" }>,
+    envelope: Record<string, unknown>,
+    resolution: { resumed: boolean } | undefined,
+  ): void {
     // A resumed context presents its own live selection first
     // (the refresh path). A selection that is no longer live presents no
     // other root — the ended surface belongs to a later plan.
@@ -312,6 +339,10 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
           ctx.log.error(`channel: clone ticket mint failed (${error instanceof Error ? error.message : String(error)})`);
           ctx.send({ t: "tab/clone-result", outcome: "failed", reason: "mint-failed" });
         }
+        return;
+      }
+      case "tab/release": {
+        ctx.release();
         return;
       }
       case "tab/clone": {

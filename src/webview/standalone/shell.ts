@@ -16,8 +16,6 @@ export const STANDALONE_SHELL_STYLES = `
   #duplicate-tab { white-space: nowrap; }
   #duplicate-tab .duplicate-label { display: none; }
   #project-message[data-result="refused"], #stop-ended { color: var(--vscode-inputValidation-errorBorder); }
-  #project-message[data-result="locked"] { color: var(--vscode-list-warningForeground); }
-  #project-form-lock { margin: 0; font-size: 12px; line-height: 1.4; color: var(--vscode-descriptionForeground); }
   #directory:disabled, #select-project:disabled { opacity: .6; cursor: not-allowed; }
   /* 45-09 (G-45-2): the drawer declares its own body tier so host-projected
      copy renders at the UI-SPEC 14px/1.5 instead of the UA 16px/normal. */
@@ -318,6 +316,10 @@ export const SHELL_STYLES = `
     box-shadow: var(--acp-shadow-1); }
   #shell-identity { display: flex; gap: var(--acp-2); min-width: 0; flex: 1 1 auto; align-items: center; }
   #shell-project-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #shell-project-branch { display: inline-flex; align-items: center; gap: var(--acp-1); min-width: 0; font-size: var(--acp-text-sm); color: var(--acp-text-2); }
+  #shell-project-branch[hidden] { display: none; }
+  #shell-project-branch svg { flex: none; }
+  #shell-project-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #shell-header-actions { display: flex; align-items: center; gap: var(--acp-2); flex: none; position: relative; }
   .header-more-menu {
     position: absolute; inset-block-start: calc(100% + var(--acp-2)); inset-inline-end: 0;
@@ -500,6 +502,7 @@ export const SHELL_STYLES = `
   #running-search-input { flex: 1 1 auto; min-width: 0; }
   #running-search-status { margin: 0 var(--acp-2); font-size: 12px; color: var(--vscode-descriptionForeground); }
   #running-search-results { display: grid; gap: var(--acp-1); padding: var(--acp-1); overflow-y: auto; min-height: 0; }
+  #running-region[data-searching="true"] .overview-groups.grouped,
   #running-region[data-searching="true"] .overview-list,
   #running-region[data-searching="true"] .overview-empty { display: none; }
   .search-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--acp-1) var(--acp-2);
@@ -593,7 +596,7 @@ export const SHELL_STYLES = `
     #shell-body[data-files="column"],
     #shell-body[data-files="takeover"] { grid-template-columns: minmax(0, 1fr); }
     #shell-body[data-files="takeover"] > #chat-region { display: flex; }
-    #shell-project-path { display: none; }
+    #shell-project-path, #shell-project-branch { display: none; }
     /* The rail collapses into the fixed bottom tab bar: no left strip. */
     #shell-rail[data-collapsed="true"] { display: contents; }
     #shell-rail[data-collapsed="true"] > #agents-region,
@@ -801,6 +804,45 @@ export const REFRESH_SHELL = `
     display: none;
   }
 
+  /* One group per project. Without another project the wrappers take no part
+     in the layout, and the pane is what it was with one project. */
+  .overview-groups:not(.grouped), .overview-groups:not(.grouped) .agent-group:not([hidden]),
+  .overview-groups:not(.grouped) .agent-group-own { display: contents; }
+  .overview-groups.grouped { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .overview-groups.grouped .overview-list { flex: none; overflow: visible; }
+  .agent-group[hidden], .agent-group-head[hidden], .agent-group-body[hidden] { display: none; }
+  .agent-group-head { display: flex; align-items: center; gap: var(--acp-1); padding: var(--acp-1) var(--acp-1) 0; }
+  .agent-group-toggle { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--acp-1); flex: 1 1 auto; min-width: 0; min-height: 28px; padding: 0 var(--acp-1); cursor: pointer; border-radius: var(--acp-radius-sm); font-size: var(--acp-text-sm); }
+  .agent-group-toggle:hover, .agent-group-new:hover { background: var(--acp-surface-3); }
+  .agent-group-toggle:focus-visible, .agent-group-new:focus-visible, .other-card a:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  .agent-group-toggle svg { flex: none; }
+  .agent-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .agent-group-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-group-hint { color: var(--acp-text-3); min-width: 0; flex-shrink: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-group-mark { flex: none; font-size: var(--acp-text-xs); color: var(--acp-text-2); border: 1px solid var(--acp-border); border-radius: var(--acp-radius-sm); padding: 0 var(--acp-1); }
+  .agent-group-state { flex: none; margin-inline-start: auto; font-size: var(--acp-text-xs); }
+  .agent-group-count { flex: none; color: var(--acp-text-2); font-size: var(--acp-text-xs); font-variant-numeric: tabular-nums; }
+  .agent-group-state[hidden] + .agent-group-count { margin-inline-start: auto; }
+  .agent-group-new { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; cursor: pointer; border-radius: var(--acp-radius-sm); color: var(--acp-text-2); }
+  .agent-group:not(.agent-group-open) .agent-group-body:not([hidden]) { display: flex; flex-direction: column; gap: calc(var(--acp-1) + var(--acp-gap)); padding: var(--acp-1); padding-inline-start: var(--acp-2); }
+  .agents-projects:not(.grouped), .agents-projects:not(.grouped) .agents-project,
+  .agents-projects:not(.grouped) .agents-project-body { display: contents; }
+  #agents-region > .region-body { display: flex; flex-direction: column; }
+  .agents-projects:not(.grouped) .agents { flex: 1 1 auto; height: auto; }
+  .agents-projects.grouped { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: var(--acp-1); }
+  .agents-projects.grouped .agents { height: auto; overflow: visible; }
+  .agents-projects.grouped .agents-list[role="tree"] { overflow: visible; }
+  /* The rows start below the name of their project, not below its arrow. */
+  .agents-projects.grouped .agents-project-body { padding-inline-start: var(--acp-4); }
+  .agents-project[hidden], .agents-project-body[hidden] { display: none; }
+  .agents-project-note { margin: 0; padding: var(--acp-1) var(--acp-2); font-size: var(--acp-text-sm); color: var(--acp-text-2); }
+  .agents-project-note[hidden] { display: none; }
+  .other-badges { display: contents; }
+  /* As tall as the same card in the open project, which ends with an empty row. */
+  #running-region .card.other-card { padding-bottom: calc(var(--acp-2) + var(--acp-row-y) + var(--acp-1)); }
+  .agent-group-stale { opacity: 0.6; }
+  .agent-group-stale a, .agent-group-new[aria-disabled="true"] { cursor: default; }
+
   @scope (.overview) {
     /* The empty state moves to the top of the region. */
     .overview-empty { order: -1; }
@@ -924,7 +966,7 @@ export const REFRESH_SHELL = `
     .overview-start { display: none; }
   }
   /* R2-6 (F12): "0 open" restates the empty state below it. */
-  .overview:has(.overview-empty:not(:empty)) .overview-counts { display: none; }
+  .overview:not(:has(.overview-groups.grouped)):has(.overview-empty:not(:empty)) .overview-counts { display: none; }
   /* R2-6 (F17): the snapshot's focused row is the keyboard owner, not a
      selection — no resting fill; hover and the real focus ring remain. */
   @scope (.agents) {

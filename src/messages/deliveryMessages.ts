@@ -14,7 +14,7 @@ import { raiseUnchecked } from "./boundary.js";
 import type { MessageCenter, RaiseOptions } from "./messageCenter.js";
 import type { UserMessage } from "./model.js";
 import type { MessageCode, MessageScope } from "./model.js";
-import type { Envelope } from "../timeline/types.js";
+import type { Envelope, TimelineItem } from "../timeline/types.js";
 
 /** A raise with a runtime code (the typed overloads cannot see a variable code). */
 export type RaiseStatus = (
@@ -105,6 +105,18 @@ export function provesTurnUnderWay(op: Envelope["op"], turnActive: boolean): boo
   if (op.kind !== "append") return false;
   if (op.item.type === "user") return false;
   return HOST_ROWS.has(op.item.type) ? turnActive : true;
+}
+
+/** The same for a client that comes back and saw no op: the running turn has a
+ * row after its prompt. */
+export function turnShowsWork(items: readonly TimelineItem[], turnActive: boolean): boolean {
+  if (!turnActive) return false;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.type === "user") return false;
+    if (provesTurnUnderWay({ kind: "append", item }, turnActive)) return true;
+  }
+  return false;
 }
 
 /** The host refused the submission: the text is still in the composer. */

@@ -1,6 +1,6 @@
 // 8G1: the runtime mirror of the compile-time tag guards. `chatMount.update`
 // owns 40 HostMessage tags (4F moved attachment-refused out and removed
-// paste-refused) and ignores the other 27; the fixture pins the full union. A
+// paste-refused) and ignores the other others; the fixture pins the full union. A
 // tag moved between the lists, dropped or duplicated fails here even when
 // someone edits the types without running tsc.
 import assert from "node:assert/strict";

@@ -2,13 +2,14 @@
 // (webapp.shot.ts, mobile.shot.ts): a temp demo project, agent catalog,
 // state dir and an authorized browser context with the theme preset and a
 // frozen clock. Run through `npm run screenshots:*`.
-import { expect, type Browser, type BrowserContext, type Cookie, type Page } from "@playwright/test";
+import { expect, type Browser, type BrowserContext, type Cookie, type Locator, type Page } from "@playwright/test";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startServerWith } from "../../test/browser/webapp/support/serverHarness";
-import { DEMO_AGENT, PROJECT_NAME, writeDemoProject, type Scheme, type Viewport } from "./shared";
+import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
+import { DEMO_AGENT, OTHER_PROJECT_NAME, PROJECT_NAME, OTHER_PROMPT, writeDemoProject, type Scheme, type Viewport } from "./shared";
 
 /** Shifts the server's wall clock to CLOCK_START (see fixedClock.mjs). */
 const FIXED_CLOCK = pathToFileURL(join(process.cwd(), "scripts/screenshots/fixedClock.mjs")).href;
@@ -80,6 +81,45 @@ export async function joinWebappGallery(browser: Browser, session: WebappGallery
   const joined = await openPage(browser, new URL(session.url).origin, options, await session.context.cookies());
   await expect(joined.page.locator("#app")).toHaveAttribute("data-state", "authorized");
   return joined;
+}
+
+/** A second project, opened in another window that closes again, whose agent
+ * waits for an answer. Returns its card in the session's page. */
+export async function startOtherProject(browser: Browser, session: WebappGallerySession, options: PageOptions, frozen = true): Promise<Locator> {
+  const directory = join(session.root, OTHER_PROJECT_NAME);
+  await writeDemoProject(directory);
+  const { context, page } = await joinWebappGallery(browser, session, options);
+  try {
+    await openProject(page, new URL(session.url).origin, directory);
+    await launchAgent(page, "demo");
+    // Permission to run an agent counts for one project.
+    await page.getByRole("button", { name: "Accept", exact: true }).click({ timeout: 15_000 });
+    const composer = page.locator("textarea[data-role='composer-input']");
+    await expect(composer).toBeEditable({ timeout: 15_000 });
+    await composer.fill(OTHER_PROMPT);
+    await composer.press("Enter");
+    await expect(page.locator("#app .permission-card").first()).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await context.close();
+  }
+  const card = session.page.locator("#running-region .other-card a.card-main").first();
+  // A frozen clock moves on until the card shows the question.
+  await expect(async () => {
+    if (frozen) await session.page.clock.runFor(200);
+    await expect(card).toContainText("Needs input", { timeout: 100 });
+  }).toPass({ timeout: 15_000 });
+  return card;
+}
+
+/** `go` leads to the second project. A frozen clock moves on until it is there. */
+export async function goToOtherProject(session: WebappGallerySession, go: () => Promise<void>, frozen = true): Promise<void> {
+  const { page } = session;
+  await go();
+  await expect(async () => {
+    if (frozen) await page.clock.runFor(200);
+    await expect(page.locator("#shell-project-name")).toHaveText(OTHER_PROJECT_NAME, { timeout: 100 });
+    await expect(page.locator("[data-opening]")).toHaveCount(0, { timeout: 100 });
+  }).toPass({ timeout: 20_000 });
 }
 
 /** Start the demo server and open an authorized, theme-preset page at `viewport`. */

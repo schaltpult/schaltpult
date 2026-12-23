@@ -161,6 +161,8 @@ const app = agent({ name: 'demo' })
       return { stopReason: 'cancelled' };
     }
     turn += 1;
+    // The chat of the second project goes straight to the question.
+    if (turn === 1 && promptText.startsWith('Update the')) turn = 2;
     if (turn > 2) {
       await pause(PACE * 0.5);
       await update({

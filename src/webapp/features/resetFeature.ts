@@ -36,10 +36,12 @@ export type ResetFeature = {
   showBootNotice(): void;
   isOpen(): boolean;
   connectionLost(): void;
+  dispose(): void;
 };
 
 export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
   let backdrop: HTMLElement | undefined;
+  let noticeBar: HTMLElement | undefined;
   let invoker: Element | null = null;
   /** A reset request of this tab is sent and unanswered: only then is an
    * `app/reset-refused` a verdict on it (anything else is not this tab's). */
@@ -235,6 +237,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     bar.setAttribute("role", "status");
     bar.addEventListener("click", () => bar.remove());
     document.body.append(bar);
+    noticeBar = bar;
   }
 
   function connectionLost(): void {
@@ -245,5 +248,12 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     release?.();
   }
 
-  return { open, frames, showBootNotice, isOpen: () => backdrop !== undefined, connectionLost };
+  /** Both live outside the shell. */
+  function dispose(): void {
+    invoker = null;
+    close();
+    noticeBar?.remove();
+  }
+
+  return { open, frames, showBootNotice, isOpen: () => backdrop !== undefined, connectionLost, dispose };
 }

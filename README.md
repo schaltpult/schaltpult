@@ -48,6 +48,12 @@ processes. Full specification: `docs/WEBAPP.md`.
 The same server also has a terminal client (`npm run build:tui`, then
 `npm run start:tui`). Full specification: `docs/TUI.md`.
 
+**All your projects in one place.** The web app and the terminal client show the
+running agents of every project on the server, grouped by project, and the saved
+sessions of each. One click goes to a chat in another project; the agents you
+leave keep working, and your drafts wait for you. The bell and the notifications
+cover all projects, so you see where an agent needs an answer.
+
 > **Run it sandboxed.** The server spawns real agent processes under its user
 > account and credentials. There are no per-user accounts; an optional
 > single-operator password gate can be enabled locally. Run the web app and its

@@ -3,7 +3,7 @@
 // back through CSS. The tab-local hint is untrusted: every field is re-derived.
 
 import {
-  FILES_DEFAULT_WIDTH, FILES_HINT_VERSION, FILES_MAX_WIDTH, FILES_MIN_WIDTH,
+  FILES_DEFAULT_WIDTH, FILES_HINT_KEY, FILES_HINT_VERSION, FILES_MAX_WIDTH, FILES_MIN_WIDTH,
   type FilesEntryView,
 } from "../files/contract.js";
 import { CHAT_MIN, SEPARATOR_SIZE } from "./splitMetrics.js";
@@ -125,6 +125,34 @@ export function decodeFilesHint(raw: string | null, projectId: string | null): F
     scroll,
     filesWidth,
   };
+}
+
+/** The most projects whose hint is kept; the oldest goes first. */
+export const MAX_FILES_HINTS = 16;
+
+type HintStorage = Pick<Storage, "getItem" | "setItem">;
+
+/** The stored hints as text, one per project, the latest last. */
+function storedHints(storage: HintStorage): { projectId: string; raw: string }[] {
+  try {
+    const parsed: unknown = JSON.parse(storage.getItem(FILES_HINT_KEY) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry: unknown) =>
+      isPlainObject(entry) && typeof entry.projectId === "string" ? [{ projectId: entry.projectId, raw: JSON.stringify(entry) }] : []);
+  } catch {
+    return [];
+  }
+}
+
+export function readFilesHint(storage: HintStorage | null, projectId: string | null): FilesHint {
+  const stored = storage === null ? undefined : storedHints(storage).find(entry => entry.projectId === projectId);
+  return decodeFilesHint(stored?.raw ?? null, projectId);
+}
+
+/** Throws when the storage refuses. */
+export function writeFilesHint(storage: HintStorage, hint: FilesHint): void {
+  const others = storedHints(storage).filter(entry => entry.projectId !== hint.projectId).slice(1 - MAX_FILES_HINTS);
+  storage.setItem(FILES_HINT_KEY, `[${[...others.map(entry => entry.raw), encodeFilesHint(hint)].join(",")}]`);
 }
 
 /** Encode exactly the §6.6 key set; offending paths are dropped, never echoed. */

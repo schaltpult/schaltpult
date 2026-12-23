@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 1967,
-    "E": 6806,
+    "P": 1966,
+    "E": 6917,
     "R": 388
   },
   "defaulted": [],
@@ -183,6 +183,17 @@
       "agent form conversion characterisation > writes the same definition bytes: stored present, forms omit env/protocol/hiddenOptions": "E",
       "agent form conversion characterisation > writes the same definition bytes: stored present, web edits all three": "E",
       "agent form conversion characterisation > writes the same definition bytes: web edits env protocol hiddenOptions": "E"
+    },
+    "test/agentGroups.test.ts": {
+      "agent groups > counts subagents or lists them, as the user chose": "E",
+      "agent groups > counts who waits elsewhere apart from the open project": "E",
+      "agent groups > finds chats by title, agent or project, and subagents by title": "E",
+      "agent groups > keeps the choice about subagents in the terminal client's settings file": "E",
+      "agent groups > names the most urgent state": "E",
+      "agent groups > shows all groups while no project is open": "E",
+      "agent groups > shows the open project alone without a header, even when it was collapsed": "E",
+      "agent groups > sorts by name, marks the open project and takes its chats from its own overview": "E",
+      "agent groups > tells projects of the same name apart by their path": "E"
     },
     "test/agentInfoStore.test.ts": {
       "createAgentInfoStore > snapshot returns copies — mutating a snapshot record leaves the store intact": "E",
@@ -468,6 +479,18 @@
       "overview renderer descendant summary row (21-05, OVER-04/E4) > the additive summary row sits AFTER the root's own status rows; the state label stays unconflated": "E",
       "overview renderer descendant summary row (21-05, OVER-04/E4) > the full counts ride the aria-description when the line is ellipsized (E4 long-text)": "E"
     },
+    "test/agentProjects.test.ts": {
+      "the other projects of the Agents pane > closes the connection with its group and ignores what still arrives from it": "E",
+      "the other projects of the Agents pane > connects again with growing pauses, and follows the main connection": "E",
+      "the other projects of the Agents pane > connects for an expanded project, counts only the frames of that project, and commands it alone": "E",
+      "the other projects of the Agents pane > does not ask the server when the user folds an agent that is not expanded there yet": "E",
+      "the other projects of the Agents pane > gives the next client the same groups, lists and folds, and expands the same agents there": "E",
+      "the other projects of the Agents pane > gives up on pages that bring no session, and sends what waited": "E",
+      "the other projects of the Agents pane > keeps the last rows, and asks for nothing, until the connection has the project": "E",
+      "the other projects of the Agents pane > lists the other projects by name, and none for a server that cannot do it": "E",
+      "the other projects of the Agents pane > loads as many pages again as the user had, and stops at a failure": "E",
+      "the other projects of the Agents pane > says why a project cannot be read, and reads the list once for each new project": "E"
+    },
     "test/agentProtocolSetting.test.ts": {
       "agent protocol setting (V4) > a form save keeps the stored protocol": "E",
       "agent protocol setting (V4) > a store save without a protocol keeps the stored value (flat agents.json)": "E",
@@ -571,6 +594,7 @@
     },
     "test/agentsSharedComponent.test.ts": {
       "agents shared component > dispose is idempotent, unsubscribes once, and later snapshots change no DOM": "E",
+      "agents shared component > filters agents and sessions, keeps the agent above a match, and opens it with Enter": "E",
       "agents shared component > flipping refreshable rebuilds the agent action surface": "E",
       "agents shared component > gates build and patch: a later restricted snapshot strips existing actions": "E",
       "agents shared component > hides the empty state again with rows and omits the Add agent button when add is not permitted": "E",
@@ -704,6 +728,13 @@
       "answer authority: paired request and interaction ownership > refuses an elicitation answer whose requestId and interactionId name different live cards": "E",
       "answer authority: real aggregate identity > a reused raw request id in a new generation never inherits the old owner": "P",
       "answer authority: real aggregate identity > refuses a live requestId paired with a foreign interactionId": "E"
+    },
+    "test/appScope.test.ts": {
+      "the page of a tab > ends the old app before the next one starts, and a notification reaches the one that runs": "E",
+      "the page of a tab > loads the page again when the next app cannot start": "E",
+      "the scope of one app > cleans up once, the latest first": "E",
+      "the scope of one app > lets no answer, failure, body, frame or timer through after the end": "E",
+      "the scope of one app > passes everything through while the app runs": "E"
     },
     "test/appearance.test.ts": {
       "appearance preferences (UI refresh stage 7, round 2 themes) > defaults to Mocha and Compact with nothing stored": "P",
@@ -1129,6 +1160,7 @@
       "AV-20: reduced motion disables the spinner animation and chevron transition": "E",
       "F33: Enter and Space activate Forget, Cancel and Grant inside a row without opening the session": "E",
       "hint leaf with hintGlyph=spinner renders the rotating spinner icon": "E",
+      "letters typed in the list filter it, and the box works on its own": "E",
       "regression (WR-02): collapsing the focused session's branch keeps a visible tabindex=0 owner": "E",
       "regression (WR-03): removing the menu opener's row releases keyboard handling": "E",
       "regression: collapsing a rendered branch visually hides its rows (computed display)": "E",
@@ -1458,6 +1490,11 @@
     "test/browser/webapp/agentAccount.spec.ts": {
       "a signed-out agent offers sign-in at once; the View menu shows the account and signs out after a question": "E",
       "an agent that lists no method says to sign in with its own tool; Reconnect picks the sign-in up": "E"
+    },
+    "test/browser/webapp/agentProjects.spec.ts": {
+      "a long list keeps its place in a switch, and scrolls afterwards": "E",
+      "a switch changes the chat pane alone: the lists stay, and nothing claims that no project is open": "E",
+      "another project's agents list their sessions here, and opening one goes there": "E"
     },
     "test/browser/webapp/agentsEmpty.spec.ts": {
       "empty agents.json shows the rail message, Add agent opens agent management, and the pre-project rail stays collapsed": "E"
@@ -1789,6 +1826,7 @@
       "the notice bar is quiet for assistive tech and truncates a long title at 320 px": "E"
     },
     "test/browser/webapp/passwordAuth.spec.ts": {
+      "a logout after a change of project shows the sign-in form": "E",
       "a logout from another client then sign-in in the same tab shows the mounted chat again without reload": "E",
       "a server without an auth file keeps the empty unauthorized surface and advertises no login methods": "E",
       "bare origin shows the sign-in form: wrong credentials stay on the form, right credentials authorize": "E",
@@ -1821,11 +1859,18 @@
     "test/browser/webapp/projectDrawer.spec.ts": {
       "Projects drawer opens the add field empty with path completion and a labelled hover new-tab icon": "E"
     },
+    "test/browser/webapp/projectSwitch.spec.ts": {
+      "a project whose directory is gone leaves the tab where it is": "E",
+      "an agent goes on while its project is not shown": "E",
+      "many switches in one document leave nothing of the other project behind": "E",
+      "the header shows the git branch, and follows a change": "E",
+      "the way back shows the same chat, draft, reading position and file": "E",
+      "what is typed while the tab leaves its project is not taken": "E"
+    },
     "test/browser/webapp/projects.spec.ts": {
       "Forget on a selected row is refused as project-in-use and keeps the row": "E",
       "a ?project= URL preselects a saved project with zero runtime": "E",
       "a caller-owned state root survives a server restart": "E",
-      "a live chat locks same-tab open while new-tab entry stays available": "E",
       "a malformed catalog surfaces an explicit error and keeps the form usable": "E",
       "a markup display name renders literally and never becomes an element": "E",
       "a merely selected project is not labelled Running": "E",
@@ -1836,6 +1881,7 @@
       "a stale chat hint falls back to the launcher with no session": "E",
       "an open request shows progress before the server answers": "E",
       "an unknown ?project= refuses explicitly and leaves the launcher usable": "E",
+      "beside a live chat every other project can be opened here or in a new tab": "E",
       "reopening a recent updates the header and empty surface, not just the row": "E",
       "saved projects list newest first and reopen one without spawning": "E",
       "the directory form reports progress before the server answers": "E",
@@ -2052,6 +2098,12 @@
     "test/browser/webapp/round2Wording.spec.ts": {
       "Duplicate is labelled at 1440, icon-only at 601 and in the mobile chat menu at 600; the Diagnostics filter is sentence case": "E",
       "Files and Projects carry different icons in the header and the narrow strip": "E"
+    },
+    "test/browser/webapp/runningGroups.spec.ts": {
+      "a request in another project reaches the bell, the strip and one notification of two tabs": "E",
+      "other projects appear as groups, and a click switches to the chat": "E",
+      "search, a new tab and a new chat reach the other project": "E",
+      "the pane works at 320 px, and marks what is not current": "E"
     },
     "test/browser/webapp/sendNow.spec.ts": {
       "Send now while a turn runs sends the draft at once as a handoff row and leaves the chip unchanged": "E",
@@ -2594,6 +2646,7 @@
       "a message in an editor tab > puts the saved text into the box without the editor's last line break": "P",
       "events of a chat > says nothing about the first look, the user's own stop, or a turn with more in the queue": "P",
       "events of a chat > tells the end of a turn, a failure and a question once": "P",
+      "notifications of the browser > names the project, keeps equal chat ids apart, and is quiet about a project that just appeared": "E",
       "notifications of the browser > shows nothing without the opt-in, without permission, or in front": "P",
       "notifications of the browser > shows one while the page is not in front, and a click opens the chat": "P",
       "pinned sessions > stay when the list is cut, survive activity, and can be unpinned": "P",
@@ -3356,8 +3409,10 @@
     },
     "test/clientConnection.test.ts": {
       "shared client connection without a DOM > binds its project, becomes live on the first base and forwards frames": "P",
+      "shared client connection without a DOM > does not wait forever for a server that never answers the release": "E",
       "shared client connection without a DOM > drops a duplicate op and asks for one resync per gap": "P",
       "shared client connection without a DOM > ends in the signed-out state when the session is gone": "P",
+      "shared client connection without a DOM > leaves for good: the server's close ends the release and nothing reconnects": "E",
       "shared client connection without a DOM > reconnects, resumes the mounted chat and never repeats a lost send": "P",
       "shared client connection without a DOM > stops retrying after another tab took over": "P"
     },
@@ -4005,6 +4060,7 @@
       "defined > returns an empty object when every value is undefined": "R"
     },
     "test/deliveryMessages.test.ts": {
+      "delivery status producers (4C) > a client that comes back sees the turn under way once a row follows the last prompt": "E",
       "delivery status producers (4C) > adapts the browser's local sink to the same helpers": "P",
       "delivery status producers (4C) > agent rows always end Sending…, stderr and notice only once the turn runs, user rows never": "P",
       "delivery status producers (4C) > composes through a real center: the status entry is host-owned and replaceable": "P",
@@ -4785,7 +4841,8 @@
       "agentsDiscovery handlers (8E3) > openSavedSession refuses an unsupported open target and raises the list-only message": "P",
       "agentsDiscovery handlers (8E3) > openSavedSession reports a failed unsupported open without a notice": "P",
       "agentsDiscovery handlers (8E3) > openSavedSession reports a gone session open": "P",
-      "agentsDiscovery handlers (8E3) > openSavedSession shows an already open session while another chat is selected": "E"
+      "agentsDiscovery handlers (8E3) > openSavedSession shows an already open session while another chat is selected": "E",
+      "agentsDiscovery handlers (8E3) > openSavedSession tells a client that browses once where the chat is": "E"
     },
     "test/handlersCharacterisation.test.ts": {
       "8E1 configuration characterisation > agent-remove-confirm refuses when the recomputed plan is gone": "R",
@@ -4963,6 +5020,7 @@
       "tab handlers (8E3) > tab/clone refuses a ticket minted for a project this server no longer holds": "E",
       "tab handlers (8E3) > tab/duplicate mints one ticket from this connection's own context": "P",
       "tab handlers (8E3) > tab/duplicate's source notification is silent on a displaced connection": "E",
+      "tab handlers (8E3) > tab/release ends the connection": "E",
       "tab handlers (8E3) > webview/ready binds a fresh project and re-presents its latest live chat": "P",
       "tab handlers (8E3) > webview/ready re-presents the displayed child instead of the focused root": "E",
       "tab handlers (8E3) > webview/ready refuses a restore when the connection is bound to another project": "E",
@@ -4970,7 +5028,9 @@
       "tab handlers (8E3) > webview/ready rehydrates a focused chat's view, snapshot and cards": "E",
       "tab handlers (8E3) > webview/ready reloadRestore returns to the launcher": "E",
       "tab handlers (8E3) > webview/ready restores a live chat and notices a retired one": "E",
-      "tab handlers (8E3) > webview/ready resumes the recorded surface and pushes one receipt set": "E"
+      "tab handlers (8E3) > webview/ready resumes the recorded surface and pushes one receipt set": "E",
+      "tab handlers (8E3) > webview/ready says that the chat to open is gone and shows the recorded surface": "E",
+      "tab handlers (8E3) > webview/ready shows the chat and subagent to open instead of the recorded surface": "E"
     },
     "test/handshakeFixtures.test.ts": {
       "46-02 — terminal auth eligibility and non-advertisement (AM-04 / AM-03) > a mixed advertisement auto-starts only the agent method; the terminal method stays manual": "P",
@@ -5750,6 +5810,13 @@
     },
     "test/negotiateFallback.test.ts": {
       "auto negotiation with a real v1-only child (V8 D5) > falls back once, retires the first process tree, works on v1, and caches v1": "E"
+    },
+    "test/nextInput.test.ts": {
+      "next needing input over projects > finds nothing when only the displayed chat waits, and survives a broken store": "E",
+      "next needing input over projects > lists the requests of other projects with their project": "E",
+      "next needing input over projects > offers a chat again that was answered and waits anew": "E",
+      "next needing input over projects > tells the terminal the most urgent state of any project": "E",
+      "next needing input over projects > visits every waiting chat and subagent once before it repeats, across switches": "E"
     },
     "test/normalizeV1.test.ts": {
       "normalizeV1Update > Patch<T> never uses T | null: keep/clear/set are the only states": "E",
@@ -6601,11 +6668,18 @@
       "Windows bridge packaging > resolves the source helper without depending on cwd": "E",
       "Windows bridge packaging > ships the exact helper at the bundle-relative path in the actual VSIX": "R"
     },
+    "test/projectBranch.test.ts": {
+      "the branch in a client > asks again after a pause, tells only news, and never shows the branch of another project": "E",
+      "the git branch of a directory > names a commit without a branch, and nothing where there is no usable repository": "E",
+      "the git branch of a directory > reads the branch, also from below the repository and in a linked worktree": "E"
+    },
     "test/projectCatalog.test.ts": {
       "catalog failure contract > malformed JSON is an explicit error and the bytes survive an attempted select": "E",
       "catalog failure contract > salvages a valid sibling record, reports the invalid one, and preserves it on rewrite": "E",
       "catalog failure contract > ten concurrent ensures of one directory produce one record and one id": "E",
       "catalog failure contract > version 2 is a distinct unsupported-version error and is never rewritten": "E",
+      "forgetting a project that has a runtime > gives the runtime to nobody while it goes, and gives it back when the write fails": "E",
+      "forgetting a project that has a runtime > refuses while a connection, a launch or an application uses it": "E",
       "project catalog persistence > a failed durable write reports write-failed and keeps the previous document": "E",
       "project catalog persistence > a fresh state dir loads ready with zero projects and is not created by the load": "E",
       "project catalog persistence > a new record keeps one ISO instant for both timestamps": "E",
@@ -6625,6 +6699,17 @@
       "project facts synchronization > publishes membership after projections are installed and refreshes a child tree before a delayed change": "E",
       "project facts synchronization > returns a snapshot at the revision emitted by a synchronous flush": "P",
       "project membership and projections > tracks membership, ordinal, title, requests and child revisions without a subscriber": "E"
+    },
+    "test/projectFeed.test.ts": {
+      "project feed cards > lists only subagents that run or wait, and counts only listed ancestors": "E",
+      "project feed cards > orders projects by name without regard to case, then by directory": "E",
+      "project feed in a client > forgets the groups when an older server took over": "E",
+      "project feed in a client > ignores an older frame, keeps the last state offline and starts counting anew": "E",
+      "project feed in a client > subscribes only where the server offers it": "E",
+      "project feed source > does nothing after the last subscriber left": "E",
+      "project feed source > keeps equal chat ids of two projects apart and tells nothing private": "E",
+      "project feed source > leaves out a project whose facts fail, says so once, and goes on for the others": "E",
+      "project feed source > sends a burst as few frames, the last state always, and an equal state never": "E"
     },
     "test/projectFiles.test.ts": {
       "projectFiles source discipline > reads only through the opened descriptor": "E",
@@ -6659,15 +6744,31 @@
       "project launch guard > keeps the guard per project": "E",
       "project launch guard > refuses a second in-flight launch of the same agent and re-admits after it settles": "P"
     },
+    "test/projectSwitch.test.ts": {
+      "files hints per project > forgets the project that was used longest ago, and survives a broken store": "E",
+      "files hints per project > keeps one hint for each project": "E",
+      "project switch of the web app > asks before unsaved edits are lost": "E",
+      "project switch of the web app > ignores a second switch while one runs, and after it": "E",
+      "project switch of the web app > opens the project, sends the reading position, frees its place and starts again, in this order": "E",
+      "project switch of the web app > stays where it is when nothing can be stored, and can try again": "E",
+      "project switch of the web app > stays where it is when the project is gone, and can try again": "E",
+      "project switch of the web app > stays where it is when the request fails, and can try again": "E",
+      "project switch of the web app > stays where it is without a connection, and can try again": "E",
+      "project switch of the web app > takes input again when the leaving fails": "E",
+      "switch target > ignores what this version did not write, and a subagent without a chat": "E",
+      "switch target > is read once, with the chat and its subagent": "E",
+      "switch target > says when the store refuses": "E"
+    },
     "test/projectsFeature.test.ts": {
       "projects feature (compiled module via shared fakeDom) > applies a confirmed selection to the shell, storage, files and duplicate surfaces": "P",
       "projects feature (compiled module via shared fakeDom) > applies the startup hint once and keeps the preselection non-authoritative": "E",
       "projects feature (compiled module via shared fakeDom) > derives the launcher card description from the catalog record, else command basename plus version": "E",
       "projects feature (compiled module via shared fakeDom) > does not open the launcher when the connection drops before a successful open lands": "P",
       "projects feature (compiled module via shared fakeDom) > does nothing at startup without a hint or a fresh bootstrap": "E",
-      "projects feature (compiled module via shared fakeDom) > follows the live-chat lock across the form and the rows": "P",
       "projects feature (compiled module via shared fakeDom) > forget shows one sentence on other statuses and network failures and keeps the row": "E",
       "projects feature (compiled module via shared fakeDom) > hides the drawer outside the authorized state": "E",
+      "projects feature (compiled module via shared fakeDom) > keeps the project and says why when the switch is refused": "E",
+      "projects feature (compiled module via shared fakeDom) > leaves the project of a live chat from a row and from the form": "E",
       "projects feature (compiled module via shared fakeDom) > projects the effective agent catalog and the launcher options": "P",
       "projects feature (compiled module via shared fakeDom) > refuses a directory submit while the connection is not live and never opens the launcher": "P",
       "projects feature (compiled module via shared fakeDom) > renders the current row and the per-row open/new-tab/forget actions": "P",
@@ -7337,6 +7438,14 @@
       "resolver stores > runtime.catalog() observes a project change without reactivation": "E",
       "resolver stores > the ordinary catalog route omits env while the management snapshot carries it": "E"
     },
+    "test/serverAgentsBrowse.test.ts": {
+      "browsing the agents of another project > does nothing but the pane: no chat, no second project, no command before it is bound": "E",
+      "browsing the agents of another project > forgets a project without its directory once nobody browses it, and not before": "E",
+      "browsing the agents of another project > leaves the time the project was last opened as it is": "E",
+      "browsing the agents of another project > lists saved sessions after consent and opens one as a chat there, which outlives the connection": "E",
+      "browsing the agents of another project > refuses a project that is not known, and a connection that already works with one": "E",
+      "browsing the agents of another project > shows the agents without starting anything, and hears of nothing else": "E"
+    },
     "test/serverAgentsConsent.test.ts": {
       "serverAgentsConsent: inline durable discovery consent (57-06) > a grant in one tab reaches another expanded tab only, never a collapsed one": "E",
       "serverAgentsConsent: inline durable discovery consent (57-06) > a missing or foreign revision is refused and grants nothing": "E",
@@ -7868,6 +7977,12 @@
       "password auth across a reset restart handoff > carries the credential and sessions to a server started with only the handoff": "E",
       "password auth across a reset restart handoff > preserves a revoked token and dead sessions across restart while password sign-in still works": "E"
     },
+    "test/serverProjectFeed.test.ts": {
+      "project feed over a real server > follows chats of every project without binding, starting or opening anything": "E",
+      "project feed over a real server > names a subagent while it runs": "E",
+      "project feed over a real server > refuses a project claim": "E",
+      "project feed over a real server > sends nothing while text streams, and nothing after the unsubscribe": "E"
+    },
     "test/serverProjectFiles.test.ts": {
       "server files/read > answers a malformed line with a typed files/refused instead of dropping it (53-CR-03)": "E",
       "server files/read > answers an authorized files/list with directories first and case-insensitive order": "E",
@@ -7944,6 +8059,7 @@
       "server submission receipts (49-11, D-12/D-13) > acknowledging removes the action from the next push and a re-send never prompts again": "E",
       "server submission receipts (49-11, D-12/D-13) > clears the sent draft at acceptance so a reload before the receipt cannot restore it": "E",
       "server submission receipts (49-11, D-12/D-13) > delivers a receipt that settles after replacement to the current owner only": "E",
+      "server submission receipts (49-11, D-12/D-13) > does not say Sending… again to a client that comes back while the agent works": "E",
       "server submission receipts (49-11, D-12/D-13) > keeps Sending… through an agent stderr row during session/new and clears it once the turn runs": "E",
       "server submission receipts (49-11, D-12/D-13) > posts an accepted receipt then exactly one settled receipt without the text": "E",
       "server submission receipts (49-11, D-12/D-13) > pushes every unacknowledged receipt once after the resume tail": "E",
@@ -8048,6 +8164,7 @@
       "server tab resume (49-07, D-01/D-02) > a token-only reload handshake that resolves fresh restores the launcher, never the latest chat": "E",
       "server tab resume (49-07, D-01/D-02) > beacon-marks a live context and fences the still-open old socket on resume": "E",
       "server tab resume (49-07, D-01/D-02) > detaches the old context when a state-free connection follows another project": "E",
+      "server tab resume (49-07, D-01/D-02) > frees the tab's place on tab/release, and shows the chat to open first after the return": "E",
       "server tab resume (49-07, D-01/D-02) > keeps a superseded connection silent through a later membership change": "E",
       "server tab resume (49-07, D-01/D-02) > keeps an accepted pre-handover outcome in the context and leaves the fenced frames untouched": "E",
       "server tab resume (49-07, D-01/D-02) > keeps retained stopped work addressable across a refresh and only for its own context": "E",
@@ -10376,6 +10493,7 @@
     "test/tuiComposerSettlement.test.ts": {
       "terminal composer: settling a send of a chat left behind > keeps a refused text, shows it on return and brings the server draft up to date": "E",
       "terminal composer: settling a send of a chat left behind > keeps a stored text when its chat stopped while away": "E",
+      "terminal composer: settling a send of a chat left behind > keeps a text the server takes only the beginning of": "E",
       "terminal composer: settling a send of a chat left behind > keeps an unconfirmed text when the connection was lost while away": "E",
       "terminal composer: settling a send of a chat left behind > removes the stored text when it was accepted while away and does not bring it back": "E",
       "terminal composer: settling a send of a chat left behind > shows the server's draft on return instead of the stored text": "E"
@@ -10387,6 +10505,12 @@
       "terminal client guards > only one client has the start lock, and one left behind does not block": "P",
       "terminal client guards > tells a too large clipboard image, a silent program and no image apart": "P",
       "terminal client guards > the saved sessions stop loading when the list has arrived empty": "P"
+    },
+    "test/tuiListView.test.ts": {
+      "the list of the terminal client > filters a tree by the words of a row and of the rows above it": "E",
+      "the list of the terminal client > goes to another open entry, and a list that takes its place starts at the same place": "E",
+      "the list of the terminal client > has a scrollbar while it is longer than its place, to click and to drag": "E",
+      "the list of the terminal client > scrolls with the wheel at once, wherever the selection is, and keys come back to it": "E"
     },
     "test/tuiMenu.test.ts": {
       "terminal client: menu and mouse > Ctrl+C in a subagent's view keeps the unsent text of its chat": "E",
@@ -10441,6 +10565,20 @@
       "terminal client process > restores the terminal and stops the server on SIGHUP": "E",
       "terminal client process > restores the terminal and stops the server on SIGTERM": "E",
       "terminal client process > two clients that start together use one server": "E"
+    },
+    "test/tuiProjects.test.ts": {
+      "terminal client: several projects > F7 goes from a chat that waits to the one of the other project, and back": "E",
+      "terminal client: several projects > comes back to the same chat with its draft, and keeps no second copy of the draft": "E",
+      "terminal client: several projects > counts the subagents of another project, or lists them all": "E",
+      "terminal client: several projects > does not start the agent chosen for a project that was left before it was there": "E",
+      "terminal client: several projects > goes back with Esc at once and finds the draft": "E",
+      "terminal client: several projects > keeps the whole of a text that is too long for the server, also in the editor": "E",
+      "terminal client: several projects > lists the agents and saved sessions of the other project, and opens one there": "E",
+      "terminal client: several projects > lists the chats of the other project, folds it, and opens one from there": "E",
+      "terminal client: several projects > names the project, its directory and its branch at the top, and offers the others from there": "E",
+      "terminal client: several projects > offers a new chat in the other project from its header": "E",
+      "terminal client: several projects > says that a chat elsewhere waits, and goes there from the menu": "E",
+      "terminal client: several projects > works in a narrow terminal": "E"
     },
     "test/tuiSanitize.test.ts": {
       "terminal text cleaning > cleans C1 forms": "P",

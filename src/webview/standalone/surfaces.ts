@@ -35,12 +35,12 @@ export const REFRESH_SURFACES = `
     [data-role="chat-empty"] { padding-inline: var(--acp-4); }
   }
   /* No open project: the rail's empty regions collapse to their headings, no split. */
-  #app:is([data-project=""], :not([data-project])) #shell-rail {
+  #app:is([data-project=""], :not([data-project])):not([data-opening]) #shell-rail {
     grid-template-rows: auto auto; align-content: start;
   }
-  #app:is([data-project=""], :not([data-project])) #rail-split { display: none; }
-  #app:is([data-project=""], :not([data-project])) #running-region:has(.overview-empty:not(:empty)) .region-body,
-  #app:is([data-project=""], :not([data-project])) #agents-region:has(.agents-list:empty) .region-body {
+  #app:is([data-project=""], :not([data-project])):not([data-opening]) #rail-split { display: none; }
+  #app:is([data-project=""], :not([data-project])):not([data-opening]) #running-region:has(.overview-empty:not(:empty)) .region-body,
+  #app:is([data-project=""], :not([data-project])):not([data-opening]) #agents-region:has(.agents-list:empty) .region-body {
     display: none;
   }
 
@@ -155,10 +155,9 @@ export const REFRESH_SURFACES = `
 
   /* 6.3: Projects drawer. */
   #projects-shell { gap: var(--acp-3); padding: var(--acp-4); }
-  /* R2-7 (F6/F7): the lock sentence leads, then the project list, then the
-     collapsed add form. A tab that is not in a conversation hides the
-     sentence and the disclosure, so the add form stays the main action. */
-  #projects-shell #project-form-lock { order: 0; }
+  /* R2-7 (F6/F7): the project list leads, then the collapsed add form. A tab
+     that is not in a conversation hides the disclosure, so the add form stays
+     the main action. */
   #projects-shell #recents { order: 1; }
   #projects-shell #catalog-error { order: 2; }
   #projects-shell #project-form-toggle { order: 3; align-self: start; }

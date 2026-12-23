@@ -11,6 +11,7 @@ import {
   deliveryStatusKey,
   hostStatusSink,
   provesTurnUnderWay,
+  turnShowsWork,
   localDeliveryKey,
   localRestoreKey,
   localUnconfirmedKey,
@@ -175,5 +176,15 @@ describe("delivery status producers (4C)", () => {
       assert.deepEqual(["agent", "thought", "tool", "plan", "crash"].map(append(active)), [true, true, true, true, true]);
       assert.equal(provesTurnUnderWay({ kind: "remove", id: "i" }, active), false);
     }
+  });
+
+  it("a client that comes back sees the turn under way once a row follows the last prompt", () => {
+    const shows = (types: string[], turnActive = true): boolean =>
+      turnShowsWork(types.map(type => ({ type, id: "i", text: "x" })) as never, turnActive);
+    assert.equal(shows([]), false);
+    assert.equal(shows(["user", "agent", "user"]), false, "the work of the turn before does not count");
+    assert.equal(shows(["user", "agent", "user", "tool"]), true);
+    assert.equal(shows(["user", "stderr"], false), false, "the session is still being created");
+    assert.equal(shows(["user", "agent"], false), false);
   });
 });

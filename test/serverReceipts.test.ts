@@ -291,6 +291,37 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
     }
   });
 
+  it("does not say Sending… again to a client that comes back while the agent works", async function () {
+    this.timeout(120_000);
+    const server = await receiptServer();
+    let a: WsClient | undefined;
+    let b: WsClient | undefined;
+    try {
+      a = await connectClient(server.origin, server.cookie);
+      const token = await bindFresh(a, server);
+      const { chatId } = await launch(a, server);
+      const from = a.frames.length;
+      a.send({ command: "chat/send", projectId: server.projectId, chatId, text: "hold while away", actionId: "act-away" });
+      const isSending = (frame: Frame): boolean => JSON.stringify(frame).includes('"delivery.sending"');
+      const sending = await a.waitFor(isSending, "host Sending… message", from) as Frame & { message: { key: string } };
+      await a.waitFor(frame => frame.t === "message/clear" && frame.key === sending.message.key, "Sending… clear", from);
+
+      a.ws.terminate();
+      a = undefined;
+      await delay(250);
+      b = await connectClient(server.origin, server.cookie);
+      await resumeWith(b, server, token);
+      const push = await b.waitFor(isReceipts, "receipts push") as Frame & Receipts;
+      assert.deepEqual(push.receipts, [{ actionId: "act-away", chatId, outcome: "accepted" }], "the turn still runs");
+      await delay(200);
+      assert.deepEqual(b.frames.filter(isSending), []);
+    } finally {
+      a?.ws.terminate();
+      b?.ws.terminate();
+      await server.dispose();
+    }
+  });
+
   it("clears the sent draft at acceptance so a reload before the receipt cannot restore it", async function () {
     this.timeout(90_000);
     const server = await receiptServer();

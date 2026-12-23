@@ -97,7 +97,7 @@ function harness(options: { projects?: ProjectRuntimes; project?: FakeProject; s
     log: noopLog,
     titleOf: () => undefined,
     viewportExtras: () => ({}),
-    state: options.state ?? { view: "welcome", focusedChatId: "", lease: "active", viewContext: createViewContext() },
+    state: options.state ?? { view: "welcome", focusedChatId: "", lease: "active", browsing: false, viewContext: createViewContext() },
   } satisfies AgentsDiscoveryHandlersCtx;
   return {
     project,
@@ -480,5 +480,27 @@ describe("agentsDiscovery handlers (8E3)", () => {
     h.handle(agentsCommand("agents/open-session", { command: "agents/open-session", agentName: "agent", cwd: "/work", sessionId: "session-1" }));
     await h.flush();
     assert.deepEqual(h.presented, ["chat-live"]);
+  });
+  it("openSavedSession tells a client that browses once where the chat is", async () => {
+    for (const open of ["loaded", "already open", "failed"] as const) {
+      const project = createFakeProject("p1", [], { catalog: CATALOG, consentGranted: true });
+      const application = project.runtime.application()!;
+      Object.assign(application.registry, {
+        findBySession: () => undefined,
+        get: () => ({ chat: {} } as never),
+      } satisfies Pick<ChatRegistry, "findBySession" | "get">);
+      Object.assign(application.service, {
+        openSession: async (ref: Parameters<ChatService["openSession"]>[0]) => {
+          if (open !== "already open") ref.onRegistered?.("chat-1");
+          return open === "failed" ? { status: "failed" as const } : { status: open === "loaded" ? "opened" as const : "focused" as const, chatId: "chat-1" };
+        },
+      } as Pick<ChatService, "openSession">);
+      const h = harness({ project, state: { view: "welcome", focusedChatId: "", lease: "active", browsing: true, viewContext: createViewContext() } });
+      h.setOpenTarget({ kind: "open", via: "load", label: "Saved", alreadyOpen: false });
+      h.handle(agentsCommand("agents/open-session", { command: "agents/open-session", agentName: "agent", cwd: "/work", sessionId: "session-1" }));
+      await h.flush();
+      assert.deepEqual(h.posts.filter(post => (post as { t?: string }).t === "agents/opened"), [{ t: "agents/opened", projectId: "p1", chatId: "chat-1" }], open);
+      assert.equal(h.snapshots, 1, open);
+    }
   });
 });

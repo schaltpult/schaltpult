@@ -105,6 +105,11 @@ function setup() {
   });
   const client = createConnection({
     http, session, connection, receipts, localDraft, localStatus, show, tabLifecycle: tab,
+    timers: {
+      now: () => clock,
+      schedule: (ms, run) => { timers.set(++nextTimer, { at: clock + ms, run }); return nextTimer; },
+      cancel: handle => { timers.delete(handle as number); },
+    },
     openClientSocket: events => { const socket = new FakeSocket(events); sockets.push(socket); return socket; },
     composerPresented: () => composer !== undefined, onSocketClosed: noop, onDisconnected: noop,
     SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...receipts.frames]),
@@ -150,6 +155,34 @@ describe("shared client connection without a DOM", () => {
     t.present();
     assert.equal(t.client.connectionIsLive(), true);
     assert.deepEqual(t.rendered.map(frame => frame.t), ["view", "snapshot"]);
+  });
+
+  it("leaves for good: the server's close ends the release and nothing reconnects", async () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    let left = false;
+    const leaving = t.client.release("p1").then(() => { left = true; });
+    assert.deepEqual(t.socket().sent.at(-1), { command: "tab/release", projectId: "p1" });
+    await settle();
+    assert.equal(left, false, "the place is not free before the server answered");
+    t.socket().drop(1000);
+    await leaving;
+    t.advance(60_000);
+    await settle();
+    assert.equal(t.sockets.length, 1);
+    assert.equal(t.bar.size, 0, "no word about a lost connection");
+  });
+
+  it("does not wait forever for a server that never answers the release", async () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    const leaving = t.client.release("p1");
+    t.advance(1_000);
+    await leaving;
+    assert.equal(t.socket().readyState, 3);
+    assert.equal(t.sockets.length, 1);
   });
 
   it("drops a duplicate op and asks for one resync per gap", () => {

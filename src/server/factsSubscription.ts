@@ -59,6 +59,8 @@ export type FactsSubscriptionState = {
   readonly receiptSubscriptions: Map<string, () => void>;
   /** This connection's project broadcast subscription (one at most). */
   projectSubscription: (() => void) | undefined;
+  /** Keeps the project's runtime from being forgotten. */
+  runtimeHold: (() => void) | undefined;
   titleSubscription: (() => void) | undefined;
   agentsStoresUnsubscribe: (() => void) | undefined;
 };
@@ -69,6 +71,7 @@ export function createFactsSubscriptionState(): FactsSubscriptionState {
     failedWorkSubscriptions: new Map<string, () => void>(),
     receiptSubscriptions: new Map<string, () => void>(),
     projectSubscription: undefined,
+    runtimeHold: undefined,
     titleSubscription: undefined,
     agentsStoresUnsubscribe: undefined,
   };
@@ -89,6 +92,8 @@ export function teardownFactsSubscriptions(
   releaseBytesSubscription: () => void,
   options: SubscriptionTeardownOptions = {},
 ): void {
+  factsState.runtimeHold?.();
+  factsState.runtimeHold = undefined;
   factsState.agentsStoresUnsubscribe?.();
   factsState.agentsStoresUnsubscribe = undefined;
   const releaseTitle = (): void => {
@@ -253,6 +258,8 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
     });
     const runtime = ctx.deps.projects.get(projectId);
     if (runtime !== undefined) {
+      state.runtimeHold?.();
+      state.runtimeHold = runtime.hold();
       // One presentation per bound connection — per-connection unread
       // and stopping transients never leak between connections.
       ctx.conn.rootsPresentation = createRootsPresentation({

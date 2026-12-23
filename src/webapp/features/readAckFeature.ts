@@ -13,6 +13,8 @@ import type { ViewSessionState } from "../../client/viewSessionState.js";
  * live value. `childFrames`/`childResyncRequested` stay in main; the two narrow
  * setters forget the displayed child's base. */
 export type ReadAckFeatureCtx = {
+  /** Ends the listeners outside the shell. */
+  readonly signal: AbortSignal;
   readonly shell: ShellController;
   
   readonly session: Pick<ViewSessionState, "currentChatId" | "currentChildId">;reconnectState(): ConnectionState | undefined;
@@ -128,10 +130,10 @@ export function createReadAckFeature(ctx: ReadAckFeatureCtx): ReadAckFeature {
       }
       scheduleAckMeasure();
       ctx.onVisibilityChange();
-    });
-    window.addEventListener("resize", scheduleAckMeasure);
-    window.visualViewport?.addEventListener("resize", scheduleAckMeasure);
-    window.visualViewport?.addEventListener("scroll", scheduleAckMeasure);
+    }, { signal: ctx.signal });
+    window.addEventListener("resize", scheduleAckMeasure, { signal: ctx.signal });
+    window.visualViewport?.addEventListener("resize", scheduleAckMeasure, { signal: ctx.signal });
+    window.visualViewport?.addEventListener("scroll", scheduleAckMeasure, { signal: ctx.signal });
   }
 
   return {

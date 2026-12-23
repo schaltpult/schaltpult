@@ -91,6 +91,7 @@ async function backToRoot(page: Page): Promise<void> {
 
 /** The known client command set for this surface (zero client-decided authority). */
 const KNOWN_COMMANDS = new Set([
+  "projects/feed-subscribe",
   "welcome/click",
   "consent/accept",
   "webview/ready",

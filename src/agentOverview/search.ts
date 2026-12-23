@@ -9,6 +9,7 @@
 
 import type { CardSummary, ChildRowSummary } from "./contract.js";
 import { rankByAttention } from "./projection.js";
+import type { ProjectCard, ProjectChildRow, ProjectGroup } from "./projectFeed.js";
 
 /** The fields a search is allowed to read. */
 export type SearchableCard = Pick<CardSummary, "title" | "agentDisplayName" | "directoryLabel">;
@@ -77,4 +78,22 @@ export function searchOverview(cards: readonly CardSummary[], query: string): Se
     }
   }
   return hits;
+}
+
+/** A result in another project; `child` names a subagent of the chat. */
+export type OtherSearchHit = { group: Pick<ProjectGroup, "projectId" | "name">; card: ProjectCard; child?: ProjectChildRow };
+
+/** The same rules for the chats of other projects, whose project name counts
+ * like a directory label. Root hits first, then subagents. */
+export function searchOtherProjects(groups: readonly { projectId: string; name: string; cards: readonly ProjectCard[] }[], query: string): OtherSearchHit[] {
+  const needle = normalizeQuery(query);
+  if (needle === "") return [];
+  const all = groups.flatMap(group => group.cards.map(card => ({ group, card })));
+  const roots = rankByAttention(all
+    .filter(({ group, card }) => matchesRoot({ title: card.title, agentDisplayName: card.agentDisplayName, directoryLabel: group.name }, query))
+    .map(hit => ({ hit, primary: hit.card.primary, unread: false }))).map(({ hit }) => hit);
+  const children = all.flatMap(({ group, card }) => (card.activeChildren ?? [])
+    .filter(child => child.title.toLowerCase().includes(needle))
+    .map(child => ({ group, card, child })));
+  return [...roots, ...children];
 }

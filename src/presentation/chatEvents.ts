@@ -2,10 +2,11 @@
 // every client. Cards carry states, not events, so the watcher compares two
 // snapshots; how the user is told is each client's own.
 
+import type { AgentGroupsModel } from "../agentOverview/agentGroups.js";
 import type { CardPrimaryState, CardSummary } from "../agentOverview/contract.js";
 
 export type ChatEventKind = "finished" | "failed" | "needs-answer";
-export type ChatEvent = { readonly chatId: string; readonly title: string; readonly kind: ChatEventKind };
+export type ChatEvent = { readonly projectId: string; readonly projectName: string; readonly chatId: string; readonly title: string; readonly kind: ChatEventKind };
 
 export const CHAT_EVENT_TEXT: Readonly<Record<ChatEventKind, string>> = {
   finished: "The agent finished",
@@ -14,6 +15,14 @@ export const CHAT_EVENT_TEXT: Readonly<Record<ChatEventKind, string>> = {
 };
 
 type WatchedCard = Pick<CardSummary, "chatId" | "title" | "primary" | "queued">;
+/** Two projects may use the same chat id. */
+export type WatchedChat = { readonly projectId: string; readonly projectName: string; readonly card: WatchedCard };
+
+/** Every chat the client knows of, for one watcher. */
+export function watchedChats(model: AgentGroupsModel): WatchedChat[] {
+  return model.groups.flatMap(({ projectId, name: projectName, ...group }) =>
+    (group.open ? group.cards : group.rows.map(row => row.card)).map(card => ({ projectId, projectName, card })));
+}
 
 const ASKING: ReadonlySet<CardPrimaryState> = new Set(["needs-input", "sign-in-required"]);
 const FAILED: ReadonlySet<CardPrimaryState> = new Set(["crashed", "error"]);
@@ -29,19 +38,21 @@ function eventOf(before: CardPrimaryState, card: WatchedCard): ChatEventKind | u
 
 export type ChatEventWatcher = {
   /** The events since the previous call; a chat seen for the first time has none. */
-  observe(cards: readonly WatchedCard[]): ChatEvent[];
+  observe(chats: readonly WatchedChat[]): ChatEvent[];
 };
 
 export function createChatEventWatcher(): ChatEventWatcher {
   let known = new Map<string, CardPrimaryState>();
   return {
-    observe(cards) {
-      const events = cards.flatMap(card => {
-        const before = known.get(card.chatId);
+    observe(chats) {
+      const keyOf = ({ projectId, card }: WatchedChat): string => JSON.stringify([projectId, card.chatId]);
+      const events = chats.flatMap(chat => {
+        const { card, projectId, projectName } = chat;
+        const before = known.get(keyOf(chat));
         const kind = before === undefined ? undefined : eventOf(before, card);
-        return kind === undefined ? [] : [{ chatId: card.chatId, title: card.title, kind }];
+        return kind === undefined ? [] : [{ projectId, projectName, chatId: card.chatId, title: card.title, kind }];
       });
-      known = new Map(cards.map(card => [card.chatId, card.primary]));
+      known = new Map(chats.map(chat => [keyOf(chat), chat.card.primary]));
       return events;
     },
   };

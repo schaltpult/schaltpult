@@ -4,11 +4,13 @@
 // owns `pendingRequests` and `renderPendingStrip`; main's `setDisplay` calls it.
 
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
-import { projectPendingStrip } from "../../agentOverview/pendingStrip.js";
+import { projectOtherPending, projectPendingStrip } from "../../agentOverview/pendingStrip.js";
 import { PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
 import { backgroundTaskText } from "../../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../../presentation/queueText.js";
-import { matchSummary, searchOverview, type SearchHit } from "../../agentOverview/search.js";
+import type { ProjectGroup } from "../../agentOverview/projectFeed.js";
+import type { OtherTarget } from "../../webview/overviewGroups.js";
+import { matchSummary, searchOtherProjects, searchOverview, type OtherSearchHit, type SearchHit } from "../../agentOverview/search.js";
 import type { EscapeStack } from "../escapeStack.js";
 import { focusableIn } from "../focusable.js";
 import { createPendingRequestsStrip } from "../pendingRequestsStrip.js";
@@ -31,6 +33,9 @@ export type SearchFeatureCtx = {
   requestRootActivation(chatId: string): void;
   closeLauncher(restoreFocus: boolean): void;
   postToHost(message: Record<string, unknown>): void;
+  /** The chats of the other projects and the way to them. */
+  otherProjects?(): readonly ProjectGroup[];
+  openOther?(target: OtherTarget): void;
 };
 
 export type SearchFeature = {
@@ -54,7 +59,11 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     list: shell.regions.pendingRequestList,
     overflow: shell.regions.pendingRequestsOverflow,
     status: shell.regions.pendingRequestsStatus,
-    onOpen: (chatId: string, childId?: string) => openPendingRequest(chatId, childId),
+    onOpen: (chatId: string, childId?: string, projectId?: string) => {
+      if (projectId === undefined) return openPendingRequest(chatId, childId);
+      if (ctx.otherProjects?.().find(group => group.projectId === projectId)?.cards.some(card => card.chatId === chatId) !== true) return pendingRequests.staleOpen();
+      ctx.openOther?.({ projectId, chatId, ...(childId === undefined ? {} : { childId }) });
+    },
     focusFallback: () => document.getElementById("new-conversation"),
   });
 
@@ -69,8 +78,8 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
   /** `<chatId>\u0000<childId>`; the child id is empty for a root hit. */
   let searchFocusKey: string | undefined;
 
-  function searchKey(chatId: string, childId?: string): string {
-    return `${chatId}\u0000${childId ?? ""}`;
+  function searchKey(chatId: string, childId?: string, projectId?: string): string {
+    return `${chatId}\u0000${childId ?? ""}${projectId === undefined ? "" : `\u0000${projectId}`}`;
   }
 
   function searchResultButtons(): HTMLButtonElement[] {
@@ -82,7 +91,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     const target = buttons[index];
     if (target === undefined) return;
     for (const button of buttons) button.tabIndex = button === target ? 0 : -1;
-    searchFocusKey = searchKey(target.dataset.chatId ?? "", target.dataset.childId);
+    searchFocusKey = searchKey(target.dataset.chatId ?? "", target.dataset.childId, target.dataset.projectId);
     target.focus();
   }
 
@@ -127,6 +136,44 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     }
     button.append(title, meta, state, badges);
     button.addEventListener("click", () => activateSearchHit(hit));
+    item.append(button);
+    return item;
+  }
+
+  /** A result in another project names it; choosing it switches. */
+  function buildOtherHit(hit: OtherSearchHit, focus: boolean): HTMLElement {
+    const { card, child, group } = hit;
+    const item = document.createElement("div");
+    item.setAttribute("role", "listitem");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `search-result search-result-other${child === undefined ? "" : " search-result-child"}`;
+    button.dataset.projectId = group.projectId;
+    button.dataset.chatId = card.chatId;
+    button.dataset.primary = card.primary;
+    if (child !== undefined) button.dataset.childId = child.childId;
+    button.tabIndex = focus ? 0 : -1;
+    const title = document.createElement("span");
+    title.className = "search-result-title";
+    title.textContent = child?.title ?? card.title;
+    const meta = document.createElement("span");
+    meta.className = "search-result-meta";
+    meta.textContent = `Project ${group.name} · ${child === undefined ? card.agentDisplayName : card.title}`;
+    const state = document.createElement("span");
+    state.className = "search-result-state";
+    state.textContent = child === undefined ? PRIMARY_STATE_LABELS[card.primary] : "Subagent";
+    const badges = document.createElement("span");
+    badges.className = "search-result-badges";
+    if (child?.needsInput === true) badges.append(chip("Needs input"));
+    button.append(title, meta, state, badges);
+    button.addEventListener("click", () => {
+      const now = ctx.otherProjects?.().find(candidate => candidate.projectId === group.projectId)?.cards.find(candidate => candidate.chatId === card.chatId);
+      if (now === undefined || (child !== undefined && now.activeChildren?.some(candidate => candidate.childId === child.childId) !== true)) {
+        shell.regions.searchStatus.textContent = "That conversation is no longer open.";
+        return;
+      }
+      ctx.openOther?.({ projectId: group.projectId, chatId: card.chatId, ...(child === undefined ? {} : { childId: child.childId }) });
+    });
     item.append(button);
     return item;
   }
@@ -204,9 +251,10 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     const projected = snapshot === undefined
       ? { rows: [], overflow: false }
       : projectPendingStrip(snapshot, ctx.session.currentChatId, ctx.session.currentChildId);
+    const rows = [...projected.rows, ...projectOtherPending(ctx.otherProjects?.() ?? [])];
     pendingRequests.render(
-      projected.rows,
-      projected.overflow,
+      rows,
+      projected.overflow || rows.length > 2,
       // The display state is the only consent flag.
       // No strip row while the connection is not live; it is
       // recomputed here again once the base installs.
@@ -243,14 +291,22 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     }
     shell.regions.running.dataset.searching = "true";
     const cards = ctx.lastOverviewSnapshot()?.cards ?? [];
-    const results = searchOverview(cards, searchQuery);
-    const keyOf = (hit: SearchHit): string =>
-      searchKey(hit.card.chatId, hit.kind === "child" ? hit.row.childId : undefined);
+    // The open project's results come first.
+    const results = [
+      ...searchOverview(cards, searchQuery).map(hit => ({
+        key: searchKey(hit.card.chatId, hit.kind === "child" ? hit.row.childId : undefined),
+        build: (focus: boolean) => buildSearchHit(hit, focus),
+      })),
+      ...searchOtherProjects(ctx.otherProjects?.() ?? [], searchQuery).map(hit => ({
+        key: searchKey(hit.card.chatId, hit.child?.childId, hit.group.projectId),
+        build: (focus: boolean) => buildOtherHit(hit, focus),
+      })),
+    ];
     const previousFocus = searchFocusKey;
     const focusWasInResults = previousFocus !== undefined
       && searchResultButtons().some(button => button === document.activeElement);
-    const kept = previousFocus === undefined ? -1 : results.findIndex(hit => keyOf(hit) === previousFocus);
-    const focusKey = results.length === 0 ? undefined : keyOf(results[kept === -1 ? 0 : kept]!);
+    const kept = previousFocus === undefined ? -1 : results.findIndex(hit => hit.key === previousFocus);
+    const focusKey = results.length === 0 ? undefined : results[kept === -1 ? 0 : kept]!.key;
     if (focusWasInResults && kept === -1) {
       // A background snapshot removed the focused result: keep the query, put
       // focus back on the field and tell the truth.
@@ -270,7 +326,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
       block.append(heading, body);
       shell.regions.searchResults.replaceChildren(block);
     } else {
-      shell.regions.searchResults.replaceChildren(...results.map(hit => buildSearchHit(hit, keyOf(hit) === focusKey)));
+      shell.regions.searchResults.replaceChildren(...results.map(hit => hit.build(hit.key === focusKey)));
     }
     shell.regions.searchResults.hidden = false;
     searchFocusKey = focusKey;

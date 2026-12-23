@@ -1,9 +1,10 @@
 // Website gallery: the terminal client at 1920x1080 in Catppuccin's terminal
 // colours, Mocha (dark) and Latte (light). Real program, scripted demo agent.
 // Run: npm run screenshots:tui (needs `npm run build:tui`).
+import { join } from "node:path";
 import { test } from "@playwright/test";
-import { FIRST_PROMPT, SECOND_PROMPT, writeManifest, type Shot } from "./shared";
-import { KEYS, captureTui, openTuiGallery } from "./tuiSession";
+import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, writeManifest, type Shot } from "./shared";
+import { KEYS, captureTui, openOtherProject, openTuiGallery } from "./tuiSession";
 
 const SHOTS: readonly Shot[] = [
   { id: "01-chat", title: "Chat turn", caption: "Agents and chats on the left, the conversation on the right, streamed as Markdown." },
@@ -14,6 +15,7 @@ const SHOTS: readonly Shot[] = [
   { id: "06-files", title: "Project files", caption: "Read project files in place, or open them in your own editor." },
   { id: "07-history", title: "Agents and sessions", caption: "The Agents pane starts chats and reopens each agent's saved sessions." },
   { id: "08-projects", title: "Projects", caption: "Open a saved project, this directory or another one." },
+  { id: "09-all-projects", title: "Several projects", caption: "Running chats of every project, and which of them waits for you." },
 ];
 
 test.beforeAll(async () => { await writeManifest("tui", SHOTS); });
@@ -46,7 +48,7 @@ for (const scheme of ["dark", "light"] as const) {
       press(KEYS.f6);
       await waitFor("Details are shown");
       await page.waitForTimeout(3500); // its message leaves the screen
-      await session.wheelUpTo(/- ?const delay = 1000/);
+      await session.wheelUpTo(/✓ done, 1 changed file/);
       await capture("02-diff", "- ✓ done, 1 changed file", 10);
       press(KEYS.f6);
       await waitFor("Details are hidden");
@@ -79,6 +81,14 @@ for (const scheme of ["dark", "light"] as const) {
       await click("+ Demo Agent");
       await waitFor("Update the retry delay test");
       await capture("07-history", "Agents", 12);
+
+      await openOtherProject(session);
+      press(KEYS.f3);
+      await waitFor("Another directory…");
+      await click(join(session.root, PROJECT_NAME));
+      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*Needs input`));
+      await page.waitForTimeout(3500); // its message leaves the screen
+      await capture("09-all-projects", "Agents", 14);
     } finally {
       await session.dispose();
     }

@@ -109,4 +109,22 @@ describe("terminal composer: settling a send of a chat left behind", () => {
     h.frame({ t: "stop/stopped", chatId: "a", recordId: null, draft: { kind: "absent" }, transcriptItems: 0 } as HostMessage);
     assert.deepEqual(h.composer.unsentTexts(), [{ chatId: "a", text: "kept" }]);
   });
+  it("keeps a text the server takes only the beginning of", () => {
+    const h = setup();
+    const long = `${"x".repeat(100_000)} the end`;
+    const drafts = (): unknown[] => h.sent.filter(entry => entry.command === "chat/draft").map(entry => entry.extra?.text);
+    h.show("a");
+    h.composer.replace(long);
+    assert.equal(h.composer.text(), long);
+    assert.deepEqual(drafts(), [long.slice(0, 100_000)]);
+    h.show("a", long.slice(0, 100_000));
+    assert.equal(h.composer.text(), long, "the server's draft is the beginning of it");
+    h.show("b");
+    assert.deepEqual(h.composer.unsentTexts(), [{ chatId: "a", text: long }]);
+    h.show("a", long.slice(0, 100_000));
+    assert.equal(h.composer.text(), long);
+    assert.equal(h.composer.clear(), true);
+    h.composer.handleInput("\x1b[A");
+    assert.equal(h.composer.text(), long);
+  });
 });

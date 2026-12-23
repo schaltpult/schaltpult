@@ -61,8 +61,9 @@ function setup(): Setup {
   const module = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "webapp", "features", "loginFeature.js"),
-  ) as { createLoginFeature(ctx: { shell: ShellLike; onSignedIn(): void }): LoginFeature };
-  const feature = module.createLoginFeature({ shell, onSignedIn: () => { signedIn += 1; } });
+  ) as { createLoginFeature(ctx: { http: unknown; shell: ShellLike; onSignedIn(): void }): LoginFeature };
+  const { browserHttp } = loadWebviewModule(env.context, resolve(__dirname, "../src/webapp/browserPorts.js")) as { browserHttp: unknown };
+  const feature = module.createLoginFeature({ http: browserHttp, shell, onSignedIn: () => { signedIn += 1; } });
   const form = () => {
     const found = region.querySelector("[data-role='login-form']");
     assert.ok(found, "the form is mounted");

@@ -421,24 +421,8 @@ site-search dialog {
   border-top: 0;
 }
 .content-panel:has(.page-title) {
-  position: relative;
-  overflow: hidden;
   padding-block: 48px;
   background: var(--site-band);
-}
-.page-title-art {
-  display: none;
-}
-@media (min-width: 64rem) {
-  .page-title-art {
-    display: block;
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    width: 32%;
-    height: 100%;
-    margin: 0;
-  }
 }
 
 /* The gallery overview has no table of contents and uses the free width. */

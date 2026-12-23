@@ -28,7 +28,7 @@ export type VirtualTerminal = Terminal & {
 
 export const KEYS = {
   enter: "\r", escape: "\x1b", tab: "\t", up: "\x1b[A", down: "\x1b[B", end: "\x1b[F",
-  pageUp: "\x1b[5~", pageDown: "\x1b[6~", f1: "\x1bOP", f2: "\x1bOQ", f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~", f7: "\x1b[18~", f9: "\x1b[20~",
+  pageUp: "\x1b[5~", pageDown: "\x1b[6~", f1: "\x1bOP", f2: "\x1bOQ", f3: "\x1bOR", f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~", f7: "\x1b[18~", f9: "\x1b[20~",
   altEnter: "\x1b\r", altS: "\x1bs", space: " ", left: "\x1b[D",
   ctrlC: "\x03", ctrlF: "\x06", ctrlO: "\x0f", ctrlP: "\x10", focusIn: "\x1b[I", focusOut: "\x1b[O",
 } as const;

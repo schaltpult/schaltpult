@@ -16,6 +16,10 @@ export type AttentionFeatureCtx = {
   
   readonly session: Pick<ViewSessionState, "selection" | "awaitingNextInput">;postToHost(message: Record<string, unknown>): void;
   navigation: Pick<ShellNavigation, "release">;
+  /** Chats and subagents that wait: in the open project, and in the others. */
+  waiting?(): { readonly own: number; readonly elsewhere: number };
+  /** Go to one in another project; false: the host picks one here. */
+  nextElsewhere?(): boolean;
 };
 
 export type AttentionFeature = {
@@ -63,7 +67,8 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
   attentionBadge.hidden = true;
   /** One derived render: pending state, bell glyph and count badge together. */
   function renderAttention(): void {
-    const count = pendingAnswerCount(ctx.pendingAuthority);
+    const { own, elsewhere } = ctx.waiting?.() ?? { own: 0, elsewhere: 0 };
+    const count = Math.max(pendingAnswerCount(ctx.pendingAuthority), own) + elsewhere;
     const pending = count > 0;
     attention.dataset.state = pending ? "pending" : "none";
     attention.textContent = "";
@@ -82,6 +87,7 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
     attention.addEventListener("click", () => {
       // Reveal only — the host picks the round-robin owner and
       // presents it; nothing here ever answers a request.
+      if (ctx.nextElsewhere?.() === true) return;
       if (ctx.session.selection.kind !== "present") return;
       ctx.session.awaitingNextInput = true;
       ctx.navigation.release();

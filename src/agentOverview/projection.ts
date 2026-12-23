@@ -246,7 +246,7 @@ export type CountedCard = {
   descendantNeedsInput?: boolean;
 };
 
-const ERROR_STATES: readonly CardPrimaryState[] = [
+export const ERROR_STATES: readonly CardPrimaryState[] = [
   "crashed", "error", "session-creation-failed", "session-unavailable", "open-failed", "restore-failed",
 ];
 

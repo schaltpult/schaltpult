@@ -266,11 +266,15 @@ runtime.
     `projectId`, `canonicalDir` and `existed`.
   - `POST /api/projects/open` — reopen by `projectId`, revalidating the saved
     `canonicalDir`.
-  - `POST /api/projects/forget` — missing rows only; a selected/in-use row
-    answers `409 project-in-use`.
+  - `POST /api/projects/forget` — missing rows only. A row in use answers
+    `409 project-in-use`: a chat was started there since the server start, or a
+    client is connected to the project or lists its agents.
   - `GET /api/projects/<id>/catalog` and
     `GET /api/projects/<id>/configuration` — read-only projections for a
     saved project, open or not; no runtime is created and nothing spawns.
+  - `GET /api/projects/<id>/branch` — `{branch, detached}` of the project's
+    directory or a parent, or `{branch: null}` outside of a git repository. It
+    reads git's own files and starts no process.
   - `POST /api/tab/pagehide` — the resume beacon (see **Reconnect, resume
     and receipts**).
 
@@ -285,8 +289,8 @@ runtime.
   `session/new`. The confirmation applies to the header, path and
   no-conversation surface at once; the agent catalog and recents list load
   afterwards, and a slow open reports `Opening project…` while it waits.
-  A tab that already holds a conversation disables the directory form and
-  states why: switching requires a new tab.
+  Beside a conversation the directory form is collapsed behind **Add a
+  project**. Opening another project from there switches the tab (below).
 - **Refresh versus restart.** Refreshing against the same live server restores
   the tab's selected project, last live chat and tab work (draft, viewport, read
   state, still-pending form values) after the server revalidates them. A server
@@ -299,8 +303,30 @@ runtime.
   client-side and cannot restore access or capability. The tab's `sessionStorage`
   hints survive a reload but are refused by the new runtime, so no draft or
   receipt is recovered across a restart.
-- **One project per tab.** A tab binds to one project on its first authoritative
-  command and never switches; switching requires a new tab. `?project=<id>`
+- **One project per tab at a time.** A connection binds to one project on its
+  first authoritative command. **Open** on another project, also from the
+  command palette, switches the tab: the app starts again in the same page and
+  shows that project where this tab last left it, or its start page. Chats of the old project keep
+  running. Drafts, scroll positions, read state and half-filled forms are in the
+  server's tab context of each project; the Files selection is in
+  `sessionStorage`, for the 16 projects used last. The switch asks only about
+  unsaved edits in agent management or settings. It needs a connection, and a
+  project that cannot be opened leaves the tab where it is.
+- **How the switch works.** The page opens the project over HTTP, stores the
+  one-time record `schaltpult.switchTarget` and sends `tab/release` last on its
+  socket. The server handles everything sent before it, frees the tab context
+  and closes the socket; then the page loads again. The new page's
+  `webview/ready` may name `openChatId` and `openChildId`: that chat is shown
+  instead of the recorded one, which is never shown on the way. If it ended, the
+  recorded one is shown with `That conversation is no longer open.`
+- **Chats of the other projects.** The server offers the feature `project-feed`
+  in `session/status`. After `projects/feed-subscribe` it sends `projects/feed`:
+  the whole list of projects with a live chat, each with its chats' titles,
+  states, waiting request kinds and active subagents. It carries no transcript,
+  prompt, draft, read state, link or raw session id. A frame follows a change,
+  at most one per 250 ms; streaming text alone causes none. Reading the feed
+  opens no project and starts nothing. A subscription ends with its connection.
+- **Another project in a new tab.** `?project=<id>`
   preselects a catalog-validated saved project (fills the launcher, highlights
   the row and strips the query) without creating a runtime or spawning. The
   no-conversation surface names the project and offers the one explicit
@@ -330,7 +356,9 @@ runtime.
 The browser surface is one three-region shell inside `#app`: **Agents/history**
 above **Running agents** in the left rail, and **Chat** in the remaining
 width. Each region keeps its own header, scroll container and empty/loading
-state. The rail is resizable (default 300 px, 240 px up to whatever leaves Chat 240 px) and the
+state. The header above them names the open project, its directory and its git
+branch (`detached at <commit>` without one); the branch is read again every five
+seconds while the page is visible. Narrow windows show the name alone. The rail is resizable (default 300 px, 240 px up to whatever leaves Chat 240 px) and the
 Agents/Running split is resizable with 160 px minimums; both separators are
 `role="separator"` keyboard controls (arrows ±8 px, Shift+arrows ±32 px,
 Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their size in
@@ -349,6 +377,20 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
   the previous turn. Late snapshots for a superseded selection are dropped by
   the tab's monotonic navigation epoch, and an unselected root keeps streaming
   into its own facts.
+- **Several projects.** As soon as another project has a live chat, the pane
+  groups the chats by project, in name order; the open project is marked, never
+  moved. With one project there are no headers. A header shows the number of
+  chats, a waiting request, and while collapsed the most urgent state. It
+  collapses with a click or Left/Right (kept for the tab), and its `+` starts a
+  chat in that project. A chat of another project can only be opened: a click
+  switches the tab to its project (see **One project per tab at a time**), and
+  Ctrl/Cmd-click or middle-click opens it in a new tab at
+  `/?project=<id>&chat=<chatId>`. If that chat has ended, the new tab shows the
+  project and says so; it never starts an agent. The counts line, search and the
+  command palette cover all projects. While the connection is down the other
+  groups stay visible as the last known state and cannot be opened.
+  Settings, **Running agents**, chooses whether their active subagents are
+  counted, with a row only for those that wait (default), or all listed.
 - **Rename** is the existing inline card input (`Rename conversation`): Enter
   commits, Escape cancels, an empty value is inert, and an open input keeps its
   typed value across background snapshots. The title precedence stays
@@ -362,7 +404,11 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
 - **Next needing input** (`Go to the next conversation needing input` on a card
   menu, the shared overview button, or the header `Agent attention requested`
   control) reveals the round-robin owner; it never answers. With no owner the
-  overview status says `No conversation needs input.`
+  overview status says `No conversation needs input.` When a chat or subagent
+  waits in another project, the control goes through all projects, the open one
+  first, and switches the tab where needed; it visits each once before it
+  repeats. The bell counts what waits in all projects, and the strip above the
+  chat lists the requests of the others with the name of their project.
 - **New conversation** opens the launcher in the Chat region and preserves the
   shell and every existing root. It prefills the selected (else most recent)
   root's agent and directory once, starts only on `Start conversation`, and
@@ -450,12 +496,12 @@ shape, so a previous body is never shown as if current.
 
 **Toggles and persistence.** `Show hidden` filters already-listed entries at
 render time; `Wrap lines` switches only the content scroll axis. The tab-local
-hint `schaltpult.files.v1` holds the project id, project-relative selection and
+hint `schaltpult.files.v1` holds one entry per project (at most 16): the project id, project-relative selection and
 expanded directories, the two toggles, scroll offsets and the clamped width —
 never file text and never an absolute path. A foreign, stale or invalid hint
 falls back to the project root with no selection, and every restore re-requests
-and revalidates containment server-side. A project switch discards the old
-navigation and starts from the new project's root.
+and revalidates containment server-side. A project switch continues with the
+new project's own entry, or at its root.
 
 **Non-claims.** The region is read-only: it has no editor, save, rename, delete,
 Attach-to-chat, diff view, syntax highlighting, find, file watcher or
@@ -1229,6 +1275,20 @@ load nor resume. A row whose agent cannot reopen is shown inert
 (`aria-disabled`): it stays reachable by arrow keys and sends nothing. When the
 agent's capabilities are not known yet the tooltip says `Reopening needs this agent's capabilities, which are not known yet. Start a conversation with it once.` and the row stays openable.
 
+### Other projects
+
+With more than one saved project the pane has a group per project, by name. The
+open one is marked and unfolded; the others start folded. Unfolding one lists its agents and, below
+an expanded agent, its saved sessions, with that project's own consent and
+sign-in. Opening a session or starting a chat there switches the tab to that
+project and chat. Agents are added, changed and removed in the open project only.
+
+Each unfolded project uses one more connection. It can send only the commands of
+this pane and receives only its frames, and it does not change when the project
+was last opened. Folding the project closes it and ends its listings.
+Switching projects leaves the groups, expanded agents and listed sessions as
+they are, further pages included.
+
 ### Expansion, discovery and pagination
 
 - **Expanding an agent row starts one listing for that tab only.** Nothing is
@@ -1392,8 +1452,12 @@ counts, process and operation counts back at baseline). Its budgets are literal
 in the tests: p95 of at most 500 ms for load-more and focus, and at most
 5000 ms for an expansion.
 
-**Non-claims.** There is no history search or filter beyond browsing and
-pagination, no `session/delete`, no cross-host sharing of history, and no
+**Filter.** The box above the agents, or letters typed in the list, leave the
+entries whose own name, agent or project has these words. Only listed sessions
+are searched; folded agents are not, and `Load more…` stays. `Enter` opens the
+first match, `Esc` shows everything again.
+
+**Non-claims.** There is no search of sessions that the agent has not listed, no `session/delete`, no cross-host sharing of history, and no
 folder picker in the browser. There is no automatic restart, restore or replay.
 The installed-VSIX smoke and real-agent interoperability are not part of the
 automated evidence. The workload commands above cover history discovery only;
@@ -1847,9 +1911,15 @@ profile is unchanged.
 
 **Notifications** in the Settings drawer is off by default and applies to one
 browser. When it is on, the browser shows a desktop notification with the chat's
-title when an agent of the open project finishes, fails or needs an answer while
+title when an agent finishes, fails or needs an answer while
 the page is not in front. A click opens the chat. Browsers offer notifications
 only on localhost or over HTTPS.
+
+The notifications cover the chats of all projects. With more than one project
+the text names the project, and a click switches to it if needed. Several tabs
+show one notification for the same event. A project that appears for the first
+time reports nothing old. An event during a switch of project can be missed; the
+bell and the pane are right afterwards.
 
 ## Appearance
 
@@ -1941,7 +2011,7 @@ only on localhost or over HTTPS.
 - The clipboard is available only in a secure context. Loopback counts;
   a plain-HTTP bind to a network address does not, and copying reports
   `Copy failed` there rather than a false success.
-- History is browse and paginate only: no search or filter, no `session/delete`,
+- The history filter covers listed sessions only; there is no `session/delete`,
   no cross-host sharing and no folder picker in the browser. A restart restores
   metadata only and never reopens, replays or restarts anything (see **History**).
 - Several live roots now share one project runtime; unrelated roots keep

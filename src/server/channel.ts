@@ -79,6 +79,11 @@ import {
   raiseTabStatus,
   tabStatusKey,
 } from "../messages/deliveryMessages.js";
+import { AGENTS_BROWSE_FEATURE } from "../agentsView/contract.js";
+import { createAgentsBrowseHandlers } from "./handlers/agentsBrowse.js";
+import { PROJECT_FEED_FEATURE } from "../agentOverview/projectFeed.js";
+import { createProjectFeedSource, type ProjectFeedSource } from "./projectFeed.js";
+import { createProjectFeedHandlers } from "./handlers/projectFeed.js";
 import { dispatchAuthorized, type HandlerFamilyModules } from "./handlers/index.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { isPlainObject } from "../util/guards.js";
@@ -115,6 +120,12 @@ export function createViewChannel(server: Server, auth: ReturnType<typeof create
   // One captured-body store per server, shared by all tabs.
   // The injected store exists only for tests that count mints.
   const capturedStore = deps.capturedBodyStore ?? createCapturedBodyStore();
+  // One per server: every subscribed connection gets the same snapshot.
+  const projectFeed = createProjectFeedSource({
+    projects: deps.projects,
+    displayNameFor: (projectId, agentName) => deps.catalogFor(projectId).find(entry => entry.name === agentName)?.agentDefinition.displayName,
+    log: deps.log,
+  });
   server.on("upgrade", (req, socket, head) => {
     if (req.url !== "/api/stream") { socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"); return; }
     const address = server.address();
@@ -125,7 +136,7 @@ export function createViewChannel(server: Server, auth: ReturnType<typeof create
       ws.on("error", () => {});
       deps.log.debug(`channel: browser tab connected (open=${sockets.clients.size})`);
       ws.on("close", (code) => deps.log.debug(`channel: browser tab disconnected (code=${code}, open=${sockets.clients.size})`));
-      attachView(ws, deps, cloneTickets, capturedStore);
+      attachView(ws, deps, cloneTickets, capturedStore, projectFeed);
     });
   });
   /** Reset-all step 5: tell every tab, then wait up to ~2 s for the sockets to drain. */
@@ -149,7 +160,7 @@ export function createViewChannel(server: Server, auth: ReturnType<typeof create
   return {
     broadcastReset,
     revoke() { for (const ws of sockets.clients) ws.close(1008, "Unauthorized"); },
-    dispose() { for (const ws of sockets.clients) ws.terminate(); cloneTickets.dispose(); sockets.close(); },
+    dispose() { for (const ws of sockets.clients) ws.terminate(); cloneTickets.dispose(); projectFeed.dispose(); sockets.close(); },
   };
 }
 
@@ -158,6 +169,7 @@ function attachView(
   deps: ViewChannelDeps,
   cloneTickets: CloneTickets<ClonePayload>,
   capturedStore: CapturedBodyStore,
+  projectFeed: ProjectFeedSource,
 ): void {
   const log = deps.log;
   /** The facts this connection shares with its handler modules (N-2). */
@@ -166,11 +178,14 @@ function attachView(
   /** The lease gates every frame — except the one superseded
    * frame, which is transmitted directly. A displaced closure therefore emits
    * nothing, including the raw paths that skip `post()`. */
-  const send = (message: unknown): void => { if (conn.lease === "active") transmit(message); };
+  const send = (message: unknown): void => { if (speaks(message)) transmit(message); };
+  /** A connection that browses agents hears of nothing else. */
+  const speaks = (message: unknown): boolean => conn.lease === "active"
+    && (!conn.browsing || String((message as { t?: unknown }).t).startsWith("agents"));
   /** This connection's tab identity. Minted before the first frame so
    * every advertised fact can name it; never a credential. */
   const tabId = randomBytes(8).toString("hex");
-  transmit({ type: "session/status", status: "authorized", runtimeId: deps.runtimeId, tabId });
+  transmit({ type: "session/status", status: "authorized", runtimeId: deps.runtimeId, tabId, features: [PROJECT_FEED_FEATURE, AGENTS_BROWSE_FEATURE] });
 
   const connectionAccess = createConnectionAccess({ conn, deps, tabId, log });
   const {
@@ -224,6 +239,7 @@ function attachView(
       // A queued coalesced publish must die with the displaced closure.
       rootsPublisher.dispose();
       agentsPublisher.dispose();
+      projectFeedHandlers.dispose();
       recoveryCtl.dispose();
       // Release every seam that could still publish or mutate this closure's
       // facts; the shared tab context and its chats stay untouched.
@@ -266,10 +282,11 @@ function attachView(
     recoveryKindOf: chatId => recoveryKindOf(entryOf(chatId)?.chat.state().binding),
   });
   const post = (message: HostMessage): void => {
-    if (conn.lease !== "active") return;
+    if (!speaks(message)) return;
     cardMessages.observe(message);
     send(message);
   };
+  const projectFeedHandlers = createProjectFeedHandlers({ source: projectFeed, post });
   // One ingress owns decode, acceptance, notices and the chip
   // projection for every browser byte command on this connection.
   const ingress: UploadIngress = createUploadIngress({
@@ -391,7 +408,7 @@ function attachView(
    * undefined for an equal projection, so it owns the content dedupe. */
   const rootsPublisher = createCoalescedPublisher<NonNullable<ReturnType<RootsPresentation["snapshot"]>>>({
     schedule: queueMicrotask,
-    build: () => conn.lease !== "active" || conn.rootsPresentation === undefined ? undefined : conn.rootsPresentation.snapshot(),
+    build: () => conn.lease !== "active" || conn.browsing || conn.rootsPresentation === undefined ? undefined : conn.rootsPresentation.snapshot(),
     send: (next, revision) => post({ t: "overview", snapshot: { ...next, overviewRev: revision } }),
   });
 
@@ -591,7 +608,7 @@ function attachView(
 
   /** Stop and resume (Q-10): the stop outcome, the resumed-surface rehydration and the
    * granted launch. It reads only the shared connection facts and the callbacks below. */
-  const { resumeSurface, startGranted: resumeStartGranted, applyStopOutcome } = createStopResume({
+  const { resumeSurface, restoreChild, startGranted: resumeStartGranted, applyStopOutcome } = createStopResume({
     conn,
     deps,
     tabId,
@@ -1006,6 +1023,11 @@ function attachView(
     consentMessage,
     postReceipts,
     resumeSurface,
+    restoreChild,
+    release: () => {
+      endConnection();
+      ws.close(1000, "Released");
+    },
     headerOf,
     cachedOptionsFor,
     cachedCommandsFor,
@@ -1056,7 +1078,13 @@ function attachView(
     log,
   });
 
+  const agentsBrowseHandlers = createAgentsBrowseHandlers({
+    projects: deps.projects, state: conn, post, bindProjectFacts, postAgents: () => postAgents(true),
+  });
+
   const handlerModules: HandlerFamilyModules = {
+    projectFeed: projectFeedHandlers,
+    agentsBrowse: agentsBrowseHandlers,
     launchConsent: launchConsentHandlers,
     settings: settingsHandlers,
     filesCaptured: filesCapturedHandlers,
@@ -1165,8 +1193,11 @@ function attachView(
   // here. dispatch still re-checks the lease for the revoke-during-CLOSING
   // window.
 
-  ws.on("close", () => {
-    // Transport close releases the lease only — chats/processes keep running.
+  let ended = false;
+  /** Transport close and `tab/release` free the lease only — chats/processes keep running. */
+  function endConnection(): void {
+    if (ended) return;
+    ended = true;
     conn.lease = "disconnected";
     // A gone connection owns no sticky delivery slot (4C); the tab that
     // resumes raises its own from the receipts push.
@@ -1176,6 +1207,7 @@ function attachView(
     if (conn.boundProjectId !== undefined) deps.messages?.existing(conn.boundProjectId)?.clearTab(tabId);
     rootsPublisher.dispose();
     agentsPublisher.dispose();
+    projectFeedHandlers.dispose();
     // Every discovery operation this connection retained is
     // released and its child retired; live chats and other tabs are untouched.
     runSafely("agents dispose", releaseConnectionState({ agentsSession, loadOverlays, seenOpenInFlight }));
@@ -1203,5 +1235,6 @@ function attachView(
     }
     teardownFactsSubscriptions(factsState, authSubscriptions, releaseBytesSubscription);
     disposeChildState();
-  });
+  }
+  ws.on("close", endConnection);
 }

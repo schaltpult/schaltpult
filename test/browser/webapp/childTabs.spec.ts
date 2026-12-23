@@ -40,6 +40,7 @@ const noticeRow = (page: Page, text: string) =>
 
 /** Every command this page sent; a client frame outside the known set fails. */
 const KNOWN_COMMANDS = new Set([
+  "projects/feed-subscribe",
   "webview/ready", "welcome/click", "consent/accept", "chat/send", "chat/draft",
   "chat/anchor", "child/viewport", "child/select", "chat/partial-form",
   "chat/elicitation-answer", "chat/permission-answer", "chat/url-open", "overview/activate",

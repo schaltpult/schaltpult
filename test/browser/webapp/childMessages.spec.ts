@@ -61,6 +61,7 @@ const navigationLines = (lines: readonly string[]): string[] =>
 /** Every client command this surface may legitimately emit (no client-decided
  * authority, no child content and no participant/session ids). */
 const KNOWN_COMMANDS = new Set([
+  "projects/feed-subscribe",
   "welcome/click",
   "consent/accept",
   "webview/ready",

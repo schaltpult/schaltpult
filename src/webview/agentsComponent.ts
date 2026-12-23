@@ -15,14 +15,23 @@ import type {
   AgentsRowView,
   AgentsSnapshot,
 } from "../agentsView/contract.js";
+import { filterTokens } from "../presentation/textFilter.js";
+import { filterTree } from "../presentation/treeFilter.js";
 import { createActionMenu, type ActionMenu } from "./actionMenu.js";
 import { h, toggleHidden } from "./dom.js";
+import { createAgentsFilter } from "./agentsFilter.js";
 import { reconcileKeyed } from "./reconcile.js";
 import { createAgentRows, type AgentsIntents, type RowEls, type ScopeBadges } from "./agentsRows.js";
 
 export interface AgentsComponent {
   readonly root: HTMLElement;
   update(snapshot: AgentsSnapshot): void;
+  /** Show the entries with these words; `around` counts for all of them. False
+   * when none is left. */
+  filter(query: string, around?: readonly string[]): boolean;
+  /** The first entry that the filter found; false when there is none. */
+  focusFirst(): boolean;
+  activateFirst(): boolean;
   dispose(): void;
 }
 
@@ -70,6 +79,12 @@ export function createAgentsView(opts: {
   capabilities?: { permittedActions?: readonly AgentsPermittedAction[] };
   /** Browser sets "non-global"; native keeps every scope label it is sent. */
   scopeBadges?: ScopeBadges;
+  /** Row menus stay inside it; the view's own list by default. */
+  scrollHost?: HTMLElement;
+  /** False: the host has a filter box of its own, for several of these. */
+  filterBox?: boolean;
+  /** The name of the tree. */
+  label?: string;
 }): AgentsComponent {
   const { intents, scopeBadges = "all" } = opts;
   let disposed = false;
@@ -80,13 +95,27 @@ export function createAgentsView(opts: {
   const list = h("div", "agents-list");
   list.dataset.role = "agents-list";
   list.setAttribute("role", "tree");
-  list.setAttribute("aria-label", "Agents");
+  list.setAttribute("aria-label", opts.label ?? "Agents");
   const empty = h("div", "agents-empty");
   empty.dataset.role = "agents-empty";
   empty.setAttribute("hidden", "");
   const emptyText = h("div", "agents-empty-text");
   emptyText.textContent = "No agents configured.";
   empty.appendChild(emptyText);
+  let rowsNow: readonly AgentsRowView[] = [];
+  let tokens: readonly string[] = [];
+  let wordsAround: readonly string[] = [];
+  let firstFound: string | undefined;
+  const box = opts.filterBox === false ? undefined : createAgentsFilter({
+    filter: query => filter(query),
+    focusFirst: () => { focusFirst(); },
+    activateFirst: () => { activateFirst(); },
+  });
+  if (box !== undefined) {
+    root.append(box.root);
+    toggleHidden(box.root, true);
+    box.listen(list);
+  }
   root.append(list, empty);
 
   const rows = new Map<string, RowEls>();
@@ -184,7 +213,7 @@ export function createAgentsView(opts: {
       className: "row-menu-popup",
       itemClassName: "row-menu-item",
       menuFor: rowId,
-      position: (menu) => positionMenu(list, els.item, menu, pointer),
+      position: (menu) => positionMenu(opts.scrollHost ?? list, els.item, menu, pointer),
       outsideClickHost: list,
       canFocus: () => !disposed,
       onClose: () => {
@@ -291,12 +320,58 @@ export function createAgentsView(opts: {
   function focusRow(id: string): void {
     const els = rows.get(id);
     if (!els) return;
+    own(id);
+    els.item.focus();
+  }
+
+  /** The one row that Tab goes to. */
+  function own(id: string): void {
     focusedId = id;
     for (const [rid, re] of rows) {
       re.item.setAttribute("tabindex", rid === id ? "0" : "-1");
       re.item.classList.toggle("focused", rid === id);
     }
-    els.item.focus();
+  }
+
+  // --- Filter ---
+
+  /** Hide what is folded, and what the filter does not find. */
+  function showRows(): boolean {
+    let expanded = false;
+    const unfolded = rowsNow.filter(row => {
+      if (row.level === 1) expanded = row.expanded === true;
+      return row.level === 1 || expanded;
+    });
+    const { shown, first } = tokens.length === 0 ? { shown: undefined, first: 0 }
+      : filterTree(unfolded.map(row => ({ level: row.level, words: row.label, unlisted: row.type === "load-more" })), tokens, wordsAround);
+    const visible = new Set(unfolded.filter((_, at) => shown?.[at] !== false).map(row => row.id));
+    for (const row of rowsNow) {
+      const els = rows.get(row.id);
+      if (els !== undefined) toggleHidden(els.item, !visible.has(row.id));
+    }
+    firstFound = first === undefined ? undefined : unfolded[first]?.id;
+    return visible.size > 0;
+  }
+
+  function filter(query: string, around: readonly string[] = []): boolean {
+    tokens = filterTokens(query);
+    wordsAround = around;
+    const some = showRows();
+    const owner = tokens.length > 0 && firstFound !== undefined ? firstFound
+      : focusedId !== null && rows.get(focusedId)?.item.hasAttribute("hidden") === false ? focusedId : visibleIds()[0];
+    if (owner !== undefined) own(owner);
+    return some || tokens.length === 0;
+  }
+
+  function focusFirst(): boolean {
+    const id = firstFound ?? visibleIds()[0];
+    if (id !== undefined) focusRow(id);
+    return id !== undefined;
+  }
+
+  function activateFirst(): boolean {
+    if (firstFound !== undefined) activateRow(firstFound);
+    return firstFound !== undefined;
   }
 
   function agentParentOf(rowId: string): string | null {
@@ -377,13 +452,10 @@ export function createAgentsView(opts: {
 
     // Deviation contract: the snapshot keeps EVERY tier-2 row; the
     // renderer hides collapsed branches via the host-owned expanded flags.
-    let expanded = false;
-    for (const row of visibleRows) {
-      const els = rows.get(row.id);
-      if (!els) continue;
-      if (row.level === 1) expanded = row.expanded === true;
-      else toggleHidden(els.item, !expanded);
-    }
+    rowsNow = visibleRows;
+    if (box !== undefined) toggleHidden(box.root, visibleRows.length === 0);
+    if (box !== undefined && tokens.length > 0) box.apply();
+    else showRows();
 
     toggleHidden(empty, visibleRows.length !== 0);
 
@@ -407,11 +479,7 @@ export function createAgentsView(opts: {
       ?? visibleIds()[0]
       ?? null;
     if (owner !== null) {
-      focusedId = owner;
-      for (const [rid, re] of rows) {
-        re.item.setAttribute("tabindex", rid === owner ? "0" : "-1");
-        re.item.classList.toggle("focused", rid === owner);
-      }
+      own(owner);
       if (restoreFocus && focusedRow !== rows.get(owner)?.item) rows.get(owner)?.item.focus();
       else if (focusInsideRow && focusedRow !== undefined && !focusedRow.isConnected) rows.get(owner)?.item.focus();
     } else {
@@ -426,5 +494,5 @@ export function createAgentsView(opts: {
     root.remove();
   }
 
-  return { root, update, dispose };
+  return { root, update, filter, focusFirst, activateFirst, dispose };
 }

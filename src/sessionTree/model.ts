@@ -5,6 +5,7 @@
 // (exclusive), local-store rows, an honest state leaf, or the
 // consent leaf. All strings verbatim from the UI spec.
 
+import { LOADING_MORE_LABEL } from "../agentsView/contract.js";
 import type { HistoryEntry } from "../chat/historyStore.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
 import { canReplay } from "../protocol/peer.js";
@@ -327,7 +328,7 @@ function liveRows(
     rows.push({
       type: "hint",
       id: `agent:${agent.name}:load-more`,
-      label: listing.loadingMore ? "Loading more…" : "Load more…",
+      label: listing.loadingMore ? LOADING_MORE_LABEL : "Load more…",
       contextValue: "acpHint",
       icon: "$(chevron-down)",
       command: "schaltpult.loadMoreSessions",

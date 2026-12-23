@@ -73,6 +73,13 @@ export const RECOVERY_IDENTITY_KEYS: readonly string[] = ["command", "projectId"
 export const ROOTS_ACK_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "revision", "childId"];
 /** Duplication names only the project it copies from. */
 export const TAB_DUPLICATE_KEYS: readonly string[] = ["command", "projectId", "tabId"];
+/** `browse` is a wish, not the project claim that binds a connection: the
+ * server may not have opened that project yet. */
+export const AGENTS_BROWSE_KEYS: readonly string[] = ["command", "tabId", "browse"];
+/** The project feed belongs to the connection and names no project. */
+export const PROJECT_FEED_KEYS: readonly string[] = ["command", "tabId"];
+/** A release names only the project it leaves. */
+export const TAB_RELEASE_KEYS: readonly string[] = ["command", "projectId", "tabId"];
 /** Consumption names only the ticket — never a project. */
 export const TAB_CLONE_KEYS: readonly string[] = ["command", "tabId", "ticket"];
 /** The exact shape a minted ticket can have. */
@@ -481,7 +488,7 @@ export function validateAgentDefinitionSavePayload(
 }
 
 /** Server-authority-only fields stripped before the shared intent validator. */
-export const AUTHORITY_KEYS: readonly string[] = ["projectId", "tabId", "turnToken", "requestId", "generation", "actionId", "restoreChatId", "resumeToken", "mountedChatId", "reloadRestore", "recordId", "resolution", "itemId", "recoveryId", "expectedRevision"];
+export const AUTHORITY_KEYS: readonly string[] = ["projectId", "tabId", "turnToken", "requestId", "generation", "actionId", "restoreChatId", "resumeToken", "mountedChatId", "openChatId", "openChildId", "reloadRestore", "recordId", "resolution", "itemId", "recoveryId", "expectedRevision"];
 /** The exact shape a server-minted resume token has. */
 export const RESUME_TOKEN_SHAPE = /^[A-Za-z0-9_-]{22}$/;
 /** The host-minted chat id shape (`chat-<suffix>`). */

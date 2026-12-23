@@ -32,6 +32,8 @@ export type AppearanceFeatureCtx = {
 export type AppearanceFeature = {
   /** Apply the persisted choice before the shell mounts. */
   begin(): void;
+  /** Stop following the system theme. */
+  dispose(): void;
   /** Build the panel and append it into the settings shell after the settings panel. */
   mountPanel(settingsShell: HTMLElement): void;
   sync(): void;
@@ -41,6 +43,7 @@ export type AppearanceFeature = {
 };
 
 export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFeature {
+  let unwatch: (() => void) | undefined;
   let appearanceStorage: AppearanceStorage | undefined;
   let themeChoice: ThemeChoice;
   let themeMapping: ThemeMapping;
@@ -56,7 +59,7 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
     densityChoice = readDensity(appearanceStorage);
     applyCurrentTheme();
     ctx.applyDensity(ctx.appRoot, densityChoice);
-    watchSystemTheme(() => {
+    unwatch = watchSystemTheme(() => {
       if (themeChoice === "system") applyCurrentTheme();
     });
   }
@@ -291,6 +294,7 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
 
   return {
     begin,
+    dispose: () => unwatch?.(),
     mountPanel,
     sync: syncAppearanceChoices,
     setThemeChoice,

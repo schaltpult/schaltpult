@@ -547,6 +547,7 @@ export function createFakeProject(
     // 57-05: the channel projects a browser Agents snapshot from these host
     // facts on every bind; this structural double serves empty facts.
     canonicalDir: `/work/${projectId}`,
+    displayName: projectId,
     catalog: () => options.catalog ?? [],
     consent: {
       has: () => options.consentGranted === true,
@@ -557,6 +558,7 @@ export function createFakeProject(
     },
     stores: () => ({
       projectId,
+      recorder: {},
       history: {
         snapshot: () => historyEntries,
         entryFor: (agentName: string, cwd: string, sessionId: string) =>
@@ -570,6 +572,8 @@ export function createFakeProject(
         return () => { storeListeners.delete(listener); };
       },
     }),
+    hold: () => () => {},
+    idle: () => false,
     tabContexts: () => tabContextsForChannel,
     bytes: () => bytes,
     application: () => chatApplication,
@@ -717,6 +721,7 @@ export function createFakeProjects(...projects: readonly FakeProject[]): Project
   return {
     get: (projectId: string) => byId.get(projectId),
     all: () => [...byId.values()],
+    onActivated: () => () => {},
   } as unknown as ProjectRuntimes;
 }
 

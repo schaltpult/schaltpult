@@ -6,7 +6,7 @@ import { openProject, startAgent } from "../../test/browser/webapp/support/openC
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, saveShot, scrubText, writeManifest, type Scheme, type Shot } from "./shared";
-import { openWebappGallery } from "./webappSession";
+import { openWebappGallery, startOtherProject } from "./webappSession";
 
 const SHOTS: readonly Shot[] = [
   { id: "01-start", title: "Start page", caption: "The empty state lists recent projects, ready to reopen.", focus: [".acp-empty"] },
@@ -18,6 +18,7 @@ const SHOTS: readonly Shot[] = [
   { id: "07-permission", title: "Permission request", caption: "Agents ask before acting; answer from the inline permission card.", focus: ["#app .permission-card .permission-head .mono", "#app .permission-card .opts button >> nth=0", "#app .permission-card .opts button >> nth=-1"] },
   { id: "08-palette", title: "Command palette", caption: "Ctrl+K reaches every command, theme and project.", focus: ["#palette-input", "#palette-listbox"] },
   { id: "09-settings", title: "Settings", caption: "Settings with their scope and effective value, plus the theme picker.", focus: ["#settings-panel"] },
+  { id: "10-all-projects", title: "Several projects", caption: "Running agents of every project, and which of them waits for you.", focus: ["#running-region"] },
 ];
 
 test.beforeAll(async () => { await writeManifest("webapp", SHOTS); });
@@ -108,6 +109,13 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(page.locator("#settings-panel")).toBeVisible();
       await expect(page.locator("#appearance-panel")).toBeVisible();
       await capture(page, scheme, "09-settings", root);
+      await page.locator("#shell-drawer-close").click();
+      await expect(page.locator("#shell-drawer")).toBeHidden();
+
+      await page.locator("#app .permission-card .opts button.opt-allow").first().click();
+      await expect(page.getByText("Updating the test now.", { exact: false })).toBeVisible({ timeout: 20_000 });
+      await startOtherProject(browser, session, { scheme, viewport: VIEWPORT });
+      await capture(page, scheme, "10-all-projects", root);
     } finally {
       await session.dispose();
     }

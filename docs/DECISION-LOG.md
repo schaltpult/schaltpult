@@ -502,6 +502,57 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   SSH; the paste mode would change every text paste.) Source: user request
   2026-12-23.*
 
+## 9. Several projects in one client
+
+The full contract and the stages are in `docs/CROSS-PROJECT-SPEC.md`. It applies
+to the web app and the terminal client; VS Code shows one workspace. All entries:
+*2026-12-23.*
+
+- **X-1, X-2: always grouped by project.** One pane without a mode shows the
+  open project and every project with a live chat. A mode would hide the agent
+  that waits.
+- **X-3: other chats can only be opened.** Every other action needs the switch,
+  so a command always runs in the project its connection is bound to.
+- **X-4: the web app switches without loading the page.** First it reloaded.
+  Now it ends its app and starts a new one in the same page. A new app cannot
+  show anything of the old project, while a reset feature by feature could
+  forget one. The reload stays as the way out when the new app cannot start.
+- **The old app hands over what is the same in every project.** Without it, a
+  slow connection showed "No project selected" and panes that jumped. The rows
+  handed over are display only.
+- **X-5: attention covers all projects.** Bell, count, "Next needing input",
+  notifications and terminal status.
+- **X-6: state kept across a switch stays in memory.** Nothing about it is
+  written to disk.
+- **X-7: the Agents pane covers all saved projects.** It first stayed on the
+  open project; two panes with different scopes next to each other were
+  confusing. Agents are still managed in the open project only. A switch keeps
+  its order, folds and session lists: the user has just clicked there.
+- **One more connection per unfolded project.** A connection stays bound to one
+  project; a second one that may only browse agents keeps that rule, where a
+  connection for several projects would have weakened every check that uses it.
+- **X-8: groups stay in name order.** The open project is marked, not moved, so
+  nothing jumps in the Running agents pane.
+- **X-9: subagents of other projects.** A count and those that wait, or all
+  active ones; the user chooses.
+- **X-10: search covers all projects,** also in the palette and the TUI's finder.
+- **X-11: no lasting mark on finished chats elsewhere** in this version.
+- **X-12: a project opens where it was left,** or on its start page.
+- **X-13: no setting hides other projects.** Whoever shares the screen can fold
+  a group.
+- **X-14: each group offers a new chat in its project.**
+- **X-15: the Agents pane has a filter in every client**, by the words of an
+  entry and of its agent and project. It searches what is listed and never
+  starts an agent or loads a page.
+- **X-16: the terminal client has scrollbars**, on by default and switched in its
+  menu. The wheel moves the view and leaves the selection.
+- **Both clients name project, directory and git branch at the top.** The server
+  reads git's files and starts no process; clients ask every five seconds instead
+  of the server watching directories nobody looks at.
+- **`tab/release` is answered by the close of the socket.** Both clients send it
+  last, so everything before it is handled, and a quick return is not taken for
+  a duplicated tab. *(2026-12-23.)*
+
 ## Non-goals and deferred boundaries
 
 - **Standalone v2.3 explicitly excludes:** remote/LAN or multi-user serving,

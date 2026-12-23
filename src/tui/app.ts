@@ -4,7 +4,7 @@
 import { Container, isKeyRelease, matchesKey, parseKey, wrapTextWithAnsi, TuiAltScreen, VStack, type Component, type OverlayHandle, type Terminal } from "@earendil-works/pi-tui";
 import { mkdir, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { CHAT_EVENT_TEXT, createChatEventWatcher, type ChatEvent } from "../presentation/chatEvents.js";
+import { CHAT_EVENT_TEXT, createChatEventWatcher, watchedChats, type ChatEvent } from "../presentation/chatEvents.js";
 import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { signInLocally, type LocalServerRecord } from "../util/localServer.js";
@@ -12,9 +12,12 @@ import { createDisplayModeStore, DISPLAY_MODE_FIELD } from "../wire/displayModes
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
 import { hasWork } from "./runningWork.js";
 import { waitForRestart, checkSession, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
+import { createAgentsMemory, type AgentsMemory } from "../client/agentProjects.js";
+import type { ListPlace } from "./views/listView.js";
 import { launcherEntries } from "../client/agentChoices.js";
 import { isLivePhase } from "../client/chatModel.js";
-import { dirname, join, resolve } from "node:path";
+import { MESSAGE_CAP } from "../client/composerSubmission.js";
+import { basename, dirname, join, resolve } from "node:path";
 import { MAX_CLIENT_IMAGE_BYTES } from "../attachments/limits.js";
 import { readForAttachment } from "./attachmentFile.js";
 import { chatMenu, type Dialog, type MenuEntry, type MenuHost, type MenuPage } from "./chatMenu.js";
@@ -23,7 +26,8 @@ import { openKeptTexts, type KeptTexts } from "./keptText.js";
 import { editText } from "./messageFile.js";
 import { promptList } from "./promptList.js";
 import { openViewSettings, type LastPlace, type ViewSettingsStore } from "./viewSettings.js";
-import { programStatus } from "./programStatus.js";
+import { messageText } from "../messages/catalog.js";
+import { programStatus, statusCards } from "./programStatus.js";
 import { LinesView } from "./views/linesView.js";
 import { noteLines, shownFile } from "./changesPage.js";
 import { FileView } from "./views/fileView.js";
@@ -31,13 +35,18 @@ import { createPrompts } from "./prompts.js";
 import { type ResetResult, createTuiClient, type Project, type TuiClient } from "./client.js";
 import { createTerminalClipboard } from "./terminalClipboard.js";
 import { createKeymap, type KeyAction, type Keymap } from "./keymap.js";
-import { createServerLink, nodeTimers, type ServerLink } from "./nodePorts.js";
+import type { KeyValueStore } from "../client/ports.js";
+import { createMemoryStore, createServerLink, nodeTimers, type ServerLink } from "./nodePorts.js";
 import { parseLoginLink, type Target } from "./options.js";
 import type { OwnServer } from "./ownServer.js";
 import { cleanLine, cleanText, copyableText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import { BoxedOverlay } from "./views/box.js";
-import { createChatScreen, type ChatScreen } from "./views/chatScreen.js";
+import { createInputRound, waitingEntries } from "../client/nextInput.js";
+import type { ProjectFeedState } from "../client/projectFeed.js";
+import type { SwitchTarget } from "../client/switchTarget.js";
+import { buildAgentGroups, DEFAULT_OTHER_SUBAGENTS, type AgentGroupsModel } from "../agentOverview/agentGroups.js";
+import { PROJECT_LINE_HEIGHT, createChatScreen, type ChatScreen } from "./views/chatScreen.js";
 import { ComposerView } from "./views/composerView.js";
 import { ListView } from "./views/listView.js";
 import { PromptPanel } from "./views/promptPanel.js";
@@ -129,7 +138,7 @@ export function createApp(options: AppOptions): App {
   let reported = "";
   /** pi-tui sends it only to terminals that know the protocol, and clears it on exit. */
   function reportStatus(): void {
-    const status = programStatus(chat?.client.cards() ?? []);
+    const status = programStatus(chat === undefined ? [] : statusCards(groupsOf(chat.client)));
     const key = `${status.state} ${status.message ?? ""}`;
     if (key === reported) return;
     reported = key;
@@ -151,6 +160,7 @@ export function createApp(options: AppOptions): App {
   let view: ViewSettingsStore | undefined;
   /** The last choice counts for every chat; the web app keeps one per chat. */
   const modes = createDisplayModeStore({ read: () => view?.current(), write: choice => view?.set(choice) });
+  const scrollbars = (): boolean => view?.current().scrollbars !== false;
   const displayMode = (kind: DisplayModeKind): VisibilityMode => modes.defaults()[DISPLAY_MODE_FIELD[kind]];
   /** Set while the user looks at the projects: Esc goes back to this one. */
   let cameFrom: Project | undefined;
@@ -167,6 +177,30 @@ export function createApp(options: AppOptions): App {
   let hint = "";
   let hintTimer: unknown;
   const openedProjects = new Set<string>();
+  const collapsedProjects = new Set<string>();
+  /** The Agents pane of the last client, per server. */
+  const agentPanes = new Map<string, { readonly memory: AgentsMemory; place?: ListPlace }>();
+  function agentPaneOf(at: ServerLink): { readonly memory: AgentsMemory; place?: ListPlace } {
+    let pane = agentPanes.get(at.origin);
+    if (pane === undefined) agentPanes.set(at.origin, pane = { memory: createAgentsMemory() });
+    return pane;
+  }
+  const inputRound = createInputRound(createMemoryStore());
+  let switching = false;
+  /** What the server holds for this client, by the address of the server. */
+  const stores = new Map<string, KeyValueStore>();
+  function storeOf(at: ServerLink): KeyValueStore {
+    const known = stores.get(at.origin);
+    if (known !== undefined) return known;
+    const store = createMemoryStore();
+    stores.set(at.origin, store);
+    return store;
+  }
+  /** The last chat screen's connection is on its way out. */
+  let leaving: Promise<void> = Promise.resolve();
+  /** Drafts of the projects left, also among the kept texts until the server
+   * proves that it still has them. */
+  let carried: readonly { readonly project: string; readonly chatId: string; readonly text: string }[] = [];
 
   const wide = (): boolean => terminal.columns >= DOCKED_COLUMNS;
   const tooSmall = (): boolean => terminal.columns < MIN_COLUMNS || terminal.rows < MIN_ROWS;
@@ -322,13 +356,15 @@ export function createApp(options: AppOptions): App {
    * a desktop shows its notifications to anyone who looks. */
   function notify(events: readonly ChatEvent[]): void {
     if (events.length === 0 || terminalFocused || lent || view?.current().quiet === true) return;
-    const text = events.length === 1 ? CHAT_EVENT_TEXT[events[0]!.kind] : `${events.length} chats have news`;
+    const [first] = events;
+    const elsewhere = first!.projectId === chat?.client.project.projectId ? "" : " in another project";
+    const text = events.length === 1 ? `${CHAT_EVENT_TEXT[first!.kind]}${elsewhere}` : `${events.length} chats have news`;
     terminal.write(`\x07\x1b]9;Schaltpult: ${text}\x07`);
   }
 
   function showProjects(at: ServerLink, projects: readonly ListedProject[], problem?: string): void {
     const list = new ListView({
-      theme, title: "Choose a project", empty: "",
+      theme, scrollbars, title: "Choose a project", empty: "",
       height: () => terminal.rows - 5,
       onOpen: id => {
         if (id === OTHER_DIRECTORY) return askDirectory(at, projects);
@@ -347,7 +383,10 @@ export function createApp(options: AppOptions): App {
       { id: OTHER_DIRECTORY, label: "Open another directory…", detail: local ? "On this computer" : "On the server" },
     ]);
     const back = cameFrom;
-    goBack = back === undefined ? undefined : () => { newChatNext = false; showChat(at, back); };
+    goBack = back === undefined ? undefined : () => {
+      newChatNext = false;
+      run(async () => { await leaving; if (!over) showChat(at, back); });
+    };
     show(page("Schaltpult", new VStack([
       { component: new TextBlock(() => [problem !== undefined ? theme.error(problem) : local && !own ? theme.dim(`Using the server that already runs at ${at.origin}`) : ""]), shrink: 0 },
       { component: list, basis: 0, grow: 1 },
@@ -376,26 +415,85 @@ export function createApp(options: AppOptions): App {
       return showProjects(at, listed ?? await listProjects(at), cleanLine(errorMessage(error)));
     }
     if (over) return;
+    // Coming back while the server still counts the old connection would begin
+    // with nothing: no draft, no place.
+    leaveChat();
+    await leaving;
+    if (over) return;
     openedProjects.add(project.projectId);
     showChat(at, project);
   }
 
+  /** Go to a chat of another project, or offer a new one there. Nothing changes
+   * when that project cannot be opened. */
+  function switchProject(at: ServerLink, target: SwitchTarget, agentKey?: string): void {
+    if (switching) return;
+    if (chat?.client.connection() !== "live") return tell("Not connected to the server. You are still in this project.", LONG_HINT_MS);
+    switching = true;
+    run(async () => {
+      try {
+        const project = await openProject(at, target.projectId).catch((error: unknown) => {
+          tell(`The project was not opened: ${cleanLine(errorMessage(error))}`, LONG_HINT_MS);
+        });
+        if (project === undefined || over || chat === undefined) return;
+        collapsedProjects.delete(project.projectId);
+        closeOverlay();
+        // The screen stays until the next one is there; it takes no input.
+        tui.setFocus(null);
+        leaveChat();
+        render();
+        await leaving;
+        if (over) return;
+        openedProjects.add(project.projectId);
+        newChatNext = target.launcher === true;
+        showChat(at, project, target, agentKey);
+      } finally {
+        switching = false;
+      }
+    });
+  }
+
+  function groupsOf(client: TuiClient): AgentGroupsModel {
+    const { projectId, canonicalDir } = client.project;
+    const { groups, current } = client.projects();
+    const known = groups?.find(group => group.projectId === projectId);
+    return buildAgentGroups({
+      // Until its own list arrives, the project is listed like the others.
+      ...(client.overview() === undefined && known !== undefined ? {} : {
+        open: { projectId, name: known?.name ?? basename(canonicalDir), directory: canonicalDir, cards: client.cards() },
+      }),
+      feed: groups, current, collapsed: collapsedProjects,
+      subagents: view?.current().otherSubagents ?? DEFAULT_OTHER_SUBAGENTS,
+    });
+  }
+
   // --- Chat --------------------------------------------------------------
 
-  function showChat(at: ServerLink, project: Project): void {
+  /** `agentKey`: start a chat with this agent as soon as the project has its list. */
+  function showChat(at: ServerLink, project: Project, target?: SwitchTarget, agentKey?: string): void {
     leaveChat();
     cameFrom = undefined;
     const holder: { composer?: ComposerView } = {};
     const watcher = createChatEventWatcher();
     let watched: OverviewSnapshot | undefined;
+    let watchedGroups: ProjectFeedState["groups"];
+    let settled = false;
     const client = createTuiClient({
-      link: at, project, timers: nodeTimers,
+      link: at, project, timers: nodeTimers, storage: storeOf(at), agentsMemory: agentPaneOf(at).memory,
+      ...(target === undefined ? {} : { target }),
       changed: change => {
         if (chat === undefined) return;
         const overview = client.overview();
-        if (overview !== undefined && overview !== watched) {
+        const { groups } = client.projects();
+        if (overview !== undefined && (overview !== watched || groups !== watchedGroups)) {
           watched = overview;
-          notify(watcher.observe(client.cards()));
+          watchedGroups = groups;
+          notify(watcher.observe(watchedChats(groupsOf(client))));
+        }
+        if (overview !== undefined && !settled) {
+          settled = true;
+          if (agentKey !== undefined) client.startChat(agentKey);
+          settleCarried(client);
         }
         reopenChat(client);
         chat.screen.update(change);
@@ -404,6 +502,7 @@ export function createApp(options: AppOptions): App {
         settleFocus();
         render();
       },
+      openedElsewhere: opened => switchProject(at, opened),
       signedOut: () => run(async () => {
         leaveChat();
         if (own) await quit("The Schaltpult server ended this session.");
@@ -450,17 +549,32 @@ export function createApp(options: AppOptions): App {
       theme, model: prompts.current, now: nodeTimers.now,
       maxHeight: () => client.feed.surface() === "setup" ? Math.max(5, terminal.rows - 5) : Math.max(5, Math.floor(terminal.rows / 2)),
     });
-    const startChat = (agentKey: string): void => { client.startChat(agentKey); };
+    const startChat = (agentKey: string, projectId = project.projectId): void => {
+      if (projectId === project.projectId) client.startChat(agentKey);
+      else switchProject(at, { projectId }, agentKey);
+    };
     const paneEntries = (): readonly MenuEntry[] => agentPaneEntries(client, theme, menuHost(client, composer), startChat);
     const chatScreen = createChatScreen({
       theme, keys, client, timers: nodeTimers, composer, panel,
       listDocked: wide,
-      listHeight: () => overlay?.kind === "chats" ? Math.max(3, terminal.rows - 6) : Math.max(1, terminal.rows - 3),
+      listHeight: () => overlay?.kind === "chats" ? Math.max(3, terminal.rows - 6) : Math.max(1, terminal.rows - 3 - PROJECT_LINE_HEIGHT),
       onOpen: (chatId, childId) => {
         closeOverlay();
         tui.setFocus(null);
         if (childId === undefined) client.openChat(chatId); else client.openChild(chatId, childId);
         settleFocus(chatId);
+        render();
+      },
+      groups: () => groupsOf(client),
+      onOpenOther: other => { switchProject(at, other); render(); },
+      onCollapse(projectId, collapsed) {
+        if (collapsed) collapsedProjects.add(projectId); else collapsedProjects.delete(projectId);
+        client.refresh();
+      },
+      onNewChat(projectId) {
+        if (projectId !== project.projectId) return switchProject(at, { projectId, launcher: true });
+        closeOverlay();
+        openAgents();
         render();
       },
       agentsShown: () => view?.current().agentsHidden !== true,
@@ -478,22 +592,25 @@ export function createApp(options: AppOptions): App {
         }
         render();
       },
+      onProjects: () => { openProjectMenu(client); render(); },
       onHint: action => { if (action === "quit") requestQuit(); else perform(action, ""); render(); },
       rows: () => terminal.rows,
+      scrollbars,
       displayMode,
       onCopy: copy,
       requestRender: render,
+      leaving: () => chat?.client !== client,
     });
+    const { place } = agentPaneOf(at);
+    if (place !== undefined) chatScreen.agents.restore(place);
     chat = { client, screen: chatScreen, composer, panel };
     goBack = undefined;
-    show(chatScreen.root, wide() ? chatScreen.list : null);
+    show(chatScreen.root, wide() && target?.chatId === undefined ? chatScreen.list : null);
     client.start();
-    const texts = kept?.list(project.canonicalDir).length ?? 0;
-    if (texts > 0) tell(`${texts} unsent text${texts === 1 ? "" : "s"} of ended chats ${texts === 1 ? "is" : "are"} kept: ${keys.name("menu")}, Unsent texts.`, LONG_HINT_MS);
     if (newChatNext) {
       newChatNext = false;
       openAgents();
-    } else if (!wide()) openChats();
+    } else if (!wide() && target?.chatId === undefined) openChats();
   }
 
   /** Put the keyboard where the user can go on, without taking it from a view
@@ -516,17 +633,35 @@ export function createApp(options: AppOptions): App {
 
   const panelOpen = (): boolean => chat !== undefined && chat.panel.open();
 
+  /** The first list of chats is there: a draft that the server still has needs
+   * no copy, and the user hears about the texts that remain. */
+  function settleCarried(client: TuiClient): void {
+    const { canonicalDir } = client.project;
+    const back = client.resumed() ? carried.filter(draft => draft.project === canonicalDir && client.cards().some(card => card.chatId === draft.chatId)) : [];
+    carried = carried.filter(draft => draft.project !== canonicalDir);
+    for (const { text } of back) {
+      const copy = kept?.list(canonicalDir).find(entry => entry.text === text);
+      if (copy !== undefined) kept?.remove(copy.id);
+    }
+    const texts = kept?.list(canonicalDir).length ?? 0;
+    if (texts > 0) tell(`${texts} unsent text${texts === 1 ? "" : "s"} of ended chats ${texts === 1 ? "is" : "are"} kept: ${keys.name("menu")}, Unsent texts.`, LONG_HINT_MS);
+  }
+
   function leaveChat(): void {
     if (chat !== undefined) {
-      // The server ties a draft to this client's connection, which ends here.
+      // The server keeps a draft for this client, but it can end before the return.
       const { client, composer } = chat;
       for (const { chatId, text } of composer.unsentTexts()) {
         const title = client.cards().find(card => card.chatId === chatId)?.title ?? "Chat";
         kept?.keep({ project: client.project.canonicalDir, title, text });
+        // Text typed without a connection never reached the server, and of a very
+        // long one the server has only the beginning.
+        if (client.connection() === "live" && text.length <= MESSAGE_CAP) carried = [...carried, { project: client.project.canonicalDir, chatId, text }];
       }
+      leaving = client.dispose();
+      if (link !== undefined) agentPaneOf(link).place = chat.screen.agents.place();
+      chat.screen.dispose();
     }
-    chat?.client.dispose();
-    chat?.screen.dispose();
     chat = undefined;
   }
 
@@ -538,8 +673,11 @@ export function createApp(options: AppOptions): App {
   }
 
   /** A list in a window of its own. */
-  function openList(kind: "agents" | "menu" | "find", hintText: string, list: ListView): void {
-    overlay = { kind, handle: tui.showOverlay(new BoxedOverlay(theme, hintText, list), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
+  function openList(kind: "agents" | "menu" | "find", hintText: string, list: ListView, dropDown = false): void {
+    overlay = { kind, handle: tui.showOverlay(new BoxedOverlay(theme, hintText, list), {
+      width: "80%", maxHeight: "90%", visible: () => !tooSmall(),
+      ...(dropDown ? { anchor: "top-left" as const, offsetY: PROJECT_LINE_HEIGHT } : {}),
+    }) };
   }
 
   function openAgents(): void {
@@ -548,7 +686,7 @@ export function createApp(options: AppOptions): App {
     const at = link;
     let loaded = false;
     const list = new ListView({
-      theme, title: "Start a new chat with", filter: true, empty: "Loading the agents…",
+      theme, scrollbars, title: "Start a new chat with", filter: true, empty: "Loading the agents…",
       height: () => Math.max(3, terminal.rows - 6),
       onOpen: agentKey => { closeOverlay(); if (agentKey === OTHER_PROJECT) return showOtherProjects(true); tui.setFocus(null); client.startChat(agentKey); settleFocus(); render(); },
     });
@@ -576,7 +714,7 @@ export function createApp(options: AppOptions): App {
     const page = pages[pages.length - 1]!;
     closeOverlay();
     const list = new ListView({
-      theme, title: page.title, empty: page.empty ?? "", filter: true,
+      theme, scrollbars, title: page.title, empty: page.empty ?? "", filter: true,
       ...(page.note === undefined ? {} : { note: width => noteLines(page.note!(), theme, width) }),
       onToggle: id => { page.entries().find(entry => entry.id === id)?.toggle?.(); render(); },
       height: () => Math.max(3, terminal.rows - 6),
@@ -591,7 +729,7 @@ export function createApp(options: AppOptions): App {
       },
     });
     menu = { pages, list };
-    openList("menu", `Enter: choose  Esc: ${pages.length > 1 ? "back" : "close"}  ${page.keys ?? "Letters: filter"}`, list);
+    openList("menu", `Enter: choose  Esc: ${pages.length > 1 ? "back" : "close"}  ${page.keys ?? "Letters: filter"}`, list, page.dropDown);
     refreshMenu();
   }
 
@@ -609,7 +747,7 @@ export function createApp(options: AppOptions): App {
 
   function openPromptSearch(client: TuiClient, composer: ComposerView): void {
     if (!composer.writable) return tell("Open a chat first: the message goes into its box.");
-    const search = promptList(theme, () => Math.max(3, terminal.rows - 6), text => {
+    const search = promptList(theme, () => Math.max(3, terminal.rows - 6), scrollbars, text => {
       closeOverlay();
       composer.add(text);
       tui.setFocus(composer);
@@ -661,7 +799,7 @@ export function createApp(options: AppOptions): App {
     if (chat === undefined) return;
     const { screen } = chat;
     const list = new ListView({
-      theme, title: "Find a chat: type a part of its name, agent or directory", empty: "No chats in this project",
+      theme, scrollbars, title: "Find a chat: type a part of its name, agent or directory", empty: "No chats in this project",
       height: () => Math.max(3, terminal.rows - 6), filter: screen.find, onOpen: screen.open,
     });
     openList("find", "Enter: open  Esc: close", list);
@@ -670,6 +808,31 @@ export function createApp(options: AppOptions): App {
   }
 
   /** The chats of this project keep running meanwhile. */
+  /** The projects, below the line that names the open one. */
+  function openProjectMenu(client: TuiClient): void {
+    const at = link;
+    const saved = client.agentProjects.saved();
+    closeOverlay();
+    // An older server does not tell them here.
+    if (at === undefined || saved.length === 0) return showOtherProjects(false);
+    const { groups } = client.projects();
+    openMenu([{
+      title: "Projects", dropDown: true,
+      current: () => client.project.projectId,
+      entries: () => [
+        ...client.agentProjects.saved().map(({ projectId, name, directory }): MenuEntry => {
+          const chats = projectId === client.project.projectId ? client.cards().length : groups?.find(group => group.projectId === projectId)?.cards.length ?? 0;
+          return {
+            id: projectId, label: cleanLine(name), detail: cleanLine(directory),
+            ...(chats === 0 ? {} : { mark: `${chats} open` }),
+            run: () => { if (projectId !== client.project.projectId) switchProject(at, { projectId }); },
+          };
+        }),
+        { id: OTHER_DIRECTORY, label: "Another directory…", run: () => showOtherProjects(false) },
+      ],
+    }]);
+  }
+
   function showOtherProjects(newChat: boolean): void {
     if (chat === undefined || link === undefined) return;
     const at = link;
@@ -677,6 +840,19 @@ export function createApp(options: AppOptions): App {
     newChatNext = newChat;
     leaveChat();
     run(() => chooseProject(at));
+  }
+
+  /** Go to the next chat or subagent that waits, in any project. */
+  function nextInput(client: TuiClient): void {
+    if (link === undefined) return;
+    const { projectId } = client.project;
+    const { currentChatId: chatId, childSelection } = client.feed.model.session;
+    const next = inputRound.next(waitingEntries(groupsOf(client)), chatId === "" ? undefined : { projectId, chatId, ...(childSelection === null ? {} : { childId: childSelection.childId }) });
+    if (next !== undefined && next.projectId !== projectId) return switchProject(link, next);
+    tui.setFocus(null);
+    if (next === undefined) { settleFocus(); return tell(messageText("overview.none-need-input")); }
+    if (next.childId === undefined) client.openChat(next.chatId); else client.openChild(next.chatId, next.childId);
+    settleFocus(next.chatId);
   }
 
   function menuHost(client: TuiClient, composer: ComposerView): MenuHost {
@@ -695,6 +871,8 @@ export function createApp(options: AppOptions): App {
     };
     return {
       close: () => { closeOverlay(); settleFocus(); },
+      waiting: () => groupsOf(client).waiting,
+      nextInput: () => nextInput(client),
       tell: text => tell(text, LONG_HINT_MS),
       copy,
       displayMode,
@@ -727,7 +905,7 @@ export function createApp(options: AppOptions): App {
       saveNew,
       newFilePath,
       view: () => view?.current() ?? { agentsHidden: false },
-      setView: change => { view?.set(change); refreshMenu(); },
+      setView: change => { view?.set(change); refreshMenu(); client.refresh(); },
       ...(options.editSettings === undefined ? {} : { editSettings: () => run(() => inEditor(options.editSettings!)) }),
     };
   }
@@ -738,7 +916,7 @@ export function createApp(options: AppOptions): App {
       if ("refused" in file) { tell(cleanLine(file.refused), LONG_HINT_MS); return; }
       // Only a server on this computer has the file where the editor looks.
       const edit = target.kind === "own" ? options.editFile : undefined;
-      const view = new FileView(theme, file.text, () => Math.max(3, terminal.rows - 6), data => {
+      const view = new FileView(theme, file.text, () => Math.max(3, terminal.rows - 6), scrollbars, data => {
         if (data === "e" && edit !== undefined) run(() => inEditor(() => edit(join(client.project.canonicalDir, path))));
       });
       under = pages;
@@ -754,7 +932,7 @@ export function createApp(options: AppOptions): App {
     if (file === undefined) return tell(step > 0 ? "This is the last file." : step < 0 ? "This is the first file." : "This file has no changes any more.");
     closeOverlay();
     const view = new LinesView({
-      theme, height: () => Math.max(3, terminal.rows - 6),
+      theme, scrollbars, height: () => Math.max(3, terminal.rows - 6),
       lines: width => (shownFile(client, theme, file.path) ?? file).lines(width),
       onKey: data => { if (data === "n") openChanges(client, file.path, pages, 1); else if (data === "p") openChanges(client, file.path, pages, -1); },
     });
@@ -889,13 +1067,13 @@ export function createApp(options: AppOptions): App {
         return true;
       }
       case "nextInput":
-        if (!client.cards().some(card => card.primary === "needs-input" || card.children?.some(child => child.needsInput))) tell("No chat needs your answer.");
-        else { closeOverlay(); tui.setFocus(null); client.projectCommand("overview/next-input"); settleFocus(); }
+        if (groupsOf(client).waiting === 0) tell("No chat needs your answer.");
+        else { closeOverlay(); nextInput(client); }
         return true;
       case "details":
         tell(screen.toggleDetails() ? "Details are shown." : "Details are hidden.");
         return true;
-      case "projects": showOtherProjects(false); return true;
+      case "projects": openProjectMenu(client); return true;
       default:
     }
     if (overlay !== undefined || completing) return action === "focus" && overlay !== undefined;
@@ -945,6 +1123,7 @@ export function createApp(options: AppOptions): App {
     const { client, composer, panel } = chat;
     if (composer.focused && composer.capturesViewportInput) return false;
     if (client.feed.prompts.consent !== undefined) { client.command("consent/decline"); return true; }
+    if (chat.screen.agents.focused && chat.screen.agents.clearFilter()) return true;
     if (listFocused() || panel.focused) { tui.setFocus(null); settleFocus(); return true; }
     const { session } = client.feed.model;
     if (session.childSelection !== null) { client.openChat(session.childSelection.chatId); return true; }
@@ -959,6 +1138,7 @@ export function createApp(options: AppOptions): App {
   tui.addInputListener(data => {
     if (isKeyRelease(data)) return undefined;
     const action = keys.action(data);
+    if (switching && chat === undefined && action !== "quit") return { consume: true };
     if (action !== "quit" && action !== "close") { armed = undefined; hint = ""; }
     if (action === undefined || !perform(action, data)) return undefined;
     render();

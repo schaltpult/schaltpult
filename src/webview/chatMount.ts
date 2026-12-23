@@ -123,6 +123,9 @@ export const CHAT_MOUNT_TAGS = [
 ] as const;
 
 export const IGNORED_HOST_TAGS = [
+  "agents/browse-refused",
+  "agents/browsing",
+  "agents/opened",
   "app/reset-done",
   "app/reset-refused",
   "attachment-refused",
@@ -134,6 +137,7 @@ export const IGNORED_HOST_TAGS = [
   "files/open",
   "files/refused",
   "overview",
+  "projects/feed",
   "receipt",
   "receipt-absent",
   "receipt-restored",

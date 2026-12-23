@@ -31,6 +31,9 @@ export type ConnectionState = {
   lease: ConnectionLease;
   /** The project this connection works with; absent until the first bind. */
   boundProjectId: string | undefined;
+  /** This connection is the Agents pane of a project it does not present: no
+   * tab context, no chat, and no frames but those of the pane. */
+  browsing: boolean;
   /** The tab context resolved on the first project bind. Every object below
    * aliases it, so a refresh reuses the same selection, draft, viewport,
    * partial forms, read state and retained work. */
@@ -74,6 +77,7 @@ export function createConnectionState(): ConnectionState {
   return {
     lease: "active",
     boundProjectId: undefined,
+    browsing: false,
     context: undefined,
     viewContext: createViewContext(),
     pendingResumeToken: undefined,

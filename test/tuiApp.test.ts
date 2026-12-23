@@ -99,8 +99,8 @@ describe("terminal client", function () {
       terminal.resize(width, 24);
       // Wrapped, not cut: the end of a long line is there at every width.
       await terminal.waitForText(width >= 90
-        ? /^Agents[\s\S]*\nChats[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/
-        : /^Conversation 1[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/);
+        ? /^project-\S+ ▾[^\n]*\nAgents[\s\S]*\nChats[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/
+        : /^project-\S+ ▾[^\n]*\nConversation 1[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/);
       if (width < 90) {
         terminal.press(KEYS.f2);
         await terminal.waitForText("Enter: open");

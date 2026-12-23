@@ -2,8 +2,9 @@
 // Data types only — no runtime imports, no host infrastructure; the webview
 // bundle may type-import this module without dragging vscode or node code.
 
+import type { ProjectFeedFrame } from "../agentOverview/projectFeed.js";
 import type { AutoApprovalSource } from "../subagents/interactions.js";
-import type { AgentsSnapshot } from "../agentsView/contract.js";
+import type { AgentsBrowseFrame, AgentsSnapshot } from "../agentsView/contract.js";
 import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import type { FilesEntryView, FilesRefusal } from "../files/contract.js";
 import type { MessageCode, UserMessage } from "../messages/model.js";
@@ -345,6 +346,8 @@ export type HostMessage =
    * the chat mount's update switch tolerates messages it does not own. */
   | { t: "overview"; snapshot: OverviewSnapshot }
   | { t: "agents"; snapshot: AgentsSnapshot }
+  | AgentsBrowseFrame
+  | ProjectFeedFrame
   | {
       t: "view";
       view: "welcome";
@@ -1030,6 +1033,10 @@ export type ViewCommandEnvelope = {
    * resumed context's selection → the server installs the snapshot in place
    * instead of posting `view show-chat`; anything else is treated as absent. */
   mountedChatId?: string;
+  /** `webview/ready` after a switch of project: the live chat to show instead
+   * of the one this tab showed last there, and optionally its subagent. */
+  openChatId?: string;
+  openChildId?: string;
   chatId?: string;
   /** Typed request owner — string and number ids stay distinct. */
   requestId?: string | number;

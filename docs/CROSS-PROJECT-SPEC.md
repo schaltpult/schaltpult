@@ -1,6 +1,6 @@
 # Running agents across projects — specification
 
-- **Status:** Proposal, not implemented
+- **Status:** Stages 1 to 6 implemented
 - **Date:** 2026-12-23
 - **Hosts:** standalone server, web app, terminal client (TUI)
 - **Out of scope:** the VS Code extension. Its behavior and rendered output
@@ -25,10 +25,10 @@ are visible only as a count of live chats in the Projects list.
 | X-1 | The Running agents pane is always grouped by project. There is no "this project / all projects" mode. |
 | X-2 | A group exists for the open project and for every project with at least one live chat. |
 | X-3 | A chat of another project can only be opened from the pane. All other actions need the switch first. |
-| X-4 | The web app switches by reloading the page. A switch without reload is a later, separate stage. |
+| X-4 | The web app switches without loading the page again (Stage 5). Stages 1 to 4 reloaded the page; 6.2 describes that, and the reload stays as the way out when the new app cannot start. |
 | X-5 | Bell and pending count, "Next needing input", desktop notifications and the TUI's terminal status cover all projects. |
 | X-6 | State kept across a switch stays in memory (server tab context, `sessionStorage`, process memory). None of it is written to disk. |
-| X-7 | The Agents/history pane stays on the open project. |
+| X-7 | The Agents/history pane covers all saved projects, grouped like the Running agents pane (Stage 6). Stages 1 to 5 kept it on the open project. |
 | X-8 | Groups stay in name order. The open project is marked, not moved. |
 | X-9 | The user chooses how subagents of other projects are shown: a count plus those that wait (default), or all active ones. |
 | X-10 | Search, command palette and the TUI's finder cover all projects. |
@@ -259,11 +259,11 @@ all go through it. No caller reloads or reconnects by itself.
 ### 6.2 Web app: reload
 
 1. Check rule 2 and the confirmation, then open the project over HTTP.
-2. Flush the draft and the scroll position.
+2. Flush the scroll position. The draft is sent with every change.
 3. Write a one-time record to `sessionStorage`:
-   `schaltpult.switchTarget = { v: 1, projectId, canonicalDir, chatId?, childId?, launcher? }`.
-4. Reload the page. `pagehide` sends the existing beacon with the old project's
-   token.
+   `schaltpult.switchTarget = { v: 1, projectId, chatId?, childId? }`.
+   Stage 3 adds `launcher?`.
+4. Send `tab/release` (6.3), wait for the close, then reload the page.
 5. At boot, read and **delete** the record before anything else uses it. It wins
    over `lastProject` and `lastChat`.
 6. Restore the project through the normal refresh path, with the stored token
@@ -275,8 +275,8 @@ A record that is malformed or names an unknown project is dropped, and the
 normal refresh path runs. A boot with `?project=`, a login token or a clone
 ticket ignores and deletes the record.
 
-If `sessionStorage` cannot be written, the app MUST NOT reload. It opens the
-target in a new tab instead (6.5).
+If `sessionStorage` cannot be written, the app MUST NOT reload. It says so and
+names the new tab (6.5) as the way.
 
 The boot SHOULD show the shell in its loading state at once, with the target
 project's name, so the switch does not look like a page error.
@@ -307,9 +307,9 @@ The TUI already ends one client and starts another. Three things change:
 2. **Release before returning.** If the server still counts the old connection
    as live, it treats a quick return as a duplicated tab and gives it an empty
    context. A new command `tab/release` is sent last on the old socket. The
-   server detaches the context, answers `tab/released` and closes. Because it
+   server detaches the context and closes the socket; the close is the answer. Because it
    follows the draft on the same socket, the draft is always stored first. The
-   client opens the next connection after the answer, or after one second.
+   client opens the next connection after the close, or after one second.
 3. **Unsent texts.** `leaveChat` copies every draft to the kept texts because
    the server used to forget them. That copy stays as a safety net. When the
    resumed context returns the same text for the same chat, the copy is removed.
@@ -324,7 +324,7 @@ The switch asks only for work it would really lose:
 | Situation | Behavior |
 | --- | --- |
 | Unsaved edits in agent management or settings | Ask: `Discard unsaved changes and switch project?` |
-| A file is still uploading | Ask: `The upload has not finished. Switch anyway?` |
+| A file is still uploading | No question; the server handles it before `tab/release` |
 | Draft, queue, running turn, open request | No question; nothing is lost |
 | Text in the launcher that was not started | No question; it is not kept |
 
@@ -335,7 +335,8 @@ Ctrl/Cmd-click and middle-click on a chat of another project open
 
 `chat` is a new parameter. Both parameters are removed from the address at boot,
 as `project` is today. If the chat is live, the tab opens it directly: this
-starts no agent. Otherwise the existing **Open project** page is shown.
+starts no agent. Otherwise the tab shows the project and says that the
+conversation is no longer open.
 
 ### 6.6 Projects list
 
@@ -576,15 +577,70 @@ Done when:
 - Two tabs on different projects produce one notification per event.
 - A project that appears for the first time causes no old notifications.
 
-### Stage 5 — Web app without reload (later)
-Replaces the inside of `switchProject`; no caller changes. It needs its own
-decision after Stage 4 has been used for a while.
+### Stage 5 — Web app without reload
+Replaces the last step of `switchProject`; no caller changes. The tab ends its
+app and starts a new one in the same document (`src/webapp/page.ts`), so no
+feature has to know how to forget a project. Everything that would outlive an
+app (listeners on the page, timers, answers, the socket, elements outside the
+shell) goes through `src/webapp/appScope.ts` and ends with it. The new app reads
+the target record and the tokens as after a page load. The browser keeps the old
+picture until the first content of the new project, for 300 ms at most.
+
+The old app hands the new one what does not depend on the project: the groups,
+the saved projects, the recent ones, the scroll positions of the rail, and the
+name of the target (`Handover` in `src/webapp/page.ts`). On a slow connection
+only the chat pane therefore changes: it says "Opening <chat>…", never that no
+project or chat is selected, and the side panes keep their rows. Handed-over
+rows are shown until the server sends its own; they authorize nothing.
 
 Requirements: the page gets a real teardown of everything that belongs to a
 project (chat view, receipts, pending authority, drafts, revisions, agents list,
 overview, failed work, files, configuration, diagnostics, local messages). Late
 frames of the old socket are dropped by identity of the socket. A test MUST
 prove that no text of project A is in the DOM after the switch to B.
+
+### Stage 6 — Agents of every project
+The Agents pane can be filtered in every client: letters typed in the list, or in
+the box above it (web app, VS Code), leave the entries whose own name, agent or
+project has these words. The rule is `src/presentation/treeFilter.ts`. The web app
+and the terminal client keep the filter in a switch. Folded entries and sessions
+that are not listed yet are not searched; "Load more…" stays.
+
+The Agents pane lists every saved project of the server by name. The open one is
+marked, not moved, and unfolded; the others start folded. Unfolding another project lists its
+agents, and expanding an agent lists its saved sessions there, with the same
+consent and sign-in as in the project itself. Opening a session, or starting a
+chat, creates the chat in that project and then switches to it. Adding, changing
+and removing agents needs the switch first (X-3).
+
+- A connection is bound to one project (I-1), so each unfolded project gets a
+  second, **browsing** connection. It opens with `agents/browse {browse:
+  projectId}`; the server offers it as the feature `agents-browse`. An older
+  server lists the open project alone.
+- A browsing connection may send `agents/*` commands and `tab/release`, and
+  receives `agents*` frames, nothing else. It shows no chat, has no tab context
+  to resume and does not count as a use of the project ("last opened" stays).
+- The server answers `agents/browsing`, `agents/browse-refused {reason}` or,
+  after a session was opened, `agents/opened {projectId, chatId}`. The client
+  then switches to that chat by the normal rules of section 6.
+- **A switch leaves the pane as it is:** the order, what is unfolded, the expanded
+  agents and their sessions, and in the TUI the selected row. The next client
+  gets this in memory (`AgentsMemory`). The server keeps a listing per
+  connection, so the new connections expand the same agents again; until each
+  list is there, its last rows stay (`src/client/agentsKeeper.ts`). Pages behind
+  "Load more" are loaded again, too. In the TUI the old screen stays until the
+  new one is there and takes no input. The project that was left stays unfolded.
+- Folding a project closes its connection and ends its listings. A lost
+  connection is tried again after 0.5, 1, 2 and 4 seconds.
+- Client core: `src/client/agentProjects.ts`. Web app:
+  `src/webapp/features/agentProjectsFeature.ts`. TUI: `src/tui/agentRows.ts`.
+
+**Where am I.** Both clients name the open project, its directory and its git
+branch at the top. The TUI's top line opens a list of the projects, with a click
+or `F3`. The branch comes from `GET /api/projects/<id>/branch`, which reads
+git's own files and starts no process; a client asks every five seconds and
+after a switch (`src/client/projectBranch.ts`), because an agent can change it at
+any time.
 
 ### Tests and documents
 - New tests are classified in `test/test-tiers.json`. The merged model, the
@@ -602,4 +658,3 @@ prove that no text of project A is in the DOM after the switch to B.
   is noticed only through the notification and its state `ready`. If that is not
   enough, the next step is a mark per client, kept in memory until the chat is
   opened there. It needs no server change.
-- **Switch without reload (Stage 5).** Decide after Stage 4 has been in use.

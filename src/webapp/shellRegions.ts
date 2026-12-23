@@ -50,6 +50,10 @@ export function buildHeader() {
   // #shell-project-name reads working without a second visible title.
   const projectName = el("span", "shell-project-name");
   const projectPath = el("span", "shell-project-path");
+  const projectBranch = el("span", "shell-project-branch");
+  projectBranch.hidden = true;
+  const projectBranchName = document.createElement("span");
+  projectBranch.append(icon("git-branch", 14), projectBranchName);
   const projectsToggle = button("projects-toggle", "", "project-switcher");
   projectsToggle.setAttribute("aria-controls", "shell-drawer");
   projectsToggle.setAttribute("aria-expanded", "false");
@@ -59,7 +63,7 @@ export function buildHeader() {
   projectsToggle.append(switcherName, icon("chevron-down", 14));
   projectName.textContent = "No project selected";
   projectPath.hidden = true;
-  identity.append(projectName, projectsToggle, projectPath);
+  identity.append(projectName, projectsToggle, projectPath, projectBranch);
   const headerActions = el("div", "shell-header-actions");
   // 7.3: the palette stays reachable at every width; the drawers live in the
   // More menu here and in the rail strip at narrow widths.
@@ -77,7 +81,7 @@ export function buildHeader() {
   );
   header.append(identity, headerActions);
   return {
-    header, projectName, projectPath, projectsToggle, switcherName, headerActions, headerMore,
+    header, projectName, projectPath, projectBranch, projectBranchName, projectsToggle, switcherName, headerActions, headerMore,
     paletteToggle,
   };
 }

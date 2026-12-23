@@ -37,6 +37,7 @@ function setup(): Setup {
   const calls: string[] = [];
   const session: { selection: Selection } = { selection: { kind: "absent" } };
   let preselection: PreSelection | undefined;
+  let opening: { name: string; chatTitle?: string } | undefined;
   let catalog: { projectId: string; entries: unknown[] } | undefined;
   let records: RecentRecord[] = [];
   let directoryAvailable = true;
@@ -49,6 +50,7 @@ function setup(): Setup {
     shell: { regions: { chatEmpty } },
     session,
     preselection: () => preselection,
+    opening: () => opening,
     catalogEntries: () => catalog,
     recentRecords: () => records,
     directoryAvailable: () => directoryAvailable,

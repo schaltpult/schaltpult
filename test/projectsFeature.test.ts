@@ -69,7 +69,7 @@ function record(id: string, over: Partial<Recent> = {}): Recent {
   };
 }
 
-function setup(options: { onFetch?: (url: string) => void; forget?: () => Promise<unknown> } = {}): Setup {
+function setup(options: { onFetch?: (url: string) => void; forget?: () => Promise<unknown>; switched?: { kind: string; reason?: string } } = {}): Setup {
   const env = minimalContext();
   const drawerHome = new Element("div");
   env.root.append(drawerHome);
@@ -115,7 +115,9 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
     env.context,
     join(__dirname, "..", "src", "webapp", "features", "projectsFeature.js"),
   ) as { createProjectsFeature(ctx: Record<string, unknown>): Projects };
+  const { browserHttp } = loadWebviewModule(env.context, join(__dirname, "..", "src", "webapp", "browserPorts.js")) as { browserHttp: unknown };
   const projects = module.createProjectsFeature({
+    http: browserHttp,
     shell,
     localStatus: { raise: () => undefined, clear: () => false },
     drawerHome,
@@ -123,6 +125,8 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
     session,
     chatView: () => undefined,
     chatIsLive: () => chatLive,
+    leavesProjectFor: (projectId: string) => session.selection.kind === "present" && session.selection.projectId !== projectId && chatLive,
+    switchProject: async (target: { projectId: string }) => { calls.push(`switch:${target.projectId}`); return options.switched ?? { kind: "leaving" }; },
     connectionIsLive: () => connectionLive,
     postToHost: (message: Record<string, unknown>) => calls.push(`post:${String(message.command)}`),
     openDrawer: (key: string) => calls.push(`drawer:${key}`),
@@ -376,24 +380,35 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
     assert.equal(calls.length, 0, "the hint is applied once");
   });
 
-  it("follows the live-chat lock across the form and the rows", async () => {
-    const { projects, drawerHome, calls, setChatLive } = setup();
+  it("leaves the project of a live chat from a row and from the form", async () => {
+    const { projects, drawerHome, calls, setChatLive, setSelection } = setup();
     projects.mount();
+    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    setChatLive(true);
+    await projects.loadRecents();
+    projects.syncProjectFormState();
+    const shell = drawerHome.children[0]!;
+    assert.equal(shell.querySelector("#project-form-toggle")?.hidden, false, "the add form steps back beside a chat");
+    const directory = shell.querySelector("#directory")!;
+    assert.equal(directory.disabled === true, false);
+    calls.length = 0;
+    shell.querySelector(".open-recent")!.click();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(calls, ["switch:p2"], "nothing of this document changes for the next project");
+  });
+
+  it("keeps the project and says why when the switch is refused", async () => {
+    const { projects, drawerHome, setChatLive, setSelection, getSelection } = setup({ switched: { kind: "refused", reason: "the directory is missing" } });
+    projects.mount();
+    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    setChatLive(true);
     await projects.loadRecents();
     const shell = drawerHome.children[0]!;
-    const directory = shell.querySelector("#directory")!;
-    const lock = shell.querySelector("#project-form-lock")!;
-    setChatLive(true);
-    projects.syncProjectFormState();
-    assert.equal(directory.disabled, true);
-    assert.equal(lock.hidden, false);
-    assert.equal(shell.querySelector("#project-form-toggle")?.hidden, false);
-    const rows = Array.from(shell.querySelectorAll("[data-project-id]"));
-    assert.equal(rows.length, 2);
-    assert.equal(rows.some(row => row.querySelector(".open-recent") !== undefined), false, "the live lock retires same-tab Open");
-
-    calls.length = 0;
-    projects.syncProjectFormState();
-    assert.equal(calls.length, 0, "an unchanged lock does no work");
+    shell.querySelector(".open-recent")!.click();
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    const message = shell.querySelector("#project-message")!;
+    assert.equal(message.dataset.result, "refused");
+    assert.match(message.textContent ?? "", /the directory is missing/);
+    assert.deepEqual(getSelection(), { kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
   });
 });

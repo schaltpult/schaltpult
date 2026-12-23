@@ -6,7 +6,7 @@ import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, saveShot, scrubText, type Scheme } from "../screenshots/shared";
-import { openWebappGallery } from "../screenshots/webappSession";
+import { goToOtherProject, openWebappGallery, startOtherProject } from "../screenshots/webappSession";
 import { TUTORIALS } from "./content.mjs";
 
 const STEP_IDS = TUTORIALS.webapp.steps.map((step: { id: string }) => step.id);
@@ -209,7 +209,18 @@ for (const scheme of ["dark", "light"] as const) {
       await search.locator("[data-role='prompt-search-back']").click();
       await expect(search).toBeHidden();
 
-      // 16 — Agent management and overrides.
+      // 16 — A second project whose agent waits for an answer.
+      const waiting = await startOtherProject(browser, session, { scheme, viewport: VIEWPORT });
+      await expect(waiting).toBeVisible();
+      await capture(page, scheme, "16-all-projects", root, captured, [page.locator("#running-region")]);
+
+      // 17 — Go there.
+      await goToOtherProject(session, () => waiting.click());
+      await expect(page.locator("#app .permission-card").first()).toBeVisible();
+      await scrollToLatest(page);
+      await capture(page, scheme, "17-switch-project", root, captured, [page.locator("#shell-project-name"), page.locator("#shell-project-branch")]);
+
+      // 18 — Agent management and overrides.
       await clickHeaderMenu(page, "Agent management");
       await expect(page.locator("#configuration-panel")).toBeVisible();
       await page.locator("#configuration-add").click();
@@ -220,7 +231,7 @@ for (const scheme of ["dark", "light"] as const) {
       await page.locator("#configuration-protocol").selectOption("auto");
       await page.locator("#configuration-args [data-role='agent-args-add']").click();
       await page.locator("#configuration-args textarea.arg-input").first().fill("--acp");
-      await capture(page, scheme, "16-agent-management", root, captured, [page.locator("#configuration-panel")]);
+      await capture(page, scheme, "18-agent-management", root, captured, [page.locator("#configuration-panel")]);
 
       expect(captured).toEqual(STEP_IDS);
     } finally {

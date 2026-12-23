@@ -1,0 +1,377 @@
+// The project groups around the overview's own list: one section per project.
+// The open project's section holds the list that the overview renders itself;
+// the others show what the project feed told, and can only be opened.
+// All text goes through textContent and attributes.
+
+import type { AgentGroup, AgentGroupsModel, OtherRow } from "../agentOverview/agentGroups.js";
+import { isWaitingState } from "../agentOverview/agentGroups.js";
+import type { ProjectChildRow } from "../agentOverview/projectFeed.js";
+import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { backgroundTaskText } from "../presentation/backgroundText.js";
+import { queuedBadgeLabel } from "../presentation/queueText.js";
+import { h, setText, setTitle, toggleHidden } from "./dom.js";
+import { icon } from "./icons.js";
+
+export type OtherTarget = { readonly projectId: string; readonly chatId: string; readonly childId?: string };
+
+export type OverviewGroupsOptions = {
+  model(): AgentGroupsModel;
+  /** Calls back after each change of `model`. */
+  subscribe(listener: () => void): () => void;
+  /** The address of a chat of another project, for a new tab. */
+  hrefOf(target: OtherTarget): string;
+  open(target: OtherTarget): void;
+  newChat(projectId: string): void;
+  setCollapsed(projectId: string, collapsed: boolean): void;
+};
+
+type RowEls = {
+  item: HTMLElement;
+  main: HTMLAnchorElement;
+  title: HTMLElement;
+  agent: HTMLElement;
+  state: HTMLElement;
+  badges: HTMLElement;
+  detail: HTMLElement;
+  more: HTMLElement;
+  children: HTMLElement;
+  childRows: Map<string, ChildEls>;
+};
+type ChildEls = { item: HTMLElement; main: HTMLAnchorElement; dot: HTMLElement; title: HTMLElement; state: HTMLElement };
+type GroupEls = {
+  section: HTMLElement;
+  head: HTMLElement;
+  toggle: HTMLButtonElement;
+  name: HTMLElement;
+  hint: HTMLElement;
+  mark: HTMLElement;
+  count: HTMLElement;
+  state: HTMLElement;
+  add: HTMLButtonElement;
+  body: HTMLElement;
+  rows: Map<string, RowEls>;
+};
+
+export type OverviewGroups = {
+  readonly root: HTMLElement;
+  update(): void;
+  /** Every element the arrow keys reach, with those of the open project between. */
+  chain(own: readonly HTMLElement[]): HTMLElement[];
+};
+
+/** Put `wanted` in order into `container`; what is in place already stays. */
+function place(container: HTMLElement, wanted: readonly HTMLElement[]): void {
+  wanted.forEach((element, index) => {
+    const there = container.children[index] as HTMLElement | undefined;
+    if (there !== element) container.insertBefore(element, there ?? null);
+  });
+}
+
+function drop<Els>(entries: Map<string, Els>, wanted: ReadonlySet<string>, remove: (els: Els) => void): void {
+  for (const [key, els] of [...entries]) {
+    if (wanted.has(key)) continue;
+    remove(els);
+    entries.delete(key);
+  }
+}
+
+export function createOverviewGroups(options: OverviewGroupsOptions, port: {
+  /** The open project's own elements. */
+  readonly own: readonly HTMLElement[];
+  walkKeys(event: KeyboardEvent, element: HTMLElement): boolean;
+  announce(text: string): void;
+  timeOf(at: number): { label: string; title: string; iso: string } | undefined;
+}): OverviewGroups {
+  const root = h("div", "overview-groups");
+  root.dataset.role = "overview-groups";
+  const groups = new Map<string, GroupEls>();
+  /** Requests waiting per chat and subagent, to announce a new one once. */
+  let waiting: ReadonlySet<string> | undefined;
+
+  // One section for the open project, whichever that is: its list never moves.
+  const openGroup = buildGroup(() => options.model().groups.find(group => group.open)?.projectId);
+  openGroup.body.append(...port.own);
+  openGroup.section.classList.add("agent-group-open");
+  openGroup.body.classList.add("agent-group-own");
+
+  function buildGroup(projectId: () => string | undefined): GroupEls {
+    const section = h("section", "agent-group");
+    const head = h("div", "agent-group-head");
+    const toggle = h("button", "agent-group-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("tabindex", "-1");
+    const chevron = icon("chevron-right", 16);
+    const name = h("span", "agent-group-name");
+    const hint = h("span", "agent-group-hint");
+    const mark = h("span", "agent-group-mark");
+    mark.textContent = "Open";
+    const state = h("span", "card-state agent-group-state");
+    const count = h("span", "agent-group-count");
+    toggle.append(chevron, name, hint, mark, state, count);
+    const collapse = (collapsed: boolean): void => {
+      const id = projectId();
+      if (id !== undefined) options.setCollapsed(id, collapsed);
+    };
+    const expanded = (): boolean => toggle.getAttribute("aria-expanded") === "true";
+    toggle.addEventListener("click", () => collapse(expanded()));
+    toggle.addEventListener("keydown", event => {
+      if (port.walkKeys(event, toggle)) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      collapse(event.key === "ArrowLeft");
+    });
+    const add = h("button", "agent-group-new");
+    add.type = "button";
+    add.append(icon("plus", 16));
+    add.addEventListener("click", () => {
+      const id = projectId();
+      if (id !== undefined && add.getAttribute("aria-disabled") !== "true") options.newChat(id);
+    });
+    head.append(toggle, add);
+    const body = h("div", "agent-group-body");
+    section.append(head, body);
+    return { section, head, toggle, name, hint, mark, count, state, add, body, rows: new Map() };
+  }
+
+  /** A link, so that the browser's own ways to open a new tab work. */
+  function buildLink(className: string, target: OtherTarget): HTMLAnchorElement {
+    const link = h("a", className);
+    link.setAttribute("href", options.hrefOf(target));
+    link.setAttribute("tabindex", "-1");
+    const open = (): void => { if (options.model().current) options.open(target); };
+    link.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      open();
+    });
+    link.addEventListener("keydown", event => {
+      if (port.walkKeys(event, link)) return;
+      if (event.key !== " ") return; // Enter clicks a link
+      event.preventDefault();
+      open();
+    });
+    return link;
+  }
+
+  function buildRow(target: OtherTarget): RowEls {
+    const item = h("div", "card other-card");
+    item.setAttribute("role", "listitem");
+    // Not `chatId`: another project may use the same one.
+    item.dataset.otherChatId = target.chatId;
+    const main = buildLink("card-main", target);
+    const title = h("span", "card-title");
+    const agent = h("span", "card-agent");
+    const status = h("span", "card-status");
+    const state = h("span", "card-state");
+    const badges = h("span", "other-badges");
+    status.append(state, badges);
+    const detail = h("span", "card-detail");
+    const more = h("span", "card-descendant");
+    main.append(title, agent, status, detail, more);
+    const head = h("div", "card-head");
+    head.append(main);
+    const children = h("div", "card-children");
+    children.setAttribute("role", "list");
+    item.append(head, children);
+    return { item, main, title, agent, state, badges, detail, more, children, childRows: new Map() };
+  }
+
+  function buildChild(target: OtherTarget): ChildEls {
+    const item = h("div", "child-row");
+    item.setAttribute("role", "listitem");
+    item.dataset.otherChildId = target.childId;
+    const main = buildLink("child-row-main", target);
+    const dot = h("span", "child-input-dot");
+    dot.setAttribute("aria-hidden", "true");
+    const title = h("span", "child-title");
+    const state = h("span", "child-state");
+    main.append(dot, title, state);
+    item.append(main);
+    return { item, main, dot, title, state };
+  }
+
+  const childWord = (child: ProjectChildRow): string => child.needsInput ? "Needs input" : child.stateLabel ?? "";
+  const setCurrent = (element: HTMLElement, current: boolean): void => {
+    if (current) element.removeAttribute("aria-disabled");
+    else element.setAttribute("aria-disabled", "true");
+  };
+
+  function patchRow(els: RowEls, row: OtherRow, group: AgentGroup, current: boolean): void {
+    const { card } = row;
+    const word = PRIMARY_STATE_LABELS[card.primary];
+    setText(els.title, card.title);
+    setText(els.agent, card.agentDisplayName);
+    setText(els.state, word);
+    els.state.dataset.primary = card.primary;
+    setText(els.detail, card.detail ?? "");
+    toggleHidden(els.detail, card.detail === undefined);
+    // While an agent works its last activity is now.
+    const time = card.primary === "working" || card.lastActivityAt === undefined ? undefined : port.timeOf(card.lastActivityAt);
+    const badges = [
+      card.pinned === true ? "Pinned" : undefined,
+      queuedBadgeLabel(card.queued ?? 0),
+      (card.background ?? 0) > 0 ? backgroundTaskText(card.background!) : undefined,
+      card.stalled === true ? "Possibly stalled" : undefined,
+    ].filter((text): text is string => text !== undefined);
+    const wanted = JSON.stringify([badges, time?.label]);
+    if (els.badges.dataset.shown !== wanted) {
+      els.badges.dataset.shown = wanted;
+      els.badges.replaceChildren(...badges.map(text => {
+        const badge = h("span", "card-queued");
+        badge.textContent = text;
+        return badge;
+      }));
+      if (time !== undefined) {
+        const label = h("time", "card-time");
+        label.setAttribute("datetime", time.iso);
+        label.title = time.title;
+        label.textContent = time.label;
+        els.badges.append(label);
+      }
+    }
+    const count = row.hiddenChildren;
+    setText(els.more, count === 0 ? "" : count === 1 ? "1 active subagent" : `${count} active subagents`);
+    toggleHidden(els.more, count === 0);
+    const facts = [card.title, word, ...badges, ...(count === 0 ? [] : [els.more.textContent ?? ""]), `project ${group.name}`];
+    els.main.setAttribute("aria-label", `${facts.join(", ")}. Opens the project.`);
+    setCurrent(els.main, current);
+
+    drop(els.childRows, new Set(row.children.map(child => child.childId)), child => child.item.remove());
+    place(els.children, row.children.map(child => {
+      let childEls = els.childRows.get(child.childId);
+      if (childEls === undefined) {
+        childEls = buildChild({ projectId: group.projectId, chatId: card.chatId, childId: child.childId });
+        els.childRows.set(child.childId, childEls);
+      }
+      const state = childWord(child);
+      childEls.item.className = `child-row indent-${Math.min(child.depth, 3)}`;
+      childEls.item.setAttribute("aria-level", String(child.depth + 1));
+      setText(childEls.title, child.title);
+      setTitle(childEls.item, child.title);
+      setText(childEls.state, state);
+      toggleHidden(childEls.dot, !child.needsInput);
+      childEls.main.setAttribute("aria-label", `${[card.title, child.title, state].filter(text => text !== "").join(", ")}, project ${group.name}. Opens the project.`);
+      setCurrent(childEls.main, current);
+      return childEls.item;
+    }));
+  }
+
+  function patchGroup(els: GroupEls, group: AgentGroup, model: AgentGroupsModel): void {
+    const { summary, collapsed } = group;
+    els.section.dataset.projectId = group.projectId;
+    const label = group.directoryHint === undefined ? group.name : `${group.name}, ${group.directoryHint}`;
+    if (model.showHeaders) {
+      els.section.setAttribute("role", "group");
+      els.section.setAttribute("aria-label", `Project ${label}`);
+    } else {
+      els.section.removeAttribute("role");
+      els.section.removeAttribute("aria-label");
+    }
+    toggleHidden(els.head, !model.showHeaders);
+    setText(els.name, group.name);
+    setTitle(els.toggle, group.directory);
+    setText(els.hint, group.directoryHint ?? "");
+    toggleHidden(els.hint, group.directoryHint === undefined);
+    toggleHidden(els.mark, !group.open);
+    setText(els.count, String(summary.chats));
+    // An expanded group says only what must not be missed.
+    const state = summary.state !== undefined && (collapsed || isWaitingState(summary.state)) ? summary.state : undefined;
+    setText(els.state, state === undefined ? "" : PRIMARY_STATE_LABELS[state]);
+    if (state !== undefined) els.state.dataset.primary = state;
+    toggleHidden(els.state, state === undefined);
+    els.toggle.setAttribute("aria-expanded", String(!collapsed));
+    els.toggle.setAttribute("aria-label", [
+      `Project ${label}`, ...(group.open ? ["open"] : []), summary.chats === 1 ? "1 conversation" : `${summary.chats} conversations`,
+      ...(state === undefined ? [] : [PRIMARY_STATE_LABELS[state]]), ...(group.open || model.current ? [] : ["not current"]),
+    ].join(", "));
+    els.add.setAttribute("aria-label", `New chat in ${label}`);
+    els.add.title = `New chat in ${label}`;
+    setCurrent(els.add, group.open || model.current);
+    els.section.classList.toggle("agent-group-stale", !group.open && !model.current);
+    toggleHidden(els.body, collapsed);
+    if (group.open) return;
+    drop(els.rows, new Set(group.rows.map(row => row.card.chatId)), row => row.item.remove());
+    place(els.body, group.rows.map(row => {
+      let rowEls = els.rows.get(row.card.chatId);
+      if (rowEls === undefined) {
+        rowEls = buildRow({ projectId: group.projectId, chatId: row.card.chatId });
+        els.rows.set(row.card.chatId, rowEls);
+      }
+      patchRow(rowEls, row, group, model.current);
+      return rowEls.item;
+    }));
+  }
+
+  /** Say once that a chat or subagent of another project began to wait. */
+  function announceNew(model: AgentGroupsModel): void {
+    const now = new Map<string, string>();
+    for (const group of model.groups) {
+      if (group.open) continue;
+      for (const { card } of group.rows) {
+        if (isWaitingState(card.primary)) now.set(JSON.stringify([group.projectId, card.chatId]), `${card.title}: ${PRIMARY_STATE_LABELS[card.primary]}, project ${group.name}`);
+        for (const child of card.activeChildren ?? []) {
+          if (child.needsInput) now.set(JSON.stringify([group.projectId, card.chatId, child.childId]), `${child.title}: Needs input, project ${group.name}`);
+        }
+      }
+    }
+    const news = waiting === undefined ? [] : [...now].filter(([key]) => !waiting!.has(key)).map(([, text]) => text);
+    waiting = new Set(now.keys());
+    if (news.length > 0) port.announce(news.join(". "));
+  }
+
+  function update(): void {
+    const model = options.model();
+    root.classList.toggle("grouped", model.showHeaders);
+    drop(groups, new Set(model.groups.filter(group => !group.open).map(group => group.projectId)), els => els.section.remove());
+    let openShown = false;
+    place(root, model.groups.map(group => {
+      if (group.open) {
+        openShown = true;
+        patchGroup(openGroup, group, model);
+        return openGroup.section;
+      }
+      let els = groups.get(group.projectId);
+      if (els === undefined) {
+        els = buildGroup(() => group.projectId);
+        els.body.setAttribute("role", "list");
+        els.body.setAttribute("aria-label", "Conversations");
+        groups.set(group.projectId, els);
+      }
+      patchGroup(els, group, model);
+      return els.section;
+    }));
+    // Before a project is open there is only what the feed knows.
+    if (!openShown) {
+      toggleHidden(openGroup.head, true);
+      if (openGroup.section.parentElement !== root) root.append(openGroup.section);
+    }
+    toggleHidden(openGroup.section, !openShown && model.groups.length > 0);
+    if (model.current) announceNew(model);
+  }
+
+  return {
+    root,
+    update,
+    chain(own) {
+      const out: HTMLElement[] = [];
+      for (const section of Array.from(root.children) as HTMLElement[]) {
+        if (section.hasAttribute("hidden")) continue;
+        const els = section === openGroup.section ? openGroup : groups.get(section.dataset.projectId ?? "");
+        if (els === undefined) continue;
+        if (!els.head.hasAttribute("hidden")) out.push(els.toggle);
+        if (els.body.hasAttribute("hidden")) continue;
+        if (els === openGroup) out.push(...own);
+        for (const item of Array.from(els.body.children) as HTMLElement[]) {
+          const row = els.rows.get(item.dataset.otherChatId ?? "");
+          if (row === undefined) continue;
+          out.push(row.main);
+          for (const child of Array.from(row.children.children) as HTMLElement[]) {
+            const childEls = row.childRows.get(child.dataset.otherChildId ?? "");
+            if (childEls !== undefined) out.push(childEls.main);
+          }
+        }
+      }
+      return out;
+    },
+  };
+}

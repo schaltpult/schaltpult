@@ -386,7 +386,7 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
       const status = clientA.frames[0];
-      assert.deepEqual(Object.keys(status).sort(), ["runtimeId", "status", "tabId", "type"]);
+      assert.deepEqual(Object.keys(status).sort(), ["features", "runtimeId", "status", "tabId", "type"]);
       assert.match(clientA.tabId, /^[0-9a-f]{16}$/);
       assert.match(clientB.tabId, /^[0-9a-f]{16}$/);
       assert.notEqual(clientA.tabId, clientB.tabId);
@@ -407,8 +407,8 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       assert.notEqual(tokenA, tokenB, "two connections own distinct contexts");
       assert.deepEqual(
         Object.keys(clientA.frames[0]).sort(),
-        ["runtimeId", "status", "tabId", "type"],
-        "session/status keeps exactly its four keys",
+        ["features", "runtimeId", "status", "tabId", "type"],
+        "session/status keeps exactly its five keys",
       );
     } finally {
       clientA?.ws.terminate();

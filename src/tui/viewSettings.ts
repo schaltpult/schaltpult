@@ -1,6 +1,7 @@
 // What the user chose about this client's own screen, kept on this computer.
 
 import { parseDisplayModes, type DisplayModeChoice } from "../wire/displayModes.js";
+import { DEFAULT_OTHER_SUBAGENTS, parseOtherSubagents, type OtherSubagents } from "../agentOverview/agentGroups.js";
 import { fieldsOf } from "../util/guards.js";
 import { openJsonFile } from "../util/jsonFile.js";
 
@@ -13,6 +14,10 @@ export type ViewSettings = DisplayModeChoice & {
   readonly quiet?: boolean;
   /** Always begin with the list of projects. */
   readonly askProject?: boolean;
+  /** Subagents in other projects; absent: the default. */
+  readonly otherSubagents?: OtherSubagents;
+  /** False: the lists have no scrollbar, and the chat only while it scrolls. */
+  readonly scrollbars?: boolean;
   /** Where the user was, for the next start. */
   readonly last?: LastPlace;
 };
@@ -32,7 +37,7 @@ function parseLast(raw: unknown): LastPlace | undefined {
 }
 
 function parse(raw: unknown): ViewSettings {
-  const { agentsHidden, columnWidth, agentsHeight, quiet, askProject, last } = fieldsOf(raw);
+  const { agentsHidden, columnWidth, agentsHeight, quiet, askProject, otherSubagents, scrollbars, last } = fieldsOf(raw);
   const place = parseLast(last);
   return {
     ...parseDisplayModes(raw),
@@ -41,6 +46,8 @@ function parse(raw: unknown): ViewSettings {
     ...(isSize(agentsHeight) ? { agentsHeight } : {}),
     ...(quiet === true ? { quiet } : {}),
     ...(askProject === true ? { askProject } : {}),
+    ...(parseOtherSubagents(otherSubagents) === DEFAULT_OTHER_SUBAGENTS ? {} : { otherSubagents: parseOtherSubagents(otherSubagents) }),
+    ...(scrollbars === false ? { scrollbars } : {}),
     ...(place === undefined ? {} : { last: place }),
   };
 }

@@ -42,9 +42,20 @@ import { createHostMessageFeed } from "../client/hostMessages.js";
 import type { ShellFrameHandler } from "../client/frameHandler.js";
 import { icon } from "../webview/icons.js";
 import { readResumeToken } from "../client/resumeToken.js";
+import { takeSwitchTarget, type SwitchTarget } from "../client/switchTarget.js";
+import { createProjectSwitchFeature } from "./features/projectSwitchFeature.js";
 import { createConnectionRecord } from "../client/connection.js";
 import type { SurfaceState } from "../client/ports.js";
-import { browserHttp, browserTimers, openBrowserSocket } from "./browserPorts.js";
+import { createAppScope } from "./appScope.js";
+import { holdPicture, startPage, type Handover, type Page, type PageApp } from "./page.js";
+import { createInputRound, waitingEntries } from "../client/nextInput.js";
+import { createRunningGroupsFeature } from "./features/runningGroupsFeature.js";
+import { otherProjects } from "../agentOverview/agentGroups.js";
+import { projectDisplayName } from "./projectName.js";
+import { createAgentProjects, createAgentsMemory } from "../client/agentProjects.js";
+import { createProjectBranch } from "../client/projectBranch.js";
+import { createProjectFeed } from "../client/projectFeed.js";
+import { createAgentProjectsFeature } from "./features/agentProjectsFeature.js";
 import { createConnectionFeature } from "./connectionFeature.js";
 import { createReceiptViews } from "./receiptViews.js";
 import { createLocalDraft, createRevisionTracker } from "../client/resumeInstall.js";
@@ -62,14 +73,21 @@ import { createLocalStatus, LOCAL_KEYS } from "../client/localMessages.js";
 import { fieldsOf } from "../util/guards.js";
 import type { ViewSessionState } from "../client/viewSessionState.js";
 
-export type WebappApp = {
-  start(): Promise<void>;
-  show(state: SurfaceState): void;
-};
+export type WebappApp = PageApp & { show(state: SurfaceState): void };
 
 /** The composition root: builds the shell and every feature, then exposes the
  * boot entry. Nothing here runs at import time. */
-export function createApp(root: HTMLElement): WebappApp {
+export function createApp(root: HTMLElement, page?: Page, handover?: Handover): WebappApp {
+  const scope = createAppScope();
+  /** Set while the chat of another project is on its way. */
+  let opening = handover;
+  let resolvePresented: () => void = () => {};
+  const presented = new Promise<void>(resolve => { resolvePresented = resolve; });
+  function settlePresented(): void {
+    opening = undefined;
+    delete root.dataset.opening;
+    resolvePresented();
+  }
   /** The non-null view for closures: control-flow narrowing of `root` does not
    * cross a function boundary. */
   const appRoot: HTMLElement = root;
@@ -79,6 +97,7 @@ export function createApp(root: HTMLElement): WebappApp {
    * there. "System" resolves through the OS media query and stays live. */
   const appearance = createAppearanceFeature({ appRoot, systemPrefersDark, applyTheme, applyDensity });
   appearance.begin();
+  scope.onDispose(() => appearance.dispose());
   /** The shell frame is built once; surfaces mount inside its regions and
    * a selection change never recreates it. */
   const escapeStack = createEscapeStack();
@@ -148,6 +167,11 @@ export function createApp(root: HTMLElement): WebappApp {
       },
     },
   });
+  scope.onDispose(() => {
+    shell.dispose();
+    // What features wrote on the root. The next app sets its own.
+    for (const name of Object.keys(root.dataset)) delete root.dataset[name];
+  });
   /** Host-owned messages (the host MessageCenter) live in the window's bar next to the local ones. */
   const hostMessages = createHostMessageFeed(shell.messages, () => Date.now());
   /** The browser's own facts (connection, the local clone ticket) raise here (4C). */
@@ -184,6 +208,7 @@ export function createApp(root: HTMLElement): WebappApp {
   const drawerHome = document.createElement("div");
   drawerHome.hidden = true;
   document.body.append(drawerHome);
+  scope.onDispose(() => drawerHome.remove());
   /** One clipboard/safe-link implementation for the whole
    * shell — the auth card capability, the URL opener and report copy. */
   const browserActions = createBrowserActions();
@@ -207,6 +232,7 @@ export function createApp(root: HTMLElement): WebappApp {
   // The gate, its listeners and the rAF-coalesced measurement live in the feature;
   // this composition root wires the live shell state and the files visibility half.
   const ack = createReadAckFeature({
+    signal: scope.signal,
     shell,
     session,
     reconnectState: () => connection.reconnect?.state(),
@@ -219,6 +245,7 @@ export function createApp(root: HTMLElement): WebappApp {
   /** The shared chat renderer, mounted once per admitted browser
    * context; its bridge forwards typed intents over the same WebSocket. */
   let chatView: ChatView | undefined;
+  scope.onDispose(() => chatView?.dispose());
   /** The Duplicate action. It opens the tab inside the gesture
    * and owns the busy copy; the host frames below drive every outcome. */
   const duplicate = createDuplicateFeature({
@@ -254,6 +281,7 @@ export function createApp(root: HTMLElement): WebappApp {
       }
       : undefined,
   });
+  scope.onDispose(() => displayModes.dispose());
   /** The composer text that never reached the host. */
   const localDraft = createLocalDraft();
   /** The installed revision per presented root. */
@@ -313,6 +341,15 @@ export function createApp(root: HTMLElement): WebappApp {
   const LAST_CHAT_KEY = "schaltpult.lastChat"; // tab-local (sessionStorage): refresh restore hint
   // The selected project hint survives refresh independently of a chat.
   const LAST_PROJECT_KEY = "schaltpult.lastProject";
+  /** Read once, so that no later start of this tab follows it again. */
+  const storedTarget = takeSwitchTarget(sessionStorage);
+  // The address names a project, and maybe a chat of it to show at once.
+  const bootParams = new URLSearchParams(location.search);
+  const bootProject = bootParams.get("project");
+  const bootChat = bootParams.get("chat");
+  const namesChat = bootProject !== null && bootProject !== "" && bootChat !== null && bootChat !== "";
+  const switchTarget: SwitchTarget | undefined = namesChat ? { projectId: bootProject, chatId: bootChat } : bootProject !== null ? undefined : storedTarget;
+  if (namesChat) history.replaceState(null, "", location.pathname + location.hash);
   // Answer authority learned from the host's interaction facts — the
   // typed wire owner id and the owning generation, echoed verbatim on answer.
   // The same facts carry the host-pushed URL target for the gesture-bound
@@ -320,12 +357,15 @@ export function createApp(root: HTMLElement): WebappApp {
   const pendingAuthority = new Map<string, PendingAuthority>(); // chatId → facts
 
 
+  let groupsReady = false;
   const attention = createAttentionFeature({
     shell,
     pendingAuthority,
     session,
     postToHost,
     navigation,
+    waiting: () => groupsReady ? { own: runningGroups.model().waiting - runningGroups.model().waitingElsewhere, elsewhere: runningGroups.model().waitingElsewhere } : { own: 0, elsewhere: 0 },
+    nextElsewhere: () => nextElsewhere(),
   });
   attention.mount();
 
@@ -448,6 +488,8 @@ export function createApp(root: HTMLElement): WebappApp {
   }
 
   const search = createSearchFeature({
+    otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
+    openOther: target => runningGroups.pane.open(target),
     shell,
     escapeStack,
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
@@ -496,9 +538,13 @@ export function createApp(root: HTMLElement): WebappApp {
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
   });
+  scope.onDispose(() => reset.dispose());
   reset.showBootNotice();
 
   const palette = createPaletteFeature({
+    signal: scope.signal,
+    otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
+    openOther: target => runningGroups.pane.open(target),
     openReset: () => reset.open(),
     shell,
     escapeStack,
@@ -518,6 +564,7 @@ export function createApp(root: HTMLElement): WebappApp {
     setThemeChoice: next => appearance.setThemeChoice(next),
   });
   palette.mount();
+  scope.onDispose(() => palette.dispose());
 
   document.addEventListener("keydown", event => {
     if (isImeComposing(event)) return;
@@ -538,7 +585,7 @@ export function createApp(root: HTMLElement): WebappApp {
     // Component-local rename/confirm keep their own listeners and never register
     // here today; drop a stray entry so it cannot pin Escape.
     else if (surface === "rename" || surface === "confirm") escapeStack.close(surface);
-  });
+  }, { signal: scope.signal });
 
   /** A reconnect closes the transient local surfaces with no
    * intent, no copy and no announcement. The Projects drawer and an installed
@@ -586,6 +633,7 @@ export function createApp(root: HTMLElement): WebappApp {
   /** The hoisted names every earlier feature received at factory time. They
    * delegate to the bridge, which exists before any frame or send can run. */
   function postToHost(message: Record<string, unknown>): void {
+    if (scope.disposed()) return;
     commandBridge.postToHost(message);
   }
 
@@ -607,12 +655,58 @@ export function createApp(root: HTMLElement): WebappApp {
   // The one clipboard helper reports its observed outcome back
   // through this bridge; every other shared-renderer intent is forwarded as-is.
   const agentsBridge = createAgentsBridge({
-    post: message => postToHost(message),
+    post: message => {
+      const { command, ...extra } = message;
+      if (agentProjects.passesOwn(String(command), extra)) postToHost(message);
+    },
     actions: browserActions,
     openAgentManagement: () => configuration.open(),
   });
-  const agentsMount = mountAgentsView({
+  const agentsMemory = handover?.agents ?? createAgentsMemory();
+  /** The server has bound this connection to the project. */
+  let attached = false;
+  const agentProjects = createAgentProjects({
+    memory: agentsMemory,
+    isOwnReady: () => attached && connectionFeature.connectionIsUsable(),
+    sendOwn: (command, extra) => { postToHost({ command, ...extra }); },
+    http: scope.http, timers: scope.timers, openSocket: scope.openSocket,
+    openProjectId: () => session.selection.kind === "present" ? session.selection.projectId : opening?.projectId,
+    changed: agentsChanged,
+    opened: target => goToProject(target),
+  });
+  scope.onDispose(() => agentProjects.dispose());
+  const projectBranch = createProjectBranch({
+    http: scope.http, timers: scope.timers,
+    projectId: () => session.selection.kind === "present" && document.visibilityState === "visible" ? session.selection.projectId : undefined,
+    changed: () => shell.setBranch(projectBranch.text()),
+  });
+  scope.onDispose(() => projectBranch.dispose());
+  document.addEventListener("visibilitychange", () => projectBranch.refresh(), { signal: scope.signal });
+  let ownAgents: AgentsSnapshot | undefined;
+  function agentsChanged(): void {
+    agentGroups.render();
+    const { snapshot } = agentProjects.own();
+    if (snapshot === undefined || snapshot === ownAgents) return;
+    ownAgents = snapshot;
+    agentsListeners.emit(snapshot);
+    agentGroups.filterOwn(agentsMount.view);
+  }
+  const agentGroups = createAgentProjectsFeature({
     root: shell.regions.agentsMount,
+    projects: agentProjects,
+    actions: browserActions,
+    memory: agentsMemory,
+    openProject: () => {
+      const { selection } = session;
+      return selection.kind !== "present" ? opening
+        : { projectId: selection.projectId, name: projectDisplayName(projects.recentRecords(), selection.projectId, selection.canonicalDir) };
+    },
+  });
+  scope.onDispose(() => agentGroups.dispose());
+  const agentsMount = mountAgentsView({
+    root: agentGroups.own,
+    scrollHost: agentGroups.scrollHost,
+    filterBox: false,
     scopeBadges: "non-global",
     bridge: {
       post: intent => { void agentsBridge.route(intent as AgentsIntent); },
@@ -632,10 +726,67 @@ export function createApp(root: HTMLElement): WebappApp {
     storage: browserStorage(),
     api: browserNotifications(),
     inFront: () => document.visibilityState === "visible" && document.hasFocus(),
-    openChat: requestRootActivation,
+    openChat: (projectId, chatId) => (page?.openChat ?? openChat)(projectId, chatId),
   });
-  overviewListeners.on(snapshot => notifications.observe(snapshot.cards));
-  mountOverviewView({
+  function openChat(projectId: string, chatId: string): void {
+    if (session.selection.kind === "present" && session.selection.projectId === projectId) requestRootActivation(chatId);
+    else runningGroups.pane.open({ projectId, chatId });
+  }
+  const projectFeed = createProjectFeed(() => {
+    groupsChanged();
+    agentProjects.noteProjects((projectFeed.state().groups ?? []).map(group => group.projectId));
+    search.renderResults();
+    search.renderPendingStrip();
+  }, handover?.groups);
+  function groupsChanged(): void {
+    runningGroups.refresh();
+    agentGroups.render();
+    attention.render();
+    notifications.observe(runningGroups.model());
+  }
+  const runningGroups = createRunningGroupsFeature({
+    storage: browserStorage(),
+    sessionStorage,
+    session,
+    feed: projectFeed,
+    follows: handover !== undefined,
+    cards: () => connection.lastOverviewSnapshot?.cards,
+    projectName: (projectId, canonicalDir) => projectDisplayName(projects.recentRecords(), projectId, canonicalDir),
+    openLauncher: () => launcher.open(),
+    switchProject: goToProject,
+  });
+  groupsReady = true;
+  const inputRound = createInputRound(sessionStorage);
+  /** The next chat or subagent that waits, over all projects. False: nothing
+   * waits elsewhere, and the host chooses within this project as ever. */
+  function nextElsewhere(): boolean {
+    const model = runningGroups.model();
+    if (!model.current || model.waitingElsewhere === 0) return false;
+    const { selection, currentChatId: chatId, currentChildId: childId } = session;
+    const displayed = selection.kind !== "present" || chatId === undefined ? undefined
+      : { projectId: selection.projectId, chatId, ...(childId === undefined ? {} : { childId }) };
+    const next = inputRound.next(waitingEntries(model), displayed);
+    if (next === undefined) return false;
+    if (selection.kind !== "present" || next.projectId !== selection.projectId) runningGroups.pane.open(next);
+    else search.openPendingRequest(next.chatId, next.childId);
+    return true;
+  }
+  /** Leave for another project; the user hears why when that fails. */
+  function goToProject(target: SwitchTarget): void {
+    void projectSwitch.switchProject(target).then(outcome => {
+      if (outcome.kind === "refused") projects.showRefusal(outcome.reason);
+    });
+  }
+  let launcherNext = switchTarget?.launcher === true;
+  overviewListeners.on(() => {
+    groupsChanged();
+    if (!launcherNext) return;
+    launcherNext = false;
+    // The first list arrives with the chat this tab showed here last.
+    scope.timers.schedule(0, () => launcher.open());
+  });
+  const overviewMount = mountOverviewView({
+    groups: runningGroups.pane,
     root: shell.regions.runningMount,
     currentProjectDirectory: () => (session.selection.kind === "present" ? session.selection.canonicalDir : undefined),
     bridge: {
@@ -649,6 +800,7 @@ export function createApp(root: HTMLElement): WebappApp {
           if (typeof chatId === "string") requestRootActivation(chatId);
           return;
         } else if (command === "overview/next-input") {
+          if (nextElsewhere()) return;
           navigation.release();
           session.awaitingNextInput = true;
         } else if (command === "overview/start") {
@@ -668,17 +820,21 @@ export function createApp(root: HTMLElement): WebappApp {
     },
   });
 
+  scope.onDispose(() => overviewMount.dispose());
+
   // Severity glyphs on the Running rows point at the bar; the bar's own changes
   // (see `onChange` above) and the rail's re-renders keep them current.
   pointers = createMessagePointers({ messages: () => shell.messages.entries(), rows: shell.regions.runningMount });
   pointers.sync();
+  scope.onDispose(() => pointers?.dispose());
 
   /** The delivery, rejected-work and failed-work forms stay; the bar points at them. */
   const sectionMessages = createSectionMessages({ shell, session });
-  void sectionMessages;
+  scope.onDispose(() => sectionMessages.dispose());
 
   /** The chat renderer mount and its switch/retire lifecycle. */
   const chatMount = createChatMountFeature({
+    focusFirstChat: switchTarget !== undefined && switchTarget.launcher !== true,
     shell,
     escapeStack,
     bridge: bridgeListeners,
@@ -733,7 +889,51 @@ export function createApp(root: HTMLElement): WebappApp {
 
   /** The Projects drawer, the recents catalog and the one-time
    * startup hint. `mount()` appends and registers the drawer before `show`. */
+  function sideLists(): { agents: HTMLElement; running: HTMLElement } {
+    const { runningMount } = shell.regions;
+    return { agents: agentGroups.scrollHost, running: runningMount.querySelector<HTMLElement>(".overview-groups") ?? runningMount };
+  }
+  function handoverTo({ projectId, chatId }: SwitchTarget, canonicalDir: string): Handover {
+    const { groups } = projectFeed.state();
+    const recents = projects.recentRecords();
+    const chatTitle = groups?.find(group => group.projectId === projectId)?.cards.find(card => card.chatId === chatId)?.title;
+    const { agents, running } = sideLists();
+    return {
+      projectId, canonicalDir, name: projectDisplayName(recents, projectId, canonicalDir),
+      ...(chatTitle === undefined ? {} : { chatTitle }),
+      groups, recents, agents: agentsMemory, passwordLogin: tabLifecycle.canPasswordLogin(),
+      scroll: { agents: agents.scrollTop, running: running.scrollTop },
+    };
+  }
+  const projectSwitch = createProjectSwitchFeature({
+    http: scope.http,
+    storage: sessionStorage,
+    session,
+    connectionIsUsable: () => connectionFeature.connectionIsUsable(),
+    hasUnsavedEdits: () => configuration.hasUnsavedEdits() || settings.hasUnsavedEdits(),
+    confirm: question => window.confirm(question),
+    flushChatAnchor: () => chatView?.flushAnchor(),
+    holdInput() {
+      const { chat } = shell.regions;
+      const focused = document.activeElement;
+      chat.inert = true;
+      return () => {
+        chat.inert = false;
+        if (focused instanceof HTMLElement && chat.contains(focused)) focused.focus();
+      };
+    },
+    release: projectId => connectionFeature.release(projectId),
+    rememberProject,
+    clearStoredChat,
+    restart: (target, canonicalDir) => {
+      markResumable();
+      if (page === undefined) location.reload();
+      else page.restart(handoverTo(target, canonicalDir));
+    },
+  });
+
   const projects = createProjectsFeature({
+    http: scope.http,
     shell,
     localStatus,
     drawerHome,
@@ -741,13 +941,17 @@ export function createApp(root: HTMLElement): WebappApp {
     session,
     chatView: () => chatView,
     chatIsLive,
+    /** A tab that showed this project before gets that place back. */
+    leavesProjectFor: projectId => session.selection.kind === "present" && session.selection.projectId !== projectId
+      && (chatIsLive() || readResumeToken(sessionStorage, projectId) !== undefined),
+    switchProject: target => projectSwitch.switchProject(target),
     connectionIsLive: () => connectionFeature.connectionIsUsable(),
     postToHost,
     openDrawer: openShellDrawer,
     closeDrawer: restoreFocus => closeShellDrawer(restoreFocus),
     openLauncher: () => launcher.open(),
     renderChatEmpty: () => empty.render(),
-    syncFilesProject: () => files.syncProject(),
+    syncFilesProject: () => { files.syncProject(); projectBranch.refresh(); },
     syncDuplicateAvailability: () => duplicate.syncAvailability(),
     applyLauncherCatalog: (projectId, entries) => launcher.applyCatalog(projectId, entries),
     refreshConfiguration: () => configuration.refresh(),
@@ -761,10 +965,12 @@ export function createApp(root: HTMLElement): WebappApp {
     relativeTimeLabel,
     freshBootstrap: () => tabLifecycle.freshBootstrap(),
     bootProjectHint: () => bootProjectHint,
+    ...(handover === undefined ? {} : { knownRecents: handover.recents }),
   });
   projects.mount();
 
   const configuration = createConfigurationFeature({
+    http: scope.http,
     shell,
     drawerHome,
     session,
@@ -786,27 +992,40 @@ export function createApp(root: HTMLElement): WebappApp {
   settings.mount();
   appearance.mountPanel(settings.settingsShell);
   notifications.mountPanel(settings.settingsShell);
+  runningGroups.mountPanel(settings.settingsShell);
 
   /** The request this document was opened with, captured before any
    * replaceState. It outranks the tab's stored project hint. */
-  const bootProjectHint = new URLSearchParams(location.search).get("project");
+  const bootProjectHint = namesChat ? null : bootProject;
 
   /** N-7: boot, the refresh restore, the clone-ticket and resume state, the
    * authorized handshake and the `tab/*` lifecycle frames. */
   const tabLifecycle = createTabLifecycleFeature({
-    http: browserHttp,
-    timers: browserTimers,
+    http: scope.http,
+    timers: scope.timers,
     sessionStorage,
     bootFragment: () => location.hash.slice(1),
     clearBootFragment: () => history.replaceState(null, "", location.pathname + location.search),
     setConnection: state => {
       shell.setConnection(state);
+      // The transcript follows the view frame at once.
+      if (state === "live") {
+        scope.timers.schedule(50, settlePresented);
+        agentProjects.ownReady();
+      } else attached = false;
       chatView?.setConnectionLive(state === "live");
     },
     agentManagementOpen: () => shell.drawerKey() === "agent-management",
     localStatus,
     localDraft,
     bootProjectHint,
+    ...(handover === undefined ? {} : { passwordLogin: handover.passwordLogin }),
+    ...(switchTarget === undefined ? {} : { switchTarget }),
+    onAuthorized: (ws, features) => {
+      projectFeed.connected(ws, features);
+      agentProjects.connected(features);
+    },
+    onAttached: () => { attached = true; agentProjects.ownReady(); },
     lastChatKey: LAST_CHAT_KEY,
     lastProjectKey: LAST_PROJECT_KEY,
     session,
@@ -835,10 +1054,13 @@ export function createApp(root: HTMLElement): WebappApp {
     onCloneExpired: () => duplicate.onExpired(),
     renderPendingStrip: () => search.renderPendingStrip(),
     scheduleAckMeasure: () => ack.scheduleMeasure(),
-    applySelectionState: (projectId, canonicalDir) => projects.applySelectionState(projectId, canonicalDir),
+    applySelectionState: (projectId, canonicalDir) => {
+      projects.applySelectionState(projectId, canonicalDir);
+      runningGroups.refresh();
+    },
     loadLauncherAgents: projectId => projects.loadLauncherAgents(projectId, document.getElementById("project-message")),
-    renderNoConversationSurface: () => projects.renderNoConversationSurface(),
-    showRefusal: reason => projects.showRefusal(reason),
+    renderNoConversationSurface: () => { settlePresented(); projects.renderNoConversationSurface(); },
+    showRefusal: reason => { settlePresented(); projects.showRefusal(reason); },
     applyConfigurationPreselect: () => configuration.applyPreselect(),
     refreshConfiguration: () => configuration.refresh(),
     settingsOpen: () => settings.isOpen(),
@@ -850,6 +1072,7 @@ export function createApp(root: HTMLElement): WebappApp {
   /** Username/password sign-in (standalone only): success re-enters the same
    * authorized boot as a token redemption. */
   const login = createLoginFeature({
+    http: scope.http,
     shell,
     onSignedIn: () => {
       show("connecting");
@@ -865,6 +1088,7 @@ export function createApp(root: HTMLElement): WebappApp {
    * feature owns its slice; the spread order is the old literal order. */
   const SHELL_FRAME_HANDLERS: ReadonlyMap<string, ShellFrameHandler> = new Map<string, ShellFrameHandler>([
     ...tabLifecycle.frames,
+    ...projectFeed.frames,
     ...diagnostics.frames,
     ...stop.frames,
     ...receipts.frames,
@@ -900,6 +1124,7 @@ export function createApp(root: HTMLElement): WebappApp {
     openDrawer: openShellDrawer,
     submitProjectDirectory: (input, button, message) => projects.submitProjectDirectory(input, button, message),
     relativeTimeLabel,
+    opening: () => opening,
   });
 
   function welcome() {
@@ -910,7 +1135,9 @@ export function createApp(root: HTMLElement): WebappApp {
       return;
     }
     root!.dataset.project = "";
-    shell.setProject(undefined);
+    if (opening === undefined) delete root!.dataset.opening;
+    else root!.dataset.opening = opening.projectId;
+    shell.setProject(opening === undefined ? undefined : { name: opening.name, path: opening.canonicalDir });
     duplicate.syncAvailability();
     if (chatView) {
       // the shared renderer owns the surface once mounted
@@ -926,6 +1153,7 @@ export function createApp(root: HTMLElement): WebappApp {
 
   function show(state: SurfaceState) {
     connection.state = state;
+    if (state === "unauthorized" || state === "disconnected") settlePresented();
     shell.setState(state);
     projects.setAuthorized(state === "authorized");
     configuration.setAuthorized(state === "authorized");
@@ -997,18 +1225,24 @@ export function createApp(root: HTMLElement): WebappApp {
     } catch { /* storage is a hint only */ }
   }
 
+  scope.onDispose(() => {
+    // Stop reporting clipboard results once the view can no longer carry them.
+    agentsBridge.dispose();
+    agentsMount.dispose();
+  });
   /** The unload mark that makes this tab's context resumable.
    * sendBeacon survives the unload; a refused beacon falls back to a keepalive
    * fetch. Never carries draft or form text. */
   window.addEventListener("pagehide", (event) => {
-    // Stop reporting clipboard results once the view can no longer carry
-    // them. A page entering the back/forward cache is paused, not destroyed, and
-    // is restored with this same document: disposing there would leave a dead
-    // Agents view and a bridge that drops every intent.
+    // A page entering the back/forward cache is paused, not destroyed, and is
+    // restored with this same document: disposing there would leave a dead app.
     if (!event.persisted) {
       agentsBridge.dispose();
       agentsMount.dispose();
     }
+    markResumable();
+  }, { signal: scope.signal });
+  function markResumable(): void {
     if (session.selection.kind !== "present") return;
     const token = readResumeToken(sessionStorage, session.selection.projectId);
     if (token === undefined) return;
@@ -1030,7 +1264,7 @@ export function createApp(root: HTMLElement): WebappApp {
         body,
       });
     } catch { /* the page is going away; the beacon is best effort */ }
-  });
+  }
 
 
   /** Q-7: consent, welcome, the superseded `show-chat` drop, the mount swap
@@ -1060,7 +1294,7 @@ export function createApp(root: HTMLElement): WebappApp {
     session,
     rememberChat,
     clearStoredChat,
-    welcome,
+    welcome: () => { settlePresented(); welcome(); },
     setDisplay,
     clearLoadingConversation,
     applyShellSelection,
@@ -1068,12 +1302,14 @@ export function createApp(root: HTMLElement): WebappApp {
 
   /** The one connection feature: sockets, session probe, gating and install. */
   const connectionFeature = createConnectionFeature({
+    projectFeed,
     root,
     shell,
     session,
     connection,
-    http: browserHttp,
-    openClientSocket: openBrowserSocket,
+    http: scope.http,
+    timers: scope.timers,
+    openClientSocket: scope.openSocket,
     composerPresented: () => presentedComposer() !== null,
     showRefusedNotice: text => {
       const message = document.querySelector<HTMLElement>("#project-message");
@@ -1097,7 +1333,8 @@ export function createApp(root: HTMLElement): WebappApp {
     chatHead,
     hostMessages,
     bridgeListeners,
-    agentsListeners,
+    agentsListeners: { emit: snapshot => agentProjects.receiveOwn(snapshot) },
+    agentProjects,
     overviewListeners,
     revisionHandoff,
     localStatus,
@@ -1109,13 +1346,28 @@ export function createApp(root: HTMLElement): WebappApp {
     announceOverview,
   });
 
-  return { start: tabLifecycle.start, show };
+  scope.onDispose(() => {
+    connection.reconnect?.dispose();
+    connectionFeature.dispose();
+    files.dispose();
+  });
+
+  if (handover !== undefined) {
+    // Before the picture changes: the side column looks as it did.
+    welcome();
+    groupsChanged();
+    agentsChanged();
+    const { agents, running } = sideLists();
+    agents.scrollTop = handover.scroll.agents;
+    running.scrollTop = handover.scroll.running;
+  }
+  // The app before this one was signed in; a connection that is not says so.
+  return { start: handover === undefined ? tabLifecycle.start : async () => { show("connecting"); tabLifecycle.startAuthorized(); }, show, presented: () => presented, openChat, dispose: () => scope.dispose() };
 }
 
 /** The webpack entry: the DOM root is resolved here, never at module scope. */
 export function start(): void {
   const root = document.getElementById("app");
   if (!root) throw new Error("Missing application root");
-  const app = createApp(root);
-  void app.start().catch(() => app.show("disconnected"));
+  startPage((page, handover) => createApp(root, page, handover), { hold: holdPicture, reload: () => location.reload() });
 }

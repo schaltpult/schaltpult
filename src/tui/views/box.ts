@@ -15,7 +15,8 @@ export class BoxedOverlay implements Component, Focusable {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const result = this.content.handleMouse?.({ ...event, x: event.x - 2, y: event.y - 1, width: Math.max(1, event.width - 4), height: Math.max(1, event.height - 2) });
     // The frame has the focus and passes keys on; its content never takes it.
-    return result === undefined ? undefined : { handled: true };
+    if (result === undefined) return undefined;
+    return { handled: true, ...(result.capture === true ? { capture: true } : {}) };
   }
   invalidate(): void { this.content.invalidate(); }
 

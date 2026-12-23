@@ -11,8 +11,12 @@ export const MOBILE_CSS_VIEWPORT = { width: 360, height: 640 } as const;
 export const MOBILE_SCALE = 3;
 export const DEMO_AGENT = join(process.cwd(), "scripts/screenshots/demoAgent.ts");
 export const PROJECT_NAME = "demo-project";
+/** The project beside it in the scenes with several projects. */
+export const OTHER_PROJECT_NAME = "web-shop";
 export const FIRST_PROMPT = "Harden the retry logic in the http client";
 export const SECOND_PROMPT = "Yes, update the test";
+/** The demo agent asks for a permission at once for this. */
+export const OTHER_PROMPT = "Update the retry test for the new delays";
 
 export type Surface = "webapp" | "mobile" | "vscode" | "tui";
 export type Scheme = "dark" | "light";
@@ -152,6 +156,9 @@ export async function saveFocus(page: Page, surface: Surface, scheme: Scheme, id
 export async function writeDemoProject(project: string): Promise<void> {
   await mkdir(join(project, "src/http"), { recursive: true });
   await mkdir(join(project, "test/http"), { recursive: true });
+  // Enough of a repository for the clients to name its branch.
+  await mkdir(join(project, ".git"));
+  await writeFile(join(project, ".git/HEAD"), "ref: refs/heads/main\n");
   await writeFile(join(project, "README.md"), "# Demo project\n\nA tiny HTTP client with retries.\n");
   await writeFile(join(project, "package.json"), `${JSON.stringify({ name: PROJECT_NAME, version: "1.0.0", scripts: { test: "node --test" } }, null, 2)}\n`);
   await writeFile(join(project, "src/http/client.ts"), "export async function fetchJson(url: string) {\n  const delay = 1000;\n  await sleep(delay);\n  const response = await fetch(url);\n  return response.json();\n}\n\nconst sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));\n");

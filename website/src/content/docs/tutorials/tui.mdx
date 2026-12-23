@@ -101,12 +101,24 @@ Choose an agent in the **Agents** pane to list its saved sessions, then choose a
 
 <TutorialShot surface="tui" id="14-history" title={"Saved sessions in the Agents pane"} />
 
-## 15. Arrange the screen
+## 15. See the agents of all projects
+
+To work in a second project, press <Kbd>F3</Kbd>, choose **Another directory…** and enter its path. The chat list then has a header for every project with a running chat, and the **Agents** pane has one for every saved project. A chat that waits for your answer says so, in whatever project it is.
+
+<TutorialShot surface="tui" id="15-all-projects" title={"Chats of two projects"} />
+
+## 16. Go to another project
+
+Choose a chat of another project to go there, or press <Kbd>F7</Kbd> to go to the next chat that waits for you. The first line names the project, its git branch and its directory; click it or press <Kbd>F3</Kbd> for the list of projects. Agents keep working in the projects you leave, and unsent text stays with its chat.
+
+<TutorialShot surface="tui" id="16-switch-project" title={"Project list below the first line"} />
+
+## 17. Arrange the screen
 
 Drag the border beside the chat, or the one between **Agents** and **Chats**, to resize the panes. A double click on a border restores the automatic size, and <Kbd>F8</Kbd> hides the Agents pane. The client remembers the layout.
 
 Press <Kbd>Ctrl+C</Kbd> twice to quit. A server that the client started ends with it, and the client says first how many running chats will stop. Chats on a server that it joined keep running, and you can continue them in the browser. The next start goes on in the same project and chat; `--choose` shows the project list instead.
 
-<TutorialShot surface="tui" id="15-layout" title={"Resized panes"} />
+<TutorialShot surface="tui" id="17-layout" title={"Resized panes"} />
 
 The [Terminal client guide](/guides/tui/) lists every key and covers remote servers, subagents, forking, unsent text and the limitations.

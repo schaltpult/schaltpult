@@ -142,6 +142,52 @@ async function promptOnce(
 }
 
 describe("server tab resume (49-07, D-01/D-02)", () => {
+  it("frees the tab's place on tab/release, and shows the chat to open first after the return", async function () {
+    this.timeout(90_000);
+    const server = await resumeServer();
+    const clients: WsClient[] = [];
+    const ready = async (extra: Record<string, unknown>): Promise<{ client: WsClient; reply: Frame & ResumeReply; from: number }> => {
+      const client = await connectClient(server.origin, server.cookie);
+      clients.push(client);
+      const from = client.frames.length;
+      client.send({ command: "webview/ready", projectId: server.projectId, ...extra });
+      return { client, from, reply: await client.waitFor(isResume, "tab/resume", from) as Frame & ResumeReply };
+    };
+    try {
+      const first = await ready({});
+      const { token } = first.reply;
+      const one = await launch(first.client, server);
+      const two = await launchViaConsent(first.client, server.projectId, "delayed", { fromPresentedChat: true });
+      await server.waitForChatReady(two.chatId);
+      first.client.send({ command: "chat/draft", projectId: server.projectId, chatId: two.chatId, text: "written last" });
+      const closed = new Promise<number>(resolve => first.client.ws.once("close", resolve));
+      first.client.send({ command: "tab/release", projectId: server.projectId });
+      assert.equal(await closed, 1000);
+
+      // At once: no beacon was sent and no time passed.
+      const back = await ready({ resumeToken: token, openChatId: one.chatId });
+      assert.equal(back.reply.status, "resumed");
+      const show = await back.client.waitFor(frame => frame.t === "view", "the first view", back.from);
+      assert.equal(show.chatId, one.chatId, "the other chat, shown last, does not flash up");
+      back.client.send({ command: "overview/activate", projectId: server.projectId, chatId: two.chatId });
+      const other = await back.client.waitFor(frame => frame.t === "view" && frame.chatId === two.chatId, "the other chat", back.from);
+      assert.equal(other.draft, "written last", "what was sent before the release counts");
+
+      const closedAgain = new Promise(resolve => back.client.ws.once("close", resolve));
+      back.client.send({ command: "tab/release", projectId: server.projectId });
+      await closedAgain;
+      const gone = await ready({ resumeToken: token, openChatId: "chat-zzzzzzzz-9" });
+      assert.equal(gone.reply.status, "resumed");
+      const recorded = await gone.client.waitFor(frame => frame.t === "view", "the recorded view", gone.from);
+      assert.equal(recorded.chatId, two.chatId);
+      await gone.client.waitFor(frame => JSON.stringify(frame).includes("no longer open"), "the notice", gone.from);
+      assert.equal(await agentStarted(server), 2);
+    } finally {
+      for (const client of clients) client.ws.terminate();
+      await server.dispose();
+    }
+  });
+
   it("restores draft, viewport, form values and unread across a refresh on the same token", async function () {
     this.timeout(90_000);
     const server = await resumeServer();

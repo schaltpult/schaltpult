@@ -90,8 +90,11 @@ tunnel or a VPN; the rules in `docs/WEBAPP.md` (**Authorization**) apply.
 ## Projects
 
 The client lists the server's saved projects and offers the current directory
-and another path. `F3` goes back to the list; chats keep running, and `Esc`
-returns to the project. One client shows one project at a time.
+and another path. In a project, `F3` or a click on the top line opens the list of
+projects below that line; "Another directory…" leads back to the start page, from
+where `Esc` returns to the project. Chats keep running. One client shows one project at a time. Coming back to a
+project shows the chat and the drafts you left there, as long as the client and
+the server run. A draft that the server no longer has is among the unsent texts.
 
 The client starts in the project and chat of the last time on the same server
 (kept in `tui-view.json`). If the current directory is itself a saved project of
@@ -104,11 +107,16 @@ project and then offers its agents.
 
 ## Screen
 
-From top to bottom: the Agents pane over the chat list (left) and the chat
-(right), one message line, one status line.
+From top to bottom: the project line, the Agents pane over the chat list (left)
+and the chat (right), one message line, one status line.
 
+- **Project line.** The open project, its git branch (`detached at <commit>`
+  without one) and its directory. The branch is read again every five seconds.
 - **Agents.** Every agent of the project. Choosing one shows or hides its saved
-  sessions and "New chat"; choosing a session opens it. `F8` hides the pane.
+  sessions and "New chat"; choosing a session opens it. With more saved projects
+  the pane has a header for each, by name, with `open` at the open one. `Enter`
+  or a click unfolds a project and lists its agents and sessions; opening one
+  goes to that project and leaves the pane as it is. `F8` hides the pane.
   The border below it and the one beside the chat can be dragged; a double click
   restores the automatic size (32 columns; as many lines as there are rows, at
   most half of the column). Drags stop where 18 columns, 40 columns of chat or
@@ -117,11 +125,18 @@ From top to bottom: the Agents pane over the chat list (left) and the chat
 - **Chat list.** State, agent and directory per chat, unread mark `*`, pinned
   chats first (`Pinned` in the second line), and the
   chat's subagents below it. `>` marks the open entry. A group of idle
-  subagents is one row that opens and closes.
+  subagents is one row that opens and closes. When another project has a live
+  chat too, the list has a header per project. `Enter` or a click folds it;
+  `Ctrl+F` or a click on its `+` starts a chat there. Choosing a chat of another
+  project goes to that project and chat. `F9` finds the chats of all projects.
+  "This terminal client" in the menu chooses whether all active subagents of
+  other projects are listed, or only those that wait for you.
 - **Chat.** Title and facts (state, agent, context use, cost), the transcript,
   the question panel, queued messages, the message box.
 - **Message line.** The most important message of this project; `F5`,
-  "Messages" lists all with their details and actions.
+  "Messages" lists all with their details and actions. Without a message it says
+  how many chats and subagents wait in other projects; "Go to the next chat that
+  needs input" in the menu visits all that wait, in every project.
 - **Status line.** Connection, chats that need input, working chats, keys.
 
 The transcript follows new text until you scroll up. `End` follows again.
@@ -154,7 +169,7 @@ the chat, send a message, or go away again and miss something new.
 | `F4`, `Ctrl+N` | Start a new chat |
 | `F5` | Menu |
 | `F6` | Show or hide details |
-| `F7` | Go to the next chat that needs an answer |
+| `F7` | Go to the next chat that needs an answer, in any project |
 | `Tab` | Move between message box, question, chat list and agents |
 | `Enter` | Send, or choose the selected entry |
 | `Alt+Enter`, `Ctrl+J` | New line in the message |
@@ -167,7 +182,7 @@ the chat, send a message, or go away again and miss something new.
 | `Up` | In an empty message box: earlier messages |
 | `PgUp`, `PgDn`, `Ctrl+Home`, `End` | Scroll |
 | `Ctrl+Shift+F` | Search the transcript |
-| Letters in a menu or in "Find a chat" | Show only the entries with these words; `Ctrl+U` empties the filter |
+| Letters in a menu, in "Find a chat" or in the Agents pane | Show only the entries with these words; `Ctrl+U` empties the filter, in the Agents pane also `Esc` |
 | `Ctrl+F` in the list of models | Make the model a favourite, or no longer |
 | `Esc` | Close the top window; leave a subagent; twice: stop the turn |
 | `Ctrl+C` | Empty the message box; twice when it is empty or not shown: quit |
@@ -175,6 +190,22 @@ the chat, send a message, or go away again and miss something new.
 The function keys come first because zellij and tmux setups take many `Ctrl`
 keys. All of them are defined in `src/tui/keymap.ts`, from which the help and
 the status line are drawn.
+
+### Filter of the Agents pane
+
+Go there with `Tab` and type. A session is found by its own name and by the
+names of its agent and project, which stay above it. Folded projects and agents
+are not searched, and neither are sessions the agent has not listed yet; its
+"Load more…" stays for that reason. The filter stays while you open a session,
+also one of another project.
+
+### Scrollbars
+
+A list, a file or a chat that is longer than its place has a scrollbar at the
+right edge; click or drag it. The mouse wheel scrolls without changing the
+selected entry, and the next arrow key goes on from that entry. "This terminal
+client" in the menu turns the scrollbars off; the chat then shows its own only
+while it scrolls.
 
 ### Your own keys and colours
 
@@ -326,16 +357,16 @@ Links are opened only for allowed address types, after you choose them, with
 
 Terminals that support the Program Status Protocol (OSC 7501) are told
 `working`, `blocked` (a chat needs an answer or a sign-in) or `idle`, for the
-open project. The message holds a count of chats, never titles or questions.
+chats of all projects. The message holds a count of chats, never titles or questions.
 The status is removed on exit. `PI_PROGRAM_STATUS=1` sends it without asking the
 terminal, `0` never sends it.
 
 ## Notifications
 
 While the terminal is in the background, the client rings the bell and sends a
-desktop notification (OSC 9) when an agent of the open project finishes, fails
-or needs an answer. It says what happened or how many chats have news, never a
-title. This needs a terminal that reports its focus; a multiplexer may pass on
+desktop notification (OSC 9) when an agent of any project finishes, fails
+or needs an answer. It says what happened, whether that was in another project,
+or how many chats have news, never a title or the name of a project. This needs a terminal that reports its focus; a multiplexer may pass on
 only the bell. "This terminal client" in the menu turns it off.
 
 ## Log and exit

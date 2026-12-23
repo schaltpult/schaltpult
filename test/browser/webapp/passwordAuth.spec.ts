@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServerWith, test } from "./support/serverHarness";
 import { expectNoStatus, statusLine } from "../support/messageBar";
-import { openChat } from "./support/openChat";
+import { openChat, openProject } from "./support/openChat";
 
 const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/authSmokeAgent.ts");
 
@@ -323,6 +323,39 @@ test("a logout from another client then sign-in in the same tab shows the mounte
     await rm(configDir, { recursive: true, force: true }).catch(() => {});
     await rm(projectDir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+test("a logout after a change of project shows the sign-in form", async ({ page }) => {
+  const ctx = await startAuthServer();
+  const [one, two] = [join(ctx.fixture.root, "one"), join(ctx.fixture.root, "two")];
+  await mkdir(one);
+  await mkdir(two);
+  try {
+    await page.goto(ctx.origin);
+    await signIn(page);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    // A tab that showed a project before gets that place back by a switch.
+    await openProject(page, ctx.origin, one);
+    await page.evaluate(() => { (window as unknown as { sameDocument: boolean }).sameDocument = true; });
+    const first = await page.locator("#app").getAttribute("data-project");
+    await openProject(page, ctx.origin, two);
+    await expect(page.locator("#app")).not.toHaveAttribute("data-project", first!);
+    const probes: string[] = [];
+    page.on("request", request => { if (request.url().endsWith("/api/session")) probes.push(request.method()); });
+    const switched = page.waitForEvent("websocket");
+    await page.locator("#projects-toggle").click();
+    await page.locator(`#recents li[data-project-id="${first}"] .open-recent`).click();
+    await switched;
+    await expect(page.locator("#app")).toHaveAttribute("data-project", first!, { timeout: 15_000 });
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    expect(probes, "the next app did not ask").toEqual([]);
+    expect(await page.evaluate(async () => (await fetch("/api/logout", { method: "POST" })).status)).toBe(200);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "unauthorized");
+    await expect(page.locator("[data-role='login']")).toBeVisible();
+    await signIn(page);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
+  } finally { await ctx.dispose(); }
 });
 
 test("a server without an auth file keeps the empty unauthorized surface and advertises no login methods", async ({ page }) => {
