@@ -342,6 +342,20 @@ describe("failed-work view: detail and outcome copy (51-07)", () => {
     );
   }));
 
+  it("updates the detail label and aria-expanded when an ordinal row is toggled", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1"), row("failed-2", { sequence: 2 })]);
+    const detail = items(h)[0]!.querySelector(".failed-work-detail")!;
+    assert.equal(detail.getAttribute("aria-label"), "Show full message 1 of 2");
+    detail.click();
+    assert.equal(detail.textContent, "Hide full message");
+    assert.equal(detail.getAttribute("aria-label"), "Hide full message 1 of 2");
+    assert.equal(detail.getAttribute("aria-expanded"), "true");
+    detail.click();
+    assert.equal(detail.textContent, "Show full message");
+    assert.equal(detail.getAttribute("aria-label"), "Show full message 1 of 2");
+    assert.equal(detail.getAttribute("aria-expanded"), "false");
+  }));
+
   it("announces an inserted row once, and nothing on a plain render", () => withHarness((h) => {
     h.view.render("c1", [row("failed-1")], { announceInsertedItemId: "failed-1", insertedOutcome: "failed" });
     assert.equal(h.status.textContent, "A message failed to send. It is under Failed to send.");
@@ -474,6 +488,26 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     assert.equal(item.getAttribute("aria-busy"), null);
     assert.equal(h.status.textContent, "Couldn't recover this message: destination busy. It is still listed.");
     assert.equal(items(h).length, 1);
+  }));
+
+  it("clears Append busy, leaves the conflict usable and announces a failed append", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1")]);
+    const item = items(h)[0]!;
+    h.view.openConflict("failed-1", "draft", 1);
+    const conflict = item.querySelector(".failed-work-conflict")!;
+    const append = conflict.querySelector(".failed-work-append")!;
+    append.click();
+    assert.equal(append.getAttribute("aria-busy"), "true");
+
+    h.view.applyOutcome({ kind: "failed", itemId: "failed-1", reason: "destination busy" });
+
+    assert.equal(append.getAttribute("aria-busy"), null, "Append is no longer busy");
+    assert.equal(append.getAttribute("aria-disabled"), null, "Append is usable again");
+    assert.equal(item.getAttribute("aria-busy"), null);
+    assert.equal(h.status.textContent, "Couldn't recover this message: destination busy. It is still listed.");
+    append.click();
+    assert.equal(h.recovered.length, 2);
+    assert.equal(h.recovered[1]!.resolution, "append");
   }));
 
   it("keeps the row on an explicit refusal and leaves the sentence to the caller", () => withHarness((h) => {

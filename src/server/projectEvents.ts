@@ -143,12 +143,8 @@ export function createProjectEvents(): ProjectEvents {
 }
 
 function withoutEnv(agentDefinition: AgentDefinition): AgentDefinition {
-  return {
-    command: agentDefinition.command,
-    ...(agentDefinition.args !== undefined ? { args: [...agentDefinition.args] } : {}),
-    ...(agentDefinition.displayName !== undefined ? { displayName: agentDefinition.displayName } : {}),
-    ...(agentDefinition.hiddenOptions !== undefined ? { hiddenOptions: [...agentDefinition.hiddenOptions] } : {}),
-  };
+  const { env: _env, ...rest } = agentDefinition;
+  return rest;
 }
 
 function layerWithoutEnv(layer: { agentDefinition: AgentDefinition; revision: string }): ConfigurationLayer {

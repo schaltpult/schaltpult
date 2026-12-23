@@ -527,6 +527,53 @@ describe("v2 prompt delivery rules (V9)", () => {
       assert.deepEqual(f.settled, []);
       assert.deepEqual(f.restored, []);
     });
+
+    it("a delivering row cancelled before the wire leaves the turn idle and lets the next queued prompt drain", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const f = makeFixture(2, cancelCapabilities, {
+        resolveAttachmentPath: async (path) => {
+          if (path.endsWith("hold.txt")) await gate;
+          return path;
+        },
+        readAttachmentBytes: async () => new Uint8Array([1]),
+      });
+      await f.chat.start();
+      const first = startPrompt(f, "first");
+      await until(() => f.prompts.length === 1);
+      f.prompts[0]!.deferred.resolve({ accepted: { messageId: "m1" }, completion: "state" });
+      await first;
+      settleTurn(f);
+      await settle();
+
+      const id = f.chat.enqueuePrompt("second", [{
+        id: "a1",
+        name: "hold.txt",
+        uri: "file:///ws/hold.txt",
+        fsPath: "/ws/hold.txt",
+        size: 1,
+        mimeType: "text/plain",
+        embed: true,
+      }], "action-2", "key-second").items[0]!.id;
+      await until(() => f.queued.at(-1)!.items[0]?.state === "delivering");
+      assert.equal(f.chat.removeQueued(id), true);
+      release();
+      await until(() => f.dropped.includes("action-2"));
+      assert.equal(f.prompts.length, 1, "the cancelled prompt was never sent");
+      assert.equal(f.chat.state().turn.phase, "idle", "a prompt cancelled before the wire never starts a turn");
+      assert.deepEqual(f.settled, []);
+      assert.deepEqual(f.restored, []);
+
+      f.chat.enqueuePrompt("third");
+      await until(() => f.prompts.length === 2, "the next queued prompt is delivered");
+      const nextText = f.prompts[1]!.prompt
+        .filter((block) => block.type === "text")
+        .map((block) => (block as { text?: string }).text ?? "")
+        .join("");
+      assert.equal(nextText, "third");
+      f.prompts[1]!.deferred.resolve({ accepted: { messageId: "m3" }, completion: "state" });
+      await settle();
+    });
   });
 
   it("fail-drop: a drained item that fails before insertion lets the next attempt immediately", async () => {

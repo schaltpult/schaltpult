@@ -429,3 +429,85 @@ test("AV-18: computed colors resolve from the stub --vscode-* variables, no raw 
     await ctx.close();
   }
 });
+
+// F33: the row keydown handler owns keys only when the row itself is the
+// target; controls inside the row keep native Enter/Space activation.
+test("F33: Enter and Space activate Forget, Cancel and Grant inside a row without opening the session", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
+  const r = await openAgentsRenderer(ctx);
+  try {
+    const consentId = "agent:demo-agent:consent";
+    await r.snapshot(makeSnapshot(1, [
+      makeAgentRow("demo-agent", { expanded: true }),
+      makeSessionRow("demo-agent", "s1", {
+        confirm: {
+          kind: "forget",
+          prompt: "Forget 'Session s1' from local history?",
+          facts: [],
+          notes: [],
+          confirmLabel: "Forget session",
+          cancelLabel: "Cancel forget",
+        },
+      }),
+      {
+        id: consentId,
+        type: "hint",
+        level: 2,
+        label: "Grant access…",
+        commandHint: "schaltpult.grantAgentAccess",
+        agentName: "demo-agent",
+        confirm: {
+          kind: "consent",
+          prompt: "Allow demo-agent to list its saved sessions?",
+          facts: [{ label: "Runs", value: "demo-agent --serve", mono: true }],
+          notes: [],
+          confirmLabel: "Grant discovery access",
+          cancelLabel: "Cancel grant",
+          revision: "rev-1",
+        },
+      },
+    ]));
+    const row = sessionRow(r, "demo-agent", "s1");
+    const block = row.locator(".agents-inline");
+    const grantRow = r.page.locator(`.agents-row[data-row-id='${consentId}']`);
+    const grantBlock = grantRow.locator(".agents-inline");
+
+    for (const key of ["Enter", "Space"]) {
+      // Forget confirms the session.
+      const forgetMark = (await intents(r)).length;
+      await row.hover();
+      await row.locator(".icon-btn[aria-label='Forget Session']").click();
+      await expect(block).toBeVisible();
+      await block.locator(".agents-inline-action").focus();
+      await r.page.keyboard.press(key);
+      await expect(block).toBeHidden();
+      const forgetSent = (await intents(r)).slice(forgetMark);
+      expect(forgetSent).toContainEqual({ command: "agents/forget-session", sessionId: "s1", agentName: "demo-agent", cwd: "/ws" });
+      expect(forgetSent.some((m) => m.command === "agents/open-session")).toBe(false);
+
+      // Cancel closes the block and posts nothing.
+      const cancelMark = (await intents(r)).length;
+      await row.hover();
+      await row.locator(".icon-btn[aria-label='Forget Session']").click();
+      await expect(block).toBeVisible();
+      await block.locator(".agents-inline-cancel").focus();
+      await r.page.keyboard.press(key);
+      await expect(block).toBeHidden();
+      expect((await intents(r)).slice(cancelMark)).toEqual([]);
+
+      // Grant grants the reviewed consent revision.
+      const grantMark = (await intents(r)).length;
+      await grantRow.click();
+      await expect(grantBlock).toBeVisible();
+      await grantBlock.locator(".agents-inline-action").focus();
+      await r.page.keyboard.press(key);
+      await expect(grantBlock).toBeHidden();
+      const grantSent = (await intents(r)).slice(grantMark);
+      expect(grantSent).toContainEqual({ command: "agents/consent", agentName: "demo-agent", revision: "rev-1" });
+      expect(grantSent.some((m) => m.command === "agents/open-session")).toBe(false);
+    }
+    expect(r.pageErrors()).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});

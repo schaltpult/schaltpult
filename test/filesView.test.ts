@@ -638,4 +638,112 @@ describe("files view project switch (53-05)", () => {
     assert.equal(h.calls.lists.length, listsBefore);
     assert.notEqual(rowNamed(h.root, "a.txt"), undefined);
   });
+
+  it("lists the new project's expanded folders and the selected file's ancestors once", () => {
+    const h = mount({ projectId: "project-1" });
+    h.view.setOpen(true);
+    h.calls.lists.length = 0;
+    h.storage.set(FILES_HINT_KEY, encodeFilesHint({
+      v: FILES_HINT_VERSION,
+      projectId: "project-2",
+      selectedPath: "lib/a.ts",
+      expandedDirs: ["src", "src/nested", "lib", "src"],
+      wrap: false,
+      hidden: false,
+      scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
+      filesWidth: 360,
+    }));
+    h.view.setProject("project-2");
+    assert.deepEqual(h.calls.lists, ["", "src", "src/nested", "lib"], "every expanded folder and ancestor exactly once");
+    assert.deepEqual(h.calls.reads, [["lib/a.ts", undefined]]);
+  });
+
+  it("requests nothing on a project switch while the region is closed", () => {
+    const h = mount({ projectId: "project-1" });
+    h.calls.lists.length = 0;
+    h.storage.set(FILES_HINT_KEY, encodeFilesHint({
+      v: FILES_HINT_VERSION,
+      projectId: "project-2",
+      selectedPath: "lib/a.ts",
+      expandedDirs: ["src"],
+      wrap: false,
+      hidden: false,
+      scroll: { treeTop: 0, contentTop: 0, contentLeft: 0 },
+      filesWidth: 360,
+    }));
+    h.view.setProject("project-2");
+    assert.deepEqual(h.calls.lists, [], "a closed region lists nothing");
+    assert.deepEqual(h.calls.reads, [], "a closed region reads nothing");
+  });
+});
+
+
+describe("files view connection loss (F18)", () => {
+  it("retries a folder listing lost with the connection after the reconnect", () => {
+    const h = mount();
+    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    assert.deepEqual(h.calls.lists, [""]);
+
+    rowNamed(h.root, "src")!.click();
+    assert.deepEqual(h.calls.lists, ["", "src"], "expanding requests the folder once");
+    assert.equal(byId(h.root, "files-tree")!.querySelector(".files-tree-note")?.textContent, "Loading folder…");
+
+    h.view.connectionLost();
+    h.view.connectionRestored();
+    assert.deepEqual(h.calls.lists, ["", "src", "src"], "the lost folder listing is retried on reconnect");
+
+    h.view.update(listing([{ name: "lib", kind: "dir" }], "src"));
+    assert.notEqual(rowNamed(h.root, "lib"), undefined, "the folder loads again");
+  });
+
+  it("retries a lost root listing after the reconnect", () => {
+    const h = mount({ projectId: "project-1" });
+    assert.deepEqual(h.calls.lists, [""], "mounting requests the root once");
+
+    h.view.connectionLost();
+    h.view.connectionRestored();
+    assert.deepEqual(h.calls.lists, ["", ""], "the lost root listing is retried on reconnect");
+
+    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
+    assert.notEqual(rowNamed(h.root, "a.txt"), undefined);
+  });
+
+  it("does not retry a lost folder listing after the user collapsed that folder", () => {
+    const h = mount();
+    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    rowNamed(h.root, "src")!.click();
+    h.view.connectionLost();
+    rowNamed(h.root, "src")!.click();
+    h.view.connectionRestored();
+    assert.deepEqual(h.calls.lists, ["", "src"], "the collapsed folder is not retried");
+    rowNamed(h.root, "src")!.click();
+    assert.deepEqual(h.calls.lists, ["", "src", "src"], "expanding it again requests it fresh");
+  });
+
+  it("retries a file read lost with the connection at the same line exactly once", () => {
+    const h = mount();
+    h.view.setOpen(true);
+    h.view.openFile("src/a.ts", 7);
+    assert.deepEqual(h.calls.reads, [["src/a.ts", 7]]);
+    assert.equal(textOf(stateOf(h.root)!), "Loading a.ts…");
+
+    h.view.connectionLost();
+    h.view.connectionRestored();
+    assert.deepEqual(h.calls.reads, [["src/a.ts", 7], ["src/a.ts", 7]], "the lost read is retried with its line");
+
+    h.view.update(content("body", "src/a.ts"));
+    h.view.connectionLost();
+    h.view.connectionRestored();
+    assert.deepEqual(h.calls.reads, [["src/a.ts", 7], ["src/a.ts", 7]], "a shown file is not re-read");
+  });
+
+  it("retries only the file asked for last, also when it was asked for offline", () => {
+    const h = mount();
+    h.view.setOpen(true);
+    h.view.openFile("a.ts", 3);
+    h.view.connectionLost();
+    h.view.openFile("b.ts");
+    h.view.connectionRestored();
+    assert.deepEqual(h.calls.reads, [["a.ts", 3], ["b.ts", undefined], ["b.ts", undefined]], "the offline request never left the browser");
+  });
 });

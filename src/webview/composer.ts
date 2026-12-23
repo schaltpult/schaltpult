@@ -213,6 +213,8 @@ export function createComposer(opts: {
   let height = autoHeight ? COMPOSER_AUTO_MIN_PX : clampHeight(opts.initialHeight);
   /** An emitted send waiting for the host's answer. */
   let submissionPending = false;
+  /** The pending shared-queue send is a text-only slash command (chips stay). */
+  let pendingKeepsChips = false;
 
   /** The one current-state admission predicate for input
    * effects. A non-none recovery owns the chat's context, so immediate sends
@@ -493,13 +495,12 @@ export function createComposer(opts: {
       // A slash completion is a send; the pending round trip
       // must not gain a second submission from that channel either.
       send: (text) => {
-        if (!disposed && !submissionPending) emitSubmission(text, undefined, enterMode());
+        if (!disposed) sendSlashCommand(text);
       },
       popupOpened: () => { if (!disposed) intents.popupOpened(); },
       popupClosed: () => { if (!disposed) intents.popupClosed(); },
     },
-    // An input-less command completion is a send; refuse it before the
-    // controller clears the textarea or the host draft.
+    // An input-less command completion is a send.
     canDirectSend: () => inputEligible() && !submissionPending,
     refreshPlaceholder: () => refreshPlaceholder(),
   });
@@ -565,14 +566,17 @@ export function createComposer(opts: {
   handle.addEventListener("keydown", onHandleKey);
 
   /** The shipped accepted-send clear sequence (gate off clears at emit; the
-   * shared boundary clears on the host's `accepted`, never before). */
-  function clearCapturedSubmission(): void {
+   * shared boundary clears on the host's `accepted`, never before). A
+   * text-only slash command keeps attached chips. */
+  function clearCapturedSubmission(keepChips = false): void {
     userEdited = false;
     input.value = ""; // cleared only on accepted send — draft survives blur otherwise
     pasteNote.textContent = ""; // A send retires the paste rejection note
     fileNote.textContent = ""; // …and the file rejection note
-    chips.clear(); // Parity: chips clear at the same accepted-send boundary
-    state = { ...state, attachments: [] }; // host repushes the list on failure
+    if (!keepChips) {
+      chips.clear(); // Parity: chips clear at the same accepted-send boundary
+      state = { ...state, attachments: [] }; // host repushes the list on failure
+    }
     slash.close();
     slash.clearHint();
     slash.setEmptyHint(false); // programmatic clear fires no input event
@@ -641,8 +645,28 @@ export function createComposer(opts: {
     if (text.length === 0 && ids.length === 0) return;
     const capped = text.length > DRAFT_CAP ? text.slice(0, DRAFT_CAP) : text;
     submissionPending = true;
+    pendingKeepsChips = false;
     applyPendingSubmission();
     emitSubmission(capped, ids, mode);
+  }
+
+  /** An input-less slash command sends its full name as a text-only prompt.
+   * In the shared composer it keeps the command in the field until the host
+   * answers, so a refusal leaves the text like a refused normal prompt. */
+  function sendSlashCommand(text: string): void {
+    if (disposed || !inputEligible() || submissionPending) return;
+    if (state.sharedQueue) {
+      input.value = text;
+      userEdited = false;
+      submissionPending = true;
+      pendingKeepsChips = true;
+      applyPendingSubmission();
+      intents.draft(text);
+      emitSubmission(text, undefined, enterMode());
+      return;
+    }
+    clearCapturedSubmission(true);
+    emitSubmission(text, undefined, enterMode());
   }
 
   function send(mode: SubmissionMode = enterMode()): void {
@@ -668,19 +692,21 @@ export function createComposer(opts: {
    * `unconfirmed` keeps it and marks the round trip as unsettled. */
   function acceptance(next: SubmissionState): void {
     if (disposed || !state.sharedQueue) return;
+    const keepChips = pendingKeepsChips;
+    if (next !== "unconfirmed") pendingKeepsChips = false;
     if (!submissionPending) {
       // A resumed answer still owns an unconfirmed round trip —
       // the accepted text clears exactly once, a refusal keeps it.
       if (root.dataset.submission !== "unconfirmed") return;
       if (next === "unconfirmed") return;
       clearPendingSubmission();
-      if (next === "accepted") clearCapturedSubmission();
+      if (next === "accepted") clearCapturedSubmission(keepChips);
       update(state);
       return;
     }
     submissionPending = false;
     clearPendingSubmission();
-    if (next === "accepted") clearCapturedSubmission();
+    if (next === "accepted") clearCapturedSubmission(keepChips);
     else if (next === "unconfirmed") root.dataset.submission = "unconfirmed";
     update(state); // re-derive the controls from the last host-pushed state
   }
@@ -743,17 +769,20 @@ export function createComposer(opts: {
     fileInput.click();
   };
   const onFilesChosen = (e: Event): void => {
-    // Same gate as Attach: no divergent input channel while a
-    // replacement overlay owns the composer, the chat crashed, or the session
-    // is not ready. Busy-turn gate removed.
-    // Recovery joins the same predicate.
-    if (!inputEligible() || state.loadOverlayUp) return;
     // Snapshot BEFORE clearing: value="" empties the live FileList (real DOM).
     const list = (e.target as HTMLInputElement).files ?? [];
     const files: { name: string; size: number; type?: string; arrayBuffer(): Promise<ArrayBuffer> }[] = [];
     for (let i = 0; i < list.length; i++) files.push(list[i]!);
     fileInput.value = ""; // re-picking the same file re-fires change
-    const oversize: string[] = [];
+    // Same gate as Attach: no divergent input channel while a
+    // replacement overlay owns the composer, the chat crashed, or the session
+    // is not ready. Busy-turn gate removed.
+    // Recovery joins the same predicate.
+    if (!inputEligible() || state.loadOverlayUp) {
+      fileNote.textContent = "Files were not attached because the composer is not ready.";
+      return;
+    }
+    const rejected: string[] = [];
     for (const file of files) {
       // Client-side per-kind size gate: reject on file.size
       // BEFORE reading/encoding — the host cap stays authoritative, this only
@@ -765,7 +794,7 @@ export function createComposer(opts: {
       const isImage = isImageFile(file);
       const cap = fileSizeCap(file);
       if (typeof file.size === "number" && file.size > cap) {
-        oversize.push(`${file.name} is larger than ${isImage ? "8" : "2"} MB and was not added.`);
+        rejected.push(`${file.name} is larger than ${isImage ? "8" : "2"} MB and was not added.`);
         continue;
       }
       void file.arrayBuffer().then((buffer) => {
@@ -778,11 +807,15 @@ export function createComposer(opts: {
           name: file.name,
           ...(file.type !== undefined && file.type !== "" ? { mimeType: file.type } : {}),
         });
+      }).catch(() => {
+        if (!inputEligible() || state.loadOverlayUp) return;
+        rejected.push(`${file.name} could not be read and was not added.`);
+        fileNote.textContent = rejected.join(" ");
       });
     }
-    // Set once after the loop so an accepted file cannot erase an oversize
-    // rejection from the same pick batch.
-    fileNote.textContent = oversize.join(" ");
+    // Set once after the loop so an accepted file cannot erase a refusal
+    // from the same pick batch.
+    fileNote.textContent = rejected.join(" ");
   };
   input.addEventListener("keydown", onKeydown);
   input.addEventListener("input", onInput);

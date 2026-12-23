@@ -45,11 +45,23 @@ export function backgroundRunningText(count: number): string | undefined {
   return count > 0 ? `${backgroundTaskText(count)} ${count === 1 ? "is" : "are"} still running` : undefined;
 }
 
+/** Queued and send-now prompts that closing discards; undefined = none. */
+export function queuedLossText(queued: number, queueNext: number): string | undefined {
+  const parts: string[] = [];
+  if (queued > 0) parts.push(`${queued} queued prompt${queued === 1 ? "" : "s"}`);
+  if (queueNext > 0) parts.push(`${queueNext} prompt${queueNext === 1 ? "" : "s"} about to send`);
+  return parts.length > 0 ? `${parts.join(" and ")} will be lost.` : undefined;
+}
+
 /** The close card's reason; undefined = the card's own sentence covers it. */
 export function closeWarningText(capture: StopCapture): string | undefined {
   const running = backgroundRunningText(capture.background.length);
-  if (running === undefined) return undefined;
-  const unfinished = capture.turn.kind === "present" || capture.draft === "present"
-    || capture.requests.length > 0 || capture.queue.length > 0 || capture.queueNext.length > 0;
-  return unfinished ? `This chat has a running turn or an unsent draft. ${running}.` : `${running} in this chat.`;
+  const queued = queuedLossText(capture.queue.length, capture.queueNext.length);
+  if (running === undefined && queued === undefined) return undefined;
+  const unfinished = capture.turn.kind === "present" || capture.draft === "present" || capture.requests.length > 0;
+  const parts: string[] = [];
+  if (unfinished) parts.push("This chat has a running turn or an unsent draft.");
+  if (queued !== undefined) parts.push(queued);
+  if (running !== undefined) parts.push(unfinished || queued !== undefined ? `${running}.` : `${running} in this chat.`);
+  return parts.join(" ");
 }

@@ -61,6 +61,7 @@ export type TabLifecycleFeatureCtx = {
   /** Reset the consecutive-probe-failure count of the session probe. */
   clearProbeFailures(): void;
   noteReceiptsConnectionState(state: ConnectionState): void;
+  filesConnectionRestored(): void;
   showResumeEnded(chatId: string, title: string): void;
   /** Drop the ended root's page-side tool records. */
   forgetChat(chatId: string): void;
@@ -297,6 +298,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
         // host draft.
         if (state === "live") {
           localDraft.connectionRestored();
+          ctx.filesConnectionRestored();
           // A working socket is proof of reachability.
           ctx.clearProbeFailures();
           // The unreachable copy only lives while the origin is unreachable.

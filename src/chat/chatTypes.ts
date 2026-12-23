@@ -77,6 +77,9 @@ export type ChatAggregateDeps = {
   /** Explicit auth-required code only (-32000) — the sole auth signal a failed prompt turn may act on. */
   isAuthRequired(error: unknown): boolean;
   onRpcError?(error: unknown): void;
+  /** Reconnect through the host's launch checks (current definition, consent).
+   * Absent = the chat reconnects by itself (hand-built hosts). */
+  relaunch?(): Promise<void>;
   /** Show the sign-in card without a failed request: the agent reported that the user
    * is signed out, or the user asked to sign in. Never starts a method by itself. */
   onSignInOffer?(): void;

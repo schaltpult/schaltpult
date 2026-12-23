@@ -234,9 +234,11 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
   function failChat(flow: AuthFlow): void {
     const id = flow.handle.chatId;
     if (revoked(id)) return;
+    // Asked first: the failure itself moves the binding on to its recovery state.
+    const retained = flow.handle.retainOnFailure?.() === true;
     flow.handle.applyAuthEvent({ type: "authFailed" });
     if (revoked(id)) return;
-    if (flow.handle.retainOnFailure?.()) {
+    if (retained) {
       // The auth failure leaves an inspectable, retryable recovery state:
       // the existing context is never destroyed by the cancel.
       log.error("auth flow failed — context retained for recovery");

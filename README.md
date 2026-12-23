@@ -31,7 +31,9 @@ good practice for any agents. You've been warned.
 5. Optional: **Schaltpult: Open Chat in Editor** (or the button in the Chat view title)
    moves the chat into an editor tab; **Schaltpult: Move Chat to Sidebar** (or closing
    the tab) moves it back. It is the same chat either way: conversations, running turns
-   and drafts carry over, and the location is remembered per workspace.
+   and drafts carry over, and the location is remembered per workspace. Set
+   `schaltpult.defaultChatLocation` to `sidebar` (default) or `editor` to pick where
+   chats open in workspaces with no remembered location.
 
 Full specification: `docs/VSCODE.md`.
 
@@ -162,12 +164,62 @@ it and run `node server/main.js`; no build step is needed.
   and settings change. Prompts, responses, tool titles and arguments are never logged; the
   agent's own stderr is, at `debug` only, with launch secrets removed.
 
+## Conversations
+
+- **Fork and branch.** When the agent advertises `session/fork` and can replay
+  a session, the chat's View menu offers **Fork chat** to copy the whole
+  conversation into a new chat with its own agent process. Message row actions
+  copy the conversation up to a point: **Edit in new chat** beside a prompt
+  puts that prompt into the new chat's composer (attachments are not carried
+  over), and **Fork from here** under a reply copies through that reply.
+  The agent announces the positions; without announced positions the whole chat
+  can still be forked when the agent supports it.
+- **Go back to a prompt.** With an agent that advertises `session/rewind`,
+  **Edit here** on a prompt asks first, stops running work, removes the prompt
+  and everything after it in this chat, and puts the prompt back into the
+  composer above any text already typed. Files changed since then stay as they
+  are, attachments are not carried over, and a waiting queue stays paused. A
+  rewind the agent makes on its own is applied too.
+- **Background tasks.** On ACP v2, a `N background tasks` indicator opens a list
+  of work the agent reports running outside the turn: tool calls, terminals
+  and subagents, with name and status. Selecting a row opens its timeline row,
+  terminal or subagent view; **Stop** appears where the agent offers
+  cancellation. Overview cards show the count, closing a chat with running
+  tasks asks first (and asks again only for new work), and a listed tool call
+  stays live and stoppable after a turn ends or a session is reopened.
+
+## Sign-in and agent account
+
+- **Sign-in cards.** When a request reports that authentication is required, or
+  an agent that reports its status says you are signed out, the chat shows its
+  sign-in card. Agent-type methods run on the chat's connection. Terminal-type
+  methods run in a VS Code terminal in the chat's working directory and
+  reconnect the chat when login exits 0; the web app has no terminal and shows
+  those methods as manual guidance. In the web app, an agent that lists no
+  usable method says to sign in with its own command-line tool and offers
+  **Reconnect**.
+- **Account and sign-out.** Agents that advertise authentication status report
+  the current account and state, kept up to date. The chat's View menu shows
+  the account with **Sign in…** when signed out and **Sign out…** when the
+  agent accepts logout; sign-out asks first because the agent may end running
+  chats. Closing or cancelling an offered sign-in card never closes the chat,
+  and no method starts by itself from that card.
+- **Terminal sign-in approval.** In VS Code, before a terminal sign-in that adds
+  arguments or environment variables runs, the card shows what it adds and
+  waits for approval; variables that can change which programs run (such as
+  `PATH` or `NODE_OPTIONS`) carry a warning. Declining or cancelling runs
+  nothing. Environment values and account details (names, emails,
+  organizations) are never logged, and account details are removed from
+  captured traffic.
+
 ## History and recovery
 
 - Session **metadata only** (title, agent, cwd, timestamps, session ID) is
   persisted via VS Code workspace state. **Transcripts are not persisted** — there
   is no restart transcript store; after a VS Code restart, reopening a session
   re-establishes it through `session/resume` (or `session/load`) on the agent.
+- A session is recorded in history when its first prompt is sent (direct or
+  queued), not when its turn ends.
 - The history tree lists sessions per agent **and history folder**. Use
   `Schaltpult: Choose History Folder` (also in the tree's context menu) to switch
   folders; changing `schaltpult.defaultWorkingDirectory` re-scopes the tree, and rows
@@ -253,4 +305,6 @@ it and run `node server/main.js`; no build step is needed.
 - Troubleshooting: `docs/TROUBLESHOOTING.md`
 - VS Code extension specification: `docs/VSCODE.md`
 - Standalone web app specification: `docs/WEBAPP.md`
+- ACP feature matrix: `docs/ACP-FEATURE-MATRIX.md` (condensed version on the
+  website: https://schaltpult.github.io/reference/acp-support/)
 - Release/packaging guide: `docs/RELEASE.md`

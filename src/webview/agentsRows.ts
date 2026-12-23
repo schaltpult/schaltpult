@@ -246,6 +246,9 @@ export function createAgentRows(port: AgentsRowsPort) {
   }
 
   function rowKeys(e: KeyboardEvent, rowId: string): void {
+    // Only the row itself owns row keys; controls inside it keep native keys.
+    const rowEl = rows.get(rowId)?.item;
+    if (rowEl === undefined || e.target !== rowEl) return;
     if (getMenuOpener()) return; // the open menu owns key handling
     const row = current.get(rowId);
     if (!row) return;

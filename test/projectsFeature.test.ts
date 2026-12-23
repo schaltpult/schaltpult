@@ -69,7 +69,7 @@ function record(id: string, over: Partial<Recent> = {}): Recent {
   };
 }
 
-function setup(options: { onFetch?: (url: string) => void } = {}): Setup {
+function setup(options: { onFetch?: (url: string) => void; forget?: () => Promise<unknown> } = {}): Setup {
   const env = minimalContext();
   const drawerHome = new Element("div");
   env.root.append(drawerHome);
@@ -89,6 +89,7 @@ function setup(options: { onFetch?: (url: string) => void } = {}): Setup {
   };
   env.context.fetch = async (url: string) => {
     options.onFetch?.(url);
+    if (url === "/api/projects/forget" && options.forget !== undefined) return options.forget();
     if (url === "/api/projects") {
       return { ok: true, status: 200, json: async () => ({ projects: [
         record("p1", { lastOpenedAt: "2024-02-01T00:00:00Z" }),
@@ -209,6 +210,33 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
     assert.ok(rows[1]!.querySelector(".open-in-new-tab"));
     assert.ok(rows[0]!.querySelector(".forget-project"), "a missing directory offers Forget");
     assert.ok(rows[0]!.querySelector(".open-recent"), "a non-current row offers Open");
+  });
+
+  it("forget shows one sentence on other statuses and network failures and keeps the row", async () => {
+    for (const outcome of ["status", "network"] as const) {
+      const { projects, drawerHome, setSelection } = setup({
+        forget: outcome === "status"
+          ? async () => ({ ok: false, status: 500, json: async () => ({}) })
+          : async () => { throw new Error("offline"); },
+      });
+      projects.mount();
+      setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+      await projects.loadRecents();
+      const shell = drawerHome.children[0]!;
+      const recents = shell.querySelector("#recents")!;
+      const row = recents.children.find(candidate => candidate.dataset.projectId === "p2")!;
+      row.querySelector(".forget-project")!.click();
+      await new Promise<void>((res) => setTimeout(res, 0));
+      assert.ok(recents.children.includes(row), `${outcome}: the row stays`);
+      const message = shell.querySelector("#project-message")!;
+      assert.equal(message.dataset.result, "refused", `${outcome}: refused result`);
+      assert.equal(
+        message.textContent,
+        outcome === "status"
+          ? "Could not forget the project (500)."
+          : "Could not forget the project — the server could not be reached.",
+      );
+    }
   });
 
   it("starts the add-project input empty with the shared placeholder and path completion", async () => {

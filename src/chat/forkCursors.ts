@@ -27,6 +27,8 @@ export type CursorTimeline = {
   rowOf(type: AnchorType, id: string): string | undefined;
   /** The entity's first row, where one entity spans several (default: `rowOf`). */
   firstRowOf?(type: AnchorType, id: string): string | undefined;
+  /** The entity's last row, including its image/placeholder rows (default: `rowOf`). */
+  lastRowOf?(type: AnchorType, id: string): string | undefined;
 };
 
 export type ForkPoint = { cursorId: string; action: ForkAction };
@@ -103,7 +105,9 @@ export function createForkCursors() {
       if (anchor === undefined) return undefined;
       const { rows } = timeline;
       const before = anchor.position === "before";
-      const rowId = (before ? timeline.firstRowOf?.(anchor.type, anchor.id) : undefined) ?? timeline.rowOf(anchor.type, anchor.id);
+      const rowId = before
+        ? (timeline.firstRowOf?.(anchor.type, anchor.id) ?? timeline.rowOf(anchor.type, anchor.id))
+        : (timeline.lastRowOf?.(anchor.type, anchor.id) ?? timeline.rowOf(anchor.type, anchor.id));
       const index = rowId === undefined ? -1 : rows.findIndex((row) => row.id === rowId);
       if (index < 0) return undefined;
       if (before) return index;
@@ -153,10 +157,18 @@ export function createForkCursors() {
         }
         if (anchor.type === "agent_message") out.set(rowId, { cursorId, action: "branch" });
         if (!options.promptAfterNeighbour) continue;
-        let next = index + 1;
+        const lastId = timeline.lastRowOf?.(anchor.type, anchor.id) ?? rowId;
+        let next = (indexOf.get(lastId) ?? index) + 1;
         while (next < rows.length && isHostRow(rows[next]!)) next++;
         const prompt = rows[next];
-        if (prompt?.type === "user") neighbours.set(prompt.id, { cursorId, action: "edit" });
+        if (prompt?.type === "user") {
+          neighbours.set(prompt.id, { cursorId, action: "edit" });
+        } else if (prompt !== undefined && (prompt.type === "image" || prompt.type === "placeholder")
+          && prompt.messageRole === "user" && prompt.messageId !== undefined) {
+          // The prompt starts with its own image/placeholder row.
+          const target = timeline.rowOf("user_message", prompt.messageId);
+          if (target !== undefined) neighbours.set(target, { cursorId, action: "edit" });
+        }
       }
       for (const [rowId, point] of neighbours) if (!out.has(rowId)) out.set(rowId, point);
       return out;
@@ -170,7 +182,8 @@ export function createForkCursors() {
       let found: string | undefined;
       for (const [cursorId, { anchor, fork }] of cursors) {
         if (!fork || anchor?.position !== "after") continue;
-        if (timeline.rowOf(anchor.type, anchor.id) === lastRow.id) found = cursorId;
+        const rowId = timeline.lastRowOf?.(anchor.type, anchor.id) ?? timeline.rowOf(anchor.type, anchor.id);
+        if (rowId === lastRow.id) found = cursorId;
       }
       return found;
     },

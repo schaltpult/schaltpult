@@ -304,27 +304,60 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     return input?.value ?? "";
   }
 
-  /** The outcome is settled and the host tombstones the record on the ack.
-   * A `sent` outcome also confirms an unconfirmed round trip —
-   * the accepted text clears (or a newer draft simply stops claiming a verdict). */
+  /** Settle the pending composer without a reservation: accepted only when
+   * its text is still the submitted one. */
+  function settleComposerPending(chatId: string, actionId: string): boolean {
+    const pending = composerPending;
+    if (pending === undefined || pending.actionId !== actionId || pending.chatId !== chatId) return false;
+    composerPending = undefined;
+    composerPendingUnsettled = false;
+    ctx.deliverLocal({
+      t: "submission-state",
+      chatId: pending.chatId,
+      state: composerText() === pending.text ? "accepted" : "refused",
+    });
+    return true;
+  }
+
+  /** The one settlement of this tab's pending send for a receipt outcome — a
+   * live `receipt` frame and a resumed `receipts` push both come here. */
+  function settleComposerReceipt(chatId: string, actionId: string, outcome: ReceiptOutcome): boolean {
+    const pending = composerPending;
+    if (pending === undefined || pending.actionId !== actionId || pending.chatId !== chatId) return false;
+    if (outcome === "uncertain") return settleComposerPending(chatId, actionId);
+    const wasUnsettled = composerPendingUnsettled;
+    composerPending = undefined;
+    composerPendingUnsettled = false;
+    if (outcome === "failed") {
+      ctx.deliverLocal({ t: "submission-state", chatId, state: "refused" });
+      if (chatId === ctx.session.currentChatId) {
+        const key = localDeliveryKey(chatId);
+        clearLocalReceipt(chatId);
+        raiseDeliveryNotAccepted(ctx.localStatus, key, chatId);
+      }
+      return true;
+    }
+    const unchanged = composerText() === pending.text;
+    ctx.deliverLocal({ t: "submission-state", chatId, state: unchanged ? "accepted" : "refused" });
+    // The host confirmed a round trip this tab had reported as lost. Only
+    // this tab knows the composer still holds the exact text (4C).
+    if (unchanged && chatId === ctx.session.currentChatId && (outcome === "sent" || wasUnsettled)) {
+      const key = localDeliveryKey(chatId);
+      clearLocalReceipt(chatId);
+      raiseDeliveryAccepted(ctx.localStatus, key, chatId);
+    }
+    return true;
+  }
+
+  /** The outcome is settled and the host tombstones the record on the ack. */
   function settleUnconfirmedSend(actionId: string): void {
     const pending = composerPending;
     if (pending === undefined || pending.actionId !== actionId) return;
-    composerPending = undefined;
-    composerPendingUnsettled = false;
-    const unchanged = composerText() === pending.text;
-    ctx.deliverLocal({ t: "submission-state", chatId: pending.chatId, state: unchanged ? "accepted" : "refused" });
-    // The host confirmed a round trip this tab had reported as lost. Only
-    // this tab knows the composer still holds the exact text (4C).
-    if (unchanged && pending.chatId === ctx.session.currentChatId) {
-      const key = localDeliveryKey(pending.chatId);
-      clearLocalReceipt(pending.chatId);
-      raiseDeliveryAccepted(ctx.localStatus, key, pending.chatId);
-    }
+    settleComposerReceipt(pending.chatId, actionId, "sent");
   }
 
   function settleSent(chatId: string, actionId: string): void {
-    settleUnconfirmedSend(actionId);
+    settleComposerReceipt(chatId, actionId, "sent");
     receiptActions.delete(actionId);
     forgetPendingAction(ctx.sessionStorage, actionId);
     if (ctx.session.selection.kind === "present") ctx.postToHost({ command: "receipt/ack", chatId, actionId });
@@ -344,19 +377,6 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
   }
 
 
-  /** Settle the pending composer: accepted only when its text is unchanged. */
-  function settleComposerPending(actionId: string): void {
-    if (composerPending?.actionId !== actionId) return;
-    const pending = composerPending;
-    composerPending = undefined;
-    composerPendingUnsettled = false;
-    ctx.deliverLocal({
-      t: "submission-state",
-      chatId: pending.chatId,
-      state: composerText() === pending.text ? "accepted" : "refused",
-    });
-  }
-
   /** The `receipt` frame: one settled send attempt, by outcome. Its checks inspect
    * the outcome and `failedWork`, so it stays ordered code, not a table entry. */
   function handleReceiptOutcome(message: Extract<HostMessage, { t: "receipt" }>): void {
@@ -372,7 +392,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       // (no ack is posted for a failed-work settle).
       receiptActions.delete(actionId);
       forgetPendingAction(ctx.sessionStorage, actionId);
-      settleComposerPending(actionId);
+      settleComposerPending(chatId, actionId);
       return;
     }
     if (outcome === "sent") {
@@ -381,39 +401,12 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     }
     receiptActions.set(actionId, { chatId, outcome });
     if (outcome === "accepted") {
-      // Correlate by the minted action id only.
-      if (composerPending?.actionId === actionId) {
-        const pending = composerPending;
-        composerPending = undefined;
-        if (!composerPendingUnsettled) {
-          ctx.deliverLocal({ t: "submission-state", chatId, state: "accepted" });
-        } else if (composerText() === pending.text) {
-          // A resumed acceptance clears only an unchanged composer.
-          ctx.deliverLocal({ t: "submission-state", chatId, state: "accepted" });
-          if (chatId === ctx.session.currentChatId) {
-            const key = localDeliveryKey(chatId);
-            clearLocalReceipt(chatId);
-            raiseDeliveryAccepted(ctx.localStatus, key, chatId);
-          }
-        }
-        composerPendingUnsettled = false;
-      }
+      settleComposerReceipt(chatId, actionId, "accepted");
       return;
     }
     if (outcome === "failed") {
-      if (composerPending?.actionId === actionId) {
-        // The lookup settled a loss the shell already reported: keep the draft.
-        const pendingChatId = composerPending.chatId;
-        composerPending = undefined;
-        composerPendingUnsettled = false;
-        ctx.deliverLocal({ t: "submission-state", chatId: pendingChatId, state: "refused" });
-        if (pendingChatId === ctx.session.currentChatId) {
-          const key = localDeliveryKey(pendingChatId);
-          clearLocalReceipt(pendingChatId);
-          raiseDeliveryNotAccepted(ctx.localStatus, key, pendingChatId);
-        }
-        return;
-      }
+      // The lookup settled a loss the shell already reported: keep the draft.
+      if (settleComposerReceipt(chatId, actionId, "failed")) return;
       // A definite failure is only ever described in its origin chat; the
       // rejected row is the durable record for every other root.
       const reason = typeof message.reason === "string" && message.reason.length > 0 ? message.reason : undefined;
@@ -435,7 +428,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     forgetPendingAction(ctx.sessionStorage, actionId);
     // A possibly-executed text must never stay
     // resendable in a pending composer, whichever path delivered this receipt.
-    settleComposerPending(actionId);
+    settleComposerPending(chatId, actionId);
     const uncertain = uncertainActions.get(chatId) ?? new Set<string>();
     uncertain.add(actionId);
     uncertainActions.set(chatId, uncertain);
@@ -548,10 +541,10 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       const outcome = entry.outcome;
       if (typeof entry.chatId !== "string" || typeof entry.actionId !== "string") continue;
       if (outcome !== "accepted" && outcome !== "sent" && outcome !== "failed" && outcome !== "uncertain") continue;
+      settleComposerReceipt(entry.chatId, entry.actionId, outcome);
       if (outcome === "sent") {
         // A recovered `sent` is acknowledged silently — no line, no claim.
         // It still settles this tab's unconfirmed round trip.
-        settleUnconfirmedSend(entry.actionId);
         forgetPendingAction(ctx.sessionStorage, entry.actionId);
         if (ctx.session.selection.kind === "present") {
           ctx.postToHost({ command: "receipt/ack", chatId: entry.chatId, actionId: entry.actionId });

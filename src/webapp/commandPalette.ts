@@ -24,14 +24,25 @@ export type PaletteEntry = {
 
 export type FuzzyMatch = {
   score: number;
-  /** UTF-16 indices of the matched characters in the searched text. */
+  /** UTF-16 indices covered by the matched characters (both halves of a
+   * surrogate pair). */
   positions: readonly number[];
 };
 
 const WORD_BOUNDARY = /[^\p{L}\p{N}]/u;
 
+function codePointBefore(text: string, at: number): string {
+  if (at <= 0) return "";
+  const unit = text.charCodeAt(at - 1);
+  if (unit >= 0xdc00 && unit <= 0xdfff && at >= 2) {
+    const high = text.charCodeAt(at - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return text.slice(at - 2, at);
+  }
+  return text[at - 1]!;
+}
+
 function isWordStart(text: string, at: number): boolean {
-  return at === 0 || WORD_BOUNDARY.test(text[at - 1]!);
+  return at === 0 || WORD_BOUNDARY.test(codePointBefore(text, at));
 }
 
 /** Case-insensitive subsequence match. Contiguous runs, word starts and an
@@ -44,24 +55,24 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
   const haystack = text.toLowerCase();
   const contiguousAt = haystack.indexOf(needle);
   if (contiguousAt >= 0) {
-    const positions: number[] = [];
+    const spans: Array<{ start: number; length: number }> = [];
     let offset = 0;
     for (const char of needle) {
-      positions.push(contiguousAt + offset);
+      spans.push({ start: contiguousAt + offset, length: char.length });
       offset += char.length;
     }
-    return scoreMatch(haystack, positions);
+    return scoreMatch(haystack, spans);
   }
   // Acronym/initial style: every run starts at a word boundary; a run grows
   // only on the adjacent character, otherwise the next character starts a
   // new run at the earliest word start after the previous one.
-  const positions: number[] = [];
+  const spans: Array<{ start: number; length: number }> = [];
   let from = 0;
   for (const char of needle) {
-    const previous = positions.length > 0 ? positions[positions.length - 1]! : undefined;
-    if (previous !== undefined && haystack[previous + 1] === char) {
-      positions.push(previous + 1);
-      from = previous + 2;
+    const previous = spans.length > 0 ? spans[spans.length - 1]! : undefined;
+    if (previous !== undefined && haystack.startsWith(char, previous.start + previous.length)) {
+      spans.push({ start: previous.start + previous.length, length: char.length });
+      from = previous.start + previous.length + char.length;
       continue;
     }
     let at = from;
@@ -73,25 +84,30 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
         found = index;
         break;
       }
-      at = index + 1;
+      at = index + char.length;
     }
     if (found < 0) return null;
-    positions.push(found);
-    from = found + 1;
+    spans.push({ start: found, length: char.length });
+    from = found + char.length;
   }
-  return scoreMatch(haystack, positions);
+  return scoreMatch(haystack, spans);
 }
 
-function scoreMatch(haystack: string, positions: readonly number[]): FuzzyMatch {
+function scoreMatch(haystack: string, spans: readonly { start: number; length: number }[]): FuzzyMatch {
   // Contiguity dominates: a run of adjacent characters is a stronger signal
   // than a word start, so a dashed-out pattern never beats a contiguous one.
-  let score = positions.length;
-  for (let index = 0; index < positions.length; index += 1) {
-    const at = positions[index]!;
-    if (at === 0 || WORD_BOUNDARY.test(haystack[at - 1]!)) score += 3;
-    if (index > 0 && positions[index - 1]! === at - 1) score += 8;
+  let score = spans.length;
+  for (let index = 0; index < spans.length; index += 1) {
+    const span = spans[index]!;
+    if (isWordStart(haystack, span.start)) score += 3;
+    const previous = spans[index - 1];
+    if (previous !== undefined && previous.start + previous.length === span.start) score += 8;
   }
-  return { score: score - positions[0]!, positions };
+  const positions: number[] = [];
+  for (const span of spans) {
+    for (let unit = 0; unit < span.length; unit += 1) positions.push(span.start + unit);
+  }
+  return { score: score - spans[0]!.start, positions };
 }
 
 export type RankedEntry = {

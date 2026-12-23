@@ -259,38 +259,41 @@ export function createChildNode(args: {
         }
       }
       const envelope = reducer.apply(update);
+      const deferred = envelope === null && reducer.lastApplyDeferred();
       if (envelope !== null && pendingReceiptId !== undefined) receipts.set(pendingReceiptId, effectiveDirs());
-      if (!envelope) return false;
-      emitEnvelope(envelope);
-      const op = envelope.op;
-      // Child meta mirrors the root applyUpdate interception: usage/title/
-      // commands/options are independent read-only node records,
-      // never timeline rows and never inherited from the root.
-      if (op.kind === "usage") {
-        usage = {
-          reported: true,
-          usage: resolveUsage(usage.reported ? usage.usage : undefined, op),
-          historical: false,
-        };
-        return true;
-      }
-      if (op.kind === "meta") {
-        // A time-only session_info_update carries no title and keeps the last one.
-        if (op.title !== undefined) ownTitle = op.title;
-        return true;
-      }
-      if (op.kind === "commands") {
-        commands = op.commands;
-        return true;
-      }
-      if (op.kind === "options") {
-        if (op.configOptions !== undefined) {
-          options = { source: "configOptions", options: op.configOptions as ConfigOptionView[] };
-        } else if (op.currentModeId !== undefined) {
-          if (options?.source === "modes") options = { ...options, currentId: op.currentModeId };
-          else args.ports.log[ignoredModeUpdateLevel(options?.source)](`childNode: current_mode_update ignored (no legacy modes active for ${key})`);
+      if (envelope === null && !deferred) return false;
+      if (envelope !== null) {
+        emitEnvelope(envelope);
+        const op = envelope.op;
+        // Child meta mirrors the root applyUpdate interception: usage/title/
+        // commands/options are independent read-only node records,
+        // never timeline rows and never inherited from the root.
+        if (op.kind === "usage") {
+          usage = {
+            reported: true,
+            usage: resolveUsage(usage.reported ? usage.usage : undefined, op),
+            historical: false,
+          };
+          return true;
         }
-        return true;
+        if (op.kind === "meta") {
+          // A time-only session_info_update carries no title and keeps the last one.
+          if (op.title !== undefined) ownTitle = op.title;
+          return true;
+        }
+        if (op.kind === "commands") {
+          commands = op.commands;
+          return true;
+        }
+        if (op.kind === "options") {
+          if (op.configOptions !== undefined) {
+            options = { source: "configOptions", options: op.configOptions as ConfigOptionView[] };
+          } else if (op.currentModeId !== undefined) {
+            if (options?.source === "modes") options = { ...options, currentId: op.currentModeId };
+            else args.ports.log[ignoredModeUpdateLevel(options?.source)](`childNode: current_mode_update ignored (no legacy modes active for ${key})`);
+          }
+          return true;
+        }
       }
       // Timeline ops stay inside the child's reducer/rev stream; nothing is
       // emitted to the root transcript (phase 21 consumes snapshots).

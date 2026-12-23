@@ -93,6 +93,7 @@ export default defineConfig({
             { slug: 'design' },
             { slug: 'reference/configuration' },
             { slug: 'reference/vscode' },
+            { slug: 'reference/acp-support' },
           ],
         },
         {

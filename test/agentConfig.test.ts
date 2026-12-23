@@ -72,6 +72,36 @@ describe("planAgentWrite (sibling preservation, T-3-01)", () => {
     assert.deepStrictEqual(merged, { sibling: { command: "s" }, new: { command: "c" } });
   });
 
+  it("F15: rename writes in the scope that defines the old key, keeping its siblings, env and protocol", () => {
+    const inspection = {
+      workspaceValue: { bar: { command: "b" }, keep: { command: "k" } },
+      globalValue: {
+        foo: { command: "f", env: { TOKEN: "t" }, protocol: "v2" as const },
+        userSibling: { command: "u" },
+      },
+    };
+    const { target, merged } = planAgentWrite(inspection, "baz", { command: "f" }, log, { deleteOldKey: "foo" });
+    assert.strictEqual(target, "user");
+    assert.deepStrictEqual(merged, {
+      userSibling: { command: "u" },
+      baz: { command: "f", env: { TOKEN: "t" }, protocol: "v2" },
+    });
+  });
+
+  it("F15: rename skips higher scopes that do not define the old key and uses the highest defining scope", () => {
+    const inspection = {
+      workspaceFolderValue: { folderSibling: { command: "fs" } },
+      workspaceValue: { foo: { command: "workspace" }, wsSibling: { command: "ws" } },
+      globalValue: { foo: { command: "user" } },
+    };
+    const { target, merged } = planAgentWrite(inspection, "renamed", { command: "workspace" }, log, { deleteOldKey: "foo" });
+    assert.strictEqual(target, "workspace");
+    assert.deepStrictEqual(merged, {
+      wsSibling: { command: "ws" },
+      renamed: { command: "workspace" },
+    });
+  });
+
   it("preserves the stored env across a form edit/override-save (CR-01, D-03)", () => {
     const inspection = { globalValue: { agent: { command: "c", env: { API_KEY: "k" } } } };
     const { merged } = planAgentWrite(inspection, "agent", { command: "c2" }, log);

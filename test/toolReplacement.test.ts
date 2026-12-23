@@ -71,10 +71,12 @@ async function run(turns: SessionUpdate[][]) {
   } finally { await f.chat.dispose(); }
 }
 
-/** The tool row's content element: children[0] is the head, children[1] the content sink. */
+/** The tool row's content element: children[0] is the head, children[1] the body holding .content. */
 function contentEl(row: Element): Element {
-  assert.equal(row.children.length, 2, "tool row = head + content");
-  return row.children[1];
+  assert.equal(row.children.length, 2, "tool row = head + body");
+  const content = row.children[1].querySelector(".content");
+  assert.ok(content, "tool row content sink");
+  return content;
 }
 
 describe("tool replacement", () => {

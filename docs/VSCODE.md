@@ -218,6 +218,9 @@ The Chat view hosts the shared chat renderer:
 - A chat shows the shared banner, timeline, composer, status bar, option
   panel, slash completion, queue strip, permission/elicitation cards, auth
   card, recovery cards, inactivity warning, child strip and child view.
+  The banner's **View options** menu carries the Reasoning and Tool calls
+  display modes, **Fork chat** while the agent offers one, and the **Agent
+  account** section when the agent reports status or accepts sign-out.
 - Chat confirmations are inline, chat-scoped cards (consent, stop and close,
   recovery, restart, overwrite/removal confirmation on the welcome surface).
   Native confirmations are non-modal notifications; global modals are reserved
@@ -234,7 +237,10 @@ and dark Schaltpult icon. **Move Chat to Sidebar** (also the editor tab's title
 button), or the tab's own close button, moves it back. There is always exactly
 one chat surface: conversations, running turns, processes and drafts carry
 over, and the location is remembered per workspace in
-`workspaceState["schaltpult.chatLocation"]`.
+`workspaceState["schaltpult.chatLocation"]`. In a workspace with no remembered
+location, `schaltpult.defaultChatLocation` (`sidebar`, the default, or
+`editor`) decides: resolving the Chat view or revealing the chat uses that
+surface.
 
 - The `schaltpult.chatInEditor` context key hides the sidebar Chat view while a
   tab is attached. Resolving the sidebar view while the tab owns the chat
@@ -269,6 +275,7 @@ configuration layering (user/profile, workspace, workspace folder).
 |---|---|---|
 | `schaltpult.agents` | — (no shipped default) | Agent definitions: name → `{ command, args?, env?, displayName?, protocol?, hiddenOptions? }`. Literal argv, no shell. `protocol` is `v1`, `v2` or `auto` (default `v1`). `hiddenOptions` hides session option ids from that agent's options UI (display only). |
 | `schaltpult.defaultWorkingDirectory` | `""` | Default working directory for agent sessions. Empty: sole workspace folder, picker on multi-root, native folder dialog when no workspace folder is open. |
+| `schaltpult.defaultChatLocation` | `sidebar` | Where the chat opens in a workspace with no remembered location: `sidebar` shows the Chat view in the side bar; `editor` opens an editor tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing the setting applies immediately without taking focus and replaces the workspace's remembered location. Malformed values fall back to `sidebar`. |
 | `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to **Schaltpult Traffic**. Frames can include sensitive content. |
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` renders a card per request; `allowAll` auto-answers with the agent's first allow option and records an audit card. A per-chat toggle can override it for one chat. |
 | `schaltpult.busySendMode` | `queue` | Busy-send mode on ACP v2 while busy: `queue` holds until the turn ends; `sendNow` sends immediately and lets the agent decide to insert or hold. The send-action button and Alt+Enter send with the other mode. Hidden on ACP v1/unknown, where messages always queue. |
@@ -290,8 +297,9 @@ toggle choice and re-seeds open views, an `agents` change re-reads the catalog
 and pushes it live while invalidating applicable discovery listings,
 `inactivityWarningSeconds` re-evaluates the watchdog, `busySendMode` re-pushes
 the composer default, and `defaultWorkingDirectory` runs the same history-folder
-transition as an explicit folder choice. During reset-all these reactions are
-quiesced.
+transition as an explicit folder choice; `defaultChatLocation` applies the new
+default immediately without taking focus and replaces the workspace's remembered
+location. During reset-all these reactions are quiesced.
 
 ### Approval, inactivity and logging
 
@@ -406,11 +414,13 @@ identity; a stale folder's events or rows never appear under the new folder.
   retries the listing on that same connection. A terminal-type method relaunches
   the configured agent in a VS Code terminal named `<displayName> (sign in)` in
   the folder with the definition's arguments followed by the method's
-  arguments, and environment precedence shell < definition < method; exit code
-  0 retires the captured branch and restarts the current target once, while a
-  non-zero exit or close logs the failure and leaves the actionable auth state.
-  Discovery sign-in is separate from chat sign-in and never focuses or creates a
-  chat. Environment values are never logged.
+  arguments, and environment precedence shell < definition < method; a method
+  that adds arguments or variables asks for confirmation first (see
+  **Sign-in**). Exit code 0 retires the captured branch and restarts the
+  current target once, while a non-zero exit or close logs the failure and
+  leaves the actionable auth state. Discovery sign-in is separate from chat
+  sign-in and never focuses or creates a chat. Environment values are never
+  logged.
 - **Copy Session ID and Forget Session** are described under **Agents view**.
 - **Opening a session.** Clicking a session row sends a host-validated open for
   its exact agent, folder and session id; the host checks that the row is
@@ -435,6 +445,9 @@ identity; a stale folder's events or rows never appear under the new folder.
   open. A load or resume that requires sign-in keeps the chat and shows the
   auth card. A load that failed after the session was established keeps the
   rolled-back chat inspectable without claiming the session.
+- **Recording.** A session is added to local history when its first prompt is
+  sent (direct or queued), not when the turn ends, and the store is flushed on
+  shutdown after open chats have closed.
 - **Nothing opens automatically**: not at activation, not on expansion, not
   after a window reload.
 
@@ -546,6 +559,45 @@ not — reopening a session re-establishes it through the agent's load/resume.
   tree kill). Children never get their own process or `session/close`; closing
   the root retires the whole tree and settles child requests. There is no
   automatic process restart.
+- **Forking.** Fork actions appear when the agent advertises `session/fork`
+  and the session can be replayed (v1 `loadSession`; v2 replay-capable
+  resume), and the chat is ready, established and idle. **Fork chat** in the
+  View options menu copies the whole conversation into a new chat with its own
+  agent process. Message rows the agent anchors with `cursor_update` offer
+  **Edit in new chat** beside a prompt (the prompt returns in the new chat's
+  composer, above any text already typed there; attachments are not carried
+  over) or **Fork from here** under a reply (copies through that reply). An
+  unplaced or unknown anchor shows no action; a cursor rejected with `-32602`
+  is no longer offered. A chat whose agent announced no positions has only
+  whole-chat **Fork chat**. While one fork is in flight, another request is
+  refused. The forked session id is closed on the source connection when
+  `session/close` is advertised, and the copy opens through the normal replay.
+- **Going back to a prompt.** With an agent that advertises `session/rewind`,
+  user prompts whose cursor offers rewind show **Edit here**. The row asks
+  inline before sending anything (`Remove this message and everything after
+  it? This can't be undone. Files changed since then stay as they are.`, with a
+  sentence added when the prompt has attachments; **Remove and edit** /
+  **Cancel**). Confirming stops running work, pauses a waiting queue, shows
+  `Going back…` until the agent answers, holds new sends and refuses a second
+  rewind; `session_rewound` (or an agent answer without it) removes the prompt
+  and everything after it, including tools, terminals, settled cards, image
+  budget and affected cursors. The removed prompt returns to the composer above
+  any typed text; attachments are not carried over, files are not restored,
+  and queued prompts stay paused. An agent-initiated `session_rewound` is
+  applied once too. A failed rewind keeps the chat and the offer; a cursor
+  rejected with `-32602` loses only its rewind offer (it may still offer fork).
+- **Background tasks (ACP v2).** The agent's `state_update.background` list is
+  joined with live facts and shown as a `N background tasks` indicator in the
+  banner and status bar. The indicator opens a list of the reported tool
+  calls, terminals, subagents and unknown items in the agent's order, with
+  kind, name and status. Selecting a row unfolds and scrolls to its timeline
+  row or terminal, or opens its subagent view; **Stop** appears where the item
+  advertises cancellation (a subagent is stopped from its own view, not from
+  this list). Changes update the open list live, and it closes with the last
+  item. Running agents cards show the count. Closing a chat with background
+  work asks first, names how many tasks are still running, and asks again only
+  for work that is new; a listed tool call stays live and stoppable when a
+  turn is stopped or the session is reopened.
 
 ## Files, diffs, locations and attachments
 
@@ -630,11 +682,31 @@ not — reopening a session re-establishes it through the agent's load/resume.
 The native client advertises terminal authentication
 (`clientCapabilities.auth.terminal`) on ACP v1 and v2, so both agent-type and
 terminal-type methods are runnable. A chat auth flow is created when an RPC or
-turn reports `authentication required` (or a retained establishment needs it);
-the auth card lists the advertised methods. With exactly one runnable method
-the flow starts it immediately; with several it waits for an explicit pick. A
-repeated auth-required notification while a flow already exists is ignored —
-the existing flow stays the authority for that chat.
+turn reports `authentication required` (or a retained establishment needs it),
+and the auth card lists the advertised methods. With exactly one runnable
+method such a flow starts it immediately; with several it waits for an explicit
+pick. A repeated auth-required notification while a flow already exists is
+ignored — the existing flow stays the authority for that chat.
+
+- **Offered card.** When an agent that advertises `auth/status` reports
+  `unauthenticated`, the chat offers the sign-in card before a request fails.
+  No method starts by itself on an offered card; **Cancel sign-in** closes only
+  the card, and a failed method keeps the card and the chat. When a request
+  then really fails with auth-required, the offered card becomes that request's
+  card. `auth/status` is asked after `initialize` and after sign-in or
+  sign-out; `auth/status_update` replaces the whole snapshot, and an unknown
+  state reads as unknown.
+- **Account and sign-out.** While the agent advertises authentication status or
+  accepts logout, the View options menu shows an **Agent account** section:
+  the state (`Signed in`, `Not signed in`, `No sign-in needed`, `Sign-in
+  status unknown`), the accounts in use (display only), **Sign in…** when
+  signed out and a method exists, and **Sign out…** when logout is available
+  (v1 `auth.logout`; on v2 a non-empty `authMethods` list). Sign-out asks first
+  (`Sign out of the agent? It may end chats that are already running.`,
+  **Stay signed in** / **Sign out**), reports `Signed out of the agent.` or
+  `Could not sign out: <reason>.`, and does not raise the offered card again.
+  Account names, emails and organizations are never logged and are removed
+  from captured traffic.
 
 - **Agent-type method.** `authenticate(methodId)` runs on the chat's own
   connection; success issues at most one guarded automatic retry of the
@@ -648,6 +720,14 @@ the existing flow stays the authority for that chat.
   card's **Return to chat** action reveals and focuses the owning conversation
   (`chat/auth-return`). A non-zero exit or terminated terminal is an auth
   failure. Environment values are never logged.
+- **Terminal launch review.** Before a terminal sign-in — chat or discovery —
+  that adds arguments or environment variables runs, the host confirms
+  (`Run <agent> in a terminal to sign in with “<method>”?`, **Run in
+  terminal**). The dialog lists the added arguments and added environment
+  variables as escaped literals; names that can change which programs run or
+  which servers are trusted, such as `PATH`, `NODE_OPTIONS`, `LD_PRELOAD` or
+  `SSL_CERT_FILE`, add a warning. Declining runs nothing and returns the card
+  to the method pick; cancelling while the question is open launches nothing.
 - **Failure and cancel.** A cancelled or failed chat auth flow disposes its
   terminal and retires the flow; the chat is closed unless it retains an
   establishment (a historical open or recovered chat), in which case the
@@ -998,10 +1078,11 @@ overlay.
   enabled, is written to VS Code's output-channel log files on disk. Turning
   logging off does not delete files already written.
 - **Negotiation and capability gaps** are the shared ones documented in
-  `docs/ACP-FEATURE-MATRIX.md` (for example no session delete, no auth logout
-  or status surface, unknown/unsupported updates render as visible diagnostic
-  rows rather than being dropped). The browser-only project file browser and
-  cross-tab upload-handle store are absent by design.
+  `docs/ACP-FEATURE-MATRIX.md` (for example no session delete, no client
+  filesystem or terminal methods and no MCP server configuration;
+  unknown/unsupported updates render as visible diagnostic rows rather than
+  being dropped). The browser-only project file browser and cross-tab
+  upload-handle store are absent by design.
 - **Evidence limits.** Automated renderer tests run in Chromium; the
   release-validation workflow definitions are not executed CI evidence without
   a configured runner; an installed-editor smoke, native Windows validation of

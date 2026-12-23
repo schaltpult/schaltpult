@@ -1,8 +1,9 @@
 // Where the one chat surface lives: the sidebar Chat view or an editor tab. This is
 // the location state machine; it owns the tab's lifecycle, the remembered location
-// (workspaceState) and the `schaltpult.chatInEditor` context key, and talks to the
-// panel controller through three ports (attach / detach / current), so everything
-// per-surface stays in panel.ts. vscode-free: tests drive it with fakes.
+// (workspaceState), the `schaltpult.defaultChatLocation` setting fallback and the
+// `schaltpult.chatInEditor` context key, and talks to the panel controller through
+// three ports (attach / detach / current), so everything per-surface stays in
+// panel.ts. vscode-free: tests drive it with fakes.
 //
 // Invariant: the user can always reach the chat. The key hides the sidebar view
 // only while a tab is attached (or, briefly after activation, while a restored tab
@@ -12,6 +13,11 @@ import type { Log } from "../util/log.js";
 import type { ChatSurface } from "./chatSurface.js";
 
 export type ChatLocation = "sidebar" | "editor";
+
+/** The `schaltpult.defaultChatLocation` setting; malformed values mean the sidebar. */
+export function normalizeChatLocation(raw: unknown): ChatLocation {
+  return raw === "editor" ? "editor" : "sidebar";
+}
 
 export const CHAT_LOCATION_STATE_KEY = "schaltpult.chatLocation";
 export const CHAT_IN_EDITOR_CONTEXT_KEY = "schaltpult.chatInEditor";
@@ -28,13 +34,16 @@ export type LocationMemento = {
 
 export type ChatLocationDeps = {
   state: LocationMemento;
+  /** `schaltpult.defaultChatLocation` in workspaces with no remembered location. */
+  defaultLocation?: ChatLocation;
   setContext(key: string, on: boolean): Thenable<unknown> | void;
   /** Show and focus the sidebar Chat view. */
   focusSidebar(): Thenable<unknown> | void;
   /** True while the attached surface is the visible sidebar view. */
   sidebarVisible(): boolean;
-  /** Create the editor tab in the active group, focused. Throws on failure. */
-  createTab(): ChatSurface;
+  /** Create the editor tab in the active group. `preserveFocus` leaves keyboard focus
+   * where it is. Throws on failure. */
+  createTab(options: { preserveFocus: boolean }): ChatSurface;
   /** Make `surface` THE chat surface (replaying the current view into it). */
   attach(surface: ChatSurface, state: unknown): void;
   /** Retire `surface` if it is the attached one. */
@@ -44,13 +53,17 @@ export type ChatLocationDeps = {
 };
 
 export type ChatLocationController = {
-  /** The remembered location. */
+  /** The effective location: the remembered one, else the setting default. */
   location(): ChatLocation;
   /** True while an editor tab is the chat surface. */
   hasTab(): boolean;
+  /** True while the workspace has no remembered location and the default is the editor. */
+  usesEditorDefault(): boolean;
   /** Set the context key from the remembered location; call once at activation. */
   start(): void;
-  openInEditor(): Promise<void>;
+  openInEditor(options?: { focus?: boolean }): Promise<void>;
+  /** A settings edit: replaces the default and supersedes the remembered location. */
+  setDefaultLocation(next: ChatLocation): void;
   /** Close the tab and show the sidebar view; `focus` false = leave focus alone. */
   moveToSidebar(options?: { focus?: boolean }): Promise<void>;
   /** `revealPanel`: the tab when the chat lives there, otherwise the sidebar view. */
@@ -63,13 +76,14 @@ export type ChatLocationController = {
   dispose(): void;
 };
 
-function readLocation(raw: unknown): ChatLocation {
-  return raw === "editor" ? "editor" : "sidebar";
+function readRemembered(raw: unknown): ChatLocation | undefined {
+  return raw === "sidebar" || raw === "editor" ? raw : undefined;
 }
 
 export function createChatLocation(deps: ChatLocationDeps): ChatLocationController {
   const { log } = deps;
-  let remembered = readLocation(deps.state.get(CHAT_LOCATION_STATE_KEY));
+  let remembered = readRemembered(deps.state.get(CHAT_LOCATION_STATE_KEY));
+  let defaultLocation: ChatLocation = deps.defaultLocation ?? "sidebar";
   let tab: ChatSurface | undefined;
   let tabListener: { dispose(): void } | undefined;
   let latched = false;
@@ -128,22 +142,22 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
     void setKey(false); // the sidebar view returns without taking focus
   }
 
-  async function fallbackToSidebar(): Promise<void> {
+  async function fallbackToSidebar(focus = true): Promise<void> {
     await setKey(false);
-    await deps.focusSidebar();
+    if (focus) await deps.focusSidebar();
   }
 
-  async function openInEditor(): Promise<void> {
+  async function openInEditor(options?: { focus?: boolean }): Promise<void> {
     if (tab !== undefined) {
-      tab.reveal(false);
+      tab.reveal(options?.focus === false);
       return;
     }
     let created: ChatSurface;
     try {
-      created = deps.createTab();
+      created = deps.createTab({ preserveFocus: options?.focus === false });
     } catch (error) {
       log.error(`chat location: cannot create the editor tab, staying in the sidebar: ${String(error)}`);
-      await fallbackToSidebar();
+      await fallbackToSidebar(options?.focus !== false);
       return;
     }
     adopt(created, undefined);
@@ -166,8 +180,9 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
   }
 
   return {
-    location: () => remembered,
+    location: () => remembered ?? defaultLocation,
     hasTab: () => tab !== undefined,
+    usesEditorDefault: () => remembered === undefined && defaultLocation === "editor",
     start() {
       if (remembered !== "editor") {
         void setKey(false);
@@ -186,16 +201,27 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
       graceTimer.unref?.();
     },
     openInEditor,
+    setDefaultLocation(next) {
+      defaultLocation = next;
+      if (latched) return;
+      if (next === "editor") {
+        if (tab === undefined) void openInEditor({ focus: false });
+        else persist("editor");
+        return;
+      }
+      void moveToSidebar({ focus: false });
+    },
     moveToSidebar,
     reveal() {
       if (tab !== undefined) {
         tab.reveal(false);
         return Promise.resolve();
       }
-      if (remembered === "editor") {
+      if (remembered === "editor" || (remembered === undefined && defaultLocation === "editor")) {
         // The grace period ended with the sidebar showing and no restored
-        // tab: keep the chat where the user can see it.
-        if (graceTimer === undefined && deps.sidebarVisible()) {
+        // tab: keep the chat where the user can see it. A default editor has
+        // no restored tab to await: revealing opens the tab.
+        if (remembered !== undefined && graceTimer === undefined && deps.sidebarVisible()) {
           return Promise.resolve(deps.focusSidebar()).then(() => undefined);
         }
         return openInEditor();

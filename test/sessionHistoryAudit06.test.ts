@@ -205,6 +205,31 @@ describe("B13 session history audit: unknown and stale row inputs", () => {
       await h.deactivate();
     }
   });
+
+  it("F25: forget-session resolves the correlated row, not the first row with the same session id", async () => {
+    const h = await activatedHarness({
+      extraAgents: ["aardvark"],
+      caps: { sessionList: false },
+      localHistory: [
+        { agentName: "aardvark", sessionId: "dup", title: "Aardvark dup" },
+        { agentName: "mock", sessionId: "dup", title: "Mock dup" },
+      ],
+    });
+    try {
+      h.receiveIntent({ command: "agents/forget-session", sessionId: "dup", agentName: "mock", cwd: h.cwd });
+      await h.turn();
+      const forget = h.executedCommands.find((c) => c.command === "schaltpult.forgetSession");
+      assert.ok(forget, "the forget command is routed");
+      assert.deepEqual(forget.args[0], {
+        contextValue: "acpSession.local",
+        agentName: "mock",
+        cwd: h.cwd,
+        sessionId: "dup",
+      });
+    } finally {
+      await h.deactivate();
+    }
+  });
 });
 
 // --- 06.2-13 (U07): visible folder toolbar + full source detail ------------

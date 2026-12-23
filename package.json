@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "publisher": "schaltpult-dev",
   "license": "AGPL-3.0-or-later",
   "repository": {
@@ -367,8 +367,22 @@
           "default": "auto",
           "markdownDescription": "Starting display mode of tool calls in every conversation: `auto` keeps the default per call (folded, a failure opens once), `collapsed` folds every call, `show` opens every call, `hide` shows no tool calls (a failure keeps its notice). It is only the starting mode: the Tool calls toggle in the chat banner still wins for that conversation, and your last toggle is remembered as the starting mode of new conversations. Malformed values fall back to `auto`."
         },
-        "schaltpult.logLevel": {
+        "schaltpult.defaultChatLocation": {
           "order": 9,
+          "type": "string",
+          "enum": [
+            "sidebar",
+            "editor"
+          ],
+          "enumDescriptions": [
+            "Show the chat in the Chat view in the sidebar.",
+            "Open the chat in an editor tab."
+          ],
+          "default": "sidebar",
+          "markdownDescription": "Where the chat opens by default. `sidebar` shows it in the Chat view in the sidebar; `editor` opens it in an editor tab. In a workspace with no remembered location, revealing the chat uses this default, and opening the Chat view with `editor` moves it into a tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing this setting applies immediately without taking focus and replaces the workspace's remembered location. Malformed values fall back to `sidebar`."
+        },
+        "schaltpult.logLevel": {
+          "order": 10,
           "type": "string",
           "enum": ["error", "warn", "info", "debug"],
           "enumDescriptions": [

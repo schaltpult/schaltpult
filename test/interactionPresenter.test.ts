@@ -156,7 +156,7 @@ describe("34-01 question body markdown — projection sanitizer matrix", () => {
     for (const { name, project } of projections) {
       const { messageHtml } = project(message);
       assert.ok(!messageHtml?.includes("<script"), `${name}: script leaked: ${messageHtml}`);
-      assert.ok(!messageHtml?.toLowerCase().includes("onerror"), `${name}: onerror leaked: ${messageHtml}`);
+      assert.ok(messageHtml?.includes("&lt;img src=x onerror=alert(1)&gt;"), `${name}: escaped HTML missing: ${messageHtml}`);
       assert.ok(messageHtml?.includes("before"), `${name}: surviving text missing: ${messageHtml}`);
     }
   });

@@ -136,8 +136,27 @@ function headerPaths(rest: string): HeaderPaths | undefined {
   const second = readToken(rest, first.next);
   if (second === undefined) return { first: decodeOctalRuns(first.token) };
   const trailing = rest.slice(second.next).trim();
-  if (trailing.length > 0) return undefined;
-  return { first: decodeOctalRuns(first.token), second: decodeOctalRuns(second.token) };
+  if (trailing.length === 0) {
+    return { first: decodeOctalRuns(first.token), second: decodeOctalRuns(second.token) };
+  }
+  const equal = equalNamePaths(rest);
+  if (equal === undefined) return undefined;
+  return { first: decodeOctalRuns(equal.first), second: decodeOctalRuns(equal.second) };
+}
+
+/** Unquoted equal-name header (`diff --git X X`, or Git's `a/X b/X`): both
+ *  names have equal length, so the midpoint space is the only split. */
+function equalNamePaths(rest: string): { first: string; second: string } | undefined {
+  if (rest.length % 2 === 0) return undefined;
+  const mid = (rest.length - 1) / 2;
+  if (rest[mid] !== " " || mid === 0) return undefined;
+  const first = rest.slice(0, mid);
+  const second = rest.slice(mid + 1);
+  if (first === second) return { first, second };
+  if (first.startsWith("a/") && second.startsWith("b/") && first.slice(2) === second.slice(2)) {
+    return { first, second };
+  }
+  return undefined;
 }
 
 /** `/dev/null` is the missing side; strip a diff timestamp after a tab. */
@@ -301,27 +320,20 @@ export function parseGitPatch(text: string): GitPatchResult {
     }
     if (draft === undefined) return { ok: false, reason: "content before the first diff section" };
 
-    if (hunk !== undefined) {
-      if (line.startsWith("@@ ")) {
-        if (!closeHunk()) return { ok: false, reason: "malformed hunk" };
-      } else if (line.startsWith("\\")) {
-        const previous = hunk.lines[hunk.lines.length - 1];
-        if (previous === undefined) return { ok: false, reason: "dangling no-newline marker" };
-        previous.noNewline = true;
-        continue;
-      } else {
-        const op = line[0];
-        if (op !== " " && op !== "+" && op !== "-") return { ok: false, reason: "malformed hunk line" };
-        const value = line.slice(1);
-        const parsed: GitPatchLine = { op, text: value };
-        if (op === " " || op === "-") parsed.oldNo = hunk.oldStart + hunk.oldSeen++;
-        if (op === " " || op === "+") parsed.newNo = hunk.newStart + hunk.newSeen++;
-        hunk.lines.push(parsed);
-        hunkLine++;
-        if (hunkLine > MAX_LINES_PER_PATCH) return { ok: false, reason: "patch too large" };
-        continue;
-      }
-    } else if (line.startsWith("@@ ")) {
+    if (hunk !== undefined && line.startsWith("\\")) {
+      const previous = hunk.lines[hunk.lines.length - 1];
+      if (previous === undefined) return { ok: false, reason: "dangling no-newline marker" };
+      previous.noNewline = true;
+      continue;
+    }
+
+    if (hunk !== undefined && hunk.oldSeen === hunk.oldCount && hunk.newSeen === hunk.newCount) {
+      if (!closeHunk()) return { ok: false, reason: "malformed hunk" };
+      if (line === "" || line === "-- " || line === "--") continue;
+      if (!line.startsWith("@@ ")) return { ok: false, reason: "malformed hunk line" };
+    }
+
+    if (line.startsWith("@@ ")) {
       if (!closeHunk()) return { ok: false, reason: "malformed hunk" };
       const match = HUNK_HEADER.exec(line);
       if (match === null) return { ok: false, reason: "malformed hunk header" };
@@ -342,6 +354,19 @@ export function parseGitPatch(text: string): GitPatchResult {
         oldSeen: 0,
         newSeen: 0,
       };
+      continue;
+    }
+
+    if (hunk !== undefined) {
+      const op = line[0];
+      if (op !== " " && op !== "+" && op !== "-") return { ok: false, reason: "malformed hunk line" };
+      const value = line.slice(1);
+      const parsed: GitPatchLine = { op, text: value };
+      if (op === " " || op === "-") parsed.oldNo = hunk.oldStart + hunk.oldSeen++;
+      if (op === " " || op === "+") parsed.newNo = hunk.newStart + hunk.newSeen++;
+      hunk.lines.push(parsed);
+      hunkLine++;
+      if (hunkLine > MAX_LINES_PER_PATCH) return { ok: false, reason: "patch too large" };
       continue;
     }
 

@@ -14,7 +14,6 @@ import type { StopCapture, createStopGuard } from "../application/stopGuard.js";
 import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
-import type { MessageCenter } from "../messages/messageCenter.js";
 import type { StatusSink } from "../messages/deliveryMessages.js";
 import type { ChatDisplayStore, FlowTransition, PanelFlowState } from "../wire/panelState.js";
 import type { PanelViewName } from "../wire/intentValidator.js";
@@ -39,7 +38,6 @@ export type PanelCloseCtx = {
   readonly coordinator: OverviewCoordinator;
   readonly recoveryState: RecoveryState;
   readonly display: ChatDisplayStore;
-  readonly messageCenter: MessageCenter;
   readonly opRouter: ChatOpRouter;
   readonly statusSink: StatusSink;
   readonly STATUS_ID: "panel";
@@ -67,7 +65,7 @@ export type PanelCloseCtx = {
 
 export function createPanelClose(ctx: PanelCloseCtx) {
   const {
-    deps, stopGuard, coordinator, recoveryState, display, messageCenter, opRouter, statusSink, STATUS_ID,
+    deps, stopGuard, coordinator, recoveryState, display, opRouter, statusSink, STATUS_ID,
     viewState, panelInitiatedClose, stopCaptureOf, ui, focusedChatId, applyFlow, post, displayTitle,
     commandsOf, optionsOf, favoritesOf, clearAttachmentMessages, logError, refreshWelcome, focusChat, showWelcome,
   } = ctx;
@@ -93,12 +91,7 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     }
     // The coordinator remains the pending-confirmation façade.
     const verdict = coordinator.requestClose(chatId);
-    if (verdict === "unknown" || verdict === "closing") { stopGuard.cancel(chatId); return; }
-    if (verdict === "close-now") {
-      stopGuard.beginClosing(chatId);
-      try { await doClose(chatId); } finally { stopGuard.settle(chatId); }
-      return;
-    }
+    if (verdict !== "confirm") { stopGuard.cancel(chatId); return; }
     if (ui().view === "welcome") refreshWelcome();
     else postCloseConfirm(decision.capture);
   }
@@ -154,7 +147,6 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     coordinator.retire(chatId);
     display.setAttachments(chatId, []); // Drafts die with the chat
     clearAttachmentMessages(chatId); // and so do their refusal messages
-    messageCenter.clearScope({ kind: "chat", chatId }); // as does everything else the bar held for it
     opRouter.forget(chatId);
     const wasFocused = chatId === focusedChatId();
     if (wasFocused) {

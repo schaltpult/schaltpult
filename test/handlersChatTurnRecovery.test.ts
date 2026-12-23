@@ -318,6 +318,58 @@ describe("8E2 chatTurnRecovery handlers", () => {
     assert.deepEqual(fx.presented, ["chat-1"], "retry re-focuses/re-presents the chat");
   });
 
+  it("recovery/retry does not pull the view back when the user moved to another chat meanwhile", async () => {
+    const fx = fixture({
+      roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],
+    });
+    const application = fx.project.runtime.application()!;
+    const entry = application.registry.get("chat-1")!;
+    const originalGet = application.registry.get.bind(application.registry);
+    let finish!: () => void;
+    const chat = {
+      ...entry.chat,
+      retryEstablishment: () => new Promise<void>((resolve) => { finish = resolve; }),
+    };
+    Object.assign(application.registry, {
+      get: (chatId: string) => (chatId === "chat-1" ? { ...entry, chat } : originalGet(chatId)),
+    });
+    fx.handlers.handle({ command: "recovery/retry", target: CHAT }, {});
+    fx.viewContext.select({ kind: "chat", chatId: "chat-other" });
+    finish();
+    await fx.flush();
+    assert.deepEqual(fx.presented, [], "the newer chat selection survives");
+    assert.deepEqual(fx.overlayCalls.at(-1), { chatId: "chat-1", up: false });
+  });
+
+  it("recovery/retry re-presents the root only while that chat's root view is selected", async () => {
+    const cases = [
+      { selection: { kind: "chat", chatId: "chat-1" } as const, presented: ["chat-1"] },
+      { selection: { kind: "chat", chatId: "chat-1", childId: "child-1" } as const, presented: [] },
+    ];
+    for (const c of cases) {
+      const fx = fixture({
+        roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],
+      });
+      const application = fx.project.runtime.application()!;
+      const entry = application.registry.get("chat-1")!;
+      const originalGet = application.registry.get.bind(application.registry);
+      let finish!: () => void;
+      const chat = {
+        ...entry.chat,
+        retryEstablishment: () => new Promise<void>((resolve) => { finish = resolve; }),
+      };
+      Object.assign(application.registry, {
+        get: (chatId: string) => (chatId === "chat-1" ? { ...entry, chat } : originalGet(chatId)),
+      });
+      fx.handlers.handle({ command: "recovery/retry", target: CHAT }, {});
+      fx.viewContext.select(c.selection);
+      finish();
+      await fx.flush();
+      assert.deepEqual(fx.presented, c.presented);
+      assert.deepEqual(fx.overlayCalls.at(-1), { chatId: "chat-1", up: false });
+    }
+  });
+
   it("recovery/new-session-confirm opens the consent card when launch consent is required", async () => {
     const fx = fixture({
       roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],

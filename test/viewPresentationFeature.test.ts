@@ -33,6 +33,7 @@ function setup(mounted: boolean): { state: Presented; present(record: Record<str
       stoppedWork: { hidden: false },
       stoppedWorkHasAction: () => false,
       resetForChat: () => {},
+      onChatPresented: () => {},
     },
     receipts: { clearResumeEnded: () => {} },
     failed: { onChatPresented: () => {} },

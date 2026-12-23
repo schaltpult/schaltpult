@@ -117,13 +117,11 @@ export const REFRESH_SURFACES = `
     border: 1px solid var(--acp-border); border-radius: var(--acp-radius-sm);
     background: var(--acp-surface-2);
   }
-  .launcher-directory-chip[hidden] { display: none; }
   .launcher-directory-chip-path {
     flex: 1 1 auto; min-width: 0; font-family: var(--acp-font-mono);
     font-size: var(--acp-text-xs); color: var(--acp-text-2);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .launcher-directory-chip .acp-btn { flex: none; min-height: 24px; padding: 0 var(--acp-2); }
   [data-role="launcher-actions"] { align-items: center; flex-wrap: wrap; }
   @media (max-width: 600px) {
     [data-role="launcher"] { padding: var(--acp-4); }

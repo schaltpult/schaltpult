@@ -219,8 +219,8 @@ describe("imageIngress header dimension parsers (IMG-03)", () => {
     expectReject(validateImageBlock({ data: b64(jpegFrom([sos])) }, { usedBytes: 0 }), "unreadable-dims");
   });
 
-  it("JPEG walk bomb: no SOF within the 64 KiB cap rejects unreadable-dims", () => {
-    // ~130 COM segments of 512 bytes each: >64 KiB with no SOF anywhere.
+  it("JPEG walk bomb: no SOF before the end of the data rejects unreadable-dims", () => {
+    // ~130 COM segments of 512 bytes each: >64 KiB but under the walk cap, no SOF.
     const seg = [0xff, 0xfe, 0x02, 0x00, ...Array(510).fill(0x61)];
     const parts = Array.from({ length: 130 }, () => seg);
     expectReject(validateImageBlock({ data: b64(jpegFrom(parts)) }, { usedBytes: 0 }), "unreadable-dims");

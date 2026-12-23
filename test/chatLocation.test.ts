@@ -284,6 +284,54 @@ describe("chat location: sidebar <-> editor tab", () => {
       assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), undefined, "nothing writes the key after the latch");
     });
   });
+
+  it("a default editor opens the tab when the Chat view resolves", () => {
+    const h = loadHostPanel(undefined, undefined, { defaultChatLocation: "editor" });
+    try {
+      const tab = h.tab();
+      assert.ok(tab, "resolving the view moved the chat into the editor tab");
+      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), "editor");
+      assert.equal(h.panel.location.location(), "editor");
+      assert.match(h.sidebar.html(), /open in an editor tab/, "the sidebar keeps the placeholder");
+      assert.deepEqual(h.tabRequests.map((r) => [r.viewType, r.viewColumn]), [[CHAT_PANEL_VIEW_TYPE, -1]], "created focused in the active group");
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("a remembered location overrides the editor default", async () => {
+    const state = createStubMemento();
+    state.values.set(CHAT_LOCATION_STATE_KEY, "sidebar");
+    const h = loadHostPanel(undefined, undefined, { workspaceState: state, defaultChatLocation: "editor" });
+    try {
+      assert.equal(h.panel.location.location(), "sidebar");
+      assert.equal(h.tabRequests.length, 0, "no tab opens");
+      await h.panel.location.reveal();
+      assert.ok(h.commandCalls.some((c) => c.command === FOCUS), "the sidebar is focused");
+      assert.equal(h.tabRequests.length, 0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it("changing the default moves the chat without taking focus and supersedes the remembered location", async () => {
+    await withHost(async (h) => {
+      const oldTab = h.tab()!;
+      assert.ok(oldTab, "the editor default opened the tab");
+      h.panel.location.setDefaultLocation("sidebar");
+      await flushTwice();
+      assert.equal(oldTab.disposed, true, "the tab closes");
+      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), "sidebar");
+      assert.equal(h.panel.location.location(), "sidebar");
+      const focusBefore = h.commandCalls.filter((c) => c.command === FOCUS).length;
+      h.panel.location.setDefaultLocation("editor");
+      const tab = h.tab()!;
+      assert.ok(tab, "the new default opens a tab");
+      assert.deepEqual(h.tabRequests.at(-1)?.viewColumn, { viewColumn: -1, preserveFocus: true }, "opened without taking focus");
+      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), "editor");
+      assert.equal(h.commandCalls.filter((c) => c.command === FOCUS).length, focusBefore, "no focus command");
+    }, { defaultChatLocation: "editor" });
+  });
 });
 
 // --- the state machine alone: timers and shutdown over fakes --------------------
@@ -384,6 +432,20 @@ describe("chat location state machine", () => {
     f.controller.dispose();
   });
 
+  it("an editor default keeps the sidebar available until reveal opens the tab", async () => {
+    const f = fakeLocation(undefined, { defaultLocation: "editor" });
+    f.controller.start();
+    assert.deepEqual(f.keys, [false], "no tab exists yet: nothing hides the sidebar");
+    assert.equal(f.controller.location(), "editor");
+    assert.equal(f.controller.usesEditorDefault(), true);
+    await f.controller.reveal();
+    assert.equal(f.surfaces.length, 1, "reveal creates the tab");
+    assert.equal(f.values.get(CHAT_LOCATION_STATE_KEY), "editor", "the chosen surface is remembered");
+    assert.equal(f.controller.usesEditorDefault(), false);
+    assert.deepEqual(f.keys, [false, true]);
+    f.controller.dispose();
+  });
+
   it("shutdown disposal of the tab is not a user close; a real close is", async () => {
     const real = fakeLocation();
     await real.controller.openInEditor();
@@ -423,6 +485,9 @@ describe("package.json: chat location contributions", () => {
       commands: { command: string; title: string; icon?: string }[];
       views: Record<string, { id: string; when?: string }[]>;
       menus: Record<string, { command: string; when?: string; group?: string }[]>;
+      configuration: {
+        properties: Record<string, { type?: string; enum?: string[]; default?: unknown; markdownDescription?: string }>;
+      };
     };
   };
 
@@ -456,5 +521,13 @@ describe("package.json: chat location contributions", () => {
     assert.ok(pkg.contributes.views.schaltpult!.some((v) => v.id === "schaltpult-sessions"), "Agents stays");
     assert.ok(pkg.contributes.views.schaltpult!.some((v) => v.id === "schaltpult.overview.view"), "Running agents stays");
     assert.deepEqual(pkg.activationEvents, [`onWebviewPanel:${CHAT_PANEL_VIEW_TYPE}`]);
+  });
+
+  it("contributes the default chat location setting with sidebar and editor", () => {
+    const setting = pkg.contributes.configuration.properties["schaltpult.defaultChatLocation"];
+    assert.equal(setting?.type, "string");
+    assert.deepEqual(setting?.enum, ["sidebar", "editor"]);
+    assert.equal(setting?.default, "sidebar");
+    assert.match(setting?.markdownDescription ?? "", /default/i);
   });
 });

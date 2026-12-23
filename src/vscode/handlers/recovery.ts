@@ -36,6 +36,8 @@ export type RecoveryHandlerCtx = {
   postRestart(chatId: string): void;
   setLoadOverlayState(chatId: string, up: boolean, label?: string): void;
   focusChat(chatId: string, origin?: ActivationOrigin): void;
+  /** Settle a completed activation unless the user moved to another chat. */
+  completeActivation(chatId: string): void;
   beginChat(entry: CatalogEntry, cwdDir?: string): Promise<void>;
   ui(): { view: PanelViewName; chatId: string };
   focusedChatId(): string;
@@ -59,7 +61,7 @@ export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<
           ctx.post({ ...retryFailedNotice(error), chatId: intent.chatId });
         }
         ctx.setLoadOverlayState(intent.chatId, false);
-        ctx.focusChat(intent.chatId); // fresh snapshot + updated binding/card
+        ctx.completeActivation(intent.chatId); // fresh snapshot + updated card unless the user moved on
         return;
       },
       "recovery/new-session": (intent) => {

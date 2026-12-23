@@ -54,6 +54,15 @@ describe("palette fuzzy matching (UI refresh stage 7)", () => {
     assert.notEqual(fuzzyMatch("tn", "Train Night"), null);
     assert.notEqual(fuzzyMatch("tokyo", "Theme: Tokyo Night"), null);
   });
+
+  it("covers both halves of a surrogate pair in the reported positions", () => {
+    const contiguous = fuzzyMatch("🚀", "🚀 deploy");
+    assert.notEqual(contiguous, null);
+    assert.deepEqual(contiguous!.positions, [0, 1]);
+    const acronym = fuzzyMatch("🚀d", "🚀 deploy");
+    assert.notEqual(acronym, null);
+    assert.deepEqual(acronym!.positions, [0, 1, 3]);
+  });
 });
 
 describe("palette ranking (UI refresh stage 7)", () => {
@@ -128,6 +137,35 @@ describe("palette ranking (UI refresh stage 7)", () => {
     assert.equal(options.length, 2);
     assert.equal(findAll(options[0]!, "palette-kind").length, 0, "Theme: … carries no Theme chip");
     assert.equal(findAll(options[1]!, "palette-kind")[0]?.textContent, "Panel");
+    palette.close(false);
+  });
+
+  it("highlights a whole astral character in one mark", () => {
+    const ctx = minimalContext();
+    const module = loadWebviewModule(
+      ctx.context,
+      join(__dirname, "..", "src", "webapp", "commandPalette.js"),
+    ) as {
+      createCommandPalette(options: {
+        entries: () => readonly PaletteEntry[];
+        onActivate: (entry: PaletteEntry) => void;
+        onRequestClose: () => void;
+      }): { element: Element; open(): void; close(restoreFocus?: boolean): void };
+    };
+    const palette = module.createCommandPalette({
+      entries: () => [{ id: "theme:rocket", kind: "theme", title: "🚀 deploy" }],
+      onActivate: () => {},
+      onRequestClose: () => {},
+    });
+    palette.open();
+    const input = ctx.document.body.find((el) => el.id === "palette-input")!;
+    input.value = "🚀";
+    input.dispatch("input");
+    const option = findAll(palette.element, "palette-option")[0]!;
+    const title = findAll(option, "palette-title")[0]!;
+    const marks = title.querySelectorAll("mark");
+    assert.equal(marks.length, 1);
+    assert.equal(marks[0]!.textContent, "🚀", "both surrogate halves stay inside the mark");
     palette.close(false);
   });
 });

@@ -137,6 +137,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   const argsEditor = createArgumentListEditor();
 
   const {
+    applyFormValues,
     renderEnvRows,
     appendEnvRow,
     renderHiddenOptions,
@@ -159,6 +160,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     configurationName,
     configurationDisplayName,
     configurationCommand,
+    configurationProtocol,
     configurationScope,
     configurationRemoval,
     configurationList,
@@ -257,12 +259,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     configurationName.readOnly = true;
     const projection = agentDefinitionToManagementForm(entry.agentDefinition);
     if (!projection.ok) return projection.error;
-    configurationDisplayName.value = projection.values.displayName;
-    configurationCommand.value = projection.values.command;
-    configurationProtocol.value = projection.values.protocol;
-    argsEditor.update(projection.values.args);
-    renderEnvRows(projection.values.env);
-    renderHiddenOptions(entry.name, projection.values.hiddenOptions);
+    applyFormValues(projection.values, entry.name);
     configurationScope.value = entry.scope === "project" ? "project" : "global";
     return undefined;
   }

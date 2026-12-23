@@ -15,6 +15,7 @@ import Kbd from '../../../components/Kbd.astro';
 |---|---|---|
 | `schaltpult.agents` | No default | Agent definitions: name to `{ command, args?, env?, displayName?, protocol?, hiddenOptions? }`. Passed as literal argv. `protocol` is `v1`, `v2` or `auto`. `hiddenOptions` lists session option ids hidden from the chat's options UI for that agent (use `"mode"` for the mode selector); display only, the agent keeps the option's current value. Example: `{ "my-agent": { "command": "my-agent", "args": ["--acp"] } }`. See [Configuration](/reference/configuration/). |
 | `schaltpult.defaultWorkingDirectory` | `""` | Default working directory for agent sessions. Empty: use the sole workspace folder, prompt on multi-root, or ask via a native dialog when no workspace is open. |
+| `schaltpult.defaultChatLocation` | `sidebar` | Where the chat opens in a workspace with no remembered location: `sidebar` shows the Chat view in the side bar; `editor` opens an editor tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing the setting applies immediately without taking focus and replaces the workspace's remembered location. |
 | `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to the **Schaltpult Traffic** output channel. Frames can include sensitive content. |
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` shows a permission card per request. `allowAll` auto-answers with the agent's first allow option and renders an audit card. A per-chat toggle can override it for one chat. |
 | `schaltpult.busySendMode` | `queue` | Busy-send mode when an agent connected with ACP v2 is working. `queue` holds the message until the turn ends; `sendNow` sends it at once and the agent decides whether to insert it into the current work or hold it. The `Send now` / `Queue` send-action button (and Alt+Enter) sends the current draft with the other mode. Applies only where the control is shown (ACP v2 while busy); on ACP v1 messages always queue. |
@@ -28,7 +29,7 @@ The **Schaltpult** Activity Bar container holds three webview views: **Agents**,
 
 ### Chat in an editor tab
 
-**Open Chat in Editor** (also a button in the Chat view's title) moves the chat into an editor tab, which you can split, pin or move like any other editor. **Move Chat to Sidebar** (also a button at the top right of the editor), or closing the tab, moves it back. Conversations, running turns and unsent drafts carry over. There is one chat at a time: it is in the sidebar or in the tab, never both. The location is remembered per workspace.
+**Open Chat in Editor** (also a button in the Chat view's title) moves the chat into an editor tab, which you can split, pin or move like any other editor. **Move Chat to Sidebar** (also a button at the top right of the editor), or closing the tab, moves it back. Conversations, running turns and unsent drafts carry over. There is one chat at a time: it is in the sidebar or in the tab, never both. The location is remembered per workspace; in a workspace with no remembered location, `schaltpult.defaultChatLocation` chooses the sidebar or the editor tab.
 
 <Gallery surface="vscode" ids={['06-editor-tab', '07-editor-split']} />
 

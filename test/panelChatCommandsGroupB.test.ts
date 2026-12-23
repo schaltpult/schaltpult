@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
-import { flushTwice, loadHostPanel, startChat, waitFor, type HostHarness } from "./support/panelHostHarness.js";
+import { activateChat, flushTwice, loadHostPanel, startChat, waitFor, type HostHarness } from "./support/panelHostHarness.js";
 
 type Post = Record<string, unknown> & { t?: string };
 const posts = (h: HostHarness, t: string): Post[] => h.posts.filter((p) => p.t === t) as Post[];
@@ -431,6 +431,30 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
       await h.receive({ command: "recovery/new-session", chatId });
       return chatId;
     }
+
+    it("recovery/retry keeps the view on a chat the user moved to while the retry was running", async () => {
+      const h = load(failingOnce());
+      const retryId = await startChat(h);
+      await h.receive({ command: "chat/send", chatId: retryId, text: "turn one" });
+      await waitFor(() => (h.registry.get(retryId)!.chat.state().binding.state === "failed-open" ? true : undefined));
+      const otherId = await startChat(h);
+      await activateChat(h, retryId);
+      let finish!: () => void;
+      (h.registry.get(retryId)!.chat as unknown as { retryEstablishment: () => Promise<void> }).retryEstablishment =
+        () => new Promise<void>((resolve) => { finish = resolve; });
+      await h.receive({ command: "recovery/retry", chatId: retryId });
+      await activateChat(h, otherId);
+      const movedFrom = h.posts.length;
+      finish();
+      await waitFor(() => h.posts.slice(movedFrom).find(
+        (p) => p.t === "load/overlay" && p.chatId === retryId && p.up === false,
+      ));
+      assert.equal(
+        h.posts.slice(movedFrom).some((p) => p.t === "view" && p.view === "show-chat" && p.chatId === retryId),
+        false,
+        "the newer chat selection survives the completed retry",
+      );
+    });
 
     it("recovery/retry posts the retry-failed notice on a failed retry", async () => {
       const h = load(failingOnce());

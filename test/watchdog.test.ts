@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createInactivityWatchdogWiring } from "../src/host/inactivityWiring.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { resolveEffectiveSettings } from "../src/server/settings.js";
-import type { TurnHealth } from "../src/host/turnWatchdog.js";
+import { createTurnWatchdog, type TurnHealth } from "../src/host/turnWatchdog.js";
 import { manualPorts } from "./support/manualTimer.js";
 import { noopLog, type Log } from "../src/util/log.js";
 const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
@@ -62,6 +62,25 @@ describe("inactivity wiring live refresh (SET-04, D-07)", () => {
     assert.equal(health.length, 1);
     if (health[0].state === "possibly-stalled") assert.equal(health[0].thresholdSeconds, 300);
     wiring.dispose();
+  });
+
+  it("re-enabling after a disabled turn counts inactivity from the moment of re-enabling", () => {
+    const ports = manualPorts();
+    const health: TurnHealth[] = [];
+    const wd = createTurnWatchdog(ports, entry => health.push(entry));
+    startRunning(wd);
+    wd.configure({ state: "disabled" });
+    // A turn-state frame while disabled must not bank time against the next enable.
+    wd.turnState({ generation: 1, turnToken: 1 }, { phase: "running", pending: 0 });
+    ports.advance(400_000);
+    wd.configure({ state: "enabled", thresholdSeconds: 300 });
+    assert.equal(health.length, 0, "re-enabling never reports a retroactive stall");
+    ports.advance(299_000);
+    assert.equal(health.length, 0, "the fresh budget starts at re-enable");
+    ports.advance(1_000);
+    assert.equal(health.length, 1);
+    if (health[0].state === "possibly-stalled") assert.equal(health[0].thresholdSeconds, 300);
+    wd.dispose();
   });
 
   it("an invalid stored value falls back to 300 s with a diagnostic", () => {

@@ -1,3 +1,5 @@
+import { createBoundedContentStore } from "./boundedContentStore.js";
+
 export const ACP_LOCATION_SCHEME = "acp-location";
 
 /** Resolution lives in the explicit path-family module. */
@@ -15,7 +17,7 @@ export type LocationServiceEnv = {
 
 /** Read-only location snapshots; captures are registered only by the host. */
 export function createLocationService(env: LocationServiceEnv) {
-  const captures = new Map<string, { path: string; text: string }>();
+  const captures = createBoundedContentStore<{ path: string; text: string }>();
   let state: "active" | "disposed" = "active";
   const assertActive = () => {
     if (state === "disposed") throw new Error("location provider disposed");

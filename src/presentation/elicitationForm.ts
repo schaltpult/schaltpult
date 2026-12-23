@@ -73,26 +73,32 @@ export function parseElicitationSchema(raw: unknown): ElicitationSchemaParse {
   return { fields, required, unsupportedRequired, constructable: true };
 }
 
-function enumOptions(prop: Record<string, unknown>): ElicitationOptionView[] | undefined {
+type ParsedOptions = { options: ElicitationOptionView[]; total: number };
+
+function enumOptions(prop: Record<string, unknown>): ParsedOptions | undefined {
   if (Array.isArray(prop.enum) && prop.enum.every((v) => typeof v === "string") && prop.enum.length > 0) {
-    return (prop.enum as string[]).map((value) => ({ value, label: value })).slice(0, MAX_OPTIONS);
+    const values = prop.enum as string[];
+    return {
+      options: values.slice(0, MAX_OPTIONS).map((value) => ({ value, label: value })),
+      total: values.length,
+    };
   }
   // ACP v1 EnumOption lists — titled choices under oneOf (single-select) or
   // anyOf (multi-select); the const is the wire value, the title is the label.
   for (const key of ["oneOf", "anyOf"] as const) {
     const list = prop[key];
     if (!Array.isArray(list) || list.length === 0) continue;
-    const opts: ElicitationOptionView[] = [];
+    const options: ElicitationOptionView[] = [];
     for (const entry of list) {
       if (!isPlainObject(entry) || typeof entry.const !== "string") return undefined; // malformed list → not an enum
-      opts.push({
+      if (options.length >= MAX_OPTIONS) continue;
+      options.push({
         value: entry.const,
         label: typeof entry.title === "string" && entry.title.length > 0 ? entry.title : entry.const,
         ...(typeof entry.description === "string" && entry.description.length > 0 ? { description: entry.description } : {}),
       });
-      if (opts.length >= MAX_OPTIONS) break;
     }
-    if (opts.length > 0) return opts;
+    if (options.length > 0) return { options, total: list.length };
   }
   return undefined;
 }
@@ -120,27 +126,31 @@ function mapField(name: string, label: string, prop: Record<string, unknown>): E
       };
     case "array": {
       const items = isPlainObject(prop.items) ? prop.items : {};
-      const options = enumOptions(items);
-      if (options === undefined) return undefined; // unconstrained arrays are not renderable
+      const enumOpts = enumOptions(items);
+      if (enumOpts === undefined) return undefined; // unconstrained arrays are not renderable
+      const { options, total } = enumOpts;
       const def = Array.isArray(prop.default) ? prop.default.filter((v): v is string => typeof v === "string" && options.some((o) => o.value === v)) : undefined;
       return {
         ...base,
         control: "multi",
         required: false,
         options,
+        optionsTotal: total,
         ...(def !== undefined && def.length > 0 ? { defaultValue: def } : {}),
         ...(typeof prop.minItems === "number" ? { minItems: prop.minItems } : {}),
         ...(typeof prop.maxItems === "number" ? { maxItems: prop.maxItems } : {}),
       };
     }
     case "string": {
-      const options = enumOptions(prop);
-      if (options !== undefined) {
+      const enumOpts = enumOptions(prop);
+      if (enumOpts !== undefined) {
+        const { options, total } = enumOpts;
         return {
           ...base,
           control: "select",
           required: false,
           options,
+          optionsTotal: total,
           ...(typeof prop.default === "string" && options.some((o) => o.value === prop.default) ? { defaultValue: prop.default } : {}),
         };
       }
@@ -177,7 +187,14 @@ export function validateFormAnswer(
     // Own-property read: an absent optional field named like an inherited
     // Object.prototype member (toString, valueOf, …) must read as blank.
     const raw = Object.hasOwn(values, field.name) ? values[field.name] : undefined;
-    if (raw === undefined || raw === null || raw === "") {
+    if (raw === undefined) {
+      if (required.includes(field.name)) {
+        if (field.control === "checkbox") out[field.name] = false;
+        else errors[field.name] = `${field.label} is required.`;
+      }
+      continue;
+    }
+    if (raw === null || raw === "") {
       if (required.includes(field.name)) errors[field.name] = `${field.label} is required.`;
       continue;
     }

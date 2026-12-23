@@ -8,7 +8,7 @@ import type { AgentsIntent } from "../../agentsView/contract.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
-import { forkChat, rewindChat } from "../../application/chatCommands.js";
+import { forkChat, mayPresentCompletedChat, rewindChat } from "../../application/chatCommands.js";
 import type { Log } from "../../util/log.js";
 import type { AgentsSession } from "../agentsSession.js";
 import { AGENTS_STATUS_TEXT } from "../agentsCopy.js";
@@ -109,6 +109,13 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
     ctx.ensureFactsSubscribed(runtime, application);
     ctx.ensureAuthSubscribed(runtime);
     const label = target.label;
+    const selectedTarget = (): { chatId: string; childId?: string } | undefined => {
+      const selection = ctx.state.viewContext.selection();
+      return selection.kind === "chat"
+        ? { chatId: selection.chatId, ...(selection.childId === undefined ? {} : { childId: selection.childId }) }
+        : undefined;
+    };
+    const selectedAtClick = selectedTarget();
     let openingChatId: string | undefined;
     let outcome: Awaited<ReturnType<typeof application.service.openSession>>;
     try {
@@ -141,7 +148,17 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
       }
     }
     const present = (chatId: string): void => {
-      if (!(ctx.state.view === "show-chat" && ctx.state.focusedChatId === chatId) && application.registry.get(chatId) !== undefined) {
+      const selected = selectedTarget();
+      // An already open session never registers a chat here: the click itself
+      // selects it, unless the user picked another chat or view since.
+      const unmoved = openingChatId === undefined
+        && selected?.chatId === selectedAtClick?.chatId
+        && selected?.childId === selectedAtClick?.childId;
+      if (
+        (unmoved || mayPresentCompletedChat(selected?.chatId, chatId, selected?.childId)) &&
+        !(ctx.state.view === "show-chat" && ctx.state.focusedChatId === chatId) &&
+        application.registry.get(chatId) !== undefined
+      ) {
         ctx.presentLiveChat(runtime, application, chatId);
       }
       ctx.postAgents();

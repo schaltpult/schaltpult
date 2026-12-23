@@ -21,11 +21,23 @@ function escapeHtml(text: string): string {
 
 const marked = new Marked({ gfm: true });
 
+function renderHtmlToken(token: Tokens.HTML | Tokens.Tag): string {
+  const escaped = escapeHtml(token.raw);
+  if (!token.block) return escaped;
+  return escaped.replace(/\r?\n$/, "").replace(/\r?\n/g, "<br>");
+}
+
 marked.use({
   renderer: {
-    // Raw HTML tokens are dropped entirely — the only HTML in output is marked's own.
-    html(_token: Tokens.HTML | Tokens.Tag) {
-      return "";
+    // Raw HTML tokens are shown as escaped literal text — the only HTML in output is marked's own.
+    html(token: Tokens.HTML | Tokens.Tag) {
+      return renderHtmlToken(token);
+    },
+    text(token: Tokens.Text | Tokens.Escape) {
+      // Marked skips escaping raw-block text (e.g. inside <script>); it is
+      // text context now that the surrounding tags are escaped literals.
+      if (token.type === "text" && token.escaped) return escapeHtml(token.text);
+      return false; // fall through to the default (entity-preserving) escaping
     },
     link(this: { parser: { parseInline: (t: Tokens.Generic[]) => string } }, token: Tokens.Link) {
       if (!isAllowedUrl(token.href ?? "")) {
@@ -58,10 +70,10 @@ marked.use({
 
 /**
  * The ONLY producer of HTML destined for the webview. String in,
- * string out — no DOM library. Raw HTML tokens are dropped and link/image
- * URLs are restricted to absolute http/https; remote images render as links
- * rather than <img> so they never load on their own, and fallback labels are
- * escaped text.
+ * string out — no DOM library. Raw HTML tokens render as escaped literal text
+ * (block-level line breaks become <br>) and link/image URLs are restricted to
+ * absolute http/https; remote images render as links rather than <img> so they
+ * never load on their own, and fallback labels are escaped text.
  */
 export function renderMarkdown(text: string): string {
   if (text.trim().length === 0) return "";

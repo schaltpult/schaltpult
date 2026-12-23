@@ -936,7 +936,7 @@ test.describe("U02 composer (built renderer)", () => {
       await r.page.waitForTimeout(200);
       const sent = (await r.sent()).slice(baseline);
       expect(sent.filter((m) => m.command === "chat/attach-client-file")).toEqual([]);
-      await expect(r.page.locator("[data-role='composer-file-note']")).toHaveText("");
+      await expect(r.page.locator("[data-role='composer-file-note']")).toHaveText("Files were not attached because the composer is not ready.");
       expect(r.pageErrors()).toEqual([]);
     });
 

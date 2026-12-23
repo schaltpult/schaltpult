@@ -16,7 +16,7 @@ import type {
   CardPrimaryState,
 } from "../agentOverview/contract.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
-import { backgroundRunningText, backgroundTaskText } from "../presentation/backgroundText.js";
+import { backgroundRunningText, backgroundTaskText, queuedLossText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { relativeTime } from "../util/format.js";
 import { h, setText, toggleHidden } from "./dom.js";
@@ -367,9 +367,11 @@ export function createOverview(opts: {
     const box = h("div", "card-confirm");
     const text = h("div", "card-confirm-text");
     const running = backgroundRunningText(conf.background ?? 0);
+    const queued = queuedLossText(conf.queued ?? 0, conf.queueNext ?? 0);
     text.textContent = (conf.hasDraft
       ? `Stop ${card.title} (${card.agentDisplayName})? The unsent draft will be lost.`
       : `Stop ${card.title} (${card.agentDisplayName})? The agent process will be terminated.`)
+      + (queued !== undefined ? ` ${queued}` : "")
       + (running !== undefined ? ` ${running}.` : "");
     const stop = h("button", "card-confirm-stop") as HTMLButtonElement;
     stop.type = "button";

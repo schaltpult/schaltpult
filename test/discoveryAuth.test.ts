@@ -119,6 +119,29 @@ describe("06.2-08 Task 1 (B09): connection-local discovery authentication", () =
     }
   });
 
+  it("F28: equal method labels pick the selected method by id, not the first label match", async () => {
+    const h = await activatedHarness(authParkedOpts({
+      initializeRequest: () => ({
+        protocolVersion: 1,
+        agentInfo: { name: "mock", version: "1.2.3" },
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+        authMethods: [
+          { id: "a1", name: "Agent auth" },
+          { id: "a2", name: "Agent auth" },
+        ],
+      }),
+      quickPick: async (items) => items[1],
+    }));
+    try {
+      await parkedAuthLeaf(h);
+      await h.commands.get("schaltpult.treeAuthenticate")!({ agentName: h.agentName, cwd: h.cwd });
+      await h.turn();
+      assert.deepEqual(h.authRequests, ["a2"], "the second advertised method authenticated");
+    } finally {
+      await h.deactivate();
+    }
+  });
+
   it("A03: a stale auth leaf (former folder) never opens the picker", async () => {
     const h = await activatedHarness(authParkedOpts());
     try {
@@ -169,6 +192,7 @@ describe("06.2-08 Task 2: terminal choice, cancellation and stale completion mat
       assert.equal(launch.command, "discovery-agent");
       assert.deepEqual(launch.args, ["login", "--fixed arg"], "literal element-wise argv");
       assert.equal(launch.env.OAUTH, "method-secret");
+      assert.deepEqual(h.terminalShows, ["discovery-agent (sign in)"], "the sign-in terminal is revealed and focused");
       assert.equal(h.counts.spawns, 1, "no discovery re-spawn while waiting");
 
       h.closeTerminal(0);
@@ -332,6 +356,10 @@ describe("06.2-08 Task 2: terminal choice, cancellation and stale completion mat
       assert.ok(
         h.logs.some((l) => l.includes("could not start sign-in")),
         "setup failure surfaces actionable feedback",
+      );
+      assert.ok(
+        h.windowMessages.includes("Could not start sign-in. Retry sign-in or cancel."),
+        "the user is told through the existing message path",
       );
       assert.ok(
         !h.logs.some((l) => l.includes("method-secret")),

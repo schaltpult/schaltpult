@@ -19,6 +19,8 @@ const LIST_CLASS = "model-picker-list";
 const OPTION_CLASS = "model-picker-option";
 const OPTION_ACTIVE_CLASS = "model-picker-option-active";
 const OPTION_LABEL_CLASS = "model-picker-option-label";
+const OPTION_DESCRIPTION_CLASS = "model-picker-option-description";
+const OPTION_TEXT_CLASS = "model-picker-option-text";
 /** The pinned committed row — deliberately not OPTION_CLASS so canonical-row
  * selectors/counts stay unambiguous. */
 const OPTION_CURRENT_CLASS = "model-picker-option-current";
@@ -168,10 +170,18 @@ function optionRow(inst: OptionPickerInstance, value: PickerValue, id: string, p
   row.id = id;
   row.setAttribute("role", "option");
   if (pinned) row.setAttribute("aria-current", "true");
+  const text = h("div", OPTION_TEXT_CLASS);
   const label = h("span", OPTION_LABEL_CLASS);
   label.textContent = value.label; // agent data, textContent only
   label.title = value.label; // §4/§8: full value recovers an ellipsized label
-  row.append(label);
+  text.append(label);
+  if (value.description !== undefined) {
+    const description = h("span", OPTION_DESCRIPTION_CLASS);
+    description.textContent = value.description; // agent data, textContent only
+    description.title = value.description;
+    text.append(description);
+  }
+  row.append(text);
   if (inst.favorites !== undefined) row.append(starButton(inst, value, inst.favorites));
   onActivate(row, () => {
     // The pinned row is already committed: close without a redundant select.
@@ -399,6 +409,11 @@ export function createOptionPicker(opts: OptionPickerOptions): { root: HTMLEleme
 
   input.addEventListener("focus", () => {
     openFromInput();
+  });
+  // Reopen after a pick or Escape; a click that also focuses has opened it
+  // already (focus fires first) and must not toggle it closed.
+  input.addEventListener("click", () => {
+    if (!inst.open) openFromInput();
   });
   input.addEventListener("input", () => {
     inst.query = input.value;

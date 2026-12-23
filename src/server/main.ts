@@ -20,6 +20,10 @@ import {
 } from "./restartProcess.js";
 import { RESET_STOPPED_EXIT_CODE } from "./resetAll.js";
 import type { Log } from "../util/log.js";
+import { oneLine } from "../util/log.js";
+import { redactTrafficFrameText } from "../util/logging.js";
+import { secretRedactor } from "../util/secretRedactor.js";
+import type { AgentDefinition } from "../connection/spawnTypes.js";
 
 /** Process-level lines stay raw and unfiltered (no levels, timestamps). */
 const rawProcessLog: Log = {
@@ -50,7 +54,8 @@ Server options:
 Credential setup (--set-auth):
   --set-auth              Prompt for a username and password, write the auth file, exit
   --allowed-host <h:p>    Extra Host/Origin (host:port) accepted for password sign-in,
-                          e.g. behind a reverse proxy; repeatable
+                          e.g. behind a reverse proxy; repeatable.
+                          Has no effect on a loopback bind
   --force                 Overwrite an existing auth file
 
   -h, --help              Show this help and exit
@@ -62,7 +67,28 @@ Environment:
                           (default: $XDG_STATE_HOME/schaltpult, else ~/.local/state/schaltpult)
 `;
 
+/** Redacts the process environment and every configured agent's launch values. */
+function processRedactor(runtime?: Awaited<ReturnType<typeof startStandalone>>): (text: string) => string {
+  // A flat list: two agents may give the same variable different values.
+  const secrets = Object.values(process.env).filter((value): value is string => value !== undefined);
+  const add = (definition: AgentDefinition): void => {
+    secrets.push(...(definition.args ?? []), ...Object.values(definition.env ?? {}));
+  };
+  if (runtime !== undefined) {
+    for (const definition of Object.values(runtime.server.agentDefinitions.agentDefinitionFile.current())) add(definition);
+    for (const record of runtime.server.agentDefinitions.configuration.current()) {
+      for (const definition of Object.values(record.agentDefinitions)) add(definition);
+    }
+  }
+  return secretRedactor({ args: secrets });
+}
+
 async function main(args = process.argv.slice(2), env = process.env) {
+  let runtimeRef: Awaited<ReturnType<typeof startStandalone>> | undefined;
+  process.on("unhandledRejection", (reason: unknown) => {
+    const text = reason instanceof Error ? (reason.stack ?? reason.message) : String(reason);
+    console.error(`unhandledRejection: ${redactTrafficFrameText(oneLine(processRedactor(runtimeRef)(text)))}`);
+  });
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout.write(USAGE);
     return;
@@ -120,7 +146,6 @@ async function main(args = process.argv.slice(2), env = process.env) {
     portExplicit,
   });
   let wrapper: Wrapper | undefined;
-  let runtimeRef: Awaited<ReturnType<typeof startStandalone>> | undefined;
   // Set by the first stop signal; a reset restart that sees it must not fork.
   let stopping = false;
   const resetHooks = {

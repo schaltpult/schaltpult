@@ -616,6 +616,16 @@ export async function rewindChat(
 // Recovery notices (the frame carries no chatId; the host addresses it)
 // ---------------------------------------------------------------------------
 
+/** A completed open or retry may present its chat only while that chat's root
+ * view is current or nothing is selected — a newer user selection wins. */
+export function mayPresentCompletedChat(
+  selectedChatId: string | undefined,
+  chatId: string,
+  selectedChildId?: string,
+): boolean {
+  return selectedChatId === undefined || (selectedChatId === chatId && selectedChildId === undefined);
+}
+
 /** `recovery/retry` failure: the reason is the error's own message. */
 export function retryFailedNotice(error: unknown): NoticeFrame {
   return noticeFrame("recovery.retry-failed", { reason: errorMessage(error) }, { tone: "error" });

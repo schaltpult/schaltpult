@@ -17,6 +17,7 @@ import {
   restartConfirmNotice,
   retryFailedNotice,
   moveReplacementDraft,
+  mayPresentCompletedChat,
   startReplacementSession,
 } from "../../application/chatCommands.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
@@ -288,7 +289,12 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
             if (ctx.state.lease === "active") ctx.post({ ...retryFailedNotice(error), chatId: target.chatId });
           }
           ctx.setLoadOverlayState(target.chatId, false);
-          ctx.presentLiveChat(runtime, application, target.chatId);
+          const selection = ctx.state.viewContext.selection();
+          const selectedChatId = selection.kind === "chat" ? selection.chatId : undefined;
+          const selectedChildId = selection.kind === "chat" ? selection.childId : undefined;
+          if (mayPresentCompletedChat(selectedChatId, target.chatId, selectedChildId)) {
+            ctx.presentLiveChat(runtime, application, target.chatId);
+          }
         })());
         return;
       }

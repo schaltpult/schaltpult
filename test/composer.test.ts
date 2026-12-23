@@ -597,7 +597,28 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     fi.dispatch("change");
     await flush();
     assert.equal(attachIntents(r).length, 0);
-    assert.equal(r.root.find((e) => e.dataset.role === "composer-file-note")!.textContent, "");
+    assert.equal(
+      r.root.find((e) => e.dataset.role === "composer-file-note")!.textContent,
+      "Files were not attached because the composer is not ready.",
+    );
+  });
+
+  it("a refused attach pick resets the file input and announces the refusal once", async () => {
+    for (const mode of ["recovery", "overlay"] as const) {
+      const r = renderer(false);
+      chatWithRecovery(r);
+      if (mode === "overlay") r.receive({ t: "load/overlay", chatId: "c", up: true, label: "loading history" } as never);
+      const fi = r.root.find((e) => e.dataset.role === "composer-file-input")!;
+      fi.value = "C:\\fakepath\\a.txt";
+      fi.files = [{ name: "a.txt", size: 3, type: "text/plain", arrayBuffer: async () => new ArrayBuffer(3) }];
+      fi.dispatch("change");
+      await flush();
+      assert.equal(attachIntents(r).length, 0, `${mode}: no attach intent`);
+      assert.equal(fi.value, "", `${mode}: the input resets so re-picking the same file re-fires change`);
+      const fileNote = r.root.find((e) => e.dataset.role === "composer-file-note")!;
+      assert.equal(fileNote.textContent, "Files were not attached because the composer is not ready.");
+      assert.equal(fileNote.classList.contains("sr-only"), false, `${mode}: the refusal is visible`);
+    }
   });
 
   it("a stale read after the composer is disposed or replaced never mutates that surface", async () => {
@@ -845,6 +866,39 @@ describe("09-05: Attach → hidden local file input (D9-10)", () => {
     fi.dispatch("change");
     await settle();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-client-file").length, 1);
+  });
+
+  it("an unreadable file shows a named refusal note, still attaches the rest of the drop and leaves no unhandled rejection", async () => {
+    const r = renderer(false);
+    chat(r);
+    const fi = fileInput(r);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      fi.files = [
+        {
+          name: "locked.txt",
+          size: 4,
+          type: "text/plain",
+          arrayBuffer: () => Promise.reject(new Error("EACCES: permission denied")),
+        },
+        fakeFile("ok.txt", "fine"),
+      ];
+      fi.dispatch("change");
+      await settle();
+      await settle();
+      const intents = r.sent.filter((m) => m.command === "chat/attach-client-file");
+      assert.equal(intents.length, 1, "the readable file of the drop still attaches");
+      assert.equal(intents[0].name, "ok.txt");
+      const note = r.root.find((e) => e.dataset.role === "composer-file-note")!;
+      assert.ok(note);
+      assert.equal(note.textContent, "locked.txt could not be read and was not added.");
+      assert.equal(note.classList.contains("sr-only"), false, "the note is VISIBLE");
+      assert.deepEqual(unhandled, [], "no unhandled rejection");
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 
   it("WR-001: an empty-type .png within the 8 MiB image cap keys on the extension and passes the pre-gate", async () => {

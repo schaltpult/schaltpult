@@ -387,7 +387,10 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
       for (const stage of STAGES) {
         if (stage(state) === "stop") return;
       }
-    } catch { ws.close(); }
+    } catch (error) {
+      console.error(`frameRouter: frame handler failed: ${error instanceof Error ? error.message : String(error)}`);
+      ws.close();
+    }
   }
 
   return { route };

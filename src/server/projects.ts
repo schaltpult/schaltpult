@@ -27,6 +27,8 @@ import { createEmitter } from "../util/emitter.js";
 import type { Log } from "../util/log.js";
 import { createStoppedChats } from "./stoppedChats.js";
 import { createFailedWorkRecovery } from "./failedWorkRecovery.js";
+import { clearRetiredChatScopes } from "../messages/messageCenter.js";
+import type { ProjectMessageCenters } from "./messageCenters.js";
 
 
 import type {
@@ -78,6 +80,8 @@ export function createProjectRuntimes(
      * derives its byte-store tag from it; a previous start's ids therefore
      * classify as old-runtime. Absent (tests) mints a random tag. */
     runtimeId?: string;
+    /** Per-project message centers cleared when a chat leaves the registry. */
+    messages?: Pick<ProjectMessageCenters, "existing">;
   } = {},
 ) {
   const byCanonical = new Map<string, ProjectRuntime>();
@@ -133,6 +137,7 @@ export function createProjectRuntimes(
     let historyStores: ProjectHistoryStores | undefined;
     let authFlow: StandaloneAuthFlow | undefined;
     let unsubscribeChats: (() => void) | undefined;
+    let unsubscribeChatScopes: (() => void) | undefined;
     // One tab-context store per runtime. Reclamation of
     // an evicted context releases its acceptance payloads and retained work.
     const tabContexts = createTabContextStore({
@@ -264,6 +269,8 @@ export function createProjectRuntimes(
           }
           members = current;
         });
+        unsubscribeChatScopes = clearRetiredChatScopes(app.registry, (scope) =>
+          options.messages?.existing(projectId)?.clearScope(scope) ?? 0);
         lifecycle = "active";
         return { application: app, created: true };
       },
@@ -311,6 +318,8 @@ export function createProjectRuntimes(
         tabContexts.dispose();
         unsubscribeChats?.();
         unsubscribeChats = undefined;
+        unsubscribeChatScopes?.();
+        unsubscribeChatScopes = undefined;
         titleListeners.clear();
         failedWork.dispose();
         bytes.dispose();

@@ -106,26 +106,15 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   const launcherPrefillNote = document.createElement("p");
   launcherPrefillNote.dataset.role = "launcher-prefill-note";
   launcherPrefillNote.textContent = "Agent and directory are prefilled from the current or most recent conversation.";
-  const launcherDirectoryLabel = document.createElement("label");
-  launcherDirectoryLabel.htmlFor = "launcher-directory";
+  const launcherDirectoryLabel = document.createElement("p");
+  launcherDirectoryLabel.className = "launcher-label";
   launcherDirectoryLabel.textContent = "Working directory";
-  const launcherDirectory = document.createElement("input");
-  launcherDirectory.id = "launcher-directory";
-  launcherDirectory.type = "text";
-  launcherDirectory.readOnly = true;
-  launcherDirectory.hidden = true;
-  launcherDirectory.setAttribute("aria-describedby", "launcher-directory-note");
   const launcherDirectoryChip = document.createElement("div");
   launcherDirectoryChip.className = "launcher-directory-chip";
   launcherDirectoryChip.dataset.role = "launcher-directory-chip";
   const launcherDirectoryValue = document.createElement("span");
   launcherDirectoryValue.className = "launcher-directory-chip-path";
-  const launcherDirectoryChange = document.createElement("button");
-  launcherDirectoryChange.type = "button";
-  launcherDirectoryChange.className = "acp-btn";
-  launcherDirectoryChange.dataset.variant = "ghost";
-  launcherDirectoryChange.textContent = "Change";
-  launcherDirectoryChip.append(launcherDirectoryValue, launcherDirectoryChange);
+  launcherDirectoryChip.append(launcherDirectoryValue);
   const launcherDirectoryNote = document.createElement("p");
   launcherDirectoryNote.id = "launcher-directory-note";
   launcherDirectoryNote.dataset.role = "launcher-directory-note";
@@ -287,23 +276,9 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     else launcherAgent.focus();
   }
 
-  let launcherDirectoryEditing = false;
   /** The start's captured first message plus the opaque id correlating it with
    * the chat this start creates; any other presentation is ignored. */
   let launcherPendingPrompt: { readonly text: string; readonly startId: string } | undefined;
-  function applyLauncherDirectory(): void {
-    const value = launcherDirectory.value;
-    launcherDirectoryValue.textContent = value === "" ? "No working directory" : value;
-    launcherDirectoryValue.title = value;
-    launcherDirectory.hidden = !launcherDirectoryEditing;
-    launcherDirectoryChip.hidden = launcherDirectoryEditing;
-  }
-
-  launcherDirectoryChange.addEventListener("click", () => {
-    launcherDirectoryEditing = true;
-    applyLauncherDirectory();
-    launcherDirectory.focus();
-  });
 
   function renderLauncher(): void {
     const state = launcherState;
@@ -314,9 +289,9 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     launcherAgent.value = state.agentKey;
     launcherAgent.disabled = state.catalog.length === 0;
     // An unavailable directory renders empty with its own note.
-    launcherDirectory.value = mode === "directory-unavailable" ? "" : state.directory;
-    launcherDirectory.title = launcherDirectory.value;
-    applyLauncherDirectory();
+    const directory = mode === "directory-unavailable" ? "" : state.directory;
+    launcherDirectoryValue.textContent = directory === "" ? "No working directory" : directory;
+    launcherDirectoryValue.title = directory;
     const canStart = launcherCanStart(state);
     launcherStart.disabled = !canStart;
     launcherStart.title = canStart ? "" : "Choose an agent and a resolved working directory to start.";
@@ -345,26 +320,16 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   function mount(): void {
     shell.regions.launcher.replaceChildren(
       launcherHeading, launcherLead, launcherAgentLabel, launcherCards, launcherAgent, launcherPrefillNote,
-      launcherDirectoryLabel, launcherDirectoryChip, launcherDirectory, launcherDirectoryNote,
+      launcherDirectoryLabel, launcherDirectoryChip, launcherDirectoryNote,
       launcherFirstMessageLabel, launcherFirstMessage,
       launcherStatus, launcherActions,
     );
-    launcherDirectoryChange.addEventListener("click", () => {
-      launcherDirectoryEditing = true;
-      applyLauncherDirectory();
-      launcherDirectory.focus();
-    });
     launcherAgent.addEventListener("change", () => {
       if (launcherState === undefined) return;
       launcherState = chooseLauncherAgent(launcherState, launcherAgent.value);
       renderLauncher();
     });
     launcherStart.addEventListener("click", () => { startLauncher(); });
-    launcherDirectory.addEventListener("keydown", event => {
-      if (event.key !== "Enter" || isImeComposing(event)) return;
-      event.preventDefault();
-      startLauncher();
-    });
     launcherFirstMessage.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.shiftKey || isImeComposing(event)) return;
       event.preventDefault();
@@ -380,9 +345,9 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     launcherCancel.addEventListener("click", () => closeLauncher(true));
   }
 
-  /** Start is one path: the button, Enter on a card, the directory field and
-   * the first-message field all call it. The first message rides until the
-   * new conversation is presented, then goes through the normal send command. */
+  /** Start is one path: the button, Enter on a card and the first-message
+   * field all call it. The first message rides until the new conversation is
+   * presented, then goes through the normal send command. */
   function startLauncher(): boolean {
     const selection = ctx.session.selection;
     const currentChatId = ctx.session.currentChatId;
@@ -397,11 +362,8 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       return false;
     }
     const firstMessage = launcherFirstMessage.value;
-    if (firstMessage.length > 0) {
-      launcherPendingPrompt = { text: firstMessage, startId: mintActionId() };
-    } else {
-      launcherPendingPrompt = undefined;
-    }
+    const startId = firstMessage.length > 0 ? mintActionId() : undefined;
+    if (startId !== undefined) launcherPendingPrompt = { text: firstMessage, startId };
     launcherStartPending = true;
     launcherStart.disabled = true;
     launcherStatus.textContent = "Starting conversation…";
@@ -419,7 +381,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       command: "welcome/click",
       name: state.agentKey,
       ...(currentChatId !== undefined ? { chatId: currentChatId } : {}),
-      ...(launcherPendingPrompt !== undefined ? { startId: launcherPendingPrompt.startId } : {}),
+      ...(startId !== undefined ? { startId } : {}),
     });
     return true;
   }
@@ -469,10 +431,10 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       launcherState = withLauncherCatalog(launcherState, ctx.launcherEntries(catalogEntries.entries));
     }
     launcherCatalogSignature = undefined;
-    launcherDirectoryEditing = false;
-    launcherStartPending = false;
+    // A pending first message belongs to the start in flight, not to this
+    // reopened launcher: keep it for that chat, with an empty field here.
+    if (launcherPendingPrompt === undefined) launcherStartPending = false;
     launcherFirstMessage.value = "";
-    launcherPendingPrompt = undefined;
     launcherStatus.textContent = "";
     launcherStatus.dataset.result = "";
     ctx.escapeStack.open("launcher");

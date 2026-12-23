@@ -109,6 +109,15 @@ function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
       choices.appendChild(pick);
     }
     fs.appendChild(choices);
+    const shown = f.options?.length ?? 0;
+    const total = f.optionsTotal ?? shown;
+    if (total > shown) {
+      const notice = h("div", "welcome-hint");
+      notice.dataset.role = "options-notice";
+      notice.setAttribute("role", "note");
+      notice.textContent = `Showing the first ${shown} of ${total} options.`;
+      fs.appendChild(notice);
+    }
     const err = h("div", "field-error");
     err.id = fieldErrorId(c.interactionId, f.name);
     fs.appendChild(err);

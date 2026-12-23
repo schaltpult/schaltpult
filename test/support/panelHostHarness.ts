@@ -172,6 +172,8 @@ export function loadHostPanel(
   opts?: {
     autoApproveSetting?: () => DurableAutoApproveSetting;
     service?: ReturnType<typeof fixturePanelService>;
+    /** `schaltpult.defaultChatLocation`; absent means the sidebar. */
+    defaultChatLocation?: import("../../src/vscode/chatLocation.js").ChatLocation;
     /** 3A: the context's workspaceState (default: an empty Map). A test that
      * restarts the host passes the same store to both loads. */
     workspaceState?: { get(key: string): unknown; update(key: string, value: unknown): Thenable<void> | void };
@@ -239,6 +241,10 @@ export function loadHostPanel(
     displayDefaults?: () => import("../../src/wire/displayModes.js").DisplayDefaults;
     /** Recorder seam for the renderer's `ui/display-mode` cycles (`PanelDeps.persistDisplayMode`). */
     persistDisplayMode?: (kind: import("../../src/wire/visibilityMode.js").DisplayModeKind, mode: import("../../src/wire/visibilityMode.js").VisibilityMode) => void;
+    /** Removal adapter (agent-removal flows). */
+    removeAgent?: import("../../src/vscode/panelTypes.js").PanelDeps["removeAgent"];
+    /** Confirmation port override (default: always decline). */
+    confirm?: import("../../src/vscode/panelTypes.js").PanelDeps["confirm"];
   },
 ): HostHarness {
   const posts: Record<string, unknown>[] = [];
@@ -604,6 +610,7 @@ export function loadHostPanel(
       },
       {
         registry,
+        defaultChatLocation: opts?.defaultChatLocation,
         ...service,
         catalog: () => ports.catalog(),
         consent: ports.consent,
@@ -626,7 +633,7 @@ export function loadHostPanel(
         setChatFocused: (on: boolean) => {
           focusKeys.push(on);
         },
-        confirm: { confirm: async () => false },
+        confirm: opts?.confirm ?? { confirm: async () => false },
         showAttentionNotification: opts?.showInformationMessage,
         chatRecreatable: opts?.chatRecreatable,
         ...(opts?.auth !== undefined ? { auth: opts.auth } : {}),
@@ -635,6 +642,7 @@ export function loadHostPanel(
         ...(opts?.displayDefaults !== undefined ? { displayDefaults: opts.displayDefaults } : {}),
         ...(opts?.persistDisplayMode !== undefined ? { persistDisplayMode: opts.persistDisplayMode } : {}),
         ...(opts?.telemetry !== undefined ? { telemetry: opts.telemetry } : {}),
+        ...(opts?.removeAgent !== undefined ? { removeAgent: opts.removeAgent } : {}),
         log,
       },
     );

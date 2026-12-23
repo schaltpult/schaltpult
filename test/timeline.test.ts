@@ -64,7 +64,7 @@ describe("timeline reducer", () => {
     const e1 = r.apply({ sessionUpdate: "agent_message_chunk", messageId: "f1", content: text("```js\nfoo") });
     const item1 = e1?.op.kind === "append" ? (e1.op.item as { html: string }) : undefined;
     assert.ok(item1, "append op");
-    assert.equal(item1?.html, "```js\nfoo\n```", "in-flight fence is closed for rendering");
+    assert.equal(item1?.html, "```js\nfoo", "in-flight fence is closed for rendering");
     const e2 = r.apply({ sessionUpdate: "agent_message_chunk", messageId: "f1", content: text("\nbar\n``` tail") });
     const patch2 = e2?.op.kind === "patch" ? (e2.op.patch as { html: string }) : undefined;
     assert.equal(patch2?.html, "```js\nfoo\nbar\n``` tail", "fence re-opens on the next chunk");
@@ -188,7 +188,7 @@ describe("timeline reducer", () => {
     const r = createTimelineReducer("c", { render: (t) => t });
     const e1 = r.apply({ sessionUpdate: "agent_thought_chunk", content: text("```js\nfoo") });
     const item1 = e1?.op.kind === "append" ? (e1.op.item as { html: string }) : undefined;
-    assert.equal(item1?.html, "```js\nfoo\n```", "in-flight thought fence is closed for rendering");
+    assert.equal(item1?.html, "```js\nfoo", "in-flight thought fence is closed for rendering");
     const e2 = r.apply({ sessionUpdate: "agent_thought_chunk", content: text("\nbar\n``` tail") });
     const patch = e2?.op.kind === "patch" ? (e2.op.patch as { html: string }) : undefined;
     assert.equal(patch?.html, "```js\nfoo\nbar\n``` tail", "thought fence re-opens on the next chunk");

@@ -106,8 +106,7 @@ function toFlatValue(value: SelectValueEntry): FlatSelectValue {
 function parseSelectValues(raw: unknown): ConfigOptionValueView[] {
   // Keep the group label so the panel can render group headers.
   return parseSelectEntries(raw, "group", (group, value) => ({
-    value: value.value,
-    label: value.name,
+    ...toFlatValue(value),
     ...(group.label !== undefined ? { group: group.label } : {}),
   }));
 }

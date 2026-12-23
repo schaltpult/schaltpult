@@ -22,8 +22,11 @@ const MAX_PIXELS = 33_554_432;
 /** Per-side dimension cap. */
 const MAX_SIDE = 32_768;
 /** Cap on the marker-START offset of the walk — a segment header
- * beginning below the cap is parsed in full even if its end runs past it. */
-const JPEG_WALK_CAP = 65_536;
+ * beginning below the cap is parsed in full even if its end runs past it.
+ * Large enough for real EXIF/ICC/MPF metadata, below MAX_IMAGE_BYTES. */
+const JPEG_WALK_CAP = 1_048_576;
+/** Cap on markers visited so many tiny segments cannot make the walk costly. */
+const JPEG_MAX_SEGMENTS = 256;
 
 export type ReasonKey =
   | "oversize-bytes"
@@ -96,12 +99,14 @@ function gifDimensions(bytes: Uint8Array): { width: number; height: number } | n
 /**
  * JPEG SOF walk (ITU-T T.81 §B.2.2): skip 0xFF fill bytes; standalone
  * markers 0xD0–0xD7 and 0x01 carry no length; stop at SOS 0xDA or the
- * 64 KiB cap; first SOF wins; truncated segment → null.
+ * walk/segment cap; first SOF wins; truncated segment → null.
  */
 function jpegDimensions(bytes: Uint8Array): { width: number; height: number } | null {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = 2; // after FF D8
+  let segments = 0;
   while (pos < bytes.byteLength && pos < JPEG_WALK_CAP) {
+    if (++segments > JPEG_MAX_SEGMENTS) return null;
     if (bytes[pos] !== 0xff) return null; // expected a marker prefix
     pos++;
     while (pos < bytes.byteLength && bytes[pos] === 0xff) pos++; // fill bytes

@@ -432,6 +432,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         const handle = authHandleFor(chatId);
         if (handle !== undefined) deps.auth?.notifyRpcError(handle, error);
       },
+      relaunch: () => reconnectGuarded(chatId),
       onSignInOffer: () => {
         const handle = authHandleFor(chatId);
         if (handle !== undefined) deps.auth?.offer?.(handle);

@@ -580,10 +580,10 @@ describe("agentOverviewCoordinator (06.3-05 §16.2 group 2)", () => {
     assert.equal(h.snapshots.length, m.n, "duplicate content must not publish");
   });
 
-  it("requestClose: idle + draft-free closes now; busy or drafted asks once and settles", () => {
+  it("requestClose arms the confirmation once and settles", () => {
     const h = harness();
     const a = h.addChat(), b = h.addChat();
-    assert.equal(h.coordinator.requestClose(a), "close-now");
+    assert.equal(h.coordinator.requestClose(a), "confirm");
     chatOf(h, b).turn = "running";
     assert.equal(h.coordinator.requestClose(b), "confirm");
     assert.equal(h.coordinator.pendingCloseChatId(), b);
@@ -894,7 +894,7 @@ describe("agentOverviewCoordinator actions (06.3-08 §8.2/§10)", () => {
     cancelTurn(chatId: string): boolean;
     beginStopping(chatId: string): boolean;
     launcherPrefill(fromChatId?: string): { agentName: string; cwdDir: string } | undefined;
-    requestClose(chatId: string): "close-now" | "confirm" | "closing" | "unknown";
+    requestClose(chatId: string): "confirm" | "closing" | "unknown";
   };
   const actions = (h: Harness): ActionCoordinator => h.coordinator as unknown as ActionCoordinator;
 
@@ -922,7 +922,7 @@ describe("agentOverviewCoordinator actions (06.3-08 §8.2/§10)", () => {
     assert.equal(co.nextInput(), b);
   });
 
-  it("close-request opens exactly ONE card-scoped confirmation; an idle draft-free chat closes directly (§10.4)", () => {
+  it("close-request opens exactly ONE card-scoped confirmation (§10.4)", () => {
     const h = harness();
     const a = h.addChat(), b = h.addChat();
     h.coordinator.activate(a); // selection/focus is on a
@@ -939,13 +939,14 @@ describe("agentOverviewCoordinator actions (06.3-08 §8.2/§10)", () => {
     h.coordinator.settleCloseConfirmation(b);
     assert.equal(co.requestClose(b), "confirm");
     assert.deepEqual(h.coordinator.snapshot().confirmations, [{ chatId: b, hasDraft: true }]);
-    // idle + draft-free closes directly (no confirmation)
+    // the coordinator always arms the pending confirmation; the stop guard
+    // decides above it whether a confirmation is needed at all
     h.coordinator.settleCloseConfirmation(b);
     h.coordinator.display().setDraft(b, "");
     chatOf(h, b).turn = "idle";
     h.seams.get(b)!.onStateChange(statePayload({ turn: "idle" }));
-    assert.equal(co.requestClose(b), "close-now");
-    assert.deepEqual(h.coordinator.snapshot().confirmations ?? [], []);
+    assert.equal(co.requestClose(b), "confirm");
+    assert.deepEqual(h.coordinator.snapshot().confirmations, [{ chatId: b, hasDraft: false }]);
   });
 
   it("close-confirm marks Stopping, disables repeat destructive actions, and the closing presentation is removed on teardown completion (§10.4)", () => {
@@ -1965,6 +1966,20 @@ describe("agentOverviewCoordinator child selection (21-03, INSP-01)", () => {
     assert.equal(h.coordinator.currentChildId(), undefined);
     assert.equal(h.coordinator.currentTarget(), undefined);
     assert.deepEqual(h.snapshots.at(-1)!.selection, { t: "none" });
+  });
+
+  it("completion does not pull a selected child view back to the root chat", () => {
+    const h = harness();
+    const a = addTreeChat(h);
+    h.coordinator.activate(a, "panel");
+    h.coordinator.activateChild(a, "c2");
+    const presentations = h.activations.length;
+    const gen = h.coordinator.navigationGeneration();
+    assert.equal(routed(h).completeActivation(a), false, "the child view survives the completion");
+    assert.equal(h.coordinator.currentChildId(), "c2");
+    assert.deepEqual(h.coordinator.currentTarget(), { t: "child", chatId: a, childId: "c2" });
+    assert.equal(h.coordinator.navigationGeneration(), gen, "no new activation");
+    assert.equal(h.activations.length, presentations, "no root re-presentation");
   });
 
   it("a retired child fails membership everywhere — snapshot, currentChildId and currentTarget agree (21-WR-04)", () => {

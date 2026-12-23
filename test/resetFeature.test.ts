@@ -108,4 +108,39 @@ describe("web app reset feature", () => {
       assert.deepEqual(t.texts(), ["Schaltpult was reset and the server has stopped."]);
     } finally { t.restore(); }
   });
+
+  it("a dropped connection leaves Resetting…, says the result is unknown, and lets Cancel close the dialog", () => {
+    const t = setup();
+    try {
+      t.confirm();
+      assert.equal(t.sent.length, 1);
+      const status = (): Element => t.body.querySelector(".reset-status")!;
+      const cancel = (): Element => t.body.find((el) => el.tag === "button" && el.textContent === "Cancel")!;
+      assert.equal(status().textContent, "Resetting…");
+
+      t.feature.connectionLost();
+
+      assert.notEqual(status().textContent, "Resetting…");
+      assert.match(status().textContent, /unknown/i);
+      assert.equal(t.body.querySelector(".reset-confirm")!.disabled, true, "the dialog cannot send the reset again");
+      assert.equal(cancel().disabled, false, "Cancel is usable");
+      cancel().click();
+      assert.equal(t.feature.isOpen(), false);
+      assert.equal(t.sent.length, 1, "a dropped connection or a later reconnect repeats nothing");
+    } finally { t.restore(); }
+  });
+
+  it("a dropped connection leaves Escape usable on the focused Cancel without resending", () => {
+    const t = setup();
+    try {
+      t.confirm();
+      t.feature.connectionLost();
+      t.feature.connectionLost();
+      const cancel = t.body.find((el) => el.tag === "button" && el.textContent === "Cancel")!;
+      assert.equal(t.body.ownerDocument?.activeElement, cancel, "focus moves to the enabled Cancel");
+      cancel.dispatchBubbling("keydown", { key: "Escape" });
+      assert.equal(t.feature.isOpen(), false);
+      assert.equal(t.sent.length, 1);
+    } finally { t.restore(); }
+  });
 });

@@ -486,9 +486,8 @@ export const SHELL_STYLES = `
   [data-role="launcher"] { display: grid; }
   [data-role="launcher"] h3 { margin: 0; font-size: var(--acp-text-xl); font-weight: 600; }
   [data-role="launcher"] label { font-size: var(--acp-text-sm); font-weight: 500; color: var(--vscode-descriptionForeground); }
-  [data-role="launcher"] select, [data-role="launcher"] input, [data-role="launcher"] textarea, #projects-shell #directory { width: 100%;
+  [data-role="launcher"] select, [data-role="launcher"] textarea, #projects-shell #directory { width: 100%;
     box-sizing: border-box; }
-  [data-role="launcher"] input { font-family: var(--vscode-editor-font-family); font-size: 12px; }
   [data-role="launcher"] textarea {
     min-height: 72px; resize: vertical; font-family: var(--vscode-font-family);
     font-size: var(--acp-text-md); line-height: 1.5;

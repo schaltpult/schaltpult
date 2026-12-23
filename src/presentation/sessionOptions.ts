@@ -12,7 +12,7 @@ import { getOwnValue } from "../storage/dictionary.js";
 
 export type OptionsCategory = "Mode" | "Model" | "Thought" | "Other";
 
-type PickerValue = { value: string; label: string; group?: string };
+type PickerValue = { value: string; label: string; description?: string; group?: string };
 
 type OptionsPicker = {
   /** configId, or "mode" for the single legacy-modes picker. */
@@ -161,7 +161,12 @@ export function buildOptionsPanel(
       currentLabel: option.values.find((v) => v.value === option.currentValue)?.label ?? option.currentValue,
       // canonical projection keeps the group label — the
       // shared picker renders group headers from it instead of flattening it away
-      values: option.values.map((v) => ({ value: v.value, label: v.label, ...(v.group !== undefined ? { group: v.group } : {}) })),
+      values: option.values.map((v) => ({
+        value: v.value,
+        label: v.label,
+        ...(v.description !== undefined ? { description: v.description } : {}),
+        ...(v.group !== undefined ? { group: v.group } : {}),
+      })),
     });
     byCategory.set(category, pickers);
   }

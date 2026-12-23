@@ -49,6 +49,9 @@ export type StopFeature = {
   resetForChat(): void;
   /** The stop half of main's reconnect transient reset. */
   resetTransient(): void;
+  /** A host-confirmed presentation of a chat; `undefined` when no chat is
+   * presented. An open card for another chat is withdrawn with a keep. */
+  onChatPresented(chatId: string | undefined): void;
 };
 
 export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
@@ -93,6 +96,27 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
   function hideStopDecision(): void {
     stopDecision.hidden = true;
     stopDecision.replaceChildren();
+    delete stopDecision.dataset.chatId;
+  }
+
+  /** Withdraw an open card for a chat that is no longer presented. */
+  function onChatPresented(chatId: string | undefined): void {
+    if (stopDecision.hidden) return;
+    const decisionChatId = stopDecision.dataset.chatId;
+    if (decisionChatId === undefined || decisionChatId === chatId) return;
+    hideStopDecision();
+    if (decisionChatId !== "") ctx.postToHost({ command: "chat/close-keep", chatId: decisionChatId });
+  }
+
+  /** The ended chat's own card needs no intent; another chat's card is
+   * withdrawn because the ended surface presents no chat. */
+  function hideDecisionForEndedChat(endedChatId: string | undefined): void {
+    if (stopDecision.hidden) return;
+    const decisionChatId = stopDecision.dataset.chatId;
+    hideStopDecision();
+    if (endedChatId !== undefined && decisionChatId !== undefined && decisionChatId !== "" && decisionChatId !== endedChatId) {
+      ctx.postToHost({ command: "chat/close-keep", chatId: decisionChatId });
+    }
   }
 
   /** The stop half of the reconnect reset — close the
@@ -228,7 +252,7 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
         const chatId = typeof message.chatId === "string" && message.chatId.length > 0
           ? message.chatId
           : ctx.session.currentChatId;
-        hideStopDecision();
+        hideDecisionForEndedChat(chatId);
         clearComposerText();
         // The stopped chat is gone for good — a refresh must offer the launcher,
         // never attempt to re-present a retired conversation.
@@ -251,7 +275,7 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
       }
       case "stop/ended": {
         const chatId = typeof message.chatId === "string" && message.chatId.length > 0 ? message.chatId : undefined;
-        hideStopDecision();
+        hideDecisionForEndedChat(chatId);
         clearComposerText();
         ctx.clearStoredChat();
         stopExpired.hidden = true;
@@ -357,5 +381,6 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
     renderRecovered,
     resetForChat,
     resetTransient,
+    onChatPresented,
   };
 }

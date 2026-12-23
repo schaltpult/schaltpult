@@ -547,13 +547,14 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         }
         queueDelivery.beginDirectHandoff(item, cancelHandle);
       }
-      owner.foregroundSeen = false;
-      ctx.applyTurn(owner, { type: "promptSent" });
-      abandonIfSuperseded();
-      ctx.reducer.boundary();
-      echoSentPrompt(owner, text, attachments, v2, v2 && !startedTurn);
       // A cancel before the wire must never send this prompt.
       if (promptSignal.aborted) throw new PromptCancelledError();
+      abandonIfSuperseded();
+      owner.foregroundSeen = false;
+      ctx.applyTurn(owner, { type: "promptSent" });
+      abandonIfSuperseded(); // a listener of that transition may have replaced this chat
+      ctx.reducer.boundary();
+      echoSentPrompt(owner, text, attachments, v2, v2 && !startedTurn);
       if (directHandoff !== undefined) {
         const handoff = directHandoff;
         queueDelivery.markDirectSent(handoff);

@@ -19,7 +19,7 @@ import type { DisplayDefaults } from "../wire/displayModes.js";
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
 import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import type { OverviewProviderDeps } from "../agentOverview/provider.js";
-import type { ChatLocationController } from "./chatLocation.js";
+import type { ChatLocation, ChatLocationController } from "./chatLocation.js";
 import type { WebviewStateClearResult } from "../wire/resetState.js";
 import type { MessageCenter } from "../messages/messageCenter.js";
 import type { Failure } from "../messages/failure.js";
@@ -28,6 +28,9 @@ import type { PanelNoticePort } from "./panelNotices.js";
 
 export type PanelDeps = {
   registry: ChatRegistry;
+  /** `schaltpult.defaultChatLocation`: where the chat opens in workspaces with
+   * no remembered location. Absent means the sidebar. */
+  defaultChatLocation?: ChatLocation;
   /** The application service owning start/open/submit/close
    * operations and the aggregate application effects. The panel attaches
    * its presentation seams at construction and presents outcomes. */

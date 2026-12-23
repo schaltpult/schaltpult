@@ -9,6 +9,7 @@ import type { ForkConversationOutcome } from "../src/application/chatService.js"
 import type { ChatAggregate, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import type { ForkSessionParams } from "../src/protocol/peer.js";
 import type { TimelineItem } from "../src/timeline/types.js";
+import { createTimelineReducer } from "../src/timeline/reducer.js";
 import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 import { fakePeer } from "./support/fakePeer.js";
@@ -29,6 +30,10 @@ const cursor = (cursorId: string, type: string, id: string, position: string, ex
 });
 const chunk = (role: "user" | "agent", messageId: string, text: string) => ({
   sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "text", text },
+});
+const PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const image = (role: "user" | "agent", messageId: string) => ({
+  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "image", data: PNG_1X1_B64, mimeType: "image/png" },
 });
 
 describe("fork cursors", () => {
@@ -98,6 +103,32 @@ describe("fork cursors", () => {
     assert.deepEqual(place(cursors), []);
     cursors.rollbackReplay();
     assert.deepEqual(place(cursors), [["a1", "branch", "c1"]]);
+  });
+
+  it("places v1 cursors again after restore rebuilds the timeline", () => {
+    const reducer = createTimelineReducer("c1");
+    reducer.apply(chunk("user", "m1", "one"));
+    reducer.apply({ sessionUpdate: "user_message_chunk", messageId: "m1", content: { type: "resource_link", uri: "file:///a", name: "a" } });
+    reducer.apply(chunk("user", "m1", "two"));
+    reducer.apply(chunk("agent", "m2", "reply"));
+    const pre = reducer.snapshot();
+    reducer.restore(pre);
+    assert.equal(reducer.firstRowOfEntity("user_message", "m1"), pre[0]!.id);
+    assert.equal(reducer.rowOfEntity("user_message", "m1"), pre[2]!.id);
+    assert.equal(reducer.rowOfEntity("agent_message", "m2"), pre[3]!.id);
+    const cursors = createForkCursors();
+    cursors.apply(cursor("c1", "user_message", "m1", "before"));
+    cursors.apply(cursor("c2", "agent_message", "m2", "after"));
+    const restored: CursorTimeline = {
+      rows: reducer.rows(),
+      rowOf: reducer.rowOfEntity,
+      firstRowOf: reducer.firstRowOfEntity,
+    };
+    assert.deepEqual(
+      [...cursors.placements(restored, { promptAfterNeighbour: false })].map(([row, point]) => [row, point.action]),
+      [[pre[2]!.id, "edit"], [pre[3]!.id, "branch"]],
+    );
+    assert.equal(cursors.rewindIndex(restored, "c1"), 0);
   });
 });
 
@@ -182,6 +213,52 @@ describe("chat aggregate fork", () => {
     await f.chat.prompt("two");
     await settle();
     assert.deepEqual(actions(f.chat).filter(([type]) => type === "user"), [["user", undefined], ["user", "edit"]]);
+  });
+
+  it("returns all user rows of a prompt streamed as several rows", async () => {
+    const f = await chatWith(undefined, undefined, [
+      chunk("agent", "a0", "intro"),
+      cursor("c0", "agent_message", "a0", "after"),
+      chunk("user", "m1", "first part"),
+      image("user", "m1"),
+      chunk("user", "m1", " second part"),
+      chunk("agent", "m2", "reply"),
+      chunk("user", "m3", "other"),
+      cursor("c3", "user_message", "m3", "before"),
+    ]);
+    await f.chat.loadExisting("s1");
+    const rows = f.chat.snapshot().items;
+    const prompt = rows.find((item) => item.type === "user" && item.forkAction === "edit");
+    assert.ok(prompt?.type === "user");
+    assert.equal(prompt.text, "first part");
+    assert.deepEqual(await f.chat.forkSession(prompt.id), { ok: true, sessionId: "s1-fork", promptText: "first part second part" });
+    const other = rows.find((item) => item.type === "user" && item.text === "other")!;
+    assert.deepEqual(await f.chat.forkSession(other.id), { ok: true, sessionId: "s1-fork", promptText: "other" });
+  });
+
+  it("keeps the prompt after a reply that ends with an image editable and forkable", async () => {
+    const f = await chatWith(undefined, undefined, [
+      chunk("agent", "m1", "here is the picture"),
+      image("agent", "m1"),
+      cursor("c1", "agent_message", "m1", "after"),
+      chunk("user", "m2", "next prompt"),
+    ]);
+    await f.chat.loadExisting("s1");
+    assert.deepEqual(actions(f.chat), [["agent", "branch"], ["user", "edit"]]);
+    const prompt = f.chat.snapshot().items.find((item) => item.type === "user")!;
+    assert.deepEqual(await f.chat.forkSession(prompt.id), { ok: true, sessionId: "s1-fork", promptText: "next prompt" });
+    assert.equal(f.forks[0]?.cursorId, "c1");
+  });
+
+  it("forks the whole chat at the end when the last reply ends with an image", async () => {
+    const f = await chatWith(undefined, undefined, [
+      chunk("agent", "m1", "picture"),
+      image("agent", "m1"),
+      cursor("c1", "agent_message", "m1", "after"),
+    ]);
+    await f.chat.loadExisting("s1");
+    assert.deepEqual(await f.chat.forkSession(), { ok: true, sessionId: "s1-fork" });
+    assert.equal(f.forks[0]?.cursorId, "c1");
   });
 
   it("forks without a cursor when the agent announced none", async () => {
@@ -302,7 +379,7 @@ describe("fork controls", () => {
     appendRowActions(row, { type: "user", id: "u1" }, env);
     assert.equal(row.children.length, 0);
     appendRowActions(row, { type: "user", id: "u1", forkAction: "edit" }, env);
-    assert.equal(row.querySelector("[data-role='row-fork']")!.getAttribute("aria-label"), "Edit in new chat");
+    assert.equal(row.querySelector("[data-role='row-fork']")!.getAttribute("aria-label"), "Edit in new chat (fork)");
     row.querySelector("[data-role='row-fork']")!.click();
     assert.equal(JSON.stringify(emitted), JSON.stringify([["chat/fork", { chatId: "c1", rowId: "u1" }]]));
   });

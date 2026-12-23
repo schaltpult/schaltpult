@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { ACP_LOCATION_SCHEME, createLocationService, type LocationUri } from "../src/vscode/locationContentProvider.js";
+import { MAX_CONTENT_ENTRIES } from "../src/vscode/boundedContentStore.js";
 import { detectPathFamily, resolveAgentPath, resolveAgentPath as resolveLocationPath } from "../src/util/pathFamily.js";
 
 function fixture(capture = async (_path: string) => ({ text: "unsaved buffer\nsecond", languageId: "typescript", label: "source.ts" })) {
@@ -60,6 +61,18 @@ describe("captured location content provider", () => {
     const f = fixture(async () => { throw new Error("cannot read"); });
     await assert.rejects(f.service.openLocation("/host/source.ts"), /cannot read/);
     assert.deepEqual(f.shown, []);
+    f.service.registration.dispose();
+  });
+  it("F43: caps stored captures like the diff provider; re-requesting an evicted open document returns undefined", async () => {
+    const f = fixture();
+    for (let i = 0; i < MAX_CONTENT_ENTRIES; i += 1) await f.service.openLocation("/host/source.ts");
+    const oldest = f.shown[0]!.uri;
+    const newestBefore = f.shown.at(-1)!.uri;
+    assert.equal(f.read(oldest), "unsaved buffer\nsecond");
+    await f.service.openLocation("/host/source.ts");
+    assert.equal(f.read(oldest), undefined, "the oldest capture was evicted past the cap");
+    assert.equal(f.read(newestBefore), "unsaved buffer\nsecond");
+    assert.equal(f.read(f.shown.at(-1)!.uri), "unsaved buffer\nsecond");
     f.service.registration.dispose();
   });
 });

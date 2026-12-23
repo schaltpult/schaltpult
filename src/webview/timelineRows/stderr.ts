@@ -11,6 +11,12 @@ import type { Item, StderrRunRow, TimelineEnv } from "../timelineView.js";
 
 export const STDERR_CAP = 2000;
 
+/** Last STDERR_CAP characters of raw; cut marks that the start was dropped. */
+export function stderrTail(raw: string): { text: string; cut: boolean } {
+  if (raw.length <= STDERR_CAP) return { text: raw, cut: false };
+  return { text: raw.slice(raw.length - STDERR_CAP), cut: true };
+}
+
 /** 3d.5: the run head's visible count word (always a word, never a glyph). */
 function stderrCountLabel(count: number): string {
   return `${count} stderr message${count === 1 ? "" : "s"}`;
@@ -62,8 +68,8 @@ export function buildStderrRow(item: Item, env: TimelineEnv, refreshed: boolean,
     else applyOpen(!open);
   });
   const render = (): void => {
-    const raw = String(item.text ?? "");
-    textEl.textContent = raw.length > STDERR_CAP ? `${raw.slice(0, STDERR_CAP)}…` : raw;
+    const { text, cut } = stderrTail(String(item.text ?? ""));
+    textEl.textContent = cut ? `…${text}` : text;
     if (!refreshed) applyOpen(env.prefs.isOpen(key()));
     else if (runRole === "member") {
       // A member's own disclosure is the run's: its text is either hidden

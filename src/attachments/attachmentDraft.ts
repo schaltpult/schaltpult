@@ -115,12 +115,22 @@ export function appendPicked(
   return { list: r, dropped };
 }
 
+/** Remove drafts by id (returns the NEW list). */
+export function removeAttachments(
+  existing: readonly AttachmentDraft[],
+  ids: readonly string[],
+): AttachmentDraft[] {
+  if (ids.length === 0) return [...existing];
+  const consumed = new Set(ids);
+  return existing.filter((a) => !consumed.has(a.id));
+}
+
 /** Remove one draft by id (returns the NEW list). */
 export function removeAttachment(
   existing: readonly AttachmentDraft[],
   id: string,
 ): AttachmentDraft[] {
-  return existing.filter((a) => a.id !== id);
+  return removeAttachments(existing, [id]);
 }
 
 /** Resolve send-time ids against ONE chat's draft. Unknown (forged/stale)

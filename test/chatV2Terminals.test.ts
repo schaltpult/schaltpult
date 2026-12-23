@@ -190,4 +190,25 @@ describe("v2 display terminals and item cancel (V6)", () => {
       await f.chat.dispose();
     }
   });
+
+  it("clears the background list when a reconnect starts a new process", async () => {
+    const f = makeFixture();
+    try {
+      await f.chat.start();
+      await f.chat.prompt("please background-list");
+      await until(() => idle(f) && f.chat.state().background.length === 2);
+      const release = f.agent.holdResume();
+      const reconnecting = f.chat.reconnect();
+      try {
+        await until(() => f.agent.received.resume.length === 1);
+        assert.deepEqual(f.chat.state().background, []);
+        assert.deepEqual(f.published.at(-1), []);
+      } finally {
+        release();
+      }
+      await reconnecting;
+    } finally {
+      await f.chat.dispose();
+    }
+  });
 });

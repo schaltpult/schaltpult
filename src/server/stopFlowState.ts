@@ -11,8 +11,8 @@
 // (P=u, S=u, O set), (P set, S set, O=u) and (P set, S=u, O=u) never occur:
 // every site that enters a stop captures an order, and O is only cleared
 // together with P (Keep/Cancel) or with all three (a finished stop).
-// In `confirming-and-stopping` the two chats may be the same or different; no
-// site compares them, so they stay two plain fields.
+// In `confirming-and-stopping` the two chats may be the same or different;
+// finishStop compares each to the finished chat and keeps the survivor.
 
 export type StopFlow =
   | { readonly phase: "none" }
@@ -134,7 +134,23 @@ export function stopNeedsConfirmation(flow: StopFlow, chatId: string): StopFlow 
   }
 }
 
-/** One finished/unconfirmed/stale stop: all three old fields cleared at once. */
-export function finishStop(): StopFlow {
-  return NONE;
+/** One finished/unconfirmed/stale stop for `chatId`: clears that stop and
+ * only the confirmation belonging to the same chat. */
+export function finishStop(flow: StopFlow, chatId: string): StopFlow {
+  switch (flow.phase) {
+    case "none":
+      return NONE;
+    case "confirming":
+      return flow.chatId === chatId ? NONE : flow;
+    case "stopping":
+      return flow.chatId === chatId ? NONE : flow;
+    case "confirming-and-stopping": {
+      const matchesConfirming = flow.confirmingChatId === chatId;
+      const matchesStopping = flow.stoppingChatId === chatId;
+      if (!matchesConfirming && !matchesStopping) return flow;
+      if (matchesConfirming && matchesStopping) return NONE;
+      if (matchesStopping) return { phase: "confirming", chatId: flow.confirmingChatId, order: flow.order };
+      return { phase: "stopping", chatId: flow.stoppingChatId, order: flow.order };
+    }
+  }
 }

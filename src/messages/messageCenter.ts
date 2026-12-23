@@ -91,6 +91,30 @@ export type MessageCenter = {
   get(key: string): UserMessage | undefined;
 };
 
+/** The registry's membership surface used to detect chats leaving the open set. */
+type ChatMembership = {
+  all(): ReadonlyArray<{ chatId: string }>;
+  onChatsChange(callback: (change: { entries: ReadonlyArray<{ chatId: string }> }) => void): () => void;
+};
+
+/**
+ * Withdraw each chat's message scope when the chat leaves the registry; chats
+ * that stay registered keep their messages. Returns the unsubscribe.
+ */
+export function clearRetiredChatScopes(
+  membership: ChatMembership,
+  clearScope: MessageCenter["clearScope"],
+): () => void {
+  let known = new Set(membership.all().map((entry) => entry.chatId));
+  return membership.onChatsChange(({ entries }) => {
+    const current = new Set(entries.map((entry) => entry.chatId));
+    for (const chatId of known) {
+      if (!current.has(chatId)) clearScope({ kind: "chat", chatId });
+    }
+    known = current;
+  });
+}
+
 /** How long a saved dismissal lasts. */
 
 type Entry = { message: UserMessage; target: PublishTarget; onDismiss?: () => void };

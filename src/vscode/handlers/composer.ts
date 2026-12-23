@@ -4,7 +4,7 @@
 // No module-scope mutable state: the notice maps are owned by createPanel.
 
 import * as vscode from "vscode";
-import { appendPicked, markSendErrors, removeAttachment, resolveIds, restoreSubmission } from "../../attachments/attachmentDraft.js";
+import { appendPicked, markSendErrors, removeAttachment, removeAttachments, resolveIds, restoreSubmission } from "../../attachments/attachmentDraft.js";
 import { appendPastedImage, MAX_PASTED_IMAGE_BYTES } from "../../attachments/pasteImage.js";
 import { appendClientFile } from "../../attachments/clientFile.js";
 import { messageText } from "../../messages/catalog.js";
@@ -87,17 +87,23 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           mode: intent.mode ?? "queue",
           queueAvailable: true,
         });
+        const consumeAttachments = (): void => {
+          if (attachments.length === 0) return;
+          ctx.display.setAttachments(
+            intent.chatId,
+            removeAttachments(ctx.display.attachmentsOf(intent.chatId), attachments.map((a) => a.id)),
+          );
+          ctx.postAttachments(intent.chatId);
+        };
         if (route === "queue") {
           sendChat.enqueuePrompt(intent.text, attachments);
-          ctx.display.setAttachments(intent.chatId, []); // accepted-send boundary
-          ctx.postAttachments(intent.chatId);
+          consumeAttachments();
           ctx.postQueuedPrompts(intent.chatId);
           return; // never falls into the prompt-error draft-restore branch
         }
         if (route === "next") {
           sendChat.enqueueNextPrompt(intent.text, attachments);
-          ctx.display.setAttachments(intent.chatId, []); // accepted-send boundary
-          ctx.postAttachments(intent.chatId);
+          consumeAttachments();
           ctx.postQueuedPrompts(intent.chatId);
           return;
         }
@@ -109,14 +115,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         // The send consumes its chips now, not at settlement: on v1 the prompt
         // settles only when the turn ends, and files attached meanwhile belong
         // to the next message.
-        const consumed = new Set(attachments.map((a) => a.id));
-        if (consumed.size > 0) {
-          ctx.display.setAttachments(
-            intent.chatId,
-            ctx.display.attachmentsOf(intent.chatId).filter((a) => !consumed.has(a.id)),
-          );
-          ctx.postAttachments(intent.chatId);
-        }
+        consumeAttachments();
         const restoreFailed = (): string => {
           const restored = restoreSubmission(
             { text: intent.text, attachments },

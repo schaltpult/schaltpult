@@ -41,7 +41,7 @@ export type FakeDiscoveryConn = {
 /** One native Quick Pick presentation observed by the harness (06.2-08). */
 export type QuickPickView = {
   title: string | undefined;
-  items: Array<{ label: string; description: string | undefined; detail: string | undefined }>;
+  items: Array<{ label: string; description: string | undefined; detail: string | undefined; methodId?: string }>;
 };
 
 /** One terminal launch observed by the harness (06.2-08, D-08 literal argv). */
@@ -91,7 +91,7 @@ export type HarnessOpts = {
   quickPick?: (
     items: QuickPickView["items"],
     options: { title: string | undefined },
-  ) => Promise<{ label: string } | undefined>;
+  ) => Promise<{ label: string; methodId?: string } | undefined>;
   /** 06.2-08 (T-06.2-14): make window.createTerminal throw after recording. */
   terminalCreateError?: string;
 };
@@ -126,6 +126,8 @@ export type SessionDiscoveryHarness = {
   provider: ProviderLike;
   /** Registered command handlers (real registrations from activate()). */
   commands: Map<string, (...args: unknown[]) => unknown>;
+  /** Every vscode.commands.executeCommand call (id + arguments). */
+  executedCommands: Array<{ command: string; args: unknown[] }>;
   /** Observational reads (never user intent). */
   readRoot(): SessionRowLike[];
   readChildren(agent: SessionRowLike): SessionRowLike[];
@@ -200,10 +202,12 @@ export type SessionDiscoveryHarness = {
   openSessionRequests: Array<{ agentName: string; cwd: string; sessionId: string }>;
   /** 06.2-08: every native Quick Pick presentation (title + rendered items). */
   quickPicks: QuickPickView[];
-  /** 06.2-13 (B13): every warning/info notification text, in order. */
+  /** 06.2-13 (B13): every warning/info/error notification text, in order. */
   windowMessages: string[];
   /** 06.2-08: every terminal launch (literal argv/env, never logged). */
   terminalLaunches: TerminalLaunchView[];
+  /** Names of created terminals whose show() was called. */
+  terminalShows: string[];
   /** 06.2-08: fire onDidCloseTerminal for the most recently created terminal. */
   closeTerminal(exitCode: number | undefined): void;
   cwd: string;
@@ -259,8 +263,10 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
   const workspaceFolderListeners: (() => void)[] = [];
   const openSessionRequests: Array<{ agentName: string; cwd: string; sessionId: string }> = [];
   const quickPicks: QuickPickView[] = [];
+  const executedCommands: Array<{ command: string; args: unknown[] }> = [];
   const windowMessages: string[] = [];
   const terminalLaunches: TerminalLaunchView[] = [];
+  const terminalShows: string[] = [];
   const closeTerminalListeners: Array<(terminal: { exitStatus: { code: number } | undefined; dispose(): void }) => void> = [];
   const terminals: Array<{ exitStatus: { code: number } | undefined; disposed: boolean; dispose(): void }> = [];
 
@@ -423,6 +429,9 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
         const terminal = {
           exitStatus: undefined as { code: number } | undefined,
           disposed: false,
+          show() {
+            terminalShows.push(launch.name);
+          },
           dispose() {
             this.disposed = true;
           },
@@ -446,22 +455,30 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
         // The review of a terminal sign-in's added arguments and variables.
         return rest.includes("Run in terminal") && opts.declineTerminal !== true ? "Run in terminal" : undefined;
       },
+      showErrorMessage: async (message: string) => {
+        windowMessages.push(message);
+        return undefined;
+      },
       showInformationMessage: async (message: string) => {
         windowMessages.push(message);
         return undefined;
       },
       showQuickPick: async (rawItems: unknown[], options: { title?: string }) => {
-        const items = (rawItems as Array<{ label: string; description?: string; detail?: string }>).map((i) => ({
+        const items = (rawItems as Array<{ label: string; description?: string; detail?: string; methodId?: string }>).map((i) => ({
           label: i.label,
           description: i.description,
           detail: i.detail,
+          ...(i.methodId !== undefined ? { methodId: i.methodId } : {}),
         }));
         quickPicks.push({ title: options?.title, items });
         const answer = opts.quickPick !== undefined
           ? await opts.quickPick(items, { title: options?.title })
           : undefined;
         if (answer === undefined) return undefined;
-        return (rawItems as Array<{ label: string }>).find((i) => i.label === answer.label);
+        return (rawItems as Array<{ label: string; methodId?: string }>).find((i) =>
+          i.methodId !== undefined && answer.methodId !== undefined
+            ? i.methodId === answer.methodId
+            : i.label === answer.label);
       },
       showWorkspaceFolderPick: async () => undefined,
       showOpenDialog: async () =>
@@ -481,7 +498,10 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
         commands.set(id, fn);
         return disposable;
       },
-      executeCommand: async () => undefined,
+      executeCommand: async (command: string, ...args: unknown[]) => {
+        executedCommands.push({ command, args });
+        return undefined;
+      },
     },
     Uri: { file: (p: string) => ({ fsPath: p }), joinPath: (a: unknown) => a },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
@@ -926,6 +946,7 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
       return provider;
     },
     commands,
+    executedCommands,
     readRoot,
     readChildren,
     fireExpand: (element) => {
@@ -997,6 +1018,7 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
     quickPicks,
     windowMessages,
     terminalLaunches,
+    terminalShows,
     closeTerminal: (exitCode) => {
       const terminal = terminals[terminals.length - 1];
       if (terminal === undefined) return;

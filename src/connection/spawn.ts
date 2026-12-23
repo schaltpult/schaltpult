@@ -16,6 +16,8 @@ type ShellEnvLog = Pick<Log, "debug">;
 
 /** Bounded tail of agent stderr retained for the crash payload. */
 export const STDERR_TAIL_MAX_BYTES = 64 * 1024;
+/** After process exit, wait at most this long for stderr to close before completing. */
+export const STDERR_CLOSE_GRACE_MS = 250;
 const STDERR_TRUNCATION_MARKER = "[stderr truncated]\n";
 
 /** Unique marker printed before `env -0`; rc-file stdout noise before it is ignored. */
@@ -225,7 +227,8 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
   let pendingLine = "";
   const stderrLineCbs: Array<(line: string) => void> = [];
   const crashCbs: Array<(info: CrashInfo) => void> = [];
-  const cleanExitCbs: Array<() => void> = [];
+  const cleanExitCbs: Array<(info: CrashInfo) => void> = [];
+  const exitCompleteCbs: Array<(info: CrashInfo) => void> = [];
 
   function emitLines(text: string): void {
     pendingLine += text;
@@ -243,50 +246,60 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
     }
   }
 
-  // Single idempotent completion owner: fires only after BOTH the child has
-  // exited and its stderr stream has ended, so bytes still pending at exit are
-  // decoded and flushed (in order) before any crash callback. Exit alone never
-  // flushes an active decoder early.
+  // Single idempotent completion owner: fires once the child has exited and
+  // its stderr stream ended (or a short grace period after exit), so bytes
+  // pending at exit are decoded and flushed in order before any callback.
   let exitInfo: ExitInfo | undefined;
   let stderrEnded = false;
+  let stderrGraceElapsed = false;
+  let stderrGraceTimer: NodeJS.Timeout | undefined;
   let completionDone = false;
   function completeOnce(): void {
-    if (completionDone || exitInfo === undefined || !stderrEnded) return;
+    if (completionDone || exitInfo === undefined) return;
+    if (!stderrEnded && !stderrGraceElapsed) return;
     completionDone = true;
+    if (stderrGraceTimer !== undefined) {
+      clearTimeout(stderrGraceTimer);
+      stderrGraceTimer = undefined;
+    }
     emitLines(decoder.end());
     flushPendingLine();
+    const payload = stderrTruncated
+      ? (() => {
+          const reserved = Buffer.byteLength(STDERR_TRUNCATION_MARKER);
+          let tail = Buffer.concat(stderrTail);
+          if (tail.length > STDERR_TAIL_MAX_BYTES - reserved) {
+            tail = tail.subarray(tail.length - (STDERR_TAIL_MAX_BYTES - reserved));
+          }
+          return STDERR_TRUNCATION_MARKER + tail.toString("utf8");
+        })()
+      : Buffer.concat(stderrTail).toString("utf8");
+    const info: CrashInfo = { ...exitInfo, stderr: payload };
+    // A descendant may still hold the pipe: release it so it cannot keep Node alive.
+    if (!stderrEnded && child.stderr && !child.stderr.destroyed) child.stderr.destroy();
     // Unexpected termination is anything not intentionally killed —
     // a nonzero numeric exit OR a signal death. killRequested suppresses
     // both (Stop teardown); clean exits (code 0, no signal) never crash but
     // are reported on their own channel, because the connection is gone.
     const crashed = !killRequested && (exitInfo.signal !== null || (exitInfo.code !== null && exitInfo.code !== 0));
     if (crashed) {
-      const payload = stderrTruncated
-        ? (() => {
-            const reserved = Buffer.byteLength(STDERR_TRUNCATION_MARKER);
-            let tail = Buffer.concat(stderrTail);
-            if (tail.length > STDERR_TAIL_MAX_BYTES - reserved) {
-              tail = tail.subarray(tail.length - (STDERR_TAIL_MAX_BYTES - reserved));
-            }
-            return STDERR_TRUNCATION_MARKER + tail.toString("utf8");
-          })()
-        : Buffer.concat(stderrTail).toString("utf8");
-      for (const cb of crashCbs) {
-        cb({ ...exitInfo, stderr: payload });
-      }
+      for (const cb of crashCbs) cb(info);
     } else if (!killRequested) {
-      for (const cb of cleanExitCbs) cb();
+      for (const cb of cleanExitCbs) cb(info);
     }
+    for (const cb of exitCompleteCbs) cb(info);
   }
 
   if (child.stderr) {
     child.stderr.on("data", (chunk: Buffer) => {
+      if (completionDone) return;
       const before = stderrTailState.bytes;
       appendBoundedTail(stderrTail, stderrTailState, chunk);
       if (before + chunk.length > STDERR_TAIL_MAX_BYTES) stderrTruncated = true;
       emitLines(decoder.write(chunk));
     });
     child.stderr.once("end", () => {
+      if (completionDone) return;
       stderrEnded = true;
       completeOnce();
     });
@@ -296,6 +309,13 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
 
   exited.then((info) => {
     exitInfo = info;
+    if (!completionDone && !stderrEnded && stderrGraceTimer === undefined) {
+      stderrGraceTimer = setTimeout(() => {
+        stderrGraceTimer = undefined;
+        stderrGraceElapsed = true;
+        completeOnce();
+      }, STDERR_CLOSE_GRACE_MS);
+    }
     completeOnce();
   }, () => { /* launch failure remains observable through exited and transport closure */ });
 
@@ -345,6 +365,9 @@ export function spawnAgent(agentDefinition: AgentDefinition, cwd: string, option
     },
     onCleanExit(cb) {
       cleanExitCbs.push(cb);
+    },
+    onExitComplete(cb) {
+      exitCompleteCbs.push(cb);
     },
   };
 }

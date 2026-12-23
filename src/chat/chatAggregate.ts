@@ -10,7 +10,7 @@ import {
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import { createTimelineReducer } from "../timeline/reducer.js";
 import { resolveUsage } from "../timeline/usage.js";
-import type { SessionMetaOp, TimelineBudget, TimelineItem, TimelineOp, UsageInfo } from "../timeline/types.js";
+import type { SessionMetaOp, TimelineBudget, TimelineItem, TimelineOp, UsageInfo, UserItem } from "../timeline/types.js";
 import { createPresentationScheduler, eventLoopPresentationPorts } from "../timeline/presentationScheduler.js";
 import { createRequestTracker, type TrackOptions, type TrackedRequest } from "./requestTracker.js";
 import { turnEvent } from "./turnState.js";
@@ -201,7 +201,20 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     onPresent: (env) => emitOp(env.op),
   });
   const forkCursors = createForkCursors();
-  const cursorTimeline = (): CursorTimeline => ({ rows: reducer.rows(), rowOf: reducer.rowOfEntity, firstRowOf: reducer.firstRowOfEntity });
+  const cursorTimeline = (): CursorTimeline => ({
+    rows: reducer.rows(),
+    rowOf: reducer.rowOfEntity,
+    firstRowOf: reducer.firstRowOfEntity,
+    lastRowOf: reducer.lastRowOfEntity,
+  });
+  /** The text of a user message row; v1 can stream one message as several rows. */
+  function promptTextOf(row: UserItem): string {
+    if (row.messageId === undefined) return row.text;
+    return reducer.rows()
+      .filter((item): item is UserItem => item.type === "user" && item.messageId === row.messageId)
+      .map((item) => item.text)
+      .join("");
+  }
   /** Some connection of this chat supported fork: the offer is a fact from then on. */
   let forkSeen = false;
   let forkInFlight: GenerationOwner | undefined;
@@ -424,14 +437,23 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
    * placed once, when its session is established. */
   function syncForkActions(replayDone = false): void {
     const owner = lc.current();
-    if (owner === undefined || !owns(owner) || (!replayDone && lc.restoreInFlight())) return;
-    const points = forkSupported(owner) ? forkPoints(owner) : undefined;
-    const rewinds = rewindPoints(owner);
+    const liveOwner = owner !== undefined
+      && owns(owner)
+      && owner.connection !== undefined
+      && owner.sessionId !== undefined
+      && lc.binding().state === "established"
+      ? owner
+      : undefined;
+    if (liveOwner !== undefined && !replayDone && lc.restoreInFlight()) return;
+    const points = liveOwner !== undefined && forkSupported(liveOwner) ? forkPoints(liveOwner) : undefined;
+    const rewinds = liveOwner !== undefined ? rewindPoints(liveOwner) : undefined;
     for (const row of reducer.rows()) {
       if (row.type !== "user" && row.type !== "agent") continue;
       const op = reducer.setRowActions(row.id, {
         forkAction: points?.get(row.id)?.action,
-        rewind: rewinding() && rewindInFlight?.rowId === row.id ? "running" : rewinds.has(row.id) ? "offered" : undefined,
+        rewind: liveOwner !== undefined && rewinding() && rewindInFlight?.rowId === row.id
+          ? "running"
+          : rewinds?.has(row.id) ? "offered" : undefined,
       });
       if (op !== null) emitOp(op);
     }
@@ -615,8 +637,13 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   function sendCancel(owner: GenerationOwner): void {
     if (owner.sessionId === undefined || !owner.connection) return;
     chatDebug(deps, owner.identity, "session/cancel sent");
-    try { void owner.connection.peer.cancel(owner.sessionId); }
-    catch (error) { deps.log.error(`chatAggregate: session/cancel failed: ${String(error)}`); }
+    const reportFailure = (error: unknown): void => {
+      deps.log.error(`chatAggregate: session/cancel failed: ${redactAgentText(errorMessage(error))}`);
+    };
+    try {
+      const sent = owner.connection.peer.cancel(owner.sessionId);
+      void sent.catch(reportFailure);
+    } catch (error) { reportFailure(error); }
   }
   function trackAgentRequest<R>(owner: GenerationOwner, requestId: string | number, options: TrackOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R> {
     const key = trackerKeyFor(requestId, scope);
@@ -820,44 +847,46 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       }
     }
     const envelope = reducer.apply(update);
-    if (!envelope) return false;
+    if (envelope === null && !reducer.lastApplyDeferred()) return false;
     // Accepted progress observation — before any presentation
     // coalescing, guarded by the owning generation and turn token.
     const signal = classifyProgress(update);
     if (signal !== undefined) {
       watchdog?.progress({ generation: owner.identity.generation, turnToken }, signal);
     }
-    // Meta/usage envelopes are per-chat aggregate fields — they
-    // consume the reducer's rev space but never emit a timeline op.
-    if (envelope.op.kind === "usage") {
-      // The op carries patches; the aggregate owns the previous values.
-      const usage = resolveUsage(latestUsage, envelope.op);
-      latestUsage = usage;
-      deps.onSessionInfo?.({ usage });
-      return true;
-    }
-    if (envelope.op.kind === "meta") {
-      if (envelope.op.title !== undefined) sessionTitle = envelope.op.title;
-      if (envelope.op.updatedAt !== undefined) sessionUpdatedAt = envelope.op.updatedAt;
-      deps.onSessionInfo?.({
-        ...(envelope.op.title !== undefined ? { title: envelope.op.title } : {}),
-        ...(envelope.op.updatedAt !== undefined ? { updatedAt: envelope.op.updatedAt } : {}),
-      });
-      return true;
-    }
-    // Options/commands meta — aggregate fields, never timeline rows.
-    if (envelope.op.kind === "commands") {
-      sessionOptionsCache.applyCommandsOp(envelope.op);
-      return true;
-    }
-    if (envelope.op.kind === "options") {
-      sessionOptionsCache.applyOptionsOp(envelope.op);
-      return true;
+    if (envelope !== null) {
+      // Meta/usage envelopes are per-chat aggregate fields — they
+      // consume the reducer's rev space but never emit a timeline op.
+      if (envelope.op.kind === "usage") {
+        // The op carries patches; the aggregate owns the previous values.
+        const usage = resolveUsage(latestUsage, envelope.op);
+        latestUsage = usage;
+        deps.onSessionInfo?.({ usage });
+        return true;
+      }
+      if (envelope.op.kind === "meta") {
+        if (envelope.op.title !== undefined) sessionTitle = envelope.op.title;
+        if (envelope.op.updatedAt !== undefined) sessionUpdatedAt = envelope.op.updatedAt;
+        deps.onSessionInfo?.({
+          ...(envelope.op.title !== undefined ? { title: envelope.op.title } : {}),
+          ...(envelope.op.updatedAt !== undefined ? { updatedAt: envelope.op.updatedAt } : {}),
+        });
+        return true;
+      }
+      // Options/commands meta — aggregate fields, never timeline rows.
+      if (envelope.op.kind === "commands") {
+        sessionOptionsCache.applyCommandsOp(envelope.op);
+        return true;
+      }
+      if (envelope.op.kind === "options") {
+        sessionOptionsCache.applyOptionsOp(envelope.op);
+        return true;
+      }
     }
     // An accepted timeline update is observed activity; a load/resume
     // replay reaches this same seam but is history, not activity.
     observeActivity();
-    emitOp(envelope.op);
+    if (envelope !== null) emitOp(envelope.op);
     // Output never changes what the background list shows.
     if (!isNormalizedUpdate(update) || update.kind !== "terminalChunk") syncBackground();
     return true;
@@ -1141,6 +1170,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       syncForkActions(true);
       titleSync.flush();
     },
+    syncForkActions: () => syncForkActions(),
     beginCursorReplay: () => forkCursors.beginReplay(),
     forkOffered,
     account: () => account.view(),
@@ -1287,7 +1317,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       if (rowId === undefined && forkOffered() !== true) return { ok: false, reason: "the agent is still working" };
       const cursorId = point?.cursorId ?? (rowId === undefined ? forkCursors.endCursor(cursorTimeline()) : undefined);
       const row = point?.action === "edit" ? reducer.rows().find((item) => item.id === rowId) : undefined;
-      const promptText = row?.type === "user" ? row.text : undefined;
+      const promptText = row?.type === "user" ? promptTextOf(row) : undefined;
       const { peer } = owner.connection;
       forkInFlight = owner;
       try {
@@ -1324,14 +1354,20 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         return { ok: false, reason: "this chat has no live session" };
       }
       if (rewinding()) return { ok: false, reason: "this chat is already going back to an earlier message" };
+      if (forkInFlight !== undefined && owns(forkInFlight)) {
+        return { ok: false, reason: "a fork of this chat is already being created" };
+      }
       if (lc.restoreInFlight()) return { ok: false, reason: "the conversation is still loading" };
+      if (owner.operation !== undefined && lc.turn().phase === "idle") {
+        return { ok: false, reason: "another operation is in progress" };
+      }
       // The offer is re-read here; the click is never the authority.
       const cursorId = rewindPoints(owner).get(rowId)?.cursorId;
       const row = reducer.rows().find((item) => item.id === rowId);
       if (cursorId === undefined || row?.type !== "user") {
         return { ok: false, reason: "the agent no longer offers this" };
       }
-      const promptText = row.text;
+      const promptText = promptTextOf(row);
       const inFlight = { owner, rowId };
       rewindInFlight = inFlight;
       try {

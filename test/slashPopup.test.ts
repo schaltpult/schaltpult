@@ -65,6 +65,26 @@ describe("slash popup", () => {
     assert.equal(popup(r), undefined, "closed once arguments are typed (space after the name)");
   });
 
+  it("ranks exact name, then name prefix, then substring, in agent order within each rank", () => {
+    const r = renderer(false);
+    chat(r, [
+      { name: "pr-review", description: "PR review" },
+      { name: "reviews", description: "List reviews" },
+      { name: "review", description: "Run review" },
+      { name: "preview", description: "Preview" },
+      { name: "code-review", description: "Code review" },
+    ]);
+    const el = type(r, "/review");
+    const ranked = ["/review", "/reviews", "/pr-review", "/preview", "/code-review"];
+    const names = () => rows(r).map((row) => row.querySelector(".slash-name")!.textContent);
+    assert.deepEqual(names(), ranked, "exact match first, then prefix matches, then the rest");
+    type(r, "/REVIEW");
+    assert.deepEqual(names(), ranked, "ranking uses the same case-insensitive match");
+    el.dispatch("keydown", { key: "Enter" });
+    assert.ok(r.sent.some((m) => m.command === "chat/send" && m.text === "/review"),
+      "Enter sends the exact match, not the earlier substring match");
+  });
+
   it("bare '/' lists every command; completion still uses the full name", () => {
     const r = renderer(false);
     chat(r);

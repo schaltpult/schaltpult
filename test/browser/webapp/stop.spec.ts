@@ -7,7 +7,8 @@
 import { expect } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat as openChatShared, openProject } from "./support/openChat";
+import { openChat as openChatShared, openProject, launchSmokeRoot } from "./support/openChat";
+import { sentFrames } from "./support/frames";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 
@@ -125,6 +126,47 @@ test("retained work stays recoverable after starting a new conversation", async 
     // The retired chat is gone: no viewport report for it may reach the
     // authority gate as an "unknown chat".
     expect(ctx.server.stderr().filter(line => line.includes("refused command"))).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await ctx.dispose(); }
+});
+
+test("switching chats withdraws the stop card with one keep for its chat", async ({ page }) => {
+  test.setTimeout(90_000);
+  const ctx = await smokeServer();
+  const frames = sentFrames<{ command?: string; chatId?: string }>(page);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  try {
+    await openChat(page, ctx);
+    const cards = page.locator("#running-region .card");
+    await expect(cards.first().locator(".card-state")).toHaveText("Ready", { timeout: 20_000 });
+    await launchSmokeRoot(page, 2);
+    await expect(cards).toHaveCount(2);
+    const chatIds = await cards.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.chatId ?? ""));
+    const firstChat = chatIds[0]!;
+    const secondChat = chatIds[1]!;
+    await cards.nth(1).locator(".card-main").click();
+    await expect(page.locator("#app .selected[data-chat-id]")).toHaveAttribute("data-chat-id", secondChat);
+
+    await composer(page).fill("draft in chat two");
+    await page.locator("#stop-chat").click();
+    await expect(page.locator("#stop-decision")).toBeVisible();
+
+    // Presenting the same chat again keeps the card and sends no keep.
+    await cards.nth(1).locator(".card-main").click();
+    await page.waitForTimeout(300);
+    await expect(page.locator("#stop-decision")).toBeVisible();
+    expect(frames.filter(frame => frame.command === "chat/close-keep")).toHaveLength(0);
+
+    // Presenting another chat withdraws the card with one keep for chat two.
+    await cards.nth(0).locator(".card-main").click();
+    await expect(page.locator("#app .selected[data-chat-id]")).toHaveAttribute("data-chat-id", firstChat);
+    await expect(page.locator("#stop-decision")).toBeHidden();
+    await expect.poll(() => frames.filter(frame => frame.command === "chat/close-keep").length).toBe(1);
+    expect(frames.filter(frame => frame.command === "chat/close-keep")[0]!.chatId).toBe(secondChat);
+    await cards.nth(0).locator(".card-main").click();
+    await page.waitForTimeout(300);
+    expect(frames.filter(frame => frame.command === "chat/close-keep")).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

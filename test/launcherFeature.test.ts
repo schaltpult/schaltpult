@@ -109,7 +109,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     launcher.mount();
     assert.deepEqual(region.children.map(idOf), [
       "launcher-heading", "", "", "launcher-agents", "launcher-agent", "",
-      "", "", "launcher-directory", "launcher-directory-note", "", "launcher-first-message",
+      "", "", "launcher-directory-note", "", "launcher-first-message",
       "launcher-status", "",
     ]);
     assert.equal(region.children[0]!.textContent, "New conversation");
@@ -119,7 +119,20 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.deepEqual(actions?.children.map(idOf), ["launcher-start", "launcher-cancel", "launcher-extra"]);
     const labels = region.children.filter(el => el.tag === "label");
     assert.deepEqual(labels.map(el => (el as Element & { htmlFor?: string }).htmlFor),
-      ["launcher-agent", "launcher-directory", "launcher-first-message"]);
+      ["launcher-agent", "launcher-first-message"]);
+  });
+
+  it("shows the working directory as plain text without a change control", () => {
+    const { launcher, region, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
+    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    launcher.mount();
+    launcher.open();
+    launcher.applyCatalog("p1", [{ name: "alpha", agentDefinition: { command: "/bin/a", displayName: "Alpha" } }]);
+    const chip = region.find(el => el.dataset.role === "launcher-directory-chip")!;
+    assert.equal(chip.querySelector("button"), undefined, "no Change control");
+    assert.equal(chip.querySelector("input"), undefined, "no hidden directory field");
+    assert.equal(region.find(el => el.id === "launcher-directory"), undefined);
+    assert.equal(chip.querySelector(".launcher-directory-chip-path")?.textContent, "/work/p1");
   });
 
   it("opens the Projects drawer instead of the launcher without a bound project", () => {
@@ -187,7 +200,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(launcher.isStarting(), true);
   });
 
-  it("starts from Enter on a focused card or the directory field", () => {
+  it("starts from Enter on a focused card and from the Start button", () => {
     const { launcher, region, posts, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
     setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
     launcher.mount();
@@ -200,12 +213,11 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(posts.at(-1)?.command, "welcome/click");
     assert.equal(posts.at(-1)?.name, "alpha");
 
-    // A fresh open: Enter on the directory field starts the same way.
+    // A fresh open: the Start button takes the same path.
     launcher.setStarting(false);
     launcher.open();
     launcher.applyCatalog("p1", catalog);
-    const directory = region.find(el => el.id === "launcher-directory")!;
-    directory.dispatch("keydown", { key: "Enter" });
+    region.find(el => el.id === "launcher-start")!.click();
     assert.equal(posts.at(-1)?.command, "welcome/click");
     assert.equal(posts.at(-1)?.name, "alpha");
   });
@@ -332,9 +344,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(status.textContent, "Connection lost — start again.");
     assert.equal(status.dataset.result, "refused");
 
-    // The directory field and the Start button take the same single path.
-    const directory = region.find(el => el.id === "launcher-directory")!;
-    directory.dispatch("keydown", { key: "Enter" });
+    // The Start button takes the same single path.
     region.find(el => el.id === "launcher-start")!.click();
     assert.equal(posts.some(post => post.command === "welcome/click"), false);
 
@@ -382,6 +392,36 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     launcher.conversationPresented("old-chat", startId);
     launcher.conversationPresented("any-chat", startId);
     assert.deepEqual(posts, [], "the released start never sends later");
+  });
+
+  it("keeps the pending first message when the launcher is reopened during its start", () => {
+    const { launcher, region, posts, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
+    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    launcher.mount();
+    launcher.open();
+    launcher.applyCatalog("p1", [{ name: "alpha", agentDefinition: { command: "/bin/a", displayName: "Alpha" } }]);
+    const textarea = region.find(el => el.id === "launcher-first-message")!;
+    textarea.value = "first prompt";
+    textarea.dispatch("keydown", { key: "Enter" });
+    assert.equal(posts.at(-1)?.command, "welcome/click");
+    const startId = String(posts.at(-1)?.startId);
+    posts.length = 0;
+
+    // Reopening during the start leaves the field empty and sends nothing new.
+    launcher.open();
+    assert.equal(region.find(el => el.id === "launcher-first-message")!.value, "", "the pending text is not offered again");
+    assert.equal(posts.length, 0, "reopening sends nothing");
+    // The reopened launcher cannot start the pending text a second time.
+    region.find(el => el.id === "launcher-start")!.click();
+    assert.equal(posts.length, 0);
+
+    // The chat that the original start creates still receives it exactly once.
+    launcher.conversationPresented("new-chat", startId);
+    assert.equal(posts.at(-1)?.command, "chat/send");
+    assert.equal(posts.at(-1)?.chatId, "new-chat");
+    assert.equal(posts.at(-1)?.text, "first prompt");
+    launcher.conversationPresented("new-chat", startId);
+    assert.equal(posts.filter(post => post.command === "chat/send").length, 1, "sent once");
   });
 
   it("clearing the pending prompt also drops the pending start", () => {

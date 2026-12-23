@@ -388,6 +388,8 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
       // Local view state, no command, no host call.
       st.expanded = !st.expanded;
       applyExpanded(st);
+      const index = order.indexOf(st.row.itemId);
+      if (index >= 0) updateNames(st, index + 1, order.length);
     });
     recover.addEventListener("click", () => recoverRow(st));
     discard.addEventListener("click", () => requestDiscard(st));
@@ -601,6 +603,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
     st.mode = "actions";
     st.actions.hidden = false;
     st.replace.removeAttribute("aria-busy");
+    st.append.removeAttribute("aria-busy");
     releaseEscape(st);
     setBusy(st, false);
     if (announceCancel) {
@@ -664,6 +667,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
     setBusy(st, false);
     if (st.mode === "conflict") {
       st.replace.removeAttribute("aria-busy");
+      st.append.removeAttribute("aria-busy");
       st.replace.focus();
     } else {
       st.recover.focus();

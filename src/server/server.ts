@@ -195,6 +195,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   // and the runtime's OWN consent store (the tuple).
   const projects = createProjectRuntimes(catalog, {
     runtimeId,
+    messages: messageCenters,
     catalogFor: projectId => agentDefinitions.forSpawn(projectId),
     consent: projectId => consent.store(projectId),
     documentsFor: projectId => historyDocuments.forProject(projectId),

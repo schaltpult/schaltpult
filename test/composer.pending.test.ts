@@ -943,3 +943,52 @@ describe("composer busy-send default (queue-steer stage 3)", () => {
     });
   }
 });
+
+describe("shared composer input-less slash commands", () => {
+  function mountWithCommand(): Mounted {
+    const mounted = mountChat({ sharedQueue: true });
+    mounted.update({
+      t: "session-meta",
+      chatId: "c",
+      bannerTitle: "demo-agent",
+      usage: null,
+      availableCommands: [{ name: "run", description: "Run it" }],
+    });
+    mounted.update({
+      t: "chat-attachments",
+      chatId: "c",
+      supported: true,
+      attachments: [{ id: "a1", name: "shot.png", image: true }],
+    });
+    return mounted;
+  }
+
+  it("a refused popup command keeps its text and attached chips in the composer", () => {
+    const mounted = mountWithCommand();
+    const input = inputOf(mounted.root);
+    type(input, "/r");
+    assert.ok(findRole(mounted.root, "slash-popup"), "popup opens for the typed command");
+    enter(input);
+    const sends = frames(mounted, "chat/send");
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0]!.text, "/run", "the whole command is sent");
+    assert.equal(sends[0]!.attachmentIds, undefined, "a text-only command sends no attachments");
+    assert.equal(input.value, "/run", "the command stays in the composer while pending");
+    assert.equal(composerEl(mounted.root).dataset.submission, "pending");
+    mounted.update({ t: "submission-state", chatId: "c", state: "refused" });
+    assert.equal(input.value, "/run", "the refused command is kept like a refused prompt");
+    assert.equal(composerEl(mounted.root).dataset.submission, undefined);
+    assert.ok(findRole(mounted.root, "attachment-row"), "attached chips stay attached");
+    assert.equal(frames(mounted, "chat/draft").at(-1)?.text, "/run", "the host draft matches the kept text");
+  });
+
+  it("an accepted popup command clears its text and keeps attached chips", () => {
+    const mounted = mountWithCommand();
+    const input = inputOf(mounted.root);
+    type(input, "/r");
+    enter(input);
+    mounted.update({ t: "submission-state", chatId: "c", state: "accepted" });
+    assert.equal(input.value, "", "accepted clears the command text");
+    assert.ok(findRole(mounted.root, "attachment-row"), "attached chips stay attached");
+  });
+});

@@ -196,6 +196,11 @@ export function createStopResume(ctx: StopResumeCtx) {
     if (!runtime.beginLaunch(entry.name)) {
       log.warn(`channel: launch refused — ${entry.name} is already starting in this project`);
       send(noticeFrame("launch.already-starting", { agent: entry.agentDefinition.displayName ?? entry.name }));
+      if (conn.view === "consent") {
+        conn.view = "welcome";
+        setSurface({ kind: "launcher" });
+        postWelcome();
+      }
       return;
     }
     conn.view = "transitioning";
@@ -265,13 +270,13 @@ export function createStopResume(ctx: StopResumeCtx) {
     switch (outcome.kind) {
       case "unknown-chat":
         log.warn("channel: stop for an unknown or already retired chat");
-        conn.stopFlow = finishStop();
+        conn.stopFlow = finishStop(conn.stopFlow, chatId);
         return;
       case "stale":
         // The confirmation the client just hid is no longer pending (another
         // tab chose Keep, or the decision was consumed). Say so explicitly so
         // the conversation's still-running state never goes unannounced.
-        conn.stopFlow = finishStop();
+        conn.stopFlow = finishStop(conn.stopFlow, chatId);
         send({ t: "stop/decision-expired", chatId });
         publishRoots();
         return;
@@ -287,7 +292,7 @@ export function createStopResume(ctx: StopResumeCtx) {
         // Only the tab still showing this root moves; a
         // newer selection (or another connection) is never overridden.
         const order = stopOrderOf(conn.stopFlow) ?? [];
-        conn.stopFlow = finishStop();
+        conn.stopFlow = finishStop(conn.stopFlow, chatId);
         if (conn.focusedChatId !== chatId) return;
         const stoppedLabel = conn.rootsPresentation?.titleOf(chatId)
           ?? (conn.context?.surface.kind === "chat" && conn.context.surface.chatId === chatId ? conn.context.surface.title : undefined);
@@ -337,7 +342,7 @@ export function createStopResume(ctx: StopResumeCtx) {
         return;
       }
       case "unconfirmed": {
-        conn.stopFlow = finishStop();
+        conn.stopFlow = finishStop(conn.stopFlow, chatId);
         // Truthful: the process may still be running; ownership stays tracked.
         send({ t: "stop/unconfirmed", chatId, reason: outcome.reason });
         // 4G: the same catalog sentence the VS Code panel raises on a failed

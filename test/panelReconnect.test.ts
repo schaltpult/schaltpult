@@ -3,10 +3,11 @@
 // consent flow for the current definition and resumes the same action.
 
 import assert from "node:assert/strict";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { flushTwice, loadHostPanel, startChat, waitFor, type HostHarness } from "./support/panelHostHarness.js";
+import { activateChat, flushTwice, loadHostPanel, startChat, waitFor, type HostHarness } from "./support/panelHostHarness.js";
 
 const LOAD_CAPS = { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true } };
 
@@ -200,6 +201,69 @@ describe("VS Code chat/reconnect restores the same chat", () => {
       assert.equal(mock.received.sessionNew.length, 1, "no new session was created");
       assert.deepEqual(mock.received.load.map((p) => p.sessionId), ["s1"]);
       assert.deepEqual(noticePosts(h), [], "no error notice after consent");
+    } finally {
+      await dispose(h);
+    }
+  });
+
+  it("keeps the chat in the registry when the reconnect's initialize fails, then restores the same session", async () => {
+    let initializes = 0;
+    const h = loadHostPanel(() => ({
+      initializeFn: () => {
+        initializes += 1;
+        if (initializes === 2) throw new RequestError(-32603, "initialize boom");
+        return LOAD_CAPS;
+      },
+    }));
+    try {
+      const chatId = await startChat(h);
+      await h.receive({ command: "chat/send", chatId, text: "hello" });
+      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await h.receive({ command: "chat/draft", chatId, text: "kept draft" });
+      const mock = h.toolsFor(chatId).mock;
+      const newSessions = mock.received.sessionNew.length;
+      await crashChat(h, chatId);
+
+      await h.receive({ command: "chat/reconnect", chatId });
+      const notice = await waitFor(() => noticePosts(h).find((post) => post.code === "recovery.reconnect-failed"));
+      await flushTwice();
+      assert.equal(notice.chatId, chatId);
+      assert.equal(notice.tone, "error");
+      assert.equal(h.registry.all().length, 1, "the chat stays in the registry");
+      const kept = h.registry.get(chatId)!;
+      assert.equal(kept.chat.state().lifecycle.phase, "crashed", "the chat rests in the Reconnect state");
+      assert.equal(kept.chat.state().binding.state, "established");
+      const users = kept.chat.snapshot().items
+        .filter((item) => item.type === "user")
+        .map((item) => (item as { text: string }).text);
+      assert.deepEqual(users, ["hello"], "the transcript is kept");
+      assert.ok(
+        kept.chat.snapshot().items.some((item) => item.type === "crash" && item.text === "initialize boom"),
+        "the failed reconnect lands on the crash/Reconnect row",
+      );
+      await activateChat(h, chatId);
+      const view = [...h.posts].reverse().find(
+        (post) => post.t === "view" && post.view === "show-chat" && post.chatId === chatId,
+      ) as { draft?: string | null } | undefined;
+      assert.equal(view?.draft, "kept draft", "the draft is kept");
+
+      await h.receive({ command: "chat/reconnect", chatId });
+      const entry = await waitFor(() => {
+        const all = h.registry.all();
+        return all.length === 1 && all[0]!.chat.state().lifecycle.phase === "ready"
+          ? all[0]!
+          : undefined;
+      });
+      await flushTwice();
+      assert.equal(entry.chatId, chatId, "the same chat was kept");
+      assert.equal(entry.chat.state().sessionId, "s1", "the original session was restored");
+      assert.deepEqual(mock.received.load.map((params) => params.sessionId), ["s1"]);
+      assert.equal(mock.received.sessionNew.length, newSessions, "no new session was created");
+      assert.equal(
+        noticePosts(h).filter((post) => post.code === "recovery.reconnect-failed").length,
+        1,
+        "the failed reconnect notice was shown once",
+      );
     } finally {
       await dispose(h);
     }

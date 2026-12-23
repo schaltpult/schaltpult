@@ -209,6 +209,43 @@ describe("elicitation form", () => {
     assert.deepEqual(validateFormAnswer(fields, [], { toString: "kept" }), { ok: true, values: { toString: "kept" } });
   });
 
+  it("F26: an absent required checkbox validates as false, an optional untouched checkbox stays absent", () => {
+    const { fields, required } = parseElicitationSchema({
+      type: "object",
+      properties: {
+        accept: { type: "boolean", title: "Accept" },
+        notify: { type: "boolean", title: "Notify" },
+      },
+      required: ["accept"],
+    });
+    assert.deepEqual(validateFormAnswer(fields, required, {}), { ok: true, values: { accept: false } });
+    assert.deepEqual(validateFormAnswer(fields, [], {}), { ok: true, values: {} },
+      "an optional untouched checkbox stays absent");
+    assert.equal(validateFormAnswer(fields, required, { accept: null }).ok, false, "only undefined is absent");
+    assert.equal(validateFormAnswer(fields, required, { accept: "" }).ok, false, "only undefined is absent");
+  });
+
+  it("question lists: keeps the 100-option cap and carries the declared total for the notice", () => {
+    const values = Array.from({ length: 240 }, (_, i) => `v${i}`);
+    const entries = Array.from({ length: 240 }, (_, i) => ({ const: `c${i}`, title: `Choice ${i}` }));
+    const { fields } = parseElicitationSchema({
+      type: "object",
+      properties: {
+        pick: { type: "string", enum: values },
+        choose: { type: "string", oneOf: entries },
+        any: { type: "string", anyOf: entries },
+        tags: { type: "array", items: { type: "string", enum: values } },
+        small: { type: "string", enum: ["a", "b"] },
+      },
+    });
+    const byName = Object.fromEntries(fields.map((f) => [f.name, f]));
+    for (const name of ["pick", "choose", "any", "tags"]) {
+      assert.equal(byName[name]!.options?.length, 100, `${name} keeps the 100 cap`);
+      assert.equal(byName[name]!.optionsTotal, 240, `${name} carries the declared total`);
+    }
+    assert.equal(byName.small!.optionsTotal, 2, "an under-cap list carries its own total");
+  });
+
   it("classifies one-step vs two-step per D-08: ≤3 fields OR all boolean/enum → one step", () => {
     const three = FORM_FIELDS.slice(0, 3);
     assert.equal(isTwoStepForm(three), false, "3 fields → one step");
@@ -303,6 +340,53 @@ describe("elicitation form", () => {
       r.sent.filter((m) => m.command === "chat/elicitation-answer"),
       [{ command: "chat/elicitation-answer", chatId: "c", interactionId: "i1", action: "accept", content: { name: " Ada ", ok: true } }],
     );
+  });
+
+  it("F26: a required checkbox left unticked sends without a client-side is-required stop", () => {
+    const r = renderer();
+    const fields = [
+      { name: "accept", label: "Accept", control: "checkbox", required: true },
+      { name: "notify", label: "Notify", control: "checkbox", required: false },
+    ] as unknown as Field[];
+    pushElicitations(r, [{
+      kind: "elicitation", interactionId: "i1", mode: "form", message: "Agree?",
+      fields, required: ["accept"],
+    }]);
+    const card = fieldCard(r)!;
+    card.querySelectorAll("button").find((b) => b.textContent === "Send")!.click();
+    const answers = r.sent.filter((m) => m.command === "chat/elicitation-answer");
+    assert.equal(answers.length, 1, "the form reaches the answer intent");
+    assert.deepEqual(answers[0], {
+      command: "chat/elicitation-answer", chatId: "c", interactionId: "i1", action: "accept",
+    });
+    assert.ok(!textOf(fieldCard(r)!).includes("is required."), "no inline required error");
+  });
+
+  it("question lists: capped option lists show the first-100-of-total notice in the form", () => {
+    const r = renderer();
+    const values = Array.from({ length: 240 }, (_, i) => `v${i}`);
+    const parsed = parseElicitationSchema({
+      type: "object",
+      properties: {
+        pick: { type: "string", title: "Pick", enum: values },
+        tags: { type: "array", title: "Tags", items: { type: "string", enum: values } },
+        small: { type: "string", title: "Small", enum: ["a", "b"] },
+      },
+    });
+    pushElicitations(r, [{
+      kind: "elicitation", interactionId: "i1", mode: "form", message: "Many?",
+      fields: parsed.fields, required: parsed.required,
+    }]);
+    const card = fieldCard(r)!;
+    const fieldsets = card.querySelectorAll("fieldset");
+    assert.equal(fieldsets.length, 3);
+    for (const fs of fieldsets.slice(0, 2)) {
+      assert.equal(fs.querySelectorAll("input").length, 100, "only the first 100 options render");
+      const notice = fs.querySelector(".welcome-hint");
+      assert.ok(notice, "capped list shows a hint-styled notice");
+      assert.equal(textOf(notice!), "Showing the first 100 of 240 options.");
+    }
+    assert.equal(fieldsets[2]!.querySelector(".welcome-hint"), undefined, "under-cap list has no notice");
   });
 
   it("CR-02 mirror: the local validator enforces the host-only constraints (20k text cap, multi minItems)", () => {

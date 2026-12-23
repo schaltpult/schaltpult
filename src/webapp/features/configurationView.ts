@@ -4,7 +4,7 @@
 
 import type { AgentProtocol } from "../../domain/agentProtocol.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
-import { agentDefinitionToManagementForm } from "../../discovery/agentConfig.js";
+import { agentDefinitionToManagementForm, type ManagementFormValues } from "../../discovery/agentConfig.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
 import { SCOPE_LABELS } from "../scopeLabels.js";
 import type { ViewSessionState } from "../viewSessionState.js";
@@ -80,6 +80,7 @@ export type ConfigurationViewDeps = {
   readonly configurationName: HTMLInputElement;
   readonly configurationDisplayName: HTMLInputElement;
   readonly configurationCommand: HTMLInputElement;
+  readonly configurationProtocol: HTMLSelectElement;
   readonly configurationScope: HTMLSelectElement;
   readonly configurationRemoval: HTMLElement;
   readonly configurationList: HTMLUListElement;
@@ -102,6 +103,7 @@ export type ConfigurationViewDeps = {
 };
 
 export type ConfigurationView = {
+  applyFormValues(values: ManagementFormValues, agentName: string): void;
   renderEnvRows(env: Record<string, string>): void;
   appendEnvRow(key: string, value: string): void;
   renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void;
@@ -118,7 +120,7 @@ export type ConfigurationView = {
 export function createConfigurationView(deps: ConfigurationViewDeps): ConfigurationView {
   const {
     ctx, state, configurationEnv, configurationNotice, configurationConflict, configurationName,
-    configurationDisplayName, configurationCommand, configurationScope, configurationRemoval, configurationList,
+    configurationDisplayName, configurationCommand, configurationProtocol, configurationScope, configurationRemoval, configurationList,
     configurationEmpty, configurationStoreNotice, configurationHiddenOptions, configurationHiddenOptionsExtra,
     argsEditor, useCurrentConfigurationValue, submitConfiguration,
     setConfigurationStatus, hideConfigurationConflict, hideConfigurationNotice, updateConfigurationPreview,
@@ -171,6 +173,16 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     for (const [key, value] of Object.entries(env)) appendEnvRow(key, value);
   }
 
+  /** The one structured-field writer shared by applyEntryToForm and the conflict card's Use current. */
+  function applyFormValues(values: ManagementFormValues, agentName: string): void {
+    configurationDisplayName.value = values.displayName;
+    configurationCommand.value = values.command;
+    configurationProtocol.value = values.protocol;
+    argsEditor.update(values.args);
+    renderEnvRows(values.env);
+    renderHiddenOptions(agentName, values.hiddenOptions);
+  }
+
   function appendEnvRow(key: string, value: string): void {
     if (state.configurationDraft === undefined) return;
     const row = document.createElement("div");
@@ -197,6 +209,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       state.configurationDraft.envRows = state.configurationDraft.envRows.filter(candidate => candidate.row !== row);
       state.configurationDraft.dirty = true;
       row.remove();
+      updateConfigurationPreview();
     });
     row.append(keyInput, valueInput, remove);
     configurationEnv.append(row);
@@ -255,12 +268,9 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       }
       const values = agentDefinitionToManagementForm(current);
       if (!values.ok) { setConfigurationStatus(`Refused: ${values.error}`, "refused"); return; }
-      configurationName.value = state.configurationDraft!.editingName ?? configurationName.value;
-      configurationDisplayName.value = values.values.displayName;
-      configurationCommand.value = values.values.command;
-      argsEditor.update(values.values.args);
-      renderEnvRows(values.values.env);
-      renderHiddenOptions(state.configurationDraft!.editingName ?? configurationName.value, values.values.hiddenOptions);
+      const agentName = state.configurationDraft!.editingName ?? configurationName.value;
+      configurationName.value = agentName;
+      applyFormValues(values.values, agentName);
       configurationScope.value = rejected.scope === "project" ? "project" : "global";
       state.configurationDraft!.revisions = {
         global: rejected.scope === "global" && typeof rejected.entryRevision === "string" ? rejected.entryRevision : state.configurationDraft!.revisions.global,
@@ -513,6 +523,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
   }
 
   return {
+    applyFormValues,
     renderEnvRows,
     appendEnvRow,
     renderHiddenOptions,

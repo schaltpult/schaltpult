@@ -166,8 +166,9 @@ function resolveDefiningScope(
  * target scope's own inspected object would clobber sibling agent definitions.
  * Stored `env`/`protocol` to preserve come from the edited key's defining scope
  * (target scope when it defines the key, else per-key precedence
- * folder → workspace → user). `opts.deleteOldKey` folds a rename into the same
- * single write.
+ * folder → workspace → user). `opts.deleteOldKey` folds a rename into one write
+ * in the scope that defines the old key (falling back to the write target when
+ * no scope defines it).
  */
 export function planAgentWrite(
   inspection: InspectLike<unknown>,
@@ -176,8 +177,11 @@ export function planAgentWrite(
   log: Log = noopLog,
   opts?: { deleteOldKey?: string },
 ): { target: WriteTarget["target"]; merged: Record<string, AgentDefinition> } {
-  const { target } = resolveWriteTarget(inspection);
-  const base = scopeObject(inspection);
+  const renameTarget = opts?.deleteOldKey !== undefined
+    ? resolveDefiningScope(inspection, opts.deleteOldKey)
+    : undefined;
+  const target = renameTarget ?? resolveWriteTarget(inspection).target;
+  const base = renameTarget !== undefined ? scopeObjectFor(inspection, renameTarget) : scopeObject(inspection);
   if (inspection !== undefined && base === undefined) {
     log.warn(`agentConfig: target scope for "${name}" has a non-object schaltpult.agents value; starting fresh`);
   }

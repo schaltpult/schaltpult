@@ -9,6 +9,7 @@
 import type { DiscoveryTarget } from "../discovery/discoveryIdentity.js";
 import { sameDiscoveryTarget } from "../discovery/discoveryIdentity.js";
 import { terminalLaunchReview, type ConfirmTerminalLaunch } from "../connection/terminalLaunchReview.js";
+import { messageText } from "../messages/catalog.js";
 import type { Log } from "../util/log.js";
 
 /** Advertised-method view (mirrors connection.AuthMethodView shape). */
@@ -85,6 +86,8 @@ export type DiscoveryAuthDeps = {
   captureShellEnv(): NodeJS.ProcessEnv;
   /** Asks before a terminal method that adds arguments or variables runs. */
   confirmLaunch?: ConfirmTerminalLaunch;
+  /** User-visible feedback for one setup failure; the host picks the surface. */
+  notify?(text: string): void;
   /** Flow-card/tree updates: fired on create/state change/retire (undefined). */
   onFlowChange?(
     target: DiscoveryTarget,
@@ -195,6 +198,7 @@ export function createDiscoveryAuthController(deps: DiscoveryAuthDeps, host: Dis
       });
     } catch (error) {
       deps.log.error(`discoveryAuth: could not start sign-in terminal: ${String(error)}`);
+      deps.notify?.(messageText("auth.card", { state: "setup-failed" }));
       retireFlow(flow);
       return;
     }

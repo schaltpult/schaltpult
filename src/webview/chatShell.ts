@@ -87,6 +87,8 @@ function chatShell(
   mountJumpToLatest = true,
 ): void {
   const app = ctx.byId("app")!;
+  // A kept same-chat options view still has its panel in the old shell DOM.
+  ctx.viewState.session.optionsView?.close();
   // A same-chat re-presentation rebuilds the composer, and its draft may
   // predate what the user has typed since. Captured before the DOM goes.
   const composer = ctx.viewState.compose.handle;

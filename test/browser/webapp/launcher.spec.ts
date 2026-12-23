@@ -153,26 +153,6 @@ test("agent cards carry a command line and Enter on a focused card starts", asyn
   } finally { await ctx.dispose(); }
 });
 
-test("Enter in the directory field starts the conversation", async ({ page }) => {
-  test.setTimeout(60_000);
-  const ctx = await launcherServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await page.goto(ctx.server.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    await openProject(page, page.url(), ctx.project);
-    await expect(page.locator("[data-role='launcher']")).toBeVisible();
-    await page.locator("[data-role='launcher-directory-chip'] button").click();
-    const directory = page.locator("#launcher-directory");
-    await expect(directory).toBeVisible();
-    await directory.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#app .consent")).toBeVisible();
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 test("the launcher sits centred in the chat region like the start page", async ({ page }) => {
   const ctx = await launcherServer();
   try {

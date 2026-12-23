@@ -682,6 +682,90 @@ test("a stale save keeps mine beside the current value and resolves only through
   }
 });
 
+test("Use current on a stale save adopts every field including the protocol", async ({ page, context }) => {
+  const fixture = await managementServer();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
+  try {
+    await page.goto(fixture.server.url);
+    await selectProject(page, dir);
+    await openPanel(page);
+    const second = await context.newPage();
+    second.on("pageerror", error => errors.push(error.message));
+    await second.goto(fixture.server.url);
+    await second.locator("#projects-toggle").click();
+    await second.locator(`#recents li .open-recent`).first().click();
+    await expect(second.locator("#project-message")).toHaveAttribute("data-result", "selected");
+    await openPanel(second);
+
+    await openEditor(page, "globalagent");
+    await openEditor(second, "globalagent");
+    await page.locator("#configuration-display-name").fill("Global Two");
+    await page.locator("#configuration-command").fill("/bin/current");
+    await page.locator("#configuration-protocol").selectOption("v2");
+    await page.locator("#configuration-args [data-role='agent-args-add']").click();
+    await page.locator("#configuration-args textarea.arg-input").last().fill("--current");
+    await page.locator("#configuration-env .env-row [data-role='configuration-env-value']").fill("fresh");
+    await page.locator("#configuration-save").click();
+    await saved(page);
+
+    // The second tab's stale save shows the conflict with the current value.
+    await second.locator("#configuration-command").fill("/bin/mine");
+    await second.locator("#configuration-save").click();
+    await expect(second.locator("#configuration-status")).toHaveAttribute("data-result", "stale");
+    await expect(second.locator("#configuration-conflict")).toBeVisible();
+
+    await second.locator("[data-role='configuration-use-current']").click();
+    await expect(second.locator("#configuration-display-name")).toHaveValue("Global Two");
+    await expect(second.locator("#configuration-command")).toHaveValue("/bin/current");
+    await expect(second.locator("#configuration-protocol")).toHaveValue("v2");
+    await expect(second.locator("#configuration-args textarea.arg-input").last()).toHaveValue("--current");
+    await expect(second.locator("#configuration-env .env-row [data-role='configuration-env-value']")).toHaveValue("fresh");
+    await expect(second.locator("#configuration-preview")).toContainText("ACP v2");
+    await second.locator("#configuration-save").click();
+    await saved(second);
+
+    const stored = JSON.parse(await readFile(fixture.configPath, "utf8")) as Record<string, {
+      command: string;
+      displayName?: string;
+      protocol?: string;
+      args?: string[];
+      env?: Record<string, string>;
+    }>;
+    expect(stored.globalagent.command).toBe("/bin/current");
+    expect(stored.globalagent.displayName).toBe("Global Two");
+    expect(stored.globalagent.protocol).toBe("v2");
+    expect(stored.globalagent.args).toEqual(["--g", "--current"]);
+    expect(stored.globalagent.env).toEqual({ GLOBAL_KEY: "fresh" });
+    expect(errors).toEqual([]);
+  } finally {
+    await fixture.server.dispose();
+  }
+});
+
+test("removing an environment row refreshes the save preview", async ({ page }) => {
+  const fixture = await managementServer();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
+  try {
+    await page.goto(fixture.server.url);
+    await selectProject(page, dir);
+    await openPanel(page);
+    await openEditor(page, "globalagent");
+    const preview = page.locator("#configuration-preview");
+    await expect(preview).toContainText("1 environment value(s)");
+    await page.locator("#configuration-env [data-role='configuration-env-remove']").first().click();
+    await expect(page.locator("#configuration-env .env-row")).toHaveCount(0);
+    await expect(preview).not.toContainText("environment value(s)");
+    await expect(preview).toContainText("1 argument(s)");
+    expect(errors).toEqual([]);
+  } finally {
+    await fixture.server.dispose();
+  }
+});
+
 test("one project's save leaves another project's rows and open form untouched", async ({ page, context }) => {
   const fixture = await managementServer();
   const errors: string[] = [];

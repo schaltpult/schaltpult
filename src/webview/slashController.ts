@@ -46,6 +46,21 @@ let nextSlashId = 0;
 /** Only a bare command name is a prefix: any whitespace starts the arguments. */
 const isSlashPrefix = (value: string): boolean => /^\/\S*$/.test(value);
 
+/** Exact name, then name prefix, then substring; agent order within a rank. */
+function rankMatches(commands: SlashCommandLite[], query: string): SlashCommandLite[] {
+  const exact: SlashCommandLite[] = [];
+  const prefix: SlashCommandLite[] = [];
+  const rest: SlashCommandLite[] = [];
+  for (const cmd of commands) {
+    const name = cmd.name.toLowerCase();
+    if (!name.includes(query)) continue;
+    if (name === query) exact.push(cmd);
+    else if (name.startsWith(query)) prefix.push(cmd);
+    else rest.push(cmd);
+  }
+  return [...exact, ...prefix, ...rest];
+}
+
 export function createSlashController(opts: {
   chatId: string;
   getInput(): HTMLTextAreaElement | undefined;
@@ -177,7 +192,7 @@ export function createSlashController(opts: {
     }
     renderEmptyHint(false);
     const query = el.value.slice(1).toLowerCase();
-    rows = commands.filter((c) => c.name.toLowerCase().includes(query));
+    rows = rankMatches(commands, query);
     openOrRefresh();
   }
 
@@ -203,9 +218,7 @@ export function createSlashController(opts: {
         // Input-less command: sent immediately as ordinary prompt text —
         // no new send path.
         if (!(opts.canDirectSend?.() ?? true)) return; // keep the popup and the typed command
-        el.value = "";
         hint = null;
-        intents.draft("");
         intents.send(`/${cmd.name}`);
       }
     }

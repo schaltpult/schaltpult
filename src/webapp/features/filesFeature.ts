@@ -39,6 +39,10 @@ export type FilesFeature = {
   /** Resolve a `tool/open-location` intent from page-held records and open
    * the Files panel; an outside path shows the shipped refusal instead. */
   openLocation(message: Record<string, unknown>): boolean;
+  /** A dropped connection: forget in-flight listing requests. */
+  connectionLost(): void;
+  /** A live connection: retry the listings whose answers were lost. */
+  connectionRestored(): void;
 };
 
 export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
@@ -312,5 +316,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     noteFrame,
     forgetChat,
     openLocation,
+    connectionLost: () => filesView.connectionLost(),
+    connectionRestored: () => filesView.connectionRestored(),
   };
 }

@@ -1,0 +1,55 @@
+---
+title: ACP support
+description: Which Agent Client Protocol features Schaltpult supports in VS Code and the web app.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Schaltpult is an ACP client and speaks ACP v1 and v2 over stdio. Both hosts share the same chat, connection and history core; the table below condenses the project's full [feature matrix](https://github.com/schaltpult/schaltpult/blob/main/docs/ACP-FEATURE-MATRIX.md) into what you can observe in the app.
+
+<Aside type="note" title="What your agent supports matters">
+Every feature also needs the agent to implement it. **Yes** means Schaltpult implements the feature when the agent advertises it; **Partial** means it works with the caveat in the notes; **No** means it is not implemented. ACP v2 is still a preview specification.
+</Aside>
+
+| Area | Feature | VS Code | Web app | Notes |
+|---|---|---|---|---|
+| Connection | stdio transport, ACP v1 and v2 | Yes | Yes | Local child processes only; no HTTP/WebSocket or custom transport. |
+| Connection | Protocol auto-negotiation | Yes | Yes | `protocol: auto` probes v2 and falls back to v1 once. |
+| Connection | Shutdown and process cleanup | Yes | Yes | Closes the session when advertised, then ends the process tree. |
+| Connection | Request and turn cancellation | Yes | Yes | `session/cancel` and `$/cancel_request`; child work can be cancelled too. |
+| Sessions | New, load and resume sessions | Yes | Yes | Load replays history; resume keeps the agent's transcript. |
+| Sessions | Session list, folder filter and pagination | Yes | Yes | Live listing when advertised, with local history fallback. |
+| Sessions | Session rename | Yes | Yes | Sends `session/set_title` when advertised. |
+| Sessions | Session close | Yes | Yes | Capability-gated on v1; baseline on v2. |
+| Sessions | Session delete | No | No | Forgetting a history row removes local metadata only. |
+| Sessions | Session modes and config options | Yes | Yes | Modes on v1; config options including model, mode and thought level. |
+| Sessions | Boolean config options | Partial | Partial | Parsed on v2 but filtered out of the UI; not accepted on v1. |
+| Sessions | Additional directories and system prompt | No | No | Not sent or exposed. |
+| Client | MCP server configuration | No | No | Deliberately not provided; agents use their own MCP setup. |
+| Client | Filesystem and terminal methods | No | No | Deliberately not provided; no capability is advertised. |
+| Chat | Slash commands | Yes | Yes | Agent-advertised commands with text input hints. |
+| Chat | Streaming messages, thoughts, plans and tool calls | Yes | Yes | Shared timeline renderer; Markdown is sanitized and raw HTML dropped. |
+| Chat | Prompt queue and busy send | Yes | Yes | FIFO queue, Send now, and busy-send modes on v2. |
+| Chat | Prompt idempotency on v2 | Yes | Yes | The idempotency key survives queueing and retries; it is never sent on v1, and uncertain outcomes are not resent automatically. |
+| Chat | Fork chat, edit a prompt in a new chat, branch from a reply | Yes | Yes | Requires agent `session/fork`, announced cursor positions and a replay-capable session; attachments are not carried over. |
+| Chat | Go back to a prompt (`session/rewind`) | Yes | Yes | Requires agent `session/rewind` and cursor positions; asks first, and files changed since then stay as they are. |
+| Chat | Background task list | Yes | Yes | ACP v2: indicator and list with Stop where offered, card counts and a close warning. |
+| Chat | Usage and cost | Yes | Yes | Shown where the agent reports them. |
+| Chat | Session compaction | No | No | Compaction updates are not rendered. |
+| Chat | Draft features | No | No | Agent skills, prompt suggestions, token usage, quotas, session archive/status, custom providers, MCP over ACP and proxy chains are not implemented. |
+| Auth | Authentication methods | Yes | Yes | Agent-type and terminal-type methods; malformed descriptors are dropped. |
+| Auth | Terminal sign-in | Yes | Partial | VS Code runs the configured command in a terminal, showing added arguments and environment variables for approval first when there are any, then reconnects on exit 0. The web app shows manual instructions to copy, and offers Reconnect when the agent lists no usable method. |
+| Auth | Account status and sign-out | Yes | Yes | `auth/status` and updates; the View menu shows the account and offers sign-in or sign-out (sign-out asks first). |
+| Auth | Sign-in card before a failure | Yes | Yes | Offered when the agent reports you are signed out; no method starts by itself, and cancelling the card keeps the chat. |
+| Auth | Retry after sign-in | Yes | Yes | One guarded retry of a retained establishment; never a prompt replay. |
+| Auth | Credentials and account privacy | Yes | Yes | Sign-in environment values and account details stay out of logs; account details are removed from captured traffic. |
+| Permissions | Permission requests and auto-approval | Yes | Yes | Ask per request, or allow all with an audit card; a per-chat override is possible. |
+| Permissions | Form and URL elicitation | Yes | Yes | Native advertises both modes; the web app advertises configured modes (both by default). |
+| Tools | Tool calls, diffs and locations | Yes | Yes | v1 and v2 diffs, including v2 structured changes and patches. |
+| Tools | Agent-owned display terminal on v2 | Yes | Yes | Live terminal view on the tool row; ANSI stripped and no input. Client terminal streaming on v1 is not implemented. |
+| Content | Text, images, audio, embedded text and resource links | Yes | Yes | Gated by agent prompt capabilities; binary embedded resources are refused. |
+| Subagents | Subagent sessions and child view | Yes | Yes | Child transcripts, requests, cancellation and independent usage; closing the parent retires the tree. |
+| History | Saved history and explicit reopening | Yes | Yes | Metadata only, no transcripts; recorded when the first prompt is sent, reopened through load or resume. |
+| Recovery | Restart, reconnect and restore | Yes | Yes | Explicit only; no automatic restart, restore or prompt replay. |
+| Security | Untrusted content handling | Yes | Yes | Sanitized Markdown, no raw HTML, no remote prefetch, checked links. Agents still run with your OS permissions; there is no sandbox. |
+| Ecosystem | ACP agent registry manifest | No | No | Agents are launched from your own definitions. |

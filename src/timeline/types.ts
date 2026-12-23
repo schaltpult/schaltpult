@@ -2,7 +2,7 @@
 // Split from reducer.ts unchanged.
 
 import type { ConfigOptionView, SlashCommandView } from "../domain/acpProjection.js";
-import type { Patch } from "../protocol/normalized.js";
+import type { NormalizedRole, Patch } from "../protocol/normalized.js";
 
 /** Tool row status vocabulary; protocol statuses map onto these. */
 export type ToolRowStatus = "running" | "done" | "failed" | "cancel-requested";
@@ -22,7 +22,7 @@ export interface UserItem extends TimelineStamp {
   type: "user";
   id: string;
   text: string;
-  /** v2: the agent-owned messageId; absent on v1 rows. */
+  /** The agent-owned messageId when the row was streamed with one. */
   messageId?: string;
   /** Echo labels (basename + kind only — never a path);
    * rides the same echo envelope as the text. */
@@ -100,6 +100,10 @@ export interface PlaceholderItem extends TimelineStamp {
   type: "placeholder"; id: string; label: string;
   /** Machine reject reason — set only for image rejects. */
   reason?: string;
+  /** The keyed message whose chunk produced this row, when it carried an id. */
+  messageId?: string;
+  /** The role of that message (the row itself is not a message row). */
+  messageRole?: NormalizedRole;
 }
 /** A validated agent image — host-built data: URI, sniffed mime only. */
 export interface ImageItem extends TimelineStamp {
@@ -110,6 +114,10 @@ export interface ImageItem extends TimelineStamp {
   title?: string;
   animated?: boolean;
   playLabel?: string;
+  /** The keyed message whose chunk produced this row, when it carried an id. */
+  messageId?: string;
+  /** The role of that message (the row itself is not a message row). */
+  messageRole?: NormalizedRole;
 }
 export interface NoticeItem extends TimelineStamp {
   type: "notice";
@@ -305,6 +313,9 @@ export interface TimelineReducer {
   /** There are two accepted shapes: a parsed v1 `session/update` payload
    * (adapted here) and a `NormalizedUpdate` (V4+ wires it directly). */
   apply(update: unknown): Envelope | null;
+  /** True when the last `apply` accepted the update but only queued its
+   * presentation (so it returned null); callers still observe accepted work. */
+  lastApplyDeferred(): boolean;
   boundary(): void;
   /** Present every queued streamed patch now (scheduler mode); returns
    * the flushed envelopes. No-op without a scheduler. */
@@ -361,6 +372,8 @@ export interface TimelineReducer {
   rowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
   /** The first row of an entity shown as several rows, else `rowOfEntity`. */
   firstRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
+  /** The last row of an entity, including its image/placeholder rows; else `rowOfEntity`. */
+  lastRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
   /** Set or clear a message row's fork and rewind actions; null when nothing changed. */
   setRowActions(rowId: string, actions: Pick<UserItem, "forkAction" | "rewind">): TimelineOp | null;
   /** Remove the rows a rewind to `index` ends, with everything held for them. */

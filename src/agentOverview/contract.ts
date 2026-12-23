@@ -153,6 +153,10 @@ export type CardConfirmation = {
   hasDraft: boolean;
   /** Background tasks still running; absent = none. */
   background?: number;
+  /** Queued prompts still waiting; absent = none. */
+  queued?: number;
+  /** Send-now prompts about to send; absent = none. */
+  queueNext?: number;
 };
 
 /** Explicit selection state — a conversation or none. */

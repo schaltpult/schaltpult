@@ -85,6 +85,7 @@ import { buildDebugReport } from "./util/debugReport.js";
 import type { ChatConnection, ChatHooks } from "./chat/chatTypes.js";
 import { createChatRegistry } from "./chat/chatRegistry.js";
 import { createPanel } from "./vscode/panel.js";
+import { normalizeChatLocation } from "./vscode/chatLocation.js";
 import { createShutdown, resetShutdownCompletion } from "./vscode/shutdown.js";
 import { type HostAggregateDeps } from "./application/chatService.js";
 import { createChatApplication } from "./application/chatApplication.js";
@@ -210,7 +211,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const agents = config().get("agents");
     channels.log.debug(
       `settings: agents=${JSON.stringify(isPlainObject(agents) ? Object.keys(agents) : [])}, defaultWorkingDirectory=${setting("defaultWorkingDirectory")}, `
-      + ["autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
+      + ["defaultChatLocation", "autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
         .map((key) => `${key}=${setting(key)}`).join(", "),
     );
   };
@@ -453,11 +454,16 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   /** copySessionId/forgetSession adapters take the OLD tree-row shape
    * (contextValue + identities); rebuilt from the CURRENT projection row so
-   * a stale/foreign sessionId yields undefined and routes nothing. */
-  const agentsSessionRow = (sessionId: string):
+   * a stale/foreign sessionId yields undefined and routes nothing. Supplied
+   * agentName/cwd narrow the match to the row's own identity triple. */
+  const agentsSessionRow = (sessionId: string, agentName?: string, cwd?: string):
     | { contextValue: "acpSession.local" | "acpSession.live"; agentName: string; cwd: string; sessionId: string }
     | undefined => {
-    const row = agentsValidatorStateRows().find((r) => r.type === "session" && r.sessionId === sessionId);
+    const row = agentsValidatorStateRows().find((r) =>
+      r.type === "session"
+      && r.sessionId === sessionId
+      && (agentName === undefined || r.agentName === agentName)
+      && (cwd === undefined || r.cwd === cwd));
     if (row === undefined || row.agentName === undefined || row.cwd === undefined) return undefined;
     return {
       contextValue: row.source === "live" ? "acpSession.live" : "acpSession.local",
@@ -518,7 +524,8 @@ export function activate(context: vscode.ExtensionContext): void {
       editAgent: (agentName) => void vscode.commands.executeCommand("schaltpult.editAgent", { agentName }),
       removeAgent: (agentName) => void vscode.commands.executeCommand("schaltpult.removeAgent", { agentName }),
       copySessionId: (sessionId) => void vscode.commands.executeCommand("schaltpult.copySessionId", agentsSessionRow(sessionId)),
-      forgetSession: (sessionId) => void vscode.commands.executeCommand("schaltpult.forgetSession", agentsSessionRow(sessionId)),
+      forgetSession: (sessionId, agentName, cwd) =>
+        void vscode.commands.executeCommand("schaltpult.forgetSession", agentsSessionRow(sessionId, agentName, cwd)),
       // The hint row's cwd is deliberately NOT re-sent from the
       // webview — the discovery branch key is seeded from the same
       // coordinator.historyCwd() that produced the hint row, so the host-side
@@ -604,19 +611,13 @@ export function activate(context: vscode.ExtensionContext): void {
       log: channels.log,
       showQuickPick: async (items, options) => {
         const picked = await vscode.window.showQuickPick(
-          items.map((i) => ({ label: i.label, description: i.description, detail: i.detail })),
+          items.map((i) => ({ label: i.label, description: i.description, detail: i.detail, methodId: i.methodId })),
           { title: options.title },
         );
-        return picked === undefined ? undefined : items.find((i) => i.label === picked.label);
+        return picked === undefined ? undefined : items.find((i) => i.methodId === picked.methodId);
       },
-      createTerminal: (launch) =>
-        wrapTerminal(vscode.window.createTerminal({
-          name: launch.name,
-          cwd: launch.cwd,
-          shellPath: launch.command,
-          shellArgs: launch.args,
-          env: launch.env,
-        })),
+      createTerminal: createAuthTerminal,
+      notify: (text) => nativeMessages.notifyOutsidePanel("error", text),
       onDidCloseTerminal: (callback) => {
         context.subscriptions.push(
           vscode.window.onDidCloseTerminal((terminal) => callback(wrapTerminal(terminal))),
@@ -866,6 +867,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const panel = createPanel(context, {
     registry,
+    defaultChatLocation: normalizeChatLocation(config().get("defaultChatLocation")),
     chatService,
     facts,
     catalog: () => getCatalog({ agents: config().get("agents") }, channels.log),
@@ -1408,6 +1410,11 @@ export function activate(context: vscode.ExtensionContext): void {
         // A settings edit rides the SAME folder transition as the
         // explicit choice and workspace-folder events.
         coordinator.onSettingChanged();
+      }
+      if (e.affectsConfiguration("schaltpult.defaultChatLocation")) {
+        // The edit supersedes the workspace's remembered location and moves
+        // the chat to the new default without taking focus.
+        panel.location.setDefaultLocation(normalizeChatLocation(config().get("defaultChatLocation")));
       }
     }),
   );

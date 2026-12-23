@@ -594,6 +594,29 @@ describe("modelPicker — sync, focus loss and accessible name", () => {
     assert.equal(m.input.title, "Preferred model");
     assert.equal(m.list.getAttribute("aria-label"), "Preferred model");
   });
+
+  it("clicking the still-focused input reopens the list after a pick; a click that also focuses keeps it open", () => {
+    const m = mount({ currentValue: "m1", currentLabel: "Claude Opus 4.1" });
+    m.input.focus();
+    m.input.dispatch("focus");
+    m.input.dispatch("keydown", { key: "ArrowDown" });
+    m.input.dispatch("keydown", { key: "Enter" });
+    assert.deepEqual(m.calls.select, [["model", "m2"]]);
+    assert.ok(m.list.hasAttribute("hidden"), "the pick closes the list");
+    assert.equal(m.env.document.activeElement, m.input, "the input keeps focus after the pick");
+
+    m.input.dispatch("click");
+    assert.equal(m.input.getAttribute("aria-expanded"), "true", "clicking the still-focused input reopens it");
+    assert.equal(m.list.hasAttribute("hidden"), false);
+    assert.deepEqual(m.input.selection, [0, "Claude Haiku 4.5".length], "the reopened label is selected for replacement");
+
+    m.input.dispatch("keydown", { key: "Escape" });
+    assert.ok(m.list.hasAttribute("hidden"), "Escape closes the list");
+    m.input.dispatch("focus"); // browser focus from mousedown
+    m.input.dispatch("click"); // the same click's click event
+    assert.equal(m.input.getAttribute("aria-expanded"), "true", "a focusing click must not open and close the list");
+    assert.equal(m.list.hasAttribute("hidden"), false);
+  });
 });
 
 // 50-04 (MODEL-04/MODEL-07/MODEL-08): baseline-preservation evidence that the

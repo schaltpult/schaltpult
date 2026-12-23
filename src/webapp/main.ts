@@ -540,6 +540,8 @@ export function createApp(root: HTMLElement): WebappApp {
     }
     stop.resetTransient();
     settings.resetTransient();
+    reset.connectionLost();
+    files.connectionLost();
     const drawer = shell.drawerKey();
     if (drawer === "settings" || drawer === "diagnostics") closeShellDrawer(true);
   }
@@ -791,6 +793,7 @@ export function createApp(root: HTMLElement): WebappApp {
     resetTransientUi,
     clearProbeFailures: () => connectionFeature.clearProbeFailures(),
     noteReceiptsConnectionState: state => receipts.onConnectionState(state),
+    filesConnectionRestored: () => files.connectionRestored(),
     showResumeEnded: (chatId, title) => receipts.showResumeEnded(chatId, title),
     forgetChat: chatId => files.forgetChat(chatId),
     refreshDuplicateButtonState: () => duplicate.refreshButtonState(),

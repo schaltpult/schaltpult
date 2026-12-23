@@ -42,6 +42,7 @@ const KNOWN_SETTINGS_KEYS = [
   "schaltpult.inactivityWarningSeconds",
   "schaltpult.responseReasoningDisplay",
   "schaltpult.responseToolCallDisplay",
+  "schaltpult.defaultChatLocation",
 ];
 
 describe("COMP-02 matrix: settings compatibility", () => {

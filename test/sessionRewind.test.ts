@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
-import type { PromptResult, RewindSessionParams } from "../src/protocol/peer.js";
+import type { ForkSessionParams, PromptResult, RewindSessionParams } from "../src/protocol/peer.js";
 import { createTimelineReducer } from "../src/timeline/reducer.js";
 import { noopLog } from "../src/util/log.js";
 import { DEFAULT_INITIALIZE_RESPONSE, type MockAgent } from "./mocks/agent.js";
@@ -24,6 +24,10 @@ const cursor = (cursorId: string, type: string, id: string, position: string, ca
 const chunk = (role: "user" | "agent", messageId: string, text: string) => ({
   sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "text", text },
 });
+const PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const image = (role: "user" | "agent", messageId: string) => ({
+  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "image", data: PNG_1X1_B64, mimeType: "image/png" },
+});
 const rewound = (cursorId: string) => ({ sessionUpdate: "session_rewound", cursorId });
 const HISTORY = [
   cursor("c1", "user_message", "m1", "before", { fork: {} }), chunk("user", "m1", "first"),
@@ -40,23 +44,34 @@ describe("chat aggregate rewind", () => {
   function chatWith(options: {
     rewind?: (params: RewindSessionParams, update: (value: unknown) => void) => Promise<void>;
     prompt?: () => Promise<PromptResult>;
+    fork?: (params: ForkSessionParams) => Promise<string>;
     capabilities?: Partial<PeerCapabilities>;
     replay?: readonly unknown[];
+    replayOnReconnect?: boolean;
+    readAttachmentBytes?: (fsPath: string) => Promise<Uint8Array>;
   } = {}) {
     const rewinds: RewindSessionParams[] = [];
     const prompts: string[] = [];
     const cancels: string[] = [];
     const envelopes: OutEnvelope[] = [];
+    const spawned = fakeSpawned();
+    let opens = 0;
     let hooks!: ChatHooks;
     const update = (value: unknown) => hooks.onUpdate({ sessionId: "s1", update: value });
     const peer = fakePeer(1, {
+      forkSession: (params) => options.fork?.(params) ?? Promise.resolve("s1-fork"),
       rewindSession: (params) => {
         rewinds.push(params);
         if (options.rewind !== undefined) return options.rewind(params, update);
         update(rewound(params.cursorId));
         return Promise.resolve();
       },
-      openSession: async () => { for (const item of options.replay ?? HISTORY) update(item); return {}; },
+      openSession: async () => {
+        if (opens++ === 0 || options.replayOnReconnect !== false) {
+          for (const item of options.replay ?? HISTORY) update(item);
+        }
+        return {};
+      },
       cancel: async (id) => { cancels.push(id); },
       prompt: async (params) => {
         prompts.push((params.prompt[0] as { text: string }).text);
@@ -66,15 +81,19 @@ describe("chat aggregate rewind", () => {
     const chat = createChatAggregate({
       agentDefinition: { command: "fake", protocol: "v1" }, cwd: "/ws", chatId: "c1",
       deps: {
-        spawnAgent: () => fakeSpawned(),
+        spawnAgent: () => spawned,
         createConnection: (_child, h) => { hooks = h; return { peer, close: () => {} }; },
         initialize: (p) => p.initialize(),
         isAuthIntent: () => false, isAuthRequired: () => false, log: noopLog,
         emit: (env) => envelopes.push(env), onStateChange: () => {},
+        ...(options.readAttachmentBytes !== undefined ? {
+          resolveAttachmentPath: async (fsPath: string) => fsPath,
+          readAttachmentBytes: options.readAttachmentBytes,
+        } : {}),
       },
     });
     open.push(chat);
-    return { chat, rewinds, prompts, cancels, envelopes, update };
+    return { chat, rewinds, prompts, cancels, envelopes, update, spawned };
   }
   const texts = (chat: ChatAggregate) => chat.snapshot().items.map((item) =>
     item.type === "tool" ? `tool:${item.toolCallId}` : "text" in item ? item.text : item.type);
@@ -132,6 +151,31 @@ describe("chat aggregate rewind", () => {
     await f.chat.loadExisting("s1");
     assert.equal((await f.chat.rewindSession(rowOf(f.chat, "second"))).ok, true);
     assert.deepEqual(texts(f.chat), ["first", "reply one"]);
+  });
+
+  it("returns all user rows of a prompt streamed as several rows", async () => {
+    const f = chatWith({ replay: [
+      chunk("user", "m1", "first part"),
+      image("user", "m1"),
+      chunk("user", "m1", " second part"),
+      cursor("c1", "user_message", "m1", "before"),
+    ] });
+    await f.chat.loadExisting("s1");
+    const row = f.chat.snapshot().items.find((item) => item.type === "user" && item.rewind === "offered")!;
+    assert.deepEqual(await f.chat.rewindSession(row.id), { ok: true, promptText: "first part second part" });
+  });
+
+  it("keeps the reply's image row when rewinding to the prompt after it", async () => {
+    const f = chatWith({ replay: [
+      chunk("agent", "m1", "here is the picture"),
+      image("agent", "m1"),
+      cursor("c1", "agent_message", "m1", "after"),
+      chunk("user", "m2", "next prompt"),
+    ] });
+    await f.chat.loadExisting("s1");
+    assert.deepEqual(offers(f.chat), [["next prompt", "offered"]]);
+    assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "next prompt")), { ok: true, promptText: "next prompt" });
+    assert.deepEqual(texts(f.chat), ["here is the picture", "image"]);
   });
 
   it("removes a live v1 prompt after its neighbour, with the rows of the stopped turn", async () => {
@@ -193,6 +237,57 @@ describe("chat aggregate rewind", () => {
     assert.equal(texts(f.chat).length, 5);
     const item = f.chat.snapshot().items.find((candidate) => candidate.id === row);
     assert.ok(item?.type === "user" && item.rewind === undefined && item.forkAction === "edit", "it can still be forked");
+  });
+
+  it("withdraws fork and rewind offers on a crash and restores them after reconnect", async () => {
+    const f = chatWith({ replayOnReconnect: false });
+    await f.chat.loadExisting("s1");
+    const rowStates = () => f.chat.snapshot().items.flatMap((item) =>
+      item.type === "user" || item.type === "agent"
+        ? [{ fork: item.forkAction, rewind: item.type === "user" ? item.rewind : undefined }]
+        : []);
+    assert.ok(rowStates().some(({ fork }) => fork !== undefined));
+    assert.ok(rowStates().some(({ rewind }) => rewind === "offered"));
+    f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
+    assert.equal(f.chat.state().lifecycle.phase, "crashed");
+    assert.ok(rowStates().every(({ fork, rewind }) => fork === undefined && rewind === undefined));
+    await f.chat.reconnect();
+    assert.equal(f.chat.state().lifecycle.phase, "ready");
+    assert.deepEqual(offers(f.chat), [["first", undefined], ["second", "offered"]]);
+    assert.ok(rowStates().some(({ fork }) => fork !== undefined));
+  });
+
+  it("refuses while a fork is in flight", async () => {
+    const gate = deferred<string>();
+    const f = chatWith({ fork: () => gate.promise });
+    await f.chat.loadExisting("s1");
+    const row = rowOf(f.chat, "second");
+    const forking = f.chat.forkSession(row);
+    assert.deepEqual(await f.chat.rewindSession(row), {
+      ok: false,
+      reason: "a fork of this chat is already being created",
+    });
+    assert.equal(f.rewinds.length, 0);
+    gate.resolve("s1-fork");
+    assert.deepEqual(await forking, { ok: true, sessionId: "s1-fork", promptText: "second" });
+  });
+
+  it("refuses while a prompt is still being prepared", async () => {
+    const gate = deferred<Uint8Array>();
+    const f = chatWith({ readAttachmentBytes: () => gate.promise });
+    await f.chat.loadExisting("s1");
+    const row = rowOf(f.chat, "second");
+    const sending = f.chat.prompt("next", [
+      { id: "att-1", name: "a.txt", uri: "file:///ws/a.txt", fsPath: "/ws/a.txt", embed: true },
+    ]);
+    await settle();
+    assert.deepEqual(await f.chat.rewindSession(row), {
+      ok: false,
+      reason: "another operation is in progress",
+    });
+    assert.equal(f.rewinds.length, 0);
+    gate.resolve(new TextEncoder().encode("a"));
+    await sending;
   });
 });
 

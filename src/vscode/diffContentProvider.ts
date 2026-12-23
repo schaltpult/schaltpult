@@ -3,6 +3,8 @@
 // webview-controlled content. The editor-API surface is
 // injected so the module stays unit-testable behind seams.
 
+import { createBoundedContentStore } from "./boundedContentStore.js";
+
 export const ACP_DIFF_SCHEME = "acp-diff";
 
 /** Minimal URI shape (vscode.Uri stand-in for tests). */
@@ -26,23 +28,16 @@ export type DiffServiceEnv = {
   randomToken(): string;
 };
 
-/** Bounded token store: at most MAX_ENTRIES captured texts, oldest evicted. */
-const MAX_ENTRIES = 100;
-
 export function createDiffService(env: DiffServiceEnv): {
   registration: { dispose(): void };
   /** Open a native read-only diff from captured text; null oldText (new
    * file) shows the newText side alone (UI-SPEC partial row). */
   openDiff(title: string, oldText: string | null, newText: string): Promise<void>;
 } {
-  const store = new Map<string, string>(); // token → captured text
+  const store = createBoundedContentStore<string>(); // token → captured text
   const put = (text: string): string => {
     const token = env.randomToken();
     store.set(token, text);
-    if (store.size > MAX_ENTRIES) {
-      const oldest = store.keys().next().value;
-      if (oldest !== undefined) store.delete(oldest);
-    }
     return token;
   };
   const uri = (token: string, label: string): DiffUri => ({

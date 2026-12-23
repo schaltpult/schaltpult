@@ -124,7 +124,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Prompt | v2 slash command types (`command`, `skill`, custom) and input types | — | — | ✓ | ✓ (skill draft) | 🟡 | Normalized entries keep their `type` and `otherTypes` is recorded, but `otherTypes` has no consumer: the reducer feeds v2 update entries through the v1 `parseAvailableCommands`, which does not check `type`, so a `skill`/custom command from `available_commands_update` is shown; the setup-response path does filter to `type:"command"`. Non-text inputs hide the hint. |
 | Prompt | Slash command input hint | ✓ | — | ✓ | — | ✅ | Text hint shown in composer slash UI. |
 | Prompt | Agent-initiated foreground work (no `session/prompt`) | — | — | ✓ | ✓ | ✅ | Updates handled outside a turn; idle state settles/absence handled. |
-| Content | `text` block | ✓ | — | ✓ | — | ✅ | Markdown rendered; raw HTML dropped; adjacent text joined. |
+| Content | `text` block | ✓ | — | ✓ | — | ✅ | Markdown rendered; raw HTML shown as escaped literal text; adjacent text joined. |
 | Content | `image` block (base64 + mimeType + optional uri) | ✓ | — | ✓ | — | ✅ | Prompt side gated on promptImage; inbound images sniffed, size/dimension capped, SVG rejected. |
 | Content | `audio` block | ✓ | — | ✓ | — | ✅ | Prompt side gated on promptAudio with host MIME sniff; inbound shown as placeholder. |
 | Content | Embedded resource (text) | ✓ | — | ✓ | — | ✅ | Prompt side gated on embeddedContext; UTF-8 only. |
@@ -132,7 +132,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Content | `resource_link` | ✓ | — | ✓ | — | ✅ | Default file attachment representation; inbound placeholder row. |
 | Content | Content annotations | ✓ | — | ✓ | — | ❌ | Mirror-accepted but not rendered or used. |
 | Content | v2 `resource_link.icons` | — | — | ✓ | ✓ | ❌ | Not rendered. |
-| Content | Markdown rendering rules | ✓ | — | ✓ | — | ✅ | `marked` GFM; raw HTML dropped; only absolute http(s) links; remote images rendered as links. |
+| Content | Markdown rendering rules | ✓ | — | ✓ | — | ✅ | `marked` GFM; raw HTML shown as escaped literal text; only absolute http(s) links; remote images rendered as links. |
 | Content | Unknown/custom content block types | — | — | ✓ | ✓ | 🟡 | Preserved by mirror; chunks drop them, whole-message text shows `[type]` label. |
 | Content | Prompt capability gating (client restricts block types) | ✓ | — | ✓ | — | ✅ | Gated on promptCapabilities; failing per-attachment send aborts with visible error. |
 | Tool | `tool_call` (v1 create) | ✓ | — | removed | ✓ | ✅ | v1 creation notifications handled. |
@@ -211,7 +211,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Errors | `-32004` Overloaded | — | draft | — | draft | ❌ | `mcp-over-acp` RFD only. |
 | Errors | Unrecognized error codes treated as generic failure | ✓ | — | ✓ | — | ✅ | Failure classification fallback. |
 | Errors | v2 prompt failure classification before/after insertion | — | — | ✓ | ✓ | ✅ | Pre-delivery vs uncertain classification; failed-work recovery persists outcome/idempotencyKey. |
-| Security | Untrusted agent content rendering (no scripts/HTML; Markdown sanitization) | ✓ | — | ✓ | — | ✅ | `marked` output sanitized; HTML dropped; textContent for agent data. |
+| Security | Untrusted agent content rendering (no scripts/HTML; Markdown sanitization) | ✓ | — | ✓ | — | ✅ | `marked` output sanitized; raw HTML escaped as literal text; textContent for agent data. |
 | Security | Link handling (show target, no auto-open, confirm non-http(s)) | ✓ | — | ✓ | — | ✅ | Only absolute http/https links; URL open host-rechecked. |
 | Security | Bidi/zero-width/tag character handling | ✓ | — | ✓ | — | ❌ | Not implemented. |
 | Security | Remote URI/resource fetch rules (no auto-fetch, https/data only, no SVG scripts) | ✓ | — | ✓ | — | ✅ | Remote images rendered as links; SVG rejected by magic sniff; no prefetch. |
@@ -223,7 +223,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | RFD / draft | Prompt suggestions (`prompt_suggestions_update`, `session.promptSuggestions`) | — | draft | — | draft | ❌ | Not implemented; variant becomes unknown diagnostic on v2. |
 | RFD / draft | Quotas and limits (`quota/status`, `quota/status_update`, `quota` capability) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Token usage (`token_usage`, `cumulativeUsage`) | — | draft | — | draft | ❌ | Not implemented. |
-| RFD / draft | Session fork (`session/fork`) | — | draft | — | draft | ✅ | "Fork chat", "Branch from here" and "Edit in new chat"; needs a replay (v1 `loadSession`). The copy opens as a chat with its own process. "Edit in new chat" does not carry attachments over. |
+| RFD / draft | Session fork (`session/fork`) | — | draft | — | draft | ✅ | "Fork chat", "Fork from here" and "Edit in new chat"; needs a replay (v1 `loadSession`). The copy opens as a chat with its own process. "Edit in new chat" does not carry attachments over. |
 | RFD / draft | Session archive/unarchive (`session/archive`, `session/unarchive`, `archived` list filter) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Session status (`session/status`) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Session cursors (`cursor_update`) | — | draft | — | draft | ✅ | Positions for `session/fork` only (`src/chat/forkCursors.ts`): placed on user/agent rows; tool-call anchors serve the end of the chat; compaction anchors are not placed. Row actions exist only where the agent announces a position. On v1 a prompt sent here gets "Edit in new chat" from the position after the entity before it, so the first prompt has none unless the agent anchors a position directly before it. |

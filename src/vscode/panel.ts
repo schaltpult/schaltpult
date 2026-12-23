@@ -64,7 +64,7 @@ import { createPanelSurface, type SurfaceState } from "./panelSurface.js";
 import { createPanelChatStart } from "./panelChatStart.js";
 import { createPanelAgentManagement } from "./panelAgentManagement.js";
 import { createPanelCommands } from "./panelCommands.js";
-import { createMessageCenter } from "../messages/messageCenter.js";
+import { clearRetiredChatScopes, createMessageCenter } from "../messages/messageCenter.js";
 import { chatBadgeFor } from "./chatBadge.js";
 import { createCardObserver } from "../messages/cardMessages.js";
 import { chatOfMessage, dispatchMessageAction } from "../messages/messageActions.js";
@@ -151,6 +151,9 @@ export function createPanel(
         });
       }
     },
+  });
+  context.subscriptions.push({
+    dispose: clearRetiredChatScopes(deps.registry, (scope) => messageCenter.clearScope(scope)),
   });
   function updateChatBadge(): void {
     surface.view?.setBadge?.(chatBadgeFor(messageCenter));
@@ -651,7 +654,7 @@ export function createPanel(
   } = presentation;
 
   const { closeChat, confirmStopAndClose, cancelCloseDecision, dismissReplacement } = createPanelClose({
-    deps, stopGuard, coordinator, recoveryState, display, messageCenter, opRouter, statusSink, STATUS_ID,
+    deps, stopGuard, coordinator, recoveryState, display, opRouter, statusSink, STATUS_ID,
     viewState, panelInitiatedClose,
     get flow() { return flow; },
     get composerHeight() { return uiState.composerHeight; },
@@ -712,7 +715,7 @@ export function createPanel(
   );
   const recoveryCtx: RecoveryHandlerCtx = {
     deps, display, recoveryCtl, armRestart, recovery: recoveryState, post, postRecovery, postRestart, setLoadOverlayState,
-    focusChat, beginChat, ui, focusedChatId,
+    focusChat, completeActivation: chatId => coordinator.completeActivation(chatId), beginChat, ui, focusedChatId,
   };
 
   const chatCtx: ChatHandlerCtx = {

@@ -420,7 +420,9 @@ export const PANEL_RULES = `
   .model-picker-option { display: flex; justify-content: space-between; gap: var(--ui-space-md); padding: 3px var(--ui-space-sm); min-height: var(--ui-control-height-sm); cursor: pointer; }
   .model-picker-option-active { background: var(--ui-selected); color: var(--ui-text-selected); }
   .model-picker-option-current { font-style: italic; color: var(--ui-text-muted); }
-  .model-picker-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-picker-option-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .model-picker-option-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model-picker-option-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text-muted); font-size: var(--ui-text-sm); }
   .model-picker-star { background: transparent; border: none; color: inherit; font: inherit; padding: 0 var(--ui-space-xxs); cursor: pointer; }
   .model-picker-star[aria-pressed="true"] { color: var(--ui-warning); }
   .model-picker-empty { color: var(--ui-text-muted); padding: 3px var(--ui-space-sm); }

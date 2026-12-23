@@ -75,11 +75,11 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
   attentionBadge.hidden = true;
   /** One derived render: pending state, bell glyph and count badge together. */
   function renderAttention(): void {
-    // The badge counts requests, not conversations — one chat can
-    // hold several pending cards (root requests plus URL targets).
+    // Each chat counts unique interaction ids: a URL elicitation has both a
+    // request id and a URL target but is one pending interaction.
     let count = 0;
     for (const authority of ctx.pendingAuthority.values()) {
-      count += authority.requestIds.size + authority.urlCards.size;
+      count += new Set([...authority.requestIds.keys(), ...authority.urlCards.keys()]).size;
     }
     const pending = count > 0;
     attention.dataset.state = pending ? "pending" : "none";

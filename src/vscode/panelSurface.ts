@@ -293,15 +293,19 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
   // The tab's lifecycle and the remembered location live in chatLocation.ts.
   const chatLocation = createChatLocation({
     state: context.workspaceState,
+    defaultLocation: deps.defaultChatLocation,
     setContext: (key, on) => vscode.commands.executeCommand("setContext", key, on),
     focusSidebar: () => vscode.commands.executeCommand(`${panelViewId}.focus`),
     sidebarVisible: () => surface.view?.kind === "sidebar" && surface.view.visible,
-    createTab: () => {
+    createTab: ({ preserveFocus }) => {
       const stale = unrestoredTabs();
+      const showOptions = preserveFocus
+        ? { viewColumn: vscode.ViewColumn.Active, preserveFocus: true }
+        : vscode.ViewColumn.Active;
       const tab = adoptTabChrome(vscode.window.createWebviewPanel(
         CHAT_PANEL_VIEW_TYPE,
         CHAT_TAB_TITLE,
-        vscode.ViewColumn.Active,
+        showOptions,
         { enableScripts: true, localResourceRoots: [context.extensionUri] },
       ));
       if (stale.length > 0) {
@@ -338,6 +342,11 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
   const provider: vscode.WebviewViewProvider = {
     resolveWebviewView(webviewView, resolveContext) {
       const sidebar = adaptView(webviewView);
+      if (!chatLocation.hasTab() && chatLocation.usesEditorDefault()) {
+        // Editor is the default and no remembered location exists: resolving the
+        // Chat view hands the surface to a tab instead of the sidebar.
+        void chatLocation.openInEditor();
+      }
       if (chatLocation.hasTab()) {
         // One surface only: the chat lives in the tab, this view stays empty.
         webviewView.webview.options = { enableScripts: false };

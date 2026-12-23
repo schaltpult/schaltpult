@@ -41,7 +41,7 @@ test("Fork chat opens a replayed copy, and Edit in new chat carries the prompt i
     // Both actions are visible without hovering.
     await page.mouse.move(0, 0);
     const reply = page.locator("#app .row.md", { hasText: "Replayed answer" });
-    await expect(reply.getByRole("button", { name: "Branch from here" })).toBeInViewport();
+    await expect(reply.getByRole("button", { name: "Fork from here" })).toBeInViewport();
     const prompt = page.locator("#app .row.user", { hasText: "Earlier question" });
     const edit = prompt.getByRole("button", { name: "Edit in new chat" });
     await expect(edit).toBeInViewport();

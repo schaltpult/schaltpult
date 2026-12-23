@@ -115,12 +115,29 @@ describe("stopFlowState (8B)", () => {
   });
 
   it("finishStop clears every projection at once", () => {
-    const finished = finishStop();
+    const finished = finishStop(both("chat-a", "chat-a"), "chat-a");
     assert.equal(finished.phase, "none");
     assert.equal(pendingStopChatIdOf(finished), undefined);
     assert.equal(stoppingChatIdOf(finished), undefined);
     assert.equal(stopOrderOf(finished), undefined);
     assert.equal(isStopIdle(finished), true);
+  });
+
+  it("finishStop keeps another chat's confirmation and stop", () => {
+    const different = finishStop(both("chat-a", "chat-b"), "chat-b");
+    assert.deepEqual(different, { phase: "confirming", chatId: "chat-a", order });
+    assert.equal(pendingStopChatIdOf(different), "chat-a");
+    assert.equal(stoppingChatIdOf(different), undefined);
+    assert.equal(isStoppingChat(different, "chat-b"), false);
+
+    const unrelated = finishStop(confirm("chat-a"), "chat-b");
+    assert.deepEqual(unrelated, confirm("chat-a"), "another chat's confirmation survives");
+
+    const stoppedOther = finishStop(stopping("chat-b"), "chat-a");
+    assert.deepEqual(stoppedOther, stopping("chat-b"), "another chat's in-flight stop survives");
+
+    const confirmedOther = finishStop(both("chat-a", "chat-b"), "chat-a");
+    assert.deepEqual(confirmedOther, { phase: "stopping", chatId: "chat-b", order });
   });
 });
 

@@ -985,6 +985,8 @@ export type ElicitationFieldView = {
   minItems?: number;
   maxItems?: number;
   options?: ElicitationOptionView[];
+  /** Declared option count before the display cap; `options` may be shorter. */
+  optionsTotal?: number;
 };
 
 /** The validator's projection of a stored ToolItem — bounded ids and

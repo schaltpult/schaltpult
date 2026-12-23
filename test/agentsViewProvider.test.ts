@@ -179,7 +179,9 @@ function makeAgents(calls: ActionCall[]) {
       editAgent: (agentName) => calls.push(`edit:${agentName}`),
       removeAgent: (agentName) => calls.push(`remove:${agentName}`),
       copySessionId: (sessionId) => calls.push(`copy:${sessionId}`),
-      forgetSession: (sessionId) => calls.push(`forget:${sessionId}`),
+      forgetSession: (sessionId, agentName, cwd) => {
+        calls.push(`forget:${sessionId}${agentName === undefined ? "" : `:${agentName}:${cwd}`}`);
+      },
       loadMore: (agentName) => calls.push(`load-more:${agentName}`),
       openSession: (ref) => calls.push(`open:${ref.agentName}:${ref.cwd}:${ref.sessionId}`),
       consent: (agentName) => calls.push(`consent:${agentName}`),
@@ -315,6 +317,14 @@ describe("agentsViewProvider intent dispatch (13-02 Task 2)", () => {
       "consent:demo-agent",
       "authenticate:demo-agent",
     ]);
+  });
+
+  it("F25: forget-session forwards the row's agentName and cwd to the forget seam", () => {
+    state = correlatedState();
+    const calls: ActionCall[] = [];
+    const { fake } = makeAgents(calls);
+    fake.receive({ command: "agents/forget-session", sessionId: "live-1", agentName: "gemini", cwd: CWD });
+    assert.deepEqual(calls, [`forget:live-1:gemini:${CWD}`]);
   });
 
   it("toggle-expand expands a collapsed agent and collapses an expanded one (single-flight parity)", () => {

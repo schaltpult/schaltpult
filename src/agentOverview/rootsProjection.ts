@@ -20,6 +20,7 @@ import type {
   OverviewTurnHealth,
 } from "./contract.js";
 import type { TurnState } from "../domain/turn.js";
+import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
 
 /** Browser capability hint: the full shipped
  * card action set. A hint only — the host revalidates every intent, and the
@@ -178,10 +179,19 @@ export function buildRootSnapshot(input: RootSnapshotInput): Omit<OverviewSnapsh
 export function cardConfirmationOf(
   chatId: string,
   hasDraft: boolean,
-  chat: Pick<ChatAggregate, "state"> | undefined,
+  chat: Pick<ChatAggregate, "state" | "queuedProjection"> | undefined,
 ): CardConfirmation {
   const background = chat?.state().background.length ?? 0;
-  return { chatId, hasDraft, ...(background > 0 ? { background } : {}) };
+  const items = chat?.queuedProjection().items ?? [];
+  const queued = queuedPromptIds(items).length;
+  const queueNext = nextPromptIds(items).length;
+  return {
+    chatId,
+    hasDraft,
+    ...(background > 0 ? { background } : {}),
+    ...(queued > 0 ? { queued } : {}),
+    ...(queueNext > 0 ? { queueNext } : {}),
+  };
 }
 
 /** Any descendant at any depth with an unresolved request. */

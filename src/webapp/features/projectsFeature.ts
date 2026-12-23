@@ -412,8 +412,12 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
       if (response.status === 404) {
         await loadRecents();
         if (message) { message.dataset.result = "refused"; message.textContent = "Refused: the project is no longer in the catalog"; }
+        return;
       }
-    } catch { /* a failed forget leaves the row in place */ }
+      if (message) { message.dataset.result = "refused"; message.textContent = `Could not forget the project (${response.status}).`; }
+    } catch {
+      if (message) { message.dataset.result = "refused"; message.textContent = "Could not forget the project — the server could not be reached."; }
+    }
   }
 
   function showCatalogError(text: string): void {

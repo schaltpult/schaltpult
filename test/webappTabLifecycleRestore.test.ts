@@ -77,6 +77,7 @@ function setup(options: SetupOptions) {
     resetTransientUi: () => undefined,
     clearProbeFailures: () => undefined,
     noteReceiptsConnectionState: () => undefined,
+    filesConnectionRestored: () => undefined,
     showResumeEnded: () => undefined,
     refreshDuplicateButtonState: () => undefined,
     onCloneTicket: () => undefined,

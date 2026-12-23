@@ -467,7 +467,9 @@ const UPDATE_HANDLERS = {
       // the schaltpult.popupOpen key cannot go stale.
       if ((viewState.compose.handle?.slash.open ?? false) || viewState.session.optionsPanelOpen) {
         viewState.session.optionsPanelOpen = false;
-        emit("chat/popup-state", { chatId: viewState.session.currentChatId, open: false });
+        // A show-chat frame validates against the chat the host now displays.
+        const popupChatId = msg.view === "show-chat" ? msg.chatId : viewState.session.currentChatId;
+        emit("chat/popup-state", { chatId: popupChatId, open: false });
       }
       // The host mirror is authoritative on every show-chat rebuild;
       // applied after the render so it lands on the fresh composer handle.

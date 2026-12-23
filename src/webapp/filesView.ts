@@ -62,6 +62,10 @@ export type FilesView = {
   openFile(path: string, line?: number): void;
   /** Files changed by the shown conversation (project-relative paths). */
   setChangedFiles(paths: readonly string[]): void;
+  /** Drop in-flight listing requests whose answers died with the socket. */
+  connectionLost(): void;
+  /** Retry the listings that were in flight when the connection dropped. */
+  connectionRestored(): void;
 };
 
 type ContentState =
@@ -76,6 +80,8 @@ type RowView = { path: string; element: HTMLElement; level: number; kind: "dir" 
 type FilesNavigation = {
   listings: Map<string, FilesEntryView[]>;
   loading: Set<string>;
+  /** Listings whose request died with the connection; retried on reconnect. */
+  awaitingReconnect: Set<string>;
   expanded: Set<string>;
   openPath: string | null;
   selectedPath: string | null;
@@ -97,6 +103,7 @@ function initialNavigation(): FilesNavigation {
   return {
     listings: new Map(),
     loading: new Set(),
+    awaitingReconnect: new Set(),
     expanded: new Set(),
     openPath: null,
     selectedPath: null,
@@ -909,6 +916,9 @@ export function createFilesView(options: FilesViewOptions): FilesView {
   function requestRestored(hint: FilesHint): void {
     if (projectId === null) return;
     requestList("");
+    for (const dir of hint.expandedDirs) {
+      if (!nav.listings.has(dir)) requestList(dir);
+    }
     if (hint.selectedPath !== null) {
       for (const dir of ancestorsOf(hint.selectedPath)) {
         nav.expanded.add(dir);
@@ -954,6 +964,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       nav.listings = new Map();
       nav.treeRefusals = new Map();
       nav.loading = new Set();
+      nav.awaitingReconnect = new Set();
       const readTarget = nav.openPath ?? nav.selectedPath;
       const targets = new Set<string>([""]);
       for (const dir of nav.expanded) targets.add(dir);
@@ -978,6 +989,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       }
       nav.listings = new Map();
       nav.loading = new Set();
+      nav.awaitingReconnect = new Set();
       nav.expanded = new Set();
       nav.visibleRows = [];
       root.replaceChildren();
@@ -1013,6 +1025,25 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       changedFiles = nextFiles;
       changedDirs = nextDirs;
       renderTree();
+    },
+    connectionLost(): void {
+      for (const path of nav.loading) nav.awaitingReconnect.add(path);
+      nav.loading = new Set();
+    },
+    connectionRestored(): void {
+      const retry = [...nav.awaitingReconnect, ...nav.loading];
+      nav.awaitingReconnect = new Set();
+      nav.loading = new Set();
+      for (const path of retry) {
+        if (nav.listings.has(path) || nav.treeRefusals.has(path)) continue;
+        if (path !== "" && !nav.expanded.has(path)) continue;
+        requestList(path);
+      }
+      // A file still loading was asked for before or during the outage: its
+      // request, or the answer, is gone.
+      if (nav.contentState.kind === "loading" && nav.contentState.path === nav.requestedPath) {
+        requestRead(nav.contentState.path, nav.requestedLine ?? undefined);
+      }
     },
   };
 }

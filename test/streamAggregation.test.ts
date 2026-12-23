@@ -35,6 +35,7 @@ describe("stream aggregation", () => {
             const expected = {
               type: kind, id: item.id, text: deltas.slice(0, i + 1).join(""),
               createdAt: item.createdAt, createdAtLabel: item.createdAtLabel,
+              ...(typeof id === "string" ? { messageId: id } : {}),
             };
             const full = kind === "user" ? expected : { ...expected, html: renderMarkdown(expected.text) };
             if (i === 0) assert.deepEqual(env.op, { kind: "append", item: full });

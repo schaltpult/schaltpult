@@ -2,7 +2,7 @@
 // parameters carry.
 
 import { h } from "../dom.js";
-import { STDERR_CAP } from "./stderr.js";
+import { stderrTail } from "./stderr.js";
 import type { Item, RowCacheState, TimelineEnv } from "../timelineView.js";
 
 /** The prominent crash item: snippet pre-expanded, Reconnect action. */
@@ -15,9 +15,8 @@ export function buildCrashRow(item: Item, env: TimelineEnv, rowCache: RowCacheSt
   const title = h("div");
   title.textContent = "⚠ Agent process exited unexpectedly";
   const text = h("div", "text");
-  const raw = String(item.text ?? "");
-  const tail = raw.length > STDERR_CAP ? raw.slice(raw.length - STDERR_CAP) : raw;
-  text.textContent = tail;
+  const tail = stderrTail(String(item.text ?? ""));
+  text.textContent = tail.text;
   const reconnect = h("button", "btn-secondary");
   reconnect.textContent = "Reconnect";
   // One intent per activation. The row is never removed

@@ -27,7 +27,7 @@ export type ViewPresentationFeatureCtx = {
   readonly chatMount: ChatMountFeature;
   readonly ack: ReadAckFeature;
   readonly launcher: Pick<LauncherFeature, "setStarting" | "conversationPresented" | "clearPendingPrompt">;
-  readonly stop: Pick<StopFeature, "stopEnded" | "stopExpired" | "stoppedWork" | "stoppedWorkHasAction" | "resetForChat">;
+  readonly stop: Pick<StopFeature, "stopEnded" | "stopExpired" | "stoppedWork" | "stoppedWorkHasAction" | "resetForChat" | "onChatPresented">;
   readonly receipts: Pick<ReceiptsFeature, "clearResumeEnded">;
   readonly failed: Pick<FailedWorkFeature, "onChatPresented">;
   readonly projects: Pick<ProjectsFeature, "renderRecents">;
@@ -51,6 +51,12 @@ export type ViewPresentationFeature = {
 
 export function createViewPresentationFeature(ctx: ViewPresentationFeatureCtx): ViewPresentationFeature {
   function present(record: Record<string, unknown>): ViewPresentationOutcome {
+    const presentedView = record.view;
+    const presentsChatSurface = presentedView === "show-chat" || presentedView === "show-child";
+    // A surface without a chat withdraws an open stop card for another chat.
+    if (presentedView === "welcome" || presentedView === "consent" || presentedView === "add-form") {
+      ctx.stop.onChatPresented(undefined);
+    }
     // A welcome view ends any start in flight and its queued first message,
     // whether a chat view stays mounted behind it (declined consent) or not.
     if (record.view === "welcome") {
@@ -102,10 +108,9 @@ export function createViewPresentationFeature(ctx: ViewPresentationFeatureCtx): 
     }
     // Switching roots replaces only the Chat region's mount.
     // A child view is a presentation of the same root.
-    const presentedView = record.view;
-    const presentsChatSurface = presentedView === "show-chat" || presentedView === "show-child";
     if (presentsChatSurface) {
       const nextChatId = record.chatId;
+      ctx.stop.onChatPresented(typeof nextChatId === "string" ? nextChatId : undefined);
       if (typeof nextChatId === "string") ctx.navigation.settle(nextChatId);
       if (typeof nextChatId === "string" && ctx.session.currentChatId !== undefined && ctx.session.currentChatId !== nextChatId && ctx.chatView()) {
         ctx.chatMount.switchRoot();

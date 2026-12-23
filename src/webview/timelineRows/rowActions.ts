@@ -6,12 +6,12 @@ import { icon, type IconName } from "../icons.js";
 import type { Item, TimelineEnv } from "../timelineView.js";
 
 const FORK_COPY = {
-  edit: { label: "Edit in new chat", title: "Copy the conversation up to this message into a new chat, with this message ready to edit" },
-  branch: { label: "Branch from here", title: "Copy the conversation up to and including this reply into a new chat" },
+  edit: { label: "Edit in new chat (fork)", title: "Edit in new chat (fork)" },
+  branch: { label: "Fork from here", title: "Fork from here" },
 } as const;
 const REWIND_COPY = {
-  label: "Edit here",
-  title: "Go back to this message in this chat: it and everything after it are removed",
+  label: "Edit here (rewind)",
+  title: "Edit here (rewind)",
   running: "Going back…",
   question: "Remove this message and everything after it? This can't be undone. Files changed since then stay as they are.",
   attachments: "Its attachments have to be added again.",

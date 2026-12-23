@@ -107,6 +107,10 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     dirty: boolean;
     /** A number-input edit not yet submitted by Enter or blur. */
     savePending: boolean;
+    /** Bumped on every user edit; a save reply compares it for a newer draft. */
+    editSeq: number;
+    /** The scope of a commit made while a save was in flight; sent after the reply. */
+    commitAfterSave?: "global" | "project";
   };
   const settingsDrafts = new Map<SettingsKey, SettingsDraft>();
 
@@ -128,9 +132,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     scope: "global" | "project";
     previous: StoredLayer;
     origin: "user" | "undo" | "conflict";
+    /** Draft edit counter when a save was sent. */
+    editSeq?: number;
   };
   const pendingSaves = new Map<SettingsKey, PendingMutation>();
   const pendingRemoves = new Map<SettingsKey, PendingMutation>();
+  /** A save that answered a newer local draft: its own broadcast carries this
+   * revision and must not raise the changed-in-another-tab notice. */
+  const ownSavedRevisions = new Map<SettingsKey, { scope: "global" | "project"; revision: string | null }>();
 
   type RowNotice = {
     scope: "global" | "project";
@@ -350,6 +359,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
         },
         dirty: false,
         savePending: false,
+        editSeq: 0,
       });
     }
   }
@@ -577,8 +587,10 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     const markDirty = (): void => {
       const currentDraft = settingsDrafts.get(key);
       if (currentDraft !== undefined) {
+        currentDraft.editSeq += 1;
         currentDraft.dirty = true;
         currentDraft.savePending = true;
+        currentDraft.commitAfterSave = undefined;
       }
       clearSettingsInvalid(key);
       clearRowNotice(key);
@@ -797,9 +809,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   }
 
   function submitSetting(key: SettingsKey, opts: SubmitOptions = {}): CommitOutcome {
-    if (settingsInFlight.has(key)) return "skipped";
     const draft = settingsDrafts.get(key);
     if (draft === undefined) return "skipped";
+    if (settingsInFlight.has(key)) {
+      if (opts.origin === undefined && draft.savePending) draft.commitAfterSave = activeScope(key);
+      return "skipped";
+    }
     if (!ctx.connectionIsLive()) {
       setSettingsStatus(refuseOfflineText("save"), "refused");
       return "refused-offline";
@@ -819,13 +834,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     }
     const value = parsed.value;
     draft.savePending = false;
+    draft.commitAfterSave = undefined;
     const expectedRevision = opts.expectedRevision !== undefined
       ? opts.expectedRevision
       : scope === "project" ? draft.revisions.project : draft.revisions.global;
     const projection = currentSettingsFacts()?.settings[key];
     const layer = scope === "project" ? projection?.layers.project : projection?.layers.global;
     const previous: StoredLayer = layer === undefined ? { present: false } : { present: true, value: layer.value };
-    pendingSaves.set(key, { scope, previous, origin: opts.origin ?? "user" });
+    pendingSaves.set(key, { scope, previous, origin: opts.origin ?? "user", editSeq: draft.editSeq });
     settingsInFlight.add(key);
     setSettingsStatus("Saving…", "pending");
     ctx.postToHost({ command: "settings/save", scope, key, value, expectedRevision });
@@ -941,6 +957,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     return facts;
   }
 
+  function isOwnSavedChange(key: SettingsKey, facts: SettingsFacts): boolean {
+    const own = ownSavedRevisions.get(key);
+    if (own === undefined) return false;
+    ownSavedRevisions.delete(key);
+    const layer = facts.settings[key]?.layers[own.scope];
+    return own.revision !== null && layer !== undefined && layer.revision === own.revision;
+  }
+
   /** Frames by `t`; each frame type has exactly one handler. */
   const settingsFrameHandlers = new Map<string, (message: Record<string, unknown>) => void>([
     ["settings/management", (message) => {
@@ -968,9 +992,10 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       const changed = Array.isArray(message.changed)
         ? message.changed.filter((key): key is SettingsKey => typeof key === "string" && isSettingsKey(key))
         : [];
-      const dirtyChanged = changed.length === 0
+      const dirtyKeys = changed.length === 0
         ? [...settingsDrafts.entries()].filter(([, draft]) => draft.dirty).map(([key]) => key)
         : changed.filter(key => settingsDrafts.get(key)?.dirty === true);
+      const dirtyChanged = dirtyKeys.filter(key => !isOwnSavedChange(key, facts));
       if (dirtyChanged.length > 0) showSettingsChangedNotice(dirtyChanged);
       return;
     }],
@@ -982,20 +1007,31 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
         settingsInFlight.clear();
         pendingSaves.clear();
         pendingRemoves.clear();
+        ownSavedRevisions.clear();
       } else {
         const draft = settingsDrafts.get(key);
-        if (draft !== undefined) { draft.dirty = false; draft.savePending = false; }
-        settingsInFlight.delete(key);
-        pendingRemoves.delete(key);
         const pending = pendingSaves.get(key);
         pendingSaves.delete(key);
+        settingsInFlight.delete(key);
+        pendingRemoves.delete(key);
+        const entryRevision = typeof message.entryRevision === "string" ? message.entryRevision : null;
+        if (draft !== undefined) {
+          if (pending !== undefined && pending.editSeq !== undefined && draft.editSeq !== pending.editSeq) {
+            draft.revisions[pending.scope] = entryRevision;
+            ownSavedRevisions.set(key, { scope: pending.scope, revision: entryRevision });
+          } else {
+            draft.dirty = false;
+            draft.savePending = false;
+          }
+        }
         if (pending !== undefined && pending.origin === "user") {
-          const entryRevision = typeof message.entryRevision === "string" ? message.entryRevision : null;
           showRowNotice(key, pending.scope, pending.previous, entryRevision);
         }
       }
       hideSettingsConflict();
       ctx.postToHost({ command: "settings/read" });
+      const commitScope = key === undefined ? undefined : settingsDrafts.get(key)?.commitAfterSave;
+      if (key !== undefined && commitScope !== undefined) submitSetting(key, { scope: commitScope });
       return;
     }],
     ["settings/removed", (message) => {
@@ -1006,12 +1042,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
         settingsInFlight.clear();
         pendingSaves.clear();
         pendingRemoves.clear();
+        ownSavedRevisions.clear();
       } else {
         const draft = settingsDrafts.get(key);
         if (draft !== undefined) { draft.dirty = false; draft.savePending = false; }
         settingsInFlight.delete(key);
         pendingSaves.delete(key);
         pendingRemoves.delete(key);
+        ownSavedRevisions.delete(key);
       }
       hideSettingsConflict();
       ctx.postToHost({ command: "settings/read" });
@@ -1095,6 +1133,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     settingsInFlight.clear();
     pendingSaves.clear();
     pendingRemoves.clear();
+    ownSavedRevisions.clear();
     // A reopened drawer must render server facts, not an edit whose save died
     // with the socket; a fresh edit marks dirty again.
     for (const draft of settingsDrafts.values()) {
@@ -1111,10 +1150,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       settingsInFlight.clear();
       pendingSaves.clear();
       pendingRemoves.clear();
+      ownSavedRevisions.clear();
     } else {
       settingsInFlight.delete(key);
       pendingSaves.delete(key);
       pendingRemoves.delete(key);
+      ownSavedRevisions.delete(key);
     }
     for (const candidate of key === undefined ? SETTINGS_KEYS : [key]) {
       const draft = settingsDrafts.get(candidate);

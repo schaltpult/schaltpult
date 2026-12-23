@@ -229,6 +229,7 @@ export function createTurnWatchdog(
 
   return {
     configure(next) {
+      const wasDisabled = policy.state === "disabled";
       policy = next;
       if (disposed) return;
       if (next.state === "disabled") {
@@ -242,6 +243,13 @@ export function createTurnWatchdog(
           armed.accruingSince = undefined;
         }
         return;
+      }
+      if (wasDisabled && armed !== undefined) {
+        // Re-enabling starts the inactivity window at this moment.
+        const now = ports.clock.now();
+        armed.accumulatedMs = 0;
+        armed.lastProgressClock = now;
+        armed.accruingSince = eligibleNow ? now : undefined;
       }
       if (armed !== undefined && eligibleNow && armed.accruingSince === undefined) {
         armed.accruingSince = ports.clock.now(); // resume the frozen clock

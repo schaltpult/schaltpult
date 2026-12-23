@@ -620,6 +620,97 @@ describe("settings drawer (item 12, compiled feature via shared fakeDom)", () =>
     assert.equal(rebuilt.isConnected, true);
   });
 
+  it("an edit made while a save is in flight survives the reply and saves with the reply's revision", () => {
+    const h = setup();
+    h.sendFacts({
+      inactivityWarningSeconds: projection({
+        value: 60,
+        scope: "global",
+        layers: { global: { value: 60, revision: "r-old" } },
+      }),
+    });
+    h.feature.open();
+    h.scopeRadio("global").click();
+    h.typeNumber("inactivityWarningSeconds", "120");
+    h.value("inactivityWarningSeconds").dispatch("keydown", { key: "Enter" });
+    assert.equal(h.saves().length, 1);
+    assert.equal(h.saves()[0]!.expectedRevision, "r-old");
+
+    // A newer edit arrives while the first save is still unanswered.
+    h.typeNumber("inactivityWarningSeconds", "240");
+
+    saved(h, "inactivityWarningSeconds", "global", "r-saved");
+    h.feature.handleMessage({
+      t: "settings/effective",
+      projectId: "p1",
+      revision: "rev-2",
+      settings: {
+        ...DEFAULT_SETTINGS,
+        inactivityWarningSeconds: projection({
+          value: 120,
+          scope: "global",
+          layers: { global: { value: 120, revision: "r-saved" } },
+        }),
+      },
+      changed: ["inactivityWarningSeconds"],
+    });
+    assert.equal(h.value("inactivityWarningSeconds").value, "240", "the newer draft survives the broadcast");
+    assert.equal(
+      h.root().querySelectorAll("#settings-notice")[0]!.hidden,
+      true,
+      "our own save is not reported as another tab's change",
+    );
+
+    h.sendFacts({
+      inactivityWarningSeconds: projection({
+        value: 120,
+        scope: "global",
+        layers: { global: { value: 120, revision: "r-saved" } },
+      }),
+    });
+    assert.equal(h.value("inactivityWarningSeconds").value, "240", "the newer draft survives the read");
+
+    h.value("inactivityWarningSeconds").dispatch("blur");
+    assert.equal(h.saves().length, 2, "the retained draft can be saved");
+    assert.deepEqual(plain(h.saves()[1]), {
+      command: "settings/save",
+      scope: "global",
+      key: "inactivityWarningSeconds",
+      value: 240,
+      expectedRevision: "r-saved",
+    });
+  });
+
+  it("a commit made while a save is in flight is sent after the reply", () => {
+    const h = setup();
+    h.sendFacts({
+      inactivityWarningSeconds: projection({
+        value: 60,
+        scope: "global",
+        layers: { global: { value: 60, revision: "r-old" } },
+      }),
+    });
+    h.feature.open();
+    h.scopeRadio("global").click();
+    h.typeNumber("inactivityWarningSeconds", "120");
+    h.value("inactivityWarningSeconds").dispatch("keydown", { key: "Enter" });
+    h.typeNumber("inactivityWarningSeconds", "240");
+    h.value("inactivityWarningSeconds").dispatch("keydown", { key: "Enter" });
+    assert.equal(h.saves().length, 1, "no second save while the first is in flight");
+
+    saved(h, "inactivityWarningSeconds", "global", "r-saved");
+    assert.equal(h.saves().length, 2, "the newer commit follows the reply");
+    assert.deepEqual(plain(h.saves()[1]), {
+      command: "settings/save",
+      scope: "global",
+      key: "inactivityWarningSeconds",
+      value: 240,
+      expectedRevision: "r-saved",
+    });
+    saved(h, "inactivityWarningSeconds", "global", "r-saved-2");
+    assert.equal(h.saves().length, 2, "the newer commit is sent once");
+  });
+
   it("keeps a focused dirty number input's draft, caret and focus across a broadcast refresh", () => {
     const h = setup();
     h.sendFacts({});

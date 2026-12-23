@@ -9,7 +9,8 @@ import type { AcpPeer } from "../protocol/peer.js";
 import { negotiateProtocol, type NegotiateAttempt, type ProtocolVersionCache } from "../protocol/negotiate.js";
 import type { NegotiatedProtocol } from "../domain/agentProtocol.js";
 import type { ChildProcess } from "node:child_process";
-import type { SpawnedAgent, AgentDefinition } from "../connection/spawnTypes.js";
+import type { SpawnedAgent, AgentDefinition, CrashInfo } from "../connection/spawnTypes.js";
+import { STDERR_CLOSE_GRACE_MS } from "../connection/spawn.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
 import type { InitializeResult } from "../connection/initializeTypes.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
@@ -148,6 +149,8 @@ type Branch = {
 };
 
 const keyOf = (agentName: string, cwd: string): string => `${agentName}\0${cwd}`;
+/** Tail cap for the crash stderr carried in a discovery error (chat crash row parity). */
+const CRASH_STDERR_MAX_CHARS = 2000;
 
 /** Per-field defensive parse of one SessionInfo (parseAuthMethods pattern).
  * An entry without a non-empty string sessionId/cwd is dropped, never guessed. */
@@ -463,33 +466,77 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
           retire(key, branch);
           dead();
         };
+        const deathError = (info: CrashInfo): Error => {
+          const redacted = branch.redact(info.stderr).trim();
+          const stderr = redacted.length > CRASH_STDERR_MAX_CHARS
+            ? redacted.slice(redacted.length - CRASH_STDERR_MAX_CHARS)
+            : redacted;
+          return new Error(`agent exited unexpectedly${stderr.length > 0 ? `: ${stderr}` : ""} (code ${info.code ?? "?"} signal ${info.signal ?? "none"})`);
+        };
+        const hasExitComplete = typeof process.onExitComplete === "function";
+        let terminalInfo: CrashInfo | undefined;
+        let resolveTerminal!: (info: CrashInfo) => void;
+        const terminal = new Promise<CrashInfo>((resolve) => { resolveTerminal = resolve; });
+        const noteTerminal = (info: CrashInfo): void => {
+          terminalInfo = info;
+          resolveTerminal(info);
+          failListing(deathError(info));
+        };
         // ANY exit while the branch is live is death — `exited` RESOLVES
         // on a clean exit (code 0), which onCrash deliberately suppresses, so a
         // child that dies cleanly before/while initialize pends would otherwise
-        // leave the race unsettled (eternal "Loading…" leaf).
+        // leave the race unsettled (eternal "Loading…" leaf). Real spawns report
+        // the completion (stderr tail + exit code) through onExitComplete.
         process.exited
-          .then(() => { failListing(new Error("agent process exited before listing completed")); })
+          .then((info) => {
+            if (hasExitComplete) return;
+            const exit = info as Partial<CrashInfo> | undefined;
+            if (exit !== undefined && exit !== null) {
+              failListing(new Error(`agent exited unexpectedly (code ${exit.code ?? "?"} signal ${exit.signal ?? "none"})`));
+            } else {
+              failListing(new Error("agent process exited before listing completed"));
+            }
+          })
           .catch((error: unknown) => {
             failListing(error instanceof Error ? error : new Error(String(error)));
           });
-        process.onCrash((info) => {
-          const stderr = info.stderr.trim();
-          failListing(new Error(`agent exited unexpectedly${stderr.length > 0 ? `: ${stderr}` : ""} (code ${info.code ?? "?"} signal ${info.signal ?? "none"})`));
-        });
+        if (hasExitComplete) {
+          process.onExitComplete!(noteTerminal);
+        } else {
+          process.onCrash(noteTerminal);
+          process.onCleanExit?.(noteTerminal);
+        }
         const connection = deps.connect(process.child, agentName, negotiated);
         branch.connection = connection;
         return {
           // The initialize seam writes the capability cache (contradiction
           // rewrite) and refreshes the tree — identical to a chat initialize.
           initialize: async () => {
-            const result = await Promise.race([
-              deps.initialize(agentName, connection.peer, negotiated),
-              processDead,
-            ]);
-            if (result === "dead") {
-              throw deadError ?? new Error("agent process died before initialize completed");
+            try {
+              const result = await Promise.race([
+                deps.initialize(agentName, connection.peer, negotiated),
+                processDead,
+              ]);
+              if (result === "dead") {
+                throw deadError ?? new Error("agent process died before initialize completed");
+              }
+              return result;
+            } catch (error) {
+              if (deadError !== undefined) throw deadError;
+              if (!hasExitComplete || discarded || branch.closed) throw error;
+              // A process exit closes the transport before the exit event lands;
+              // wait briefly and prefer the death error it carries.
+              const exitedSoon = await new Promise<boolean>((resolve) => {
+                const timer = setTimeout(() => resolve(false), STDERR_CLOSE_GRACE_MS);
+                process.exited.then(
+                  () => { clearTimeout(timer); resolve(true); },
+                  () => { clearTimeout(timer); resolve(false); },
+                );
+              });
+              if (deadError !== undefined) throw deadError;
+              if (!exitedSoon || discarded || branch.closed) throw error;
+              throw deathError(terminalInfo ?? await terminal);
             }
-            return result;
           },
           discard: async () => {
             discarded = true;

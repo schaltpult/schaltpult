@@ -18,6 +18,7 @@ import type { ActivationPorts } from "../src/server/projectTypes.js";
 import type { ProjectRuntime } from "../src/server/projectTypes.js";
 import { createFakeProject, createFakeProjects, type FakeProject } from "./support/fakeRootChannel.js";
 import { createChatDisplayStore } from "../src/wire/panelState.js";
+import { createViewContext } from "../src/application/viewContext.js";
 import { noopLog } from "../src/util/log.js";
 
 type AgentsAuthorized = Extract<AuthorizedCommand, { command: AgentsAuthorityCommand }>;
@@ -96,7 +97,7 @@ function harness(options: { projects?: ProjectRuntimes; project?: FakeProject; s
     log: noopLog,
     titleOf: () => undefined,
     viewportExtras: () => ({}),
-    state: options.state ?? { view: "welcome", focusedChatId: "", lease: "active", viewContext: undefined as never },
+    state: options.state ?? { view: "welcome", focusedChatId: "", lease: "active", viewContext: createViewContext() },
   } satisfies AgentsDiscoveryHandlersCtx;
   return {
     project,
@@ -370,5 +371,114 @@ describe("agentsDiscovery handlers (8E3)", () => {
     }) as { label?: string } | undefined;
     assert.equal(up?.label, "Saved title · project");
     assert.deepEqual(h.presented, ["chat-opened"]);
+  });
+
+  it("openSavedSession does not pull the view back when the user moved to another chat during the load", async () => {
+    const project = createFakeProject("p1", [], { catalog: CATALOG, consentGranted: true });
+    const application = project.runtime.application()!;
+    Object.assign(application.registry, {
+      findBySession: () => undefined,
+      get: (chatId: string) => (chatId === "chat-opened" ? ({ chat: {} } as never) : undefined),
+    } satisfies Pick<ChatRegistry, "findBySession" | "get">);
+    let finish!: (outcome: { status: "opened"; chatId: string }) => void;
+    Object.assign(application.service, {
+      openSession: (ref: Parameters<ChatService["openSession"]>[0]) => {
+        ref.onRegistered?.("chat-opened");
+        return new Promise<{ status: "opened"; chatId: string }>((resolve) => { finish = resolve; });
+      },
+    } satisfies Pick<ChatService, "openSession">);
+    const viewContext = createViewContext();
+    const state = {
+      view: "show-chat",
+      focusedChatId: "chat-opened",
+      lease: "active",
+      viewContext,
+    } as unknown as AgentsDiscoveryHandlersCtx["state"];
+    const h = harness({ project, state });
+    h.setOpenTarget({ kind: "open", via: "load", label: "Saved", alreadyOpen: false });
+    h.handle(agentsCommand("agents/open-session", { command: "agents/open-session", agentName: "agent", cwd: "/work", sessionId: "session-1" }));
+    await Promise.resolve();
+    viewContext.select({ kind: "chat", chatId: "chat-other" });
+    Object.assign(state, { view: "show-chat", focusedChatId: "chat-other" });
+    finish({ status: "opened", chatId: "chat-opened" });
+    await h.flush();
+    assert.deepEqual(h.presented, ["chat-opened"], "only the registration presentation; no pull back");
+    assert.ok(h.snapshots >= 1, "the loaded chat is still published to the Agents rail");
+  });
+
+  it("openSavedSession does not pull a displayed subagent view back to the root during the load", async () => {
+    const project = createFakeProject("p1", [], { catalog: CATALOG, consentGranted: true });
+    const application = project.runtime.application()!;
+    Object.assign(application.registry, {
+      findBySession: () => undefined,
+      get: (chatId: string) => (chatId === "chat-opened" ? ({ chat: {} } as never) : undefined),
+    } satisfies Pick<ChatRegistry, "findBySession" | "get">);
+    let finish!: (outcome: { status: "opened"; chatId: string }) => void;
+    Object.assign(application.service, {
+      openSession: (ref: Parameters<ChatService["openSession"]>[0]) => {
+        ref.onRegistered?.("chat-opened");
+        return new Promise<{ status: "opened"; chatId: string }>((resolve) => { finish = resolve; });
+      },
+    } satisfies Pick<ChatService, "openSession">);
+    const viewContext = createViewContext();
+    viewContext.select({ kind: "chat", chatId: "chat-opened" });
+    const state = {
+      view: "show-child",
+      focusedChatId: "chat-opened",
+      lease: "active",
+      viewContext,
+    } as unknown as AgentsDiscoveryHandlersCtx["state"];
+    const h = harness({ project, state });
+    h.setOpenTarget({ kind: "open", via: "load", label: "Saved", alreadyOpen: false });
+    h.handle(agentsCommand("agents/open-session", { command: "agents/open-session", agentName: "agent", cwd: "/work", sessionId: "session-1" }));
+    await Promise.resolve();
+    viewContext.select({ kind: "chat", chatId: "chat-opened", childId: "child-1" });
+    finish({ status: "opened", chatId: "chat-opened" });
+    await h.flush();
+    assert.deepEqual(h.presented, ["chat-opened"], "only the registration presentation; the subagent view survives");
+  });
+
+  it("openSavedSession presents the loaded chat when nothing else is selected", async () => {
+    const project = createFakeProject("p1", [], { catalog: CATALOG, consentGranted: true });
+    const application = project.runtime.application()!;
+    Object.assign(application.registry, {
+      findBySession: () => undefined,
+      get: (chatId: string) => (chatId === "chat-opened" ? ({ chat: {} } as never) : undefined),
+    } satisfies Pick<ChatRegistry, "findBySession" | "get">);
+    Object.assign(application.service, {
+      openSession: async (ref: Parameters<ChatService["openSession"]>[0]) => {
+        ref.onRegistered?.("chat-opened");
+        return { status: "opened" as const, chatId: "chat-opened" };
+      },
+    } satisfies Pick<ChatService, "openSession">);
+    const h = harness({ project });
+    h.setOpenTarget({ kind: "open", via: "load", label: "Saved", alreadyOpen: false });
+    h.handle(agentsCommand("agents/open-session", { command: "agents/open-session", agentName: "agent", cwd: "/work", sessionId: "session-1" }));
+    await h.flush();
+    assert.deepEqual(h.presented, ["chat-opened", "chat-opened"], "registration and completion present the chat");
+  });
+
+  it("openSavedSession shows an already open session while another chat is selected", async () => {
+    const project = createFakeProject("p1", [], { catalog: CATALOG, consentGranted: true });
+    const application = project.runtime.application()!;
+    Object.assign(application.registry, {
+      get: (chatId: string) => (chatId === "chat-live" ? ({ chat: {} } as never) : undefined),
+    } satisfies Pick<ChatRegistry, "get">);
+    Object.assign(application.service, {
+      openSession: async () => ({ status: "focused" as const, chatId: "chat-live" }),
+    } satisfies Pick<ChatService, "openSession">);
+    const viewContext = createViewContext();
+    viewContext.select({ kind: "chat", chatId: "chat-other" });
+    const state = {
+      view: "show-chat",
+      focusedChatId: "chat-other",
+      lease: "active",
+      viewContext,
+    } as unknown as AgentsDiscoveryHandlersCtx["state"];
+    const h = harness({ project, state });
+    h.setOpenTarget({ kind: "open", via: "load", label: "Saved", alreadyOpen: true });
+    h.handle(agentsCommand("agents/open-session", { command: "agents/open-session", agentName: "agent", cwd: "/work", sessionId: "session-1" }));
+    await h.flush();
+    assert.deepEqual(h.presented, ["chat-live"]);
   });
 });

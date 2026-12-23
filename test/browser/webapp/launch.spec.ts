@@ -184,8 +184,9 @@ test("two views of one project cannot spawn two agents from the launcher", async
     const winner = (await page.locator("#stop-chat").isVisible()) ? page : other;
     await expect(winner.locator("#stop-chat")).toBeVisible();
     const loser = winner === page ? other : page;
-    // the loser never gains a live chat of its own
+    // the loser never gains a live chat of its own; its consent card is settled
     await expect(loser.locator("#stop-chat")).toBeHidden();
+    await expect(loser.locator("#app .consent")).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

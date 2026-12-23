@@ -45,6 +45,7 @@ export type ResetFeature = {
   /** Show the one-line notice a reloaded tab owes, if any. */
   showBootNotice(): void;
   isOpen(): boolean;
+  connectionLost(): void;
 };
 
 export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
@@ -53,6 +54,8 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
   /** A reset request of this tab is sent and unanswered: only then is an
    * `app/reset-refused` a verdict on it (anything else is not this tab's). */
   let awaitingVerdict = false;
+  /** Releases the pending dialog when the socket that sent the request drops. */
+  let releasePendingReset: (() => void) | undefined;
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
     const node = Object.assign(document.createElement(tag), props);
@@ -72,6 +75,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
   }
 
   function close(): void {
+    releasePendingReset = undefined;
     backdrop?.remove();
     backdrop = undefined;
     if (invoker instanceof HTMLElement) invoker.focus();
@@ -105,8 +109,17 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     const actions = el("div", { className: "reset-actions" }, cancel, confirm);
     dialog.append(heading, ...list, phraseLine, note, input, status, actions);
     let sent = false;
+    let outcomeUnknown = false;
     const sync = (): void => { confirm.disabled = sent || !isResetPhrase(input.value); };
     input.addEventListener("input", sync);
+    const releaseLost = (): void => {
+      if (backdrop !== back) return;
+      outcomeUnknown = true;
+      cancel.disabled = false;
+      sync();
+      status.textContent = "Connection lost. The reset result is unknown.";
+      cancel.focus();
+    };
     const submit = (): void => {
       if (sent || !isResetPhrase(input.value)) return;
       if (!ctx.sendRaw({ command: APP_RESET_ALL_COMMAND, phrase: input.value })) {
@@ -115,6 +128,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
       }
       sent = true;
       awaitingVerdict = true;
+      releasePendingReset = releaseLost;
       sync();
       cancel.disabled = true;
       input.disabled = true;
@@ -125,7 +139,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
       if (isImeComposing(event)) return;
       if (event.key === "Enter") { event.preventDefault(); submit(); }
     });
-    const dismiss = (): void => { if (!sent) close(); };
+    const dismiss = (): void => { if (!sent || outcomeUnknown) close(); };
     cancel.addEventListener("click", dismiss);
     back.addEventListener("click", (event) => { if (event.target === back) dismiss(); });
     back.addEventListener("keydown", (event) => {
@@ -172,6 +186,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
       : [];
     const initiator = frame.initiator === true;
     awaitingVerdict = false;
+    releasePendingReset = undefined;
     ctx.haltConnection();
     clearResetBrowserKeys(ctx.localStorage, ctx.sessionStorage);
     if (initiator && failures.length > 0) await blockingFailures(failures);
@@ -199,6 +214,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     const reason = String(frame.reason);
     if (!awaitingVerdict || backdrop === undefined) return;
     awaitingVerdict = false;
+    releasePendingReset = undefined;
     backdrop.remove();
     const { backdrop: back, dialog } = modal("Schaltpult reset refused");
     dialog.append(el("h2", { textContent: "Reset refused" }), el("p", { textContent: `Nothing was changed: ${reason}.` }));
@@ -231,5 +247,13 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     document.body.append(bar);
   }
 
-  return { open, frames, showBootNotice, isOpen: () => backdrop !== undefined };
+  function connectionLost(): void {
+    if (!awaitingVerdict) return;
+    awaitingVerdict = false;
+    const release = releasePendingReset;
+    releasePendingReset = undefined;
+    release?.();
+  }
+
+  return { open, frames, showBootNotice, isOpen: () => backdrop !== undefined, connectionLost };
 }

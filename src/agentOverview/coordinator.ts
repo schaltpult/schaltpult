@@ -45,7 +45,7 @@ import type { CancelActivation } from "../subagents/cancellation.js";
 import { clearChildUnread, nextInputOwner, type RequestOwner, type RootAttentionInput } from "../subagents/attention.js";
 import { isObjectLike } from "../util/guards.js";
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
-import { cancelLiveTurn } from "../application/chatCommands.js";
+import { cancelLiveTurn, mayPresentCompletedChat } from "../application/chatCommands.js";
 
 type CoordinatorRegistryPort = Pick<
   ChatRegistry,
@@ -195,9 +195,9 @@ export type OverviewCoordinator = {
   /** §7.4 close-completion: undefined when a newer selection happened since
    * the close started (genAtClose) — the user's pick wins over the rule. */
   selectAfterClose(chatId: string, genAtClose: number): string | undefined;
-  /** "close-now" when idle + draft-free; otherwise arms the single
-   * chat-scoped close confirmation ("confirm"). "unknown" = no such chat. */
-  requestClose(chatId: string): "close-now" | "confirm" | "closing" | "unknown";
+  /** Arms the single chat-scoped close confirmation ("confirm"). The stop
+   * guard decides whether one is needed. "unknown" = no such chat. */
+  requestClose(chatId: string): "confirm" | "closing" | "unknown";
   pendingCloseChatId(): string | undefined;
   /** Consume the armed confirmation (confirmed or kept). */
   settleCloseConfirmation(chatId: string): void;
@@ -625,7 +625,7 @@ export function createOverviewCoordinator(
 
   function completeActivation(chatId: string): number | false {
     if (deps.registry.get(chatId) === undefined) return false;
-    if (currentId !== undefined && currentId !== chatId) {
+    if (!mayPresentCompletedChat(currentId, chatId, announcedChildStillLive() ? currentChildId : undefined)) {
       publish(); // §12: the card updates; the newer user selection survives
       return false;
     }
@@ -755,13 +755,10 @@ export function createOverviewCoordinator(
     return neighborAfter(chatId);
   }
 
-  function requestClose(chatId: string): "close-now" | "confirm" | "closing" | "unknown" {
+  function requestClose(chatId: string): "confirm" | "closing" | "unknown" {
     const entry = deps.registry.get(chatId);
     if (entry === undefined) return "unknown";
     if (closing.has(chatId)) return "closing"; // §10.4: repeat destructive disabled while pending
-    const { turn: { phase: turn }, background } = entry.chat.state();
-    const busy = turn === "running" || turn === "waiting" || turn === "cancelRequested" || background.length > 0;
-    if (!busy && base.draftOf(chatId).length === 0) return "close-now";
     pendingCloseChatId = chatId;
     publish();
     return "confirm";

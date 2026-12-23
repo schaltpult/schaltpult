@@ -1286,7 +1286,9 @@ repository:
 
 History writes are debounced by 1 s (trailing); every document is written by one
 in-process FIFO through a same-directory temp file, `fsync` and atomic rename.
-A graceful shutdown flushes them; an abrupt kill can lose at most the last
+A session is recorded in `history.json` when its first prompt is sent (direct or
+queued), not when its turn ends. A graceful shutdown flushes them after chats
+have closed; an abrupt kill can lose at most the last
 second of history metadata. A malformed or unsupported-version document is an
 explicit error with no write path. No transcript, message, environment value,
 token or operation id is ever stored in them.
@@ -1527,6 +1529,46 @@ open. The **Projects** drawer is the project catalog and setup surface only.
 - Refresh or reconnect installs a complete server snapshot plus its live tail;
   the rendered projection equals the live one, and a locally newer draft is
   never overwritten.
+- **Forking.** Fork actions appear when the agent advertises `session/fork`
+  and the session can be replayed (v1 `loadSession`; v2 replay-capable
+  resume), and the chat is ready, established and idle. **Fork chat** in the
+  chat-head View menu copies the whole conversation into a new chat with its
+  own agent process. Message rows the agent anchors with `cursor_update` offer
+  **Edit in new chat** beside a prompt (the prompt returns in the new chat's
+  composer, above any text already typed there; attachments are not carried
+  over) or **Fork from here** under a reply (copies through that reply). An
+  unplaced or unknown anchor shows no action; a cursor rejected with `-32602`
+  is no longer offered. A chat whose agent announced no positions has only
+  whole-chat **Fork chat**. While one fork is in flight, another request is
+  refused. The forked session id is closed on the source connection when
+  `session/close` is advertised, and the copy opens through the normal replay.
+- **Going back to a prompt.** With an agent that advertises `session/rewind`,
+  user prompts whose cursor offers rewind show **Edit here**. The row asks
+  inline before sending anything (`Remove this message and everything after
+  it? This can't be undone. Files changed since then stay as they are.`, with a
+  sentence added when the prompt has attachments; **Remove and edit** /
+  **Cancel**). Confirming stops running work, pauses a waiting queue, shows
+  `Going back…` until the agent answers, holds new sends and refuses a second
+  rewind; `session_rewound` (or an agent answer without it) removes the prompt
+  and everything after it, including tools, terminals, settled cards, image
+  budget and affected cursors. The removed prompt returns to the composer above
+  any typed text; attachments are not carried over, files are not restored,
+  and queued prompts stay paused. An agent-initiated `session_rewound` is
+  applied once too. A failed rewind keeps the chat and the offer; a cursor
+  rejected with `-32602` loses only its rewind offer (it may still offer fork).
+  Every tab viewing the chat sees the same result.
+- **Background tasks (ACP v2).** The agent's `state_update.background` list is
+  joined with live facts and shown as a `N background tasks` indicator in the
+  chat header and status bar. The indicator opens a list of the reported tool
+  calls, terminals, subagents and unknown items in the agent's order, with
+  kind, name and status. Selecting a row unfolds and scrolls to its timeline
+  row or terminal, or opens its subagent view; **Stop** appears where the item
+  advertises cancellation (a subagent is stopped from its own view, not from
+  this list). Changes update the open list live, and it closes with the last
+  item. Running agents cards show the count. Closing a chat with background
+  work asks first, names how many tasks are still running, and asks again only
+  for work that is new; a listed tool call stays live and stoppable when a
+  turn is stopped or the session is reopened.
 - **Model favorites.** Starring a model emits one intent; the star changes only
   after the host confirms the durable write, and a favorite never selects the
   model or closes the list. Favorites are per saved project and per agent:
@@ -1560,6 +1602,8 @@ explicit pick.
   menu shows the account with `Sign in…` or `Sign out…`; sign-out asks first. An
   agent that reports that the user is signed out gets the sign-in card at once,
   but no method starts until one is picked, and `Cancel sign-in` closes the card.
+  A failed method keeps the card and the chat. Account names, emails and
+  organizations stay out of logs and captured traffic.
 - **No method listed.** An agent whose only login needs a terminal may list no
   method here. The card then says to sign in with the agent's own command-line
   tool; `Reconnect` starts a new connection, which picks the sign-in up or asks

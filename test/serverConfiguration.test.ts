@@ -402,6 +402,34 @@ describe("configuration broadcast projection", () => {
       configurationSnapshotRevision([{ ...entries[0], agentDefinition: { command: "/bin/other", env: { A: "1" } } }]),
     );
   });
+
+  it("keeps protocol and other non-secret fields in the projection and its revision", () => {
+    const [entry] = toConfigurationSnapshot([{
+      name: "agent",
+      scope: "project",
+      agentDefinition: { command: "/bin/agent", env: { TOKEN: "secret" }, protocol: "v2" },
+      entryRevision: "revision",
+      layers: {
+        global: { agentDefinition: { command: "/bin/agent", env: { OTHER: "secret" }, protocol: "auto" }, revision: "g" },
+        project: { agentDefinition: { command: "/bin/agent", env: { TOKEN: "secret" }, protocol: "v2" }, revision: "p" },
+      },
+    }]);
+    assert.equal(entry.agentDefinition.protocol, "v2");
+    assert.equal(entry.layers.project?.agentDefinition.protocol, "v2");
+    assert.equal(entry.layers.global?.agentDefinition.protocol, "auto");
+    assert.equal(JSON.stringify(entry).includes("secret"), false);
+    const entries = [{
+      name: "agent",
+      scope: "global" as const,
+      agentDefinition: { command: "/bin/agent", env: { A: "1" }, protocol: "v1" as const },
+      entryRevision: "revision",
+      layers: { global: { agentDefinition: { command: "/bin/agent", env: { A: "1" }, protocol: "v1" as const }, revision: "g" } },
+    }];
+    assert.notEqual(
+      configurationSnapshotRevision(entries),
+      configurationSnapshotRevision([{ ...entries[0], agentDefinition: { ...entries[0].agentDefinition, protocol: "v2" } }]),
+    );
+  });
 });
 
 describe("project settings overrides", () => {
