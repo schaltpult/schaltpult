@@ -50,7 +50,7 @@ Closing the page drops only the connection: live chats, pending requests and age
 
 ## Why does it ask for consent again?
 
-Consent is bound to the exact `(name, command, args)` identity of the launch. Changing the command or any argument asks again, while updating the agent binary in place does not. Consent is also project-scoped in the web app. Permission requests during a turn are separate and controlled by the permission setting. See [Getting started](/getting-started/) and [Security and sandboxing](/security/).
+Consent is bound to the exact `(name, command, args, env)` identity of the launch. Changing the command, any argument or an environment variable asks again, while updating the agent binary in place does not. Consent is also project-scoped in the web app. Permission requests during a turn are separate and controlled by the permission setting. See [Getting started](/getting-started/) and [Security and sandboxing](/security/).
 
 ## Can permissions be auto-approved?
 

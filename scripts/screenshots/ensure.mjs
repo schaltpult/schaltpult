@@ -1,12 +1,13 @@
-// build:website pre-step. Screenshots and hero videos are gitignored and
-// regenerated only on request (`npm run screenshots` / `npm run videos`, or
-// `npm run build:website-incl-assets` for everything plus the site build): a surface is
-// generated here only when its files are missing, existing ones are never
-// rebuilt.
+// build:website pre-step. Screenshots, hero videos and tutorial shots are
+// gitignored and regenerated only on request (`npm run screenshots` /
+// `npm run videos` / `npm run tutorials`, or `npm run build:website-incl-assets`
+// for everything plus the site build): a surface is generated here only when
+// its files are missing, existing ones are never rebuilt.
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syncMarketplace } from "./marketplace.mjs";
+import { TUTORIALS } from "../tutorials/content.mjs";
 
 const SITE = join(process.cwd(), "website/src");
 
@@ -36,6 +37,22 @@ for (const surface of ["webapp", "mobile", "vscode"]) {
   }
   console.log(`[videos] ${surface}: missing, generating once`);
   execSync(`npm run videos:${surface}`, { stdio: "inherit" });
+}
+
+/** True when every tutorial step has its dark and light screenshot. */
+function tutorialsComplete(surface) {
+  return TUTORIALS[surface].steps.every(({ id }) =>
+    ["dark", "light"].every(scheme =>
+      existsSync(join(SITE, "assets/tutorials", surface, scheme, `${id}.png`))));
+}
+
+for (const surface of Object.keys(TUTORIALS)) {
+  if (tutorialsComplete(surface)) {
+    console.log(`[tutorials] ${surface}: present, kept as is (refresh manually: npm run tutorials:${surface})`);
+    continue;
+  }
+  console.log(`[tutorials] ${surface}: missing, generating once`);
+  execSync(`npm run tutorials:${surface}`, { stdio: "inherit" });
 }
 
 const missingMarketplace = await syncMarketplace();

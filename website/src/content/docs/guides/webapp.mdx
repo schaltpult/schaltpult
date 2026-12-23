@@ -49,7 +49,7 @@ Starting another conversation does not replace the previous one. Each **root** k
 - **Search** conversations by title, agent display name or directory label.
 - **Next needing input** reveals the conversation that needs you. It never answers for you.
 - **New conversation** opens the launcher: choose an agent and a directory, then **Start conversation**. It prefills from the selected conversation.
-- **Stop and close** is per conversation. With a draft or running turn, the card asks for confirmation first.
+- **Stop and close** is per conversation. With a draft, running turn, pending request, queued prompts or background tasks, the card asks for confirmation first.
 - The first send creates exactly one lazy ACP session.
 
 ## Multiple tabs on one project
@@ -127,7 +127,7 @@ The Agents/history tree lists saved sessions for the selected project folder and
 
 ## Consent and agent management
 
-The **Agent management** drawer edits agent definitions and shows each one's scope. Activating an agent needs explicit, project-scoped consent for its exact `(name, command, args)`. The consent card shows the literal argv and warns that the agent runs under its user account and credentials. Grants are stored durably and survive a server restart. See [Configuration](/reference/configuration/).
+The **Agent management** drawer edits agent definitions and shows each one's scope. Activating an agent needs explicit, project-scoped consent for its exact `(name, command, args, env)`. The consent card shows the literal argv and warns that the agent runs under its user account and credentials. Grants are stored durably and survive a server restart. See [Configuration](/reference/configuration/).
 
 ## Settings
 

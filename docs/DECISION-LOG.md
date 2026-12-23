@@ -251,8 +251,12 @@ Status: all entries are active unless listed under **Superseded decisions**.
   failed work. The VSIX and the browser both map `chat/reconnect` to this
   same-chat restore (the VSIX shows the consent card again when the definition
   changed). "Start a new session" requires explicit confirmation and preserves
-  the draft until creation succeeds. Source: v1 P2, v1 P6, v2.3 P52; amended
-  2026-12-18 (`77f9fe40`) for VSIX same-chat reconnect.*
+  the draft until creation succeeds. A reconnect that cannot start the agent,
+  or that the agent refuses until the user signs in, never closes the chat: it
+  rests in the crashed state or at the sign-in card, and the next launch restores
+  the same session. Source: v1 P2, v1 P6, v2.3 P52; amended 2026-12-18
+  (`77f9fe40`) for VSIX same-chat reconnect and 2026-12-23 (`60560752`,
+  `2b057401`) for failed reconnects.*
 - **D-25 — Process ownership and cancellation are tracked and generation-scoped.**
   Owned process trees/groups are terminated through the tracked POSIX/Windows
   bridge with bounded teardown. Cancel targets one captured turn/generation

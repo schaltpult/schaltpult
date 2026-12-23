@@ -13,7 +13,7 @@ Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated 
 
 - An agent definition spawns a **local child process** on your machine (the VS Code host, or the web app server). There is no remote-execution mode. Pointing an agent definition at a remote wrapper command is your responsibility.
 - Agent definitions pass `command` and `args` as a **literal argument array**, with no shell. Empty arguments, quotes and whitespace are preserved exactly.
-- **Consent.** The first launch of each `(name, command, args)` identity asks for explicit consent. Changing the command or arguments asks again. Updates to the agent itself do not.
+- **Consent.** The first launch of each `(name, command, args, env)` identity asks for explicit consent. Changing the command, arguments or environment asks again. Updates to the agent itself do not.
 - **Permissions.** With `schaltpult.autoApprovePermissions` set to `ask` (the default), agent permission requests render as cards you answer explicitly. `allowAll` auto-answers with the agent's first allow option and records an audit card.
 
 ## Web app access control
@@ -22,7 +22,7 @@ Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated 
 - **One-time token.** The first navigation carries a 256-bit one-time fragment token: the server prints the URL containing it on stdout at startup (`http://<host>:<port>/#<token>`, one line per bound address when binding a wildcard host). The page exchanges it for a host-only, `HttpOnly`, `SameSite=Strict` session cookie. The token is single use, and a server restart rotates the cookie.
 - **Optional password sign-in.** Off unless a credential file is configured. `npm run set-webapp-auth` writes `~/.config/schaltpult/auth.json` (mode `0600`) with a username and scrypt hash, enforcing at least 16 characters (or generating a 128-bit password). When enabled, a browser without a valid session sees a sign-in form; the token URL still works once per runtime. Sessions are a bounded in-memory set (up to 16), and logout is global.
 - **Request checks.** Session access requires an exact `Host` and `Origin` match and a non-cross-site fetch. There is no CORS or preflight surface.
-- **Access is not launch authority.** A valid cookie alone spawns nothing: launching an agent still needs project-scoped consent for the exact command and arguments.
+- **Access is not launch authority.** A valid cookie alone spawns nothing: launching an agent still needs project-scoped consent for the exact command, arguments and environment.
 
 ## No per-user accounts
 

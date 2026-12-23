@@ -113,7 +113,7 @@ export const TUTORIALS = {
         title: "Add or edit an agent",
         image: "Add agent form",
         body:
-          "Run **Schaltpult: Add Agent Configuration** from the Command Palette to define an agent; the Agents view row menu offers **Edit agent** and **Remove agent**. A definition is a literal command, one argument per box, optional environment values, protocol (`v1`, `v2` or `auto`) and `hiddenOptions` in `schaltpult.agents`. Changing the command or arguments asks for consent again.",
+          "Run **Schaltpult: Add Agent Configuration** from the Command Palette to define an agent; the Agents view row menu offers **Edit agent** and **Remove agent**. A definition is a literal command, one argument per box, optional environment values, protocol (`v1`, `v2` or `auto`) and `hiddenOptions` in `schaltpult.agents`. Changing the command, arguments or environment asks for consent again.",
       },
     ],
   },
@@ -229,7 +229,7 @@ export const TUTORIALS = {
         title: "Manage agents and overrides",
         image: "Agent management drawer",
         body:
-          "Open **Agent management** in the header to see every agent definition with its scope: global or this project. Edit a definition's literal command, argument list, environment, protocol and `hiddenOptions`, or save a project override without changing the global file. Changing the command or arguments asks for consent again on the next launch.",
+          "Open **Agent management** in the header to see every agent definition with its scope: global or this project. Edit a definition's literal command, argument list, environment, protocol and `hiddenOptions`, or save a project override without changing the global file. Changing the command, arguments or environment asks for consent again on the next launch.",
       },
     ],
   },

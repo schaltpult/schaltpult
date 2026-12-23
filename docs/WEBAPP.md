@@ -357,10 +357,13 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
 - **New conversation** opens the launcher in the Chat region and preserves the
   shell and every existing root. It prefills the selected (else most recent)
   root's agent and directory once, starts only on `Start conversation`, and
-  `Cancel launch` returns to the prior selection. A zero-agent or unavailable
+  `Cancel launch` returns to the prior selection. The directory is shown as
+  plain text and cannot be edited there. A zero-agent or unavailable
   directory state is explicit and never a phantom card.
-- **Stop and close** is conversation-scoped. With no draft or running turn the
-  card's stop is immediate; otherwise the card shows the inline confirmation.
+- **Stop and close** is conversation-scoped. With no draft, running turn,
+  pending request, queued prompt or background task the card's stop is
+  immediate; otherwise the card shows the inline confirmation, which counts the
+  queued prompts that would be lost.
   The affected selection follows the next root, else the previous root, else the
   launcher, from the stable order captured before the removal. Another tab's
   selection never moves. Unsent text stays with the originating tab and is
@@ -1608,6 +1611,11 @@ explicit pick.
   method here. The card then says to sign in with the agent's own command-line
   tool; `Reconnect` starts a new connection, which picks the sign-in up or asks
   again.
+- **Reconnect refused until sign-in.** When the agent refuses to start during a
+  reconnect until the user signs in, the chat keeps its transcript, draft and
+  queue and shows the same manual card, also for an agent with agent-type
+  methods: they need a running connection. After signing in outside the app,
+  `Reconnect` restores the same session.
 - **Explicit retry.** `Retry sign-in` re-runs a method; `Retry establishment`
   re-runs only an establishment the host retained (a gated historical open or
   reconnect restore). An explicit retry never replays a failed prompt, and a
@@ -1703,7 +1711,9 @@ profile is unchanged.
   (`Restart <agent> in <cwd>? The running turn stops immediately.`); only
   `Restart now` retires the captured generation. A crash keeps the
   `⚠ Agent process exited unexpectedly` row with its `Reconnect` button; no
-  crash ever respawns on its own and no prompt is replayed.
+  crash ever respawns on its own and no prompt is replayed. A reconnect that
+  cannot start the agent returns to that crashed state with the transcript,
+  draft and queue kept, and `Reconnect` can be tried again.
 - **Dismiss.** The warning card's × hides it for the current stalled turn and
   emits no command; a later stall shows it again.
 - **Same-chat restore keeps your work.** A restart or crash-row reconnect starts

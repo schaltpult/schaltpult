@@ -121,9 +121,9 @@ it and run `node server/main.js`; no build step is needed.
 
   Empty arguments (`""`), quotes, and whitespace are preserved exactly; the editor's
   argument-list editor shows each argument on its own line.
-- **Consent.** The first launch of each `(name, command, args)` identity asks for
+- **Consent.** The first launch of each `(name, command, args, env)` identity asks for
   explicit consent: the agent runs under your user account and credentials in the
-  chosen working directory. Changing the command or arguments re-asks. Updates to the 
+  chosen working directory. Changing the command, arguments or environment re-asks. Updates to the
   agent do NOT trigger re-asks.
 - **Permissions.** With `schaltpult.autoApprovePermissions: "ask"` (default) the agent's
   permission requests render as cards you answer explicitly. `allowAll`
@@ -197,7 +197,8 @@ it and run `node server/main.js`; no build step is needed.
   reconnect the chat when login exits 0; the web app has no terminal and shows
   those methods as manual guidance. In the web app, an agent that lists no
   usable method says to sign in with its own command-line tool and offers
-  **Reconnect**.
+  **Reconnect**. A reconnect that needs sign-in, or that cannot start the agent,
+  keeps the chat open with its draft and queued prompts.
 - **Account and sign-out.** Agents that advertise authentication status report
   the current account and state, kept up to date. The chat's View menu shows
   the account with **Sign in…** when signed out and **Sign out…** when the
@@ -291,9 +292,10 @@ it and run `node server/main.js`; no build step is needed.
   and regenerates `website/src/content/docs/tutorials/*.mdx` from
   `scripts/tutorials/content.mjs`.
 - Website: `npm run build:website` builds `website/dist` (generating missing
-  screenshots/videos once), `npm run build:website-incl-assets` regenerates every
-  screenshot and video surface first, and `npm run website:shots` saves visual
-  checks of the built site to `temp/website-shots/`.
+  screenshots/videos/tutorials once), `npm run build:website-incl-assets`
+  regenerates every screenshot, video and tutorial surface first, and
+  `npm run website:shots` saves visual checks of the built site to
+  `temp/website-shots/`.
 - Contributor rules live in `AGENTS.md`: renderer unit tests must use the shared
   `test/support/fakeDom.ts` harness (never private `Element` stubs), and any
   fixture that spawns a real child must kill it when later setup throws. The unit

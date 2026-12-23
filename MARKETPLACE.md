@@ -59,8 +59,8 @@ Requires VS Code `^1.125.0`.
 - **Agent definitions.** `schaltpult.agents` maps names to `command` +
   `args`, passed as a literal argument array (`shell: false`); empty
   arguments, quotes and whitespace are preserved. The first launch of each
-  `(name, command, args)` identity asks for explicit consent; changing the
-  command or arguments asks again.
+  `(name, command, args, env)` identity asks for explicit consent; changing the
+  command, arguments or environment asks again.
 - **Permissions.** `schaltpult.autoApprovePermissions: "ask"` (default) shows
   the agent's permission requests as cards you answer explicitly.
   `allowAll` auto-answers with the agent's first allow option and records an

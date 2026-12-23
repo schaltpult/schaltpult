@@ -81,6 +81,10 @@ per project, never persisted).
   and use the auth card's **Return to chat** action to go back to the owning
   conversation. If you closed the terminal, cancel the sign-in state in the
   chat and retry.
+- **Reconnect asks for sign-in:** the chat stays open. In VS Code, complete the
+  terminal sign-in and the chat reconnects by itself. Without a sign-in card, or
+  in the web app, sign in with the agent's own command-line tool, then choose
+  **Reconnect**.
 - **"Authentication required" while opening history:** the chat keeps the
   original session-open intent; after sign-in the retained open is retried
   once automatically — the same session is reopened rather than silently

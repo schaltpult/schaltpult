@@ -83,6 +83,8 @@ for (const scheme of ["dark", "light"] as const) {
       await capture(page, scheme, "05-chat", root, captured, [page.locator(".row.plan .plan-status >> nth=0"), page.locator(".row.tool .tool-target >> nth=0"), page.locator(".row.tool .tool-target >> nth=-1")]);
 
       // 6 — Expand the edit row into an inline unified diff.
+      // Finished tool calls fold into one summary row; expand it to reach the edit.
+      await page.locator(".tool-run-summary").first().click();
       const edit = page.locator(".row.tool[data-tool-call-id='demo-edit']");
       await edit.locator(".tool-toggle").click();
       await expect(edit.locator(".diff-unified")).toBeVisible();
@@ -99,7 +101,7 @@ for (const scheme of ["dark", "light"] as const) {
       await permission.scrollIntoViewIfNeeded();
       await capture(page, scheme, "07-permission", root, captured, [permission.locator(".permission-head .mono"), permission.locator(".opts button >> nth=0"), permission.locator(".opts button >> nth=-1")]);
       await permission.locator(".opts button.opt-allow").first().click();
-      await expect(page.getByText("Permission: selected", { exact: false })).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator("#app .permission-card.frozen[data-outcome='allowed']")).toBeVisible({ timeout: 20_000 });
 
       // 8 — Read-only project files.
       await page.locator("#files-toggle").click();

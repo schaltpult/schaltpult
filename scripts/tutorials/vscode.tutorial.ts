@@ -122,6 +122,8 @@ for (const scheme of ["dark", "light"] as const) {
       await capture(page, scheme, "03-chat", root, captured, [chat.locator(".row.plan"), chat.locator(".row.tool >> nth=-1")]);
 
       // 4 — Review diff opens the native diff editor.
+      // Finished tool calls fold into one summary row; expand it to reach the edit.
+      await chat.locator(".tool-run-summary").first().click();
       const edit = chat.locator(".row.tool[data-tool-call-id='demo-edit']");
       await edit.locator(".tool-toggle").click();
       const review = edit.getByRole("button", { name: "Review diff" });
@@ -139,7 +141,7 @@ for (const scheme of ["dark", "light"] as const) {
       await scrollToLatest(chat);
       await capture(page, scheme, "05-permission", root, captured, [chat.locator(".permission-card")]);
       await chat.locator(".permission-card button").first().click();
-      await expect(chat.getByText("Permission: selected", { exact: false })).toBeVisible();
+      await expect(chat.locator(".permission-card.frozen[data-outcome='allowed']")).toBeVisible({ timeout: 15_000 });
 
       // 6 — Every action in the Command Palette.
       await page.keyboard.press("F1");
@@ -264,7 +266,7 @@ for (const scheme of ["dark", "light"] as const) {
       await historyRow.click();
       await expect(agentsFrame.locator(".agents-row.agents-session", { hasText: /Harden the retry loop in the http client \(open in Chat\)/ })).toHaveCount(1, { timeout: 30_000 });
       const historyChat = await frameByTitle(page, "Schaltpult Chat");
-      await expect(historyChat.locator(".row.tool[data-tool-call-id='demo-edit']")).toBeVisible({ timeout: 20_000 });
+      await expect(historyChat.locator(".tool-run-summary").first()).toBeVisible({ timeout: 20_000 });
       await scrollToLatest(historyChat);
       await capture(page, scheme, "13-history", root, captured);
 

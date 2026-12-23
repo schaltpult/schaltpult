@@ -28,7 +28,7 @@ Every feature also needs the agent to implement it. **Yes** means Schaltpult imp
 | Client | MCP server configuration | No | No | Deliberately not provided; agents use their own MCP setup. |
 | Client | Filesystem and terminal methods | No | No | Deliberately not provided; no capability is advertised. |
 | Chat | Slash commands | Yes | Yes | Agent-advertised commands with text input hints. |
-| Chat | Streaming messages, thoughts, plans and tool calls | Yes | Yes | Shared timeline renderer; Markdown is sanitized and raw HTML dropped. |
+| Chat | Streaming messages, thoughts, plans and tool calls | Yes | Yes | Shared timeline renderer; Markdown is sanitized and raw HTML shown as literal text. |
 | Chat | Prompt queue and busy send | Yes | Yes | FIFO queue, Send now, and busy-send modes on v2. |
 | Chat | Prompt idempotency on v2 | Yes | Yes | The idempotency key survives queueing and retries; it is never sent on v1, and uncertain outcomes are not resent automatically. |
 | Chat | Fork chat, edit a prompt in a new chat, branch from a reply | Yes | Yes | Requires agent `session/fork`, announced cursor positions and a replay-capable session; attachments are not carried over. |
@@ -50,6 +50,6 @@ Every feature also needs the agent to implement it. **Yes** means Schaltpult imp
 | Content | Text, images, audio, embedded text and resource links | Yes | Yes | Gated by agent prompt capabilities; binary embedded resources are refused. |
 | Subagents | Subagent sessions and child view | Yes | Yes | Child transcripts, requests, cancellation and independent usage; closing the parent retires the tree. |
 | History | Saved history and explicit reopening | Yes | Yes | Metadata only, no transcripts; recorded when the first prompt is sent, reopened through load or resume. |
-| Recovery | Restart, reconnect and restore | Yes | Yes | Explicit only; no automatic restart, restore or prompt replay. |
-| Security | Untrusted content handling | Yes | Yes | Sanitized Markdown, no raw HTML, no remote prefetch, checked links. Agents still run with your OS permissions; there is no sandbox. |
+| Recovery | Restart, reconnect and restore | Yes | Yes | Explicit only; no automatic restart, restore or prompt replay. A reconnect that fails or needs sign-in keeps the chat, its draft and its queued prompts. |
+| Security | Untrusted content handling | Yes | Yes | Sanitized Markdown, raw HTML shown only as text, no remote prefetch, checked links. Agents still run with your OS permissions; there is no sandbox. |
 | Ecosystem | ACP agent registry manifest | No | No | Agents are launched from your own definitions. |

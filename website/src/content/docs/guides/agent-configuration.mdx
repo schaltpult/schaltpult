@@ -192,7 +192,7 @@ npm install -g pi-acp
 
 ## After adding an agent
 
-1. Launch the agent and accept the consent prompt for its exact `(name, command, args)` identity.
+1. Launch the agent and accept the consent prompt for its exact `(name, command, args, env)` identity.
 2. If the command cannot be found (`spawn ENOENT`), check that the host's `PATH` includes the tool's install directory or use an absolute path. See [Troubleshooting](/guides/troubleshooting/).
 3. The Claude Code and Codex adapters also serve ACP v2 (Preview). Add `"protocol": "auto"` to either definition to try v2 first and fall back to v1 when the agent only speaks v1. OpenCode 2 serves ACP v1.
 

@@ -413,12 +413,13 @@ identity; a stale folder's events or rows never appear under the new folder.
   agent-type method calls `authenticate` on the listing's own connection and
   retries the listing on that same connection. A terminal-type method relaunches
   the configured agent in a VS Code terminal named `<displayName> (sign in)` in
-  the folder with the definition's arguments followed by the method's
-  arguments, and environment precedence shell < definition < method; a method
+  the folder, revealed and focused, with the definition's arguments followed by
+  the method's arguments, and environment precedence shell < definition < method; a method
   that adds arguments or variables asks for confirmation first (see
   **Sign-in**). Exit code 0 retires the captured branch and restarts the
   current target once, while a non-zero exit or close logs the failure and
-  leaves the actionable auth state. Discovery sign-in is separate from chat
+  leaves the actionable auth state. A terminal that cannot be created is
+  reported in a native error notification. Discovery sign-in is separate from chat
   sign-in and never focuses or creates a chat. Environment values are never
   logged.
 - **Copy Session ID and Forget Session** are described under **Agents view**.
@@ -543,9 +544,11 @@ not — reopening a session re-establishes it through the agent's load/resume.
   close, agent removal and the panel's `chat/stop` / `chat/close-stop`
   intents) uses the same conversation-scoped guard. With no running turn,
   pending requests, queued
-  rows or unsent draft the close proceeds directly; otherwise the inline
-  chat-scoped card `This chat has a running turn or an unsent draft.` with
-  **Stop & close** / **Keep chat** decides. Confirming revalidates the live
+  rows, background tasks or unsent draft the close proceeds directly; otherwise
+  an inline chat-scoped card with **Stop & close** / **Keep chat** decides. It
+  names what would be lost: `This chat has a running turn or an unsent draft.`,
+  `<n> queued prompt(s) will be lost.` and `<n> background task(s) are still
+  running.` Confirming revalidates the live
   consequences; a changed consequence set renews the card. On confirm the
   overview card shows `Stopping`, the chat retires once (queue cleared with a
   notice, attachments dropped, focus moved to the next surviving conversation,
@@ -728,10 +731,18 @@ ignored — the existing flow stays the authority for that chat.
   which servers are trusted, such as `PATH`, `NODE_OPTIONS`, `LD_PRELOAD` or
   `SSL_CERT_FILE`, add a warning. Declining runs nothing and returns the card
   to the method pick; cancelling while the question is open launches nothing.
+- **Reconnect refused until sign-in.** When the agent refuses to start during a
+  reconnect until the user signs in, the chat stays open with its transcript,
+  draft and queue. The refused process is gone, so only a terminal-type method
+  can run; after it exits 0 the chat reconnects and restores the same session.
+  An agent that lists no terminal method shows no card: the chat rests in the
+  crashed state, and **Reconnect** works once the user has signed in with the
+  agent's own command-line tool. A retry relaunches the agent through the same
+  definition and consent checks as **Reconnect**.
 - **Failure and cancel.** A cancelled or failed chat auth flow disposes its
   terminal and retires the flow; the chat is closed unless it retains an
-  establishment (a historical open or recovered chat), in which case the
-  existing context stays inspectable with the sign-in state for an explicit
+  establishment (a historical open, or a chat waiting to be restored), in which
+  case it stays open with its transcript and a recovery card for an explicit
   retry. `cancel` while merely waiting for a pick retires the flow without
   closing the chat. Discovery-tree sign-in is a separate controller and never
   touches chat flows (see **History**).
@@ -825,7 +836,10 @@ process and no child chat.
   cwd, session id, transcript, queued rows and the draft, and restores the
   session through the connection's advertised `session/load` or
   `session/resume`. It never starts a new chat, never opens the folder picker
-  and never replays a prompt. A failure is reported with one visible notice.
+  and never replays a prompt. A failure is reported with one visible notice;
+  an agent that cannot be started leaves the chat in the crashed state with its
+  transcript, draft and queue, so **Reconnect** can be tried again. An agent
+  that needs sign-in first is described under **Sign-in**.
 - **Recovery cards.** The Chat shows the shared `restore-failed`, `gone`,
   `unsupported`, `Sign-in required` and **Start a new session** states.
   `recovery/retry` re-issues the retained establishment with the load overlay

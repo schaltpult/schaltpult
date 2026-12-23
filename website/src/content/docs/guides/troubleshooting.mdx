@@ -35,6 +35,7 @@ description: Common problems with spawning agents, handshakes, sign-in, history 
 ## Authentication
 
 - **Terminal sign-in.** The sign-in terminal is revealed and focused when the agent requests terminal authentication. Complete or cancel the flow there and focus returns to the chat. If you closed the terminal, cancel the sign-in state in the chat and retry.
+- **Reconnect asks for sign-in.** The chat stays open with its draft and queued prompts. In VS Code, complete the terminal sign-in and the chat reconnects by itself. Without a sign-in card, or in the web app, sign in with the agent's own command-line tool, then choose **Reconnect**.
 - **"Authentication required" while opening history.** The chat keeps the original session-open intent. Sign in and choose **retry**; the same session is reopened rather than a new one started.
 - If an agent offers several authentication methods, a native Quick Pick lists them; `Escape` cancels cleanly.
 
