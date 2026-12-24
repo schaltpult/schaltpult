@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthCredential } from "../src/server/authFile.js";
-import { resolveStartupCredential, startupAuthNotices } from "../src/server/startupAuth.js";
+import { networkExposureWarning, resolveStartupCredential, startupAuthNotices } from "../src/server/startupAuth.js";
 
 const CREDENTIAL: AuthCredential = { username: "alice", passwordHash: `scrypt$${"A".repeat(22)}$${"A".repeat(43)}` };
 const TOKEN = "T".repeat(43);
@@ -194,5 +194,19 @@ describe("startup auth notices", () => {
     assert.equal(withHosts.some(line => line.includes("plain HTTP")), true);
     assert.equal(withHosts.some(line => line.includes("DNS rebinding")), false);
     assert.equal(withHosts.some(line => line.includes("no effect on a loopback bind")), false);
+  });
+});
+
+describe("network exposure warning", () => {
+  it("is silent on loopback hosts and names a non-loopback bind", () => {
+    for (const host of ["127.0.0.1", "localhost", "::1"]) {
+      assert.equal(networkExposureWarning(host), undefined, host);
+    }
+    for (const host of ["0.0.0.0", "::", "192.168.1.20"]) {
+      const warning = networkExposureWarning(host) ?? "";
+      assert.ok(warning.startsWith("warning: "), host);
+      assert.ok(warning.includes(`address ${host};`), host);
+      assert.match(warning, /reachable from the network/);
+    }
   });
 });

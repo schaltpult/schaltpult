@@ -1334,3 +1334,44 @@ test("a stale start of a removed agent definition shows an actionable notice and
     await fixture.server.dispose();
   }
 });
+
+test("a scope chosen before Add agent is kept, and the result names where the agent was saved", async ({ page }) => {
+  const fixture = await managementServer();
+  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
+  const stored = async (): Promise<string[]> => Object.keys(JSON.parse(await readFile(fixture.configPath, "utf8")) as object);
+  const scope = page.locator("#configuration-scope");
+  const status = page.locator("#configuration-status");
+  const add = async (name: string): Promise<void> => {
+    await page.locator("#configuration-add").click();
+    await page.locator("#configuration-name").fill(name);
+    await page.locator("#configuration-command").fill("/bin/agent");
+  };
+  try {
+    await page.goto(fixture.server.url);
+    await selectProject(page, dir);
+    await openPanel(page);
+
+    await scope.selectOption("global");
+    await add("everywhere");
+    await expect(scope).toHaveValue("global");
+    await page.locator("#configuration-save").click();
+    await expect(status).toHaveText("Saved everywhere for all projects.");
+    expect(await stored()).toContain("everywhere");
+
+    // The choice ends with the save: the next agent starts on this project again.
+    await add("only-here");
+    await expect(scope).toHaveValue("project");
+    await page.locator("#configuration-save").click();
+    await expect(status).toHaveText("Saved only-here for this project only.");
+    expect(await stored()).not.toContain("only-here");
+
+    // A global agent of the same name does not replace the project's own one.
+    await scope.selectOption("global");
+    await add("only-here");
+    await page.locator("#configuration-save").click();
+    await expect(status).toHaveText("Saved only-here for all projects. This project keeps its own only-here.");
+    expect(await stored()).toContain("only-here");
+  } finally {
+    await fixture.server.dispose();
+  }
+});

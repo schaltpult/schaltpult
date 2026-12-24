@@ -1,19 +1,25 @@
 // The server this client starts when it was given none. It runs as a child with
 // an IPC channel: the server retires every agent and exits when that channel
-// closes, so it cannot outlive this process, not even after a SIGKILL.
+// closes, so it does not outlive this process, not even after a SIGKILL, unless
+// the user asks for that.
 
 import { spawn } from "node:child_process";
+import { KEEP_MESSAGE, KEPT_MESSAGE, signInLocally, type LocalServerRecord } from "../util/localServer.js";
+import { createServerLink } from "./nodePorts.js";
 import { parseLoginLink, UsageError, type LoginLink } from "./options.js";
 
 const START_TIMEOUT_MS = 30_000;
 /** Agents get their own grace period inside the server's shutdown. */
 const STOP_TIMEOUT_MS = 20_000;
+const RELEASE_TIMEOUT_MS = 5000;
 
 export type OwnServer = {
   readonly link: LoginLink;
   readonly exited: Promise<void>;
   /** Resolves when the process is gone; false when it had to be killed. */
   stop(): Promise<boolean>;
+  /** Let it outlive this process; false when it did not agree. */
+  release(): Promise<boolean>;
 };
 
 export type OwnServerOptions = {
@@ -55,6 +61,21 @@ export async function startOwnServer(options: OwnServerOptions): Promise<OwnServ
     return clean;
   }
 
+  async function release(): Promise<boolean> {
+    if (gone || !child.connected) return false;
+    const agreed = await new Promise<boolean>(resolve => {
+      const timer = setTimeout(() => resolve(false), RELEASE_TIMEOUT_MS);
+      child.on("message", message => { if (message === KEPT_MESSAGE) { clearTimeout(timer); resolve(true); } });
+      child.send(KEEP_MESSAGE, error => { if (error !== null) { clearTimeout(timer); resolve(false); } });
+      void exited.then(() => { clearTimeout(timer); resolve(false); });
+    });
+    if (!agreed) return false;
+    child.disconnect();
+    child.stdout!.destroy();
+    child.unref();
+    return true;
+  }
+
   const link = await new Promise<LoginLink | undefined>(resolve => {
     let buffered = "";
     const timer = setTimeout(() => resolve(undefined), START_TIMEOUT_MS);
@@ -74,7 +95,23 @@ export async function startOwnServer(options: OwnServerOptions): Promise<OwnServ
   });
   if (link === undefined) {
     await stop();
-    throw new UsageError(`The Schaltpult server did not start. Details: ${options.logPath}`);
+    throw new UsageError(`The Schaltpult server did not start.${options.args.some(arg => arg === "--host" || arg === "--port") ? " Check that --host is an address of this computer and that --port is free." : ""} Details: ${options.logPath}`);
   }
-  return { link, exited, stop };
+  return { link, exited, stop, release };
+}
+
+/** Stop a server of the same user that this client joined. It proves the key
+ * first, so the process id is its own and not one used again after a crash. */
+export async function stopLocalServer(find: () => Promise<LocalServerRecord | undefined>, origin: string): Promise<string | undefined> {
+  const record = await find();
+  if (record === undefined || record.origin !== origin || await signInLocally(record, createServerLink(origin).http) !== "joined") return "The server was not found any more.";
+  const { pid } = record;
+  if (pid === undefined) return "This server is too old to be stopped from here. Stop it where it was started.";
+  process.kill(pid, "SIGTERM");
+  const end = Date.now() + STOP_TIMEOUT_MS;
+  while (Date.now() < end) {
+    try { process.kill(pid, 0); } catch { return undefined; }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return "The server was asked to stop and is still busy with it.";
 }

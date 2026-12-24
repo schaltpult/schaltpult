@@ -51,7 +51,9 @@ directory on `PATH`. No build step is needed after extracting it.
 | `--server <url>` | Connect to this server. Only the address: a login link is refused as an argument, because other users can read process arguments. |
 | `--project <dir>` | Open this directory without asking. A relative path is resolved here for a local server and by the server for a remote one. |
 | `--choose` | Begin with the list of projects, not where you were the last time. |
-| `--config <path>` | Agent definitions for the server that the client starts. Refused with `--server`, and when a running server is joined. |
+| `--host <addr>`, `--port <n>` | Address and port of the server that the client starts (default `127.0.0.1` and a free port), as for the standalone server. `0.0.0.0` opens it to the network over plain HTTP; the client says so. |
+| `--auth-file <path>` | Password file of the server that the client starts. |
+| `--config <path>` | Agent definitions for the server that the client starts. This and the three options above are refused with `--server`, and when a running server is joined. |
 | `-h`, `--help` | Print the options and exit. |
 | `SCHALTPULT_LOGIN_URL` | A login link printed by the server. It is removed from the environment before any child process starts. |
 | `SCHALTPULT_STATE_DIR` | The application state root, as for the server. |
@@ -77,8 +79,13 @@ Without `--server` and `SCHALTPULT_LOGIN_URL`:
    this (`tui-start.lock` in the state root); another one that starts meanwhile
    waits and then joins the new server.
 
-A server that the client started ends with the client, also when the client is
-killed: the server watches an IPC channel and retires its agents when it
+**Quit, but keep the server running** in the menu leaves the client's own server
+and its agents running. The next client joins it, and **Stop the server and
+quit…** in its menu stops it, for every client. That entry is there for each
+server of the same user on this computer.
+
+Otherwise a server that the client started ends with the client, also when the
+client is killed: the server watches an IPC channel and retires its agents when it
 closes. Quitting names the number of running chats first. A joined or remote
 server keeps running.
 
@@ -185,6 +192,7 @@ the chat, send a message, or go away again and miss something new.
 | `Alt+J` | List your messages in this chat; `Enter` goes to one |
 | `Ctrl+R` | Search what you sent before, in any chat of the project |
 | `Alt+E` | Write the message in your editor |
+| `Alt+O` | Model and other options of this chat |
 | `Up` | In an empty message box: earlier messages |
 | `PgUp`, `PgDn`, `Ctrl+Home`, `End` | Scroll |
 | `Ctrl+Shift+F` | Search the transcript |
@@ -273,6 +281,19 @@ own selection on `Shift`+drag.
   a rule would cover, then saves it and allows the request. **Always allowed** in
   the menu lists the project's rules and removes them. The rules are those of
   `docs/WEBAPP.md` (**Always-allow rules**).
+- **Session options.** The line below the message box shows the model and the
+  other options the agent named. Click one to choose another value. `Alt+O` or
+  `/options` opens all of them on one page: Enter unfolds the values below an
+  option, and letters find a value of any option.
+  `/model` opens the list of models, filtered as you type; `/model opus` starts
+  with that filter. These two commands stay in the client, also when the agent
+  has a command of the same name; until the agent named its options they go to it.
+- **Agent definitions…** in the menu adds, edits and removes agents, for this
+  project or for all. **Add agent…** also stands in the list of a new chat.
+  `Esc` keeps what was typed. A definition that another client changed meanwhile
+  is never overwritten without a question, and removing a global one first
+  names the chats that stop. Environment values are shown in the form, not in
+  the list.
 - **Quote in message** in the menu lists the answers and their paragraphs, and
   adds the chosen one as a quote.
 - **Context window.** A line above the message box says when it is nearly full;
@@ -305,6 +326,21 @@ own selection on `Shift`+drag.
   on this computer (mode `0600`). An existing file is never overwritten.
 - **Favourites.** A click on `☆` or `Ctrl+F` in the list of models makes one a
   favourite. Favourites come first and are shared with the web app.
+- **Links.** Links in answers, in the agent's question to open a website and to
+  the browser are terminal links (OSC 8) in every terminal, http and https only.
+  The address is always in view. `PI_HYPERLINKS=0` turns them off. Tool output,
+  diffs and files stay as they came.
+- **Continue in the browser.** The menu entry shows a link to the chat in the web
+  app and copies it on request (OSC 52). In a terminal with links (OSC 8) you can
+  open it with a click; because this client captures the mouse, most terminals
+  want `Shift` or `Ctrl` with it. The link signs one browser in without a
+  password, once and for 5 minutes, so do not share it. A server on the network
+  gets one link for each address where other devices reach it. The server refuses to
+  load the page from a link on another website: there, paste it into the address
+  bar. With a server on `127.0.0.1` it works only on that computer; a server
+  that this client started stops when you quit, unless you keep it running. The
+  client does not start the browser itself, because other users can read process
+  arguments.
 - **Options.** Model, mode and the agent's other options are in the menu.
   Automatic approval applies to one chat and is shown as a warning.
 - **Fork and rewind.** Where the agent offers it: fork the whole chat, fork at
@@ -424,6 +460,7 @@ chat state, submission and formatting are shared with the web app in
 | `test/tuiChat.test.ts` | Writing, questions, options, stop, failures |
 | `test/tuiMenu.test.ts` | Menu, mouse, subagents, sessions, forks, files, unsent text |
 | `test/tuiComforts.test.ts` | Jumping, editor, earlier messages, pins, Markdown, new text, notifications, last place |
+| `test/tuiAgents.test.ts` | Agent definitions: add, edit, conflict with another client, removal |
 | `test/tuiMessageComforts.test.ts` | Saved prompts, quotes, comments on changes, unread mark, what came while away |
 | `test/tuiClipboard.test.ts` | The clipboard image over OSC 5522: support, chunks, stalled packets, refusals |
 | `test/tuiProcess.test.ts` | Real process: exit paths, own and joined server, reset |
@@ -431,8 +468,11 @@ chat state, submission and formatting are shared with the web app in
 
 ## Limitations and non-claims
 
-- Not available: most settings, agent definitions, diagnostics, appearance, tab
-  duplication, command palette. Use the web app.
+- Not available: most settings, diagnostics, appearance, tab duplication,
+  command palette. Use the web app.
+- Agent definitions: hidden options, raw JSON and values with line breaks or
+  control characters can be changed only in the web app. They stay as they are
+  when another field is saved.
 - OSC 5522 was tested against its specification, not with a real kitty.
 - Images are shown as text. Files cannot be dropped on the terminal.
 - HTTP only; no TLS.

@@ -19,11 +19,11 @@ No. The standalone web app runs the same chat experience in a browser, on deskto
 
 ## Can I use it from my phone?
 
-Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). The server still runs on your computer, so connect the phone and server over a VPN — **WireGuard in particular** — and reach it through the tunnel. **Do not open or port-forward the Schaltpult port:** it has no per-user accounts and speaks plain HTTP (the optional single-operator password gate does not add TLS). See [Security and sandboxing](/security/). The phone layout is tested with Chromium mobile emulation, not on physical phones.
+Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). The server still runs on your computer, so connect the phone and server over a VPN — **WireGuard in particular** — and reach it through the tunnel. **Do not open or port-forward the Schaltpult port:** it has no per-user accounts and speaks plain HTTP (the optional single-operator password gate does not add TLS). See [Security and sandboxing](/security/). From the terminal client, [**Continue in the browser…**](/guides/tui/#continue-in-the-browser) gives you a sign-in link to the open chat. The phone layout is tested with Chromium mobile emulation, not on physical phones.
 
 ## Can I use it in a terminal or over SSH?
 
-Yes, with the [terminal client](/guides/tui/). Over SSH, run it on the computer where the server and the agents run. Pasting images from the clipboard does not work over SSH; attach a file by its path instead.
+Yes, with the [terminal client](/guides/tui/). Over SSH, run it on the computer where the server and the agents run. Pasting an image from the clipboard works over SSH in terminals that support it (OSC 5522, such as kitty); elsewhere attach a file by its path.
 
 ## How about a desktop app (say, using Tauri or Electron)?
 
@@ -50,7 +50,7 @@ Keep the server on loopback and reach it through a tunnel: a **VPN such as WireG
 
 ## What happens to running agents when I close the tab or stop the server?
 
-Closing the page drops only the connection: live chats, pending requests and agent processes keep running on the server. Use stop per conversation, or stop the server with <Kbd>Ctrl+C</Kbd> or SIGTERM, which retires its agent processes. There is no automatic restart, and a restart never reopens or replays conversations. See the [Web app guide](/guides/webapp/).
+Closing the page drops only the connection: live chats, pending requests and agent processes keep running on the server. Use stop per conversation, or stop the server with <Kbd>Ctrl+C</Kbd> or SIGTERM, which retires its agent processes. A server that the terminal client started stops when you quit the client, unless you choose [**Quit, but keep the server running**](/guides/tui/#keep-the-server-running) in its menu. There is no automatic restart, and a restart never reopens or replays conversations. See the [Web app guide](/guides/webapp/).
 
 ## Why does it ask for consent again?
 

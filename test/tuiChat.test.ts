@@ -212,6 +212,7 @@ describe("terminal client: chats", function () {
     await start(terminal, "Smoke");
     say(terminal, "elicitation:url");
     await terminal.waitForText("https://example.com/smoke-elicitation");
+    assert.ok(terminal.written().includes("\x1b]8;;https://example.com/smoke-elicitation\x1b\\"), "the terminal can open it too");
     assert.deepEqual(opened, []);
     terminal.press(KEYS.tab);
     await terminal.waitForText("Esc: back");
@@ -219,6 +220,16 @@ describe("terminal client: chats", function () {
     terminal.press(KEYS.enter);
     await terminal.waitForText("Elicitation: complete");
     assert.deepEqual(opened, ["https://example.com/smoke-elicitation"]);
+  });
+
+  it("makes the links of an answer links of the terminal, with the address in view", async () => {
+    const terminal = await open();
+    await server.startChat("see [the docs](https://example.com/docs) and [this](javascript:alert)");
+    await terminal.waitForText(/\n[ *]+Conversation 1/);
+    await terminal.click("Conversation 1  ");
+    await terminal.waitForText(/the docs \(https:\/\/example\.com\/docs\)/);
+    assert.ok(terminal.written().includes("\x1b]8;;https://example.com/docs\x1b\\"));
+    assert.doesNotMatch(terminal.written(), /\x1b\]8;;javascript/);
   });
 
   it("completes agent commands and project files", async () => {
@@ -277,6 +288,70 @@ describe("terminal client: chats", function () {
     await terminal.waitForText(/Model….*Model Two/);
     await terminal.click("Stop and close this chat");
     await terminal.waitForText("No chats in this project");
+  });
+
+  it("chooses a model with /model, and sends no message", async () => {
+    const terminal = await open({}, { SMOKE_OPTIONS: "1" });
+    const windowOf = (screen: string): string => screen.slice(screen.indexOf("┌"), screen.lastIndexOf("└"));
+    await start(terminal, "Smoke");
+    say(terminal, "hello");
+    await terminal.waitForText("Smoke stream 2.");
+    // From the completion: Enter takes the command and carries it out.
+    terminal.type("/mod");
+    await terminal.waitForText(/\/model +Choose the model/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Letters: filter[\s\S]*Model One[\s\S]*Model Two/);
+    terminal.type("two");
+    await terminal.waitForText("Filter: two");
+    assert.doesNotMatch(windowOf(await terminal.text()), /Model One/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForNoText("Letters: filter");
+    terminal.press(KEYS.f5);
+    await terminal.waitForText(/Model….*Model Two/);
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Letters: filter");
+    // With a word the list is filtered from the start.
+    say(terminal, "/model one");
+    await terminal.waitForText("Filter: one");
+    assert.doesNotMatch(windowOf(await terminal.text()), /Model Two/);
+    terminal.press(KEYS.escape);
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Letters: filter");
+    assert.doesNotMatch(await terminal.text(), /\/model/);
+    assert.equal((await terminal.text()).match(/Smoke stream 2\./g)?.length, 1, "the agent got only the first message");
+  });
+
+  it("shows the options below the message box and changes them there and with Alt+O", async () => {
+    const terminal = await open({}, { SMOKE_OPTIONS: "1" });
+    await start(terminal, "Smoke");
+    say(terminal, "hello");
+    await terminal.waitForText(/─{20}\s*\n[^\n]*Model: Model One ▴/);
+    await terminal.click("Model One ▴");
+    await terminal.waitForText(/Letters: filter[\s\S]*Model Three/);
+    terminal.type("two");
+    await terminal.waitForText("Filter: two");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Model: Model Two ▴");
+    await terminal.waitForNoText("Letters: filter");
+    // One page: the values unfold below their option, and a choice folds them.
+    terminal.press("\x1bo");
+    await terminal.waitForText(/Session options[\s\S]*Model +Model Two ▾/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Model +Model Two ▴[\s\S]*○ Model One[\s\S]*● Model Two[\s\S]*○ Model Three/);
+    terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Session options[\s\S]*Model +Model One ▾/);
+    await terminal.waitForNoText("○");
+    // The filter finds folded values.
+    terminal.type("three");
+    await terminal.waitForText(/Filter: three[\s\S]*○ Model Three/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Session options[\s\S]*Model +Model Three ▾/);
+    await terminal.waitForNoText("Filter: three");
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Session options");
+    say(terminal, "/options");
+    await terminal.waitForText("Session options");
   });
 
   it("offers a message back that was refused for a sign-in", async () => {

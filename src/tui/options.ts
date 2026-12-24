@@ -2,20 +2,30 @@
 // an argument, because every user of the machine can read process arguments.
 
 import { resolve } from "node:path";
+import { parseBindHost, parseBindPort } from "../util/bindAddress.js";
+import { isLoopbackHost } from "../util/loopback.js";
 
 export const LOGIN_URL_VARIABLE = "SCHALTPULT_LOGIN_URL";
 
 export const USAGE = `Usage: schaltpult-tui [options]
 
 Terminal client for Schaltpult. Without --server it uses the server that
-already runs on this computer, or starts its own and stops it when you quit.
+already runs on this computer, or starts its own and stops it when you quit,
+unless you choose in the menu to keep it running.
 
 Options:
   --server <url>     Connect to a running server, e.g. http://127.0.0.1:8080.
                      You are asked for a login link or a username and password.
   --project <dir>    Open this project directory instead of asking
   --choose           Begin with the list of projects, not where you were
-  --config <path>    Agent definitions file for the server this client starts
+
+Options for the server this client starts:
+  --host <addr>      Address to bind (default: 127.0.0.1). Another address, or
+                     0.0.0.0 for all, opens the server to the network over
+                     plain HTTP.
+  --port <n>         Port to bind (default: a free one)
+  --config <path>    Agent definitions file
+  --auth-file <path> Password credential file for sign-in in a browser
   -h, --help         Show this help and exit
 
 Environment:
@@ -27,7 +37,7 @@ Environment:
 export type LoginLink = { origin: string; token: string };
 /** `own` starts a server; `remote` connects to one that runs already. */
 export type Target =
-  | { kind: "own"; serverArgs: readonly string[] }
+  | { kind: "own"; serverArgs: readonly string[]; exposedHost?: string }
   | { kind: "remote"; origin: string; token?: string };
 export type Options = { kind: "help" } | { kind: "run"; target: Target; project?: string; choose?: boolean };
 
@@ -56,34 +66,45 @@ function serverOrigin(text: string): string {
   return url.origin;
 }
 
+const VALUE_OPTIONS: readonly string[] = ["--server", "--project", "--config", "--host", "--port", "--auth-file"];
+
 export function parseOptions(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Options {
   let server: string | undefined;
   let project: string | undefined;
   let choose = false;
+  let exposedHost: string | undefined;
   const serverArgs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const name = args[i]!;
     if (name === "--help" || name === "-h") return { kind: "help" };
     if (name === "--choose") { choose = true; continue; }
-    if (name !== "--server" && name !== "--project" && name !== "--config") {
+    if (!VALUE_OPTIONS.includes(name)) {
       throw new UsageError(name.includes("#") ? `Do not pass a login link as an argument. Put it in ${LOGIN_URL_VARIABLE}.` : `Unknown option: ${name}`);
     }
     const value = args[++i];
     if (value === undefined || value === "") throw new UsageError(`${name} needs a value.`);
     if (name === "--server") server = serverOrigin(value);
     else if (name === "--project") project = value;
-    else serverArgs.push("--config", resolve(cwd, value));
+    else if (name === "--host") {
+      const host = parseBindHost(value);
+      if (host === undefined) throw new UsageError("--host needs an address of this computer, such as 0.0.0.0 or 192.168.1.5.");
+      exposedHost = isLoopbackHost(host) ? undefined : host;
+      serverArgs.push(name, host);
+    } else if (name === "--port") {
+      if (parseBindPort(value) === undefined) throw new UsageError("--port needs a number from 0 to 65535.");
+      serverArgs.push(name, value);
+    } else serverArgs.push(name, resolve(cwd, value));
   }
   const linkText = env[LOGIN_URL_VARIABLE];
   const link = linkText === undefined || linkText === "" ? undefined : parseLoginLink(linkText);
   if (linkText !== undefined && linkText !== "" && link === undefined) throw new UsageError(`${LOGIN_URL_VARIABLE} is not a Schaltpult login link.`);
   if (server !== undefined && link !== undefined && server !== link.origin) throw new UsageError(`${LOGIN_URL_VARIABLE} belongs to another address than --server.`);
   const origin = server ?? link?.origin;
-  if (origin !== undefined && serverArgs.length > 0) throw new UsageError("--config only applies to a server this client starts; remove it or --server.");
+  if (origin !== undefined && serverArgs.length > 0) throw new UsageError(`${serverArgs[0]} only applies to a server this client starts; remove it or --server.`);
   return {
     kind: "run",
     target: origin === undefined
-      ? { kind: "own", serverArgs }
+      ? { kind: "own", serverArgs, ...(exposedHost === undefined ? {} : { exposedHost }) }
       : { kind: "remote", origin, ...(link === undefined ? {} : { token: link.token }) },
     // A remote server resolves the path itself; only a local one shares our cwd.
     ...(choose ? { choose } : {}),

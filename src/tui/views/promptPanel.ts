@@ -3,6 +3,7 @@
 // is counted and can be scrolled.
 
 import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { clickOf } from "./quickClick.js";
 import type { Theme } from "../theme.js";
 
 /** All text is cleaned and may be styled. */
@@ -125,9 +126,11 @@ export class PromptPanel implements Component, Focusable {
       this.top += Math.sign(event.wheelDelta ?? 0) * 2;
       return { handled: true };
     }
-    if (model === undefined || event.type !== "click" || event.button !== "left") return undefined;
+    const click = clickOf(event);
+    if (model === undefined || click === undefined) return undefined;
     const index = this.drawn[event.y];
     const row = index === undefined ? undefined : model.rows[index];
+    if (click === "claim") return row === undefined || row.kind === "text" ? undefined : { handled: true, focus: true };
     if (index === undefined || row === undefined || row.kind === "text") return { handled: true, focus: true };
     this.sync(model);
     this.selectedAnswer = this.answers.indexOf(index);

@@ -1,6 +1,7 @@
 // Lines in a window that scrolls. They are drawn again on every change, so a
 // diff that is still being written stays current.
 
+import { clickOf } from "./quickClick.js";
 import { matchesKey, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { stripVTControlCharacters } from "node:util";
 import type { Theme } from "../theme.js";
@@ -92,10 +93,11 @@ export class LinesView implements Component, Focusable {
       this.top = bar.top ?? this.top;
       return { handled: true, render: true, ...(event.type === "press" ? { capture: true } : {}) };
     }
-    if (event.type === "click" && event.button === "left") {
+    const click = clickOf(event);
+    if (click !== undefined) {
       const row = this.picks[this.top + event.y];
       if (row === undefined || event.y >= this.page + 1) return undefined;
-      this.choose(row.pick, false);
+      if (click === "click") this.choose(row.pick, false);
       return { handled: true, render: true };
     }
     if (event.type !== "wheel") return undefined;

@@ -65,7 +65,7 @@ describe("slash popup", () => {
     assert.equal(popup(r), undefined, "closed once arguments are typed (space after the name)");
   });
 
-  it("ranks exact name, then name prefix, then substring, in agent order within each rank", () => {
+  it("ranks exact name, then name prefix, then substring, by alphabet within each rank", () => {
     const r = renderer(false);
     chat(r, [
       { name: "pr-review", description: "PR review" },
@@ -75,7 +75,7 @@ describe("slash popup", () => {
       { name: "code-review", description: "Code review" },
     ]);
     const el = type(r, "/review");
-    const ranked = ["/review", "/reviews", "/pr-review", "/preview", "/code-review"];
+    const ranked = ["/review", "/reviews", "/code-review", "/pr-review", "/preview"];
     const names = () => rows(r).map((row) => row.querySelector(".slash-name")!.textContent);
     assert.deepEqual(names(), ranked, "exact match first, then prefix matches, then the rest");
     type(r, "/REVIEW");

@@ -57,7 +57,7 @@ export async function startServerWith(opts: { failSetup?: boolean; onSpawn?: (pi
   const argv = [script, ...(opts.scriptArgs ?? ["--port", "0"])];
   // The IPC channel is the worker-death lease: if this worker is SIGKILLed, the
   // channel closes and the server runs its own graceful shutdown (49.1).
-  const child = spawn(process.execPath, argv, { detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, ...opts.env } });
+  const child = spawn(process.execPath, argv, { detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe", "ipc"], env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: join(stateDir, "agents.json"), ...opts.env } });
   const exited = new Promise<void>(resolve => { child.once("exit", () => resolve()); child.once("error", () => resolve()); });
   // Real server stderr — the tracer's spawn/initialize/session-new evidence.
   const stderrLines: string[] = [];

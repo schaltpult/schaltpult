@@ -8,6 +8,7 @@ import type { ChatFeed } from "../../client/chatFeed.js";
 import { acceptsInput, alternateMode, createSubmission, enterMode, MESSAGE_CAP } from "../../client/composerSubmission.js";
 import { withPart } from "../../presentation/messageParts.js";
 import { composerReason } from "../../presentation/composerReason.js";
+import type { SlashCommandLite } from "../../presentation/slashCommands.js";
 import type { FilesEntryView } from "../../files/contract.js";
 import type { HostMessage, SubmissionMode } from "../../wire/protocol.js";
 import type { ComposerPort } from "../client.js";
@@ -16,12 +17,16 @@ import { cleanLine, cleanText } from "../sanitize.js";
 import type { Keymap } from "../keymap.js";
 import type { Theme } from "../theme.js";
 
+/** A slash command that this client carries out; the agent never sees it. */
+export type OwnCommand = { readonly name: string; readonly description: string; run(argument: string): void };
+
 export type ComposerOptions = {
   theme: Theme;
   keys: Keymap;
   tui: TUI;
   feed: ChatFeed;
   command(command: string, extra?: Readonly<Record<string, unknown>>): void;
+  ownCommands(): readonly OwnCommand[];
   listFiles(directory: string): Promise<readonly FilesEntryView[]>;
   focus(): void;
   /** A line above the box about the chat, such as a full context window. */
@@ -58,7 +63,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   get capturesViewportInput(): boolean { return this.editor.capturesViewportInput; }
 
   private newEditor(): Editor {
-    const { theme, tui, feed, listFiles } = this.options;
+    const { theme, tui, listFiles } = this.options;
     const editor = new Editor(tui, {
       borderColor: theme.dim,
       selectList: {
@@ -66,7 +71,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
         description: theme.dim, scrollInfo: theme.dim, noMatch: theme.dim,
       },
     }, { autocompleteMaxVisible: 7 });
-    editor.setAutocompleteProvider(createCompletion({ commands: () => feed.model.session.availableCommands ?? [], listFiles }));
+    editor.setAutocompleteProvider(createCompletion({ commands: () => this.commands(), listFiles }));
     editor.onChange = () => {
       if (this.filling) return;
       this.edited = true;
@@ -74,6 +79,24 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     };
     editor.focused = this.isFocused;
     return editor;
+  }
+
+  /** Of the agent and of this client; an own one stands for an agent's of the same name. */
+  private commands(): readonly SlashCommandLite[] {
+    const own = this.options.ownCommands();
+    return [...own, ...(this.options.feed.model.session.availableCommands ?? []).filter(command => !own.some(entry => entry.name === command.name))];
+  }
+
+  /** Carry out an own command; false when the box holds something else. */
+  private runOwn(): boolean {
+    const [, name, argument = ""] = /^\/(\S+)(?:[ \t]+([^\n]*))?\s*$/.exec(this.text()) ?? [];
+    const own = this.options.ownCommands().find(command => command.name === name);
+    if (own === undefined || !this.writable) return false;
+    this.setText("");
+    this.edited = false;
+    this.sendDraft();
+    own.run(argument.trim());
+    return true;
   }
 
   private facts() {
@@ -253,6 +276,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   }
 
   send(mode: SubmissionMode, sendAt?: number): void {
+    if (sendAt === undefined && this.runOwn()) return;
     const facts = this.facts();
     if (this.submission.state() === "pending" || !acceptsInput(facts) || facts.loadOverlayUp) return;
     const full = this.editor.getExpandedText();
@@ -290,7 +314,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
       if (matchesKey(data, "tab")) return;
       // A command without arguments is now a whole message.
       const name = /^\/(\S+) $/.exec(this.text())?.[1];
-      const command = this.options.feed.model.session.availableCommands?.find(entry => entry.name === name);
+      const command = this.commands().find(entry => entry.name === name);
       if (command === undefined || command.inputHint !== undefined) return;
       this.setText(`/${command.name}`);
     }

@@ -9,7 +9,7 @@ import {
   readOptionalAuthFile,
   type AuthCredential,
 } from "./authFile.js";
-import { isLoopbackHost } from "./loopback.js";
+import { isLoopbackHost } from "../util/loopback.js";
 
 export type StartupAuthInput = {
   /** Explicit --auth-file / SCHALTPULT_AUTH_FILE value. */
@@ -53,6 +53,12 @@ export async function resolveStartupCredential(input: StartupAuthInput): Promise
     }
   }
   return credential;
+}
+
+/** The stderr warning for a non-loopback bind; undefined on loopback. */
+export function networkExposureWarning(host: string): string | undefined {
+  if (isLoopbackHost(host)) return undefined;
+  return `warning: listening on non-loopback address ${host}; the server is reachable from the network. Bind 127.0.0.1 to keep it on this machine.`;
 }
 
 /** The stderr notices announced once after the listener is up. */

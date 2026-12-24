@@ -1,6 +1,7 @@
 // The other projects in the Running agents pane: what is collapsed, how their
 // subagents are shown, and where a click leads.
 
+import { webAppPath } from "../../wire/sessionLink.js";
 import {
   buildAgentGroups, DEFAULT_OTHER_SUBAGENTS, OTHER_SUBAGENTS_CHOICES, OTHER_SUBAGENTS_LABEL, parseOtherSubagents,
   type AgentGroupsModel, type OtherSubagents,
@@ -113,7 +114,7 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
     pane: {
       model: () => model,
       subscribe: listener => changed.on(listener),
-      hrefOf: ({ projectId, chatId }) => `/?project=${encodeURIComponent(projectId)}&chat=${encodeURIComponent(chatId)}`,
+      hrefOf: ({ projectId, chatId }) => webAppPath(projectId, chatId),
       open(target) {
         setCollapsed(target.projectId, false);
         ctx.switchProject(target);

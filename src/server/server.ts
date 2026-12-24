@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { randomBytes } from "node:crypto";
 import { runtimeTagOf } from "../application/byteOwnership.js";
 import { RUNTIME_TAG_HEADER } from "../wire/resetPhrase.js";
-import { createRuntimeAuthorization, type AuthHandoff } from "./auth.js";
+import { createRuntimeAuthorization, LINK_TOKEN_MS, type AuthHandoff } from "./auth.js";
+import { SESSION_LINK_PATH, type SessionLinkBody } from "../wire/sessionLink.js";
 import { verifyCredential, type AuthCredential } from "./authFile.js";
 import { createLoginThrottle, parsePasswordLoginBody } from "./passwordLogin.js";
 import { authorize, type Access } from "./authorize.js";
@@ -53,7 +54,9 @@ import { isPlainObject } from "../util/guards.js";
 import { createLevelledLog } from "../util/log.js";
 import { readBoundedBody } from "./requestBody.js";
 import { readSessionCookie, sessionClearCookie, sessionSetCookie } from "./sessionCookie.js";
-import { isLoopbackHost } from "./loopback.js";
+import { networkOrigins } from "./networkOrigins.js";
+import { httpOrigin, isWildcardHost } from "../util/bindAddress.js";
+import { isLoopbackHost } from "../util/loopback.js";
 import { sessionProbeBody, type SessionLoginMethod } from "../wire/sessionProbe.js";
 
 export type ConfigSource = { kind: "default" } | { kind: "path"; path: string };
@@ -341,6 +344,11 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       res.setHeader("Set-Cookie", sessionSetCookie(auth.localSession()));
       send(200, JSON.stringify({ ok: true, proof }));
   } };
+  routes[`POST ${SESSION_LINK_PATH}`] = { access: "session", handler: ({ req, send }) => {
+      const origins = networkOrigins(bindHost, req.socket.localPort!, credential?.allowedHosts);
+      const body: SessionLinkBody = { token: auth.mintLinkToken(), expiresInMs: LINK_TOKEN_MS, origins };
+      send(200, JSON.stringify(body));
+  } };
   routes["POST /api/logout"] = { access: "session", handler: ({ res, send }) => {
       auth.revoke(); channel.revoke(); res.setHeader("Set-Cookie", sessionClearCookie());
       send(200, '{"ok":true}');
@@ -626,11 +634,11 @@ export async function startStandalone(input: ServerOptions) {
   }
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("listener unavailable");
-  const urlHost = options.host === "0.0.0.0" || options.host === "::" ? "127.0.0.1" : (options.host ?? "127.0.0.1");
-  const origin = `http://${urlHost.includes(":") ? `[${urlHost}]` : urlHost}:${address.port}`;
+  const urlHost = options.host === undefined || isWildcardHost(options.host) ? "127.0.0.1" : options.host;
+  const origin = httpOrigin(urlHost, address.port);
   let withdraw = async (): Promise<void> => {};
   if (options.announceLocal === true) {
-    const record = { origin: new URL(origin).origin, key: newLocalKey() };
+    const record = { origin, key: newLocalKey(), pid: process.pid };
     server.admitLocal(record);
     const announcement = await announceLocalServer(options.stateDir ?? resolveStateDir(process.env), record);
     withdraw = announcement.withdraw;

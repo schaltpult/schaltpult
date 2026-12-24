@@ -9,12 +9,14 @@ export interface SlashCommandLite {
 /** Only a bare command name is a prefix: any whitespace starts the arguments. */
 export const isSlashPrefix = (value: string): boolean => /^\/\S*$/.test(value);
 
-/** Exact name, then name prefix, then substring; agent order within a rank. */
+const { compare } = new Intl.Collator("en");
+
+/** Exact name, then name prefix, then substring; by alphabet within a rank. */
 export function rankMatches(commands: SlashCommandLite[], query: string): SlashCommandLite[] {
   const exact: SlashCommandLite[] = [];
   const prefix: SlashCommandLite[] = [];
   const rest: SlashCommandLite[] = [];
-  for (const cmd of commands) {
+  for (const cmd of [...commands].sort((a, b) => compare(a.name, b.name))) {
     const name = cmd.name.toLowerCase();
     if (!name.includes(query)) continue;
     if (name === query) exact.push(cmd);

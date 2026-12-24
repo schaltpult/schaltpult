@@ -1,5 +1,9 @@
 import { expect } from "@playwright/test";
 import { request } from "node:http";
+import { join } from "node:path";
+import { webAppPath } from "../../../src/wire/sessionLink";
+import { agentServer } from "./support/agentServer";
+import { openChat } from "./support/openChat";
 import { startServer, test } from "./support/serverHarness";
 
 test("bootstrap tracer: real cookie and authorized socket", async ({ page, context }) => {
@@ -93,4 +97,43 @@ test("a server restart rejects the previous runtime session", async ({ page }) =
   } finally { await second.dispose(); }
   expect(() => process.kill(first.pid, 0)).toThrow();
   expect(() => process.kill(second.pid, 0)).toThrow();
+});
+
+test("the terminal's link signs a new browser in and shows the named chat", async ({ page, browser }) => {
+  test.setTimeout(60_000);
+  const ctx = await agentServer({
+    configPrefix: "acp-link-config-", projectPrefix: "acp-link-project-", cleanup: true,
+    agents: [{
+      key: "v2", displayName: "V2 Agent", protocol: "v2",
+      args: ["--no-warnings", join(process.cwd(), "test/support/v2Agent.ts")], env: { ACP_V2_AGENT_CHILD: "1" },
+    }],
+  });
+  const other = await browser.newContext();
+  try {
+    await openChat(page, ctx.server.url, ctx.project, "v2");
+    const chatId = (await page.locator("#running-region .card.selected").getAttribute("data-chat-id"))!;
+    const { token, projectId } = await page.evaluate(async () => {
+      const link = await (await fetch("/api/session/link", { method: "POST" })).json() as { token: string };
+      const list = await (await fetch("/api/projects")).json() as { projects: { id: string }[] };
+      return { token: link.token, projectId: list.projects[0]!.id };
+    });
+    const { origin } = new URL(ctx.server.url);
+    const second = await other.newPage();
+    await second.goto(`${origin}${webAppPath(projectId, chatId)}#${token}`);
+    await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
+    await expect(second.locator("#running-region .card.selected")).toHaveAttribute("data-chat-id", chatId);
+    // Without a chat the link opens the project, with its chats, and asks nothing.
+    const again = await page.evaluate(async () => (await (await fetch("/api/session/link", { method: "POST" })).json() as { token: string }).token);
+    const third = await (await browser.newContext()).newPage();
+    try {
+      await third.goto(`${origin}${webAppPath(projectId)}#${again}`);
+      await expect(third.locator("#app")).toHaveAttribute("data-project", projectId);
+      await expect(third.locator("#running-region .card")).toHaveAttribute("data-chat-id", chatId);
+      expect(third.url()).toBe(`${origin}/`);
+    } finally { await third.context().close(); }
+    expect(second.url(), "neither the token nor the chat stays in the address").toBe(`${origin}/`);
+  } finally {
+    await other.close();
+    await ctx.dispose();
+  }
 });

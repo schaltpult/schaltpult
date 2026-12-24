@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+### Added
+
+- **Continue in the browser…** in the terminal menu gives a link that shows
+  the chat in the web app, to click or copy. It signs one browser in and works
+  for 5 minutes.
+- **Quit, but keep the server running** in the terminal menu; the next client
+  joins the server, and can stop it from the menu.
+- `--host`, `--port` and `--auth-file` in the terminal client for the server it
+  starts, as in the standalone server.
+- **Agent definitions…** in the terminal menu adds, edits and removes agents,
+  for one project or for all; **Add agent…** also stands in the list of a new
+  chat.
+- The terminal shows the model and the other **session options below the message
+  box**, like the other clients. Click one to change it, or press `Alt+O`
+  (`/options`) for all of them on one page, where Enter unfolds an option's
+  values and typing finds a value of any option. `/model` opens the models;
+  `/model opus` filters.
+- Links in answers and in the question to open a website are terminal links
+  (OSC 8) in every terminal.
+
+### Changed
+
+- Slash commands are listed by alphabet, in all clients; the best matches still
+  come first. The key names at the bottom of the terminal go by key number.
+- Starting the server on a non-loopback address prints a warning on stderr that
+  it is reachable from the network.
+
+### Fixed
+
+- A sign-in link from the terminal client opens the project also when no chat is
+  open there.
+- Terminal client: a second quick click on a button, a menu or list entry, the
+  first line or the key bar was ignored.
+- Web app: **Add agent** changed the save scope back to **This project** when
+  **Global** was chosen first. The message after saving now names the scope.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added
@@ -238,7 +276,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.10.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.11.0...main
+[0.11.0]: https://github.com/schaltpult/schaltpult/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/schaltpult/schaltpult/compare/0.9.1...0.10.0
 [0.9.1]: https://github.com/schaltpult/schaltpult/compare/0.9.0...0.9.1
 [0.9.0]: https://github.com/schaltpult/schaltpult/compare/0.8.1...0.9.0

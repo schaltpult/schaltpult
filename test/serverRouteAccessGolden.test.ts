@@ -98,6 +98,7 @@ const BASE_ROWS: RouteRow[] = [
   { method: "GET", path: "/api/session", access: "bootstrap", anonymous: 401, session: 200, loopback: 401 },
   { method: "GET", path: "/api/session?x=1", access: "bootstrap", anonymous: 401, session: 200, loopback: 401 },
   { method: "POST", path: "/api/session", access: "bootstrap", anonymous: 400, session: 400, loopback: 400 },
+  { method: "POST", path: "/api/session/link", access: "session", anonymous: 401, session: 200, loopback: 401 },
   { method: "GET", path: "/api/projects", access: "session", anonymous: 401, session: 200, loopback: 401 },
   { method: "POST", path: "/api/projects/select", access: "session", anonymous: 401, session: 400, loopback: 401 },
   { method: "POST", path: "/api/projects/open", access: "session", anonymous: 401, session: 400, loopback: 401 },

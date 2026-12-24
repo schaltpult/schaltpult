@@ -11,7 +11,7 @@ import { resolveStateDir } from "../util/stateDir.js";
 import { createApp } from "./app.js";
 import { desktopClipboardProgram, readDesktopImage } from "./desktopClipboard.js";
 import { LOGIN_URL_VARIABLE, parseOptions, USAGE, UsageError, type Options } from "./options.js";
-import { startOwnServer } from "./ownServer.js";
+import { startOwnServer, stopLocalServer } from "./ownServer.js";
 import { takeStartLock } from "./startLock.js";
 import { createTheme } from "./theme.js";
 import { prepareTuiSettings, readTuiSettings } from "./tuiSettings.js";
@@ -110,6 +110,7 @@ function main(): void {
         closeSync(logFd);
       }
     },
+    stopServer: origin => stopLocalServer(() => readLocalServer(state.stateDir), origin),
     ...(opener === undefined ? {} : {
       openBrowser: url => {
         const child = spawn(opener, [url], { detached: true, stdio: "ignore" });
@@ -127,8 +128,9 @@ function main(): void {
     keptTextsPath: join(state.stateDir, "tui-unsent.json"),
     viewSettingsPath: join(state.stateDir, "tui-view.json"),
     log,
-    ended: problem => {
+    ended: (problem, notice) => {
       if (problem !== undefined) fail(`${problem}\nLog: ${logPath}`);
+      if (notice !== undefined) process.stdout.write(`${notice}\n`);
       process.exit(0);
     },
   });

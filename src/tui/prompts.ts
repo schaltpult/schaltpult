@@ -21,6 +21,7 @@ import {
 import type { ElicitationFieldView } from "../wire/protocol.js";
 import type { TuiClient } from "./client.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
+import { terminalLink } from "./terminalLink.js";
 import type { Theme } from "./theme.js";
 import type { PromptModel, PromptRow } from "./views/promptPanel.js";
 
@@ -325,7 +326,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       key, title: "The agent wants to open a website",
       rows: [
         ...message,
-        text(literalText(card.url ?? "")),
+        text(card.urlOpenable === true ? terminalLink(literalText(card.url ?? ""), card.url ?? "") : literalText(card.url ?? "")),
         ...(card.urlHost === undefined ? [] : [text(`Site: ${theme.bold(literalText(card.urlHost))}`)]),
         ...(card.urlWarnings ?? []).map(code => text(theme.warning(urlWarningText(code)))),
         ...(failure === undefined ? [] : [text(theme.error(`The link was not opened: ${cleanLine(failure)}`))]),

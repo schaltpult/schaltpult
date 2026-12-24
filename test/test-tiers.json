@@ -8,7 +8,7 @@
   ],
   "counts": {
     "P": 1857,
-    "E": 6092,
+    "E": 6117,
     "R": 0
   },
   "defaulted": [],
@@ -1247,7 +1247,8 @@
       "bootstrap tracer: real cookie and authorized socket": "P",
       "failed fixture setup immediately terminates the owned server": "E",
       "public assets omit bootstrap secrets and hostile inline scripts are blocked": "E",
-      "session survives refresh and new tabs, then logout revokes access": "E"
+      "session survives refresh and new tabs, then logout revokes access": "E",
+      "the terminal's link signs a new browser in and shows the named chat": "E"
     },
     "test/browser/webapp/backgroundTasks.spec.ts": {
       "background tasks are listed, warned about on close, and stopped one by one": "E"
@@ -1345,6 +1346,7 @@
       "a broadcast never erases env: editing after another tab's save keeps the stored env": "E",
       "a chat started after the plan re-presents the renewed set before any teardown": "E",
       "a live chat survives a global agent definition edit and an override removal with one process": "E",
+      "a scope chosen before Add agent is kept, and the result names where the agent was saved": "E",
       "a second tab's save updates facts but never overwrites a half-entered draft": "E",
       "a stale override removal shows the current value and retries explicitly": "E",
       "a stale save keeps mine beside the current value and resolves only through explicit actions": "E",
@@ -1951,6 +1953,9 @@
       "discovery traffic lines are attributed and stop immediately on disable": "E",
       "drawer warns while off, reads traffic on open, and never wipes diagnostics": "E",
       "warned off → on → off retains attributed chat lines and clearing needs confirmation": "E"
+    },
+    "test/browser/webapp/tuiSync.spec.ts": {
+      "the terminal client and the browser stay in step on one server": "E"
     },
     "test/browser/webapp/unreadAck.spec.ts": {
       "(a) a hidden tab keeps its dot and marker; becoming visible sends no ack; a timeline wheel acks the rendered revision": "E",
@@ -5140,6 +5145,11 @@
     "test/negotiateFallback.test.ts": {
       "auto negotiation with a real v1-only child (V8 D5) > falls back once, retires the first process tree, works on v1, and caches v1": "E"
     },
+    "test/networkOrigins.test.ts": {
+      "network origins of the server > a client takes only plain origins from the server": "E",
+      "network origins of the server > lists every address of a wildcard bind, the bound one, or none on loopback": "E",
+      "network origins of the server > lists only the names the server answers to": "E"
+    },
     "test/nextInput.test.ts": {
       "next needing input over projects > finds nothing when only the displayed chat waits, and survives a broken store": "E",
       "next needing input over projects > lists the requests of other projects with their project": "E",
@@ -6727,6 +6737,7 @@
       "standalone auth flow: sharing, retry authority and continuity (46-03) > shares one flow across two sockets; the first valid pick wins and the loser is inert": "E"
     },
     "test/serverAuthSessions.test.ts": {
+      "runtime authorization sessions > a link token signs in once, until it expires or a logout, and leaves the bootstrap token alone": "E",
       "runtime authorization sessions > a revoked handoff stays revoked regardless of carried sessions": "P",
       "runtime authorization sessions > a token-only handoff stays available and can redeem once": "P",
       "runtime authorization sessions > credential round-trips from either the constructor argument or the handoff": "P",
@@ -6748,7 +6759,8 @@
     },
     "test/serverBindAndSignals.test.ts": {
       "standalone bind address and signals > prints an openable login URL for --host [::1]": "E",
-      "standalone bind address and signals > retires and reports on SIGHUP": "E"
+      "standalone bind address and signals > retires and reports on SIGHUP": "E",
+      "standalone bind address and signals > warns on stderr when bound to a non-loopback host": "E"
     },
     "test/serverCapturedBodies.test.ts": {
       "server captured/body dispatch (54-02) > answers a live diff with an inert typed answer, then resolves the exact captured body twice": "E",
@@ -8008,7 +8020,7 @@
       "slash popup > listbox roles: role=listbox/option + aria-activedescendant; ArrowUp/Down move the active row": "P",
       "slash popup > no advertised commands → popup never opens; '/foo' sends literally": "E",
       "slash popup > opens when the input STARTS with '/'; a mid-text '/' never opens it": "P",
-      "slash popup > ranks exact name, then name prefix, then substring, in agent order within each rank": "E"
+      "slash popup > ranks exact name, then name prefix, then substring, by alphabet within each rank": "E"
     },
     "test/snapshotAnchor.test.ts": {
       "snapshot viewport fields (49-13, A-1) > native parity: absent fields behave exactly as before > a saved anchor restores": "P",
@@ -8121,6 +8133,7 @@
       "standalone stylesheet visual contract markers > uses only the 400/500/600 weight scale": "E"
     },
     "test/startupAuth.test.ts": {
+      "network exposure warning > is silent on loopback hosts and names a non-loopback bind": "E",
       "standalone startup auth resolution > a handoff without a credential disables password auth without reading any file": "E",
       "standalone startup auth resolution > a restart handoff carries the credential and never reads explicit or default auth files": "E",
       "standalone startup auth resolution > allows allowedHosts on a loopback bind with port 0 and keeps the loopback notice": "E",
@@ -9150,6 +9163,14 @@
       "traffic decoding > traffic log base64 redaction (09-06, T-9-15) > truncation is generic: any long base64 run in any field (blob, nested resources) is truncated": "E",
       "traffic decoding > traffic log base64 redaction (09-06, T-9-15) > values at or under 4096 chars and base64-free frames are logged unchanged": "E"
     },
+    "test/tuiAgents.test.ts": {
+      "terminal client: agent definitions > adds an agent for all projects from the list of a new chat": "E",
+      "terminal client: agent definitions > changes one field and keeps the others, also what was typed before Esc": "E",
+      "terminal client: agent definitions > never overwrites a change of another client without asking": "E",
+      "terminal client: agent definitions > removes a project's own definition, and the global one with its chats after a question": "E",
+      "terminal client: agent form > keeps the typed text when the connection ends before the answer": "E",
+      "terminal client: agent form > saves a text that one line cannot show as it was, and draws no control characters": "E"
+    },
     "test/tuiApp.test.ts": {
       "terminal client > asks before it quits, restores the terminal and leaves no transcript behind": "E",
       "terminal client > explains why a directory cannot be opened and offers the list again": "E",
@@ -9170,9 +9191,11 @@
       "terminal client: chats > asks before it stops a working chat, and keeps it by default": "E",
       "terminal client: chats > asks for permission without taking the keyboard, and records the answer": "E",
       "terminal client: chats > changes a session option and stops and closes the chat from the menu": "E",
+      "terminal client: chats > chooses a model with /model, and sends no message": "E",
       "terminal client: chats > completes agent commands and project files": "E",
       "terminal client: chats > fills a form, refuses a wrong value and sends the answer after a review": "E",
       "terminal client: chats > keeps an unsent text per chat, and Ctrl+C empties the box before it quits": "E",
+      "terminal client: chats > makes the links of an answer links of the terminal, with the address in view": "E",
       "terminal client: chats > offers a message back that was refused for a sign-in": "E",
       "terminal client: chats > offers to reconnect an agent that crashed": "E",
       "terminal client: chats > opens and closes the details of tools": "E",
@@ -9182,6 +9205,7 @@
       "terminal client: chats > shows an always-allow rule in full before it saves, applies it, and removes it in the menu": "E",
       "terminal client: chats > shows pasted control sequences without letting the terminal act on them": "E",
       "terminal client: chats > shows the exact command before a start, and Esc starts nothing": "E",
+      "terminal client: chats > shows the options below the message box and changes them there and with Alt+O": "E",
       "terminal client: chats > shows the whole address before it opens a link": "E",
       "terminal client: chats > stops the turn on the second Esc only": "E"
     },
@@ -9194,6 +9218,8 @@
       "terminal client: clipboard over OSC 5522 > takes 8 MB in the pieces a terminal delivers": "E"
     },
     "test/tuiComforts.test.ts": {
+      "terminal client: comforts > a dialog's button takes a second click right after one that came too early": "E",
+      "terminal client: comforts > a menu entry takes every quick click": "E",
       "terminal client: comforts > a text that the server gives back is not also kept on this computer": "E",
       "terminal client: comforts > finds an earlier message of another chat and puts it into the box without sending it": "E",
       "terminal client: comforts > goes on in the last project and chat, unless the user asks for the list or starts in another project": "E",
@@ -9235,6 +9261,7 @@
       "terminal client: menu and mouse > F7 says when no chat needs an answer, and goes to the one that does": "E",
       "terminal client: menu and mouse > answers a subagent's permission request in its view": "E",
       "terminal client: menu and mouse > attaches a file by path and the clipboard image, sends them and removes one": "E",
+      "terminal client: menu and mouse > continues in the browser: the link names the chat and signs one browser in": "E",
       "terminal client: menu and mouse > copies answers, code and tool texts, by click and from the menu": "E",
       "terminal client: menu and mouse > does not attach the clipboard image to a chat that was opened while it was read": "E",
       "terminal client: menu and mouse > does not reset without the exact phrase": "E",
@@ -9275,6 +9302,7 @@
     },
     "test/tuiOptions.test.ts": {
       "terminal client options > connects to a named server and leaves its paths alone": "P",
+      "terminal client options > passes an address to the server it starts, and marks one that the network reaches": "E",
       "terminal client options > reads a login link only when its token has the server's form": "P",
       "terminal client options > refuses what it cannot do": "P",
       "terminal client options > starts its own server without a target": "P",
@@ -9286,6 +9314,7 @@
       "terminal client process > joins a server that already runs, without a login, and leaves it running": "E",
       "terminal client process > joins again after it reset a server that it did not start": "E",
       "terminal client process > leaves no server when it is killed outright": "E",
+      "terminal client process > quits and keeps its server, which the next client joins and stops": "E",
       "terminal client process > quits on Ctrl+C twice, and the login link appears nowhere": "E",
       "terminal client process > resets its own server and continues with a fresh one": "E",
       "terminal client process > restores the terminal and stops the server on SIGHUP": "E",
@@ -9359,6 +9388,10 @@
       "terminal client: stored view settings and unsent texts > does not lose another client's view choice": "E",
       "terminal client: stored view settings and unsent texts > still saves kept texts after the file was damaged": "E",
       "terminal client: stored view settings and unsent texts > still saves view settings after the file was damaged": "E"
+    },
+    "test/tuiTerminalLink.test.ts": {
+      "terminal client links > links http addresses only, without anything a terminal would act on": "E",
+      "terminal client links > sends none when the user turned them off": "E"
     },
     "test/tuiTranscriptPlace.test.ts": {
       "terminal client: a place in the transcript > stays in the row when the place was the mark itself": "P",

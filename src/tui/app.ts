@@ -11,7 +11,8 @@ import { signInLocally, type LocalServerRecord } from "../util/localServer.js";
 import { createDisplayModeStore, DISPLAY_MODE_FIELD } from "../wire/displayModes.js";
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
 import { hasWork } from "./runningWork.js";
-import { waitForRestart, checkSession, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
+import { browserLink, waitForRestart, checkSession, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
+import type { BrowserLink } from "./browserPage.js";
 import { createAgentsMemory, type AgentsMemory } from "../client/agentProjects.js";
 import type { ListPlace } from "./views/listView.js";
 import { launcherEntries } from "../client/agentChoices.js";
@@ -20,7 +21,7 @@ import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_CLIENT_IMAGE_BYTES } from "../attachments/limits.js";
 import { readForAttachment } from "./attachmentFile.js";
-import { chatMenu, type Dialog, type MenuEntry, type MenuHost, type MenuPage } from "./chatMenu.js";
+import { chatMenu, modelPage, settingPage, settingsPage, sessionSettings, type Dialog, type MenuEntry, type MenuHost, type MenuPage } from "./chatMenu.js";
 import { agentPaneEntries, historyPage } from "./agentRows.js";
 import { openKeptTexts, type KeptTexts } from "./keptText.js";
 import { editText } from "./messageFile.js";
@@ -31,10 +32,13 @@ import { programStatus, statusCards } from "./programStatus.js";
 import { LinesView, type Pickable } from "./views/linesView.js";
 import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import { notePlace, REVIEW_NOTE_COPY, type ReviewNotes } from "../presentation/reviewNotes.js";
+import { AGENT_MANAGEMENT_COPY } from "../presentation/agentManagement.js";
+import { agentForm } from "./agentDefinitions.js";
 import { chosenLines, noteLines, shownFile, type ShownFile } from "./changesPage.js";
 import { FileView } from "./views/fileView.js";
 import { createPrompts } from "./prompts.js";
 import { type ResetResult, createTuiClient, type Project, type TuiClient } from "./client.js";
+import { linksInEveryTerminal } from "./terminalLink.js";
 import { createTerminalClipboard } from "./terminalClipboard.js";
 import { createKeymap, type KeyAction, type Keymap } from "./keymap.js";
 import type { KeyValueStore } from "../client/ports.js";
@@ -50,6 +54,7 @@ import type { SwitchTarget } from "../client/switchTarget.js";
 import { buildAgentGroups, DEFAULT_OTHER_SUBAGENTS, type AgentGroupsModel } from "../agentOverview/agentGroups.js";
 import { PROJECT_LINE_HEIGHT, createChatScreen, type ChatScreen } from "./views/chatScreen.js";
 import { ComposerView } from "./views/composerView.js";
+import { SettingsLine } from "./views/settingsLine.js";
 import { ListView } from "./views/listView.js";
 import { PromptPanel } from "./views/promptPanel.js";
 import { PromptView } from "./views/prompt.js";
@@ -62,6 +67,7 @@ const QUIT_CONFIRM_MS = 3000;
 const LONG_HINT_MS = 12_000;
 const LOCK_RETRY_MS = 250;
 const RESTART_TIMEOUT_MS = 20_000;
+const KEEP_HINT = "The menu can keep the server running.";
 /** Of an agent that ended at its start. */
 const FAILURE_LINES = 12;
 const CURRENT_DIRECTORY = "current-directory";
@@ -69,6 +75,7 @@ const OTHER_DIRECTORY = "other-directory";
 const ADD_PROJECT = "add-project";
 /** Never an agent's key. */
 const OTHER_PROJECT = "\u0000other-project";
+const ADD_AGENT = "\u0000add-agent";
 
 export type AppOptions = {
   terminal: Terminal;
@@ -87,6 +94,8 @@ export type AppOptions = {
    * client has it. The result gives it back. */
   lockStart(): (() => void) | undefined;
   startServer(args: readonly string[]): Promise<OwnServer>;
+  /** Stop the joined server at this address; the reason when that failed. */
+  stopServer?(origin: string): Promise<string | undefined>;
   /** Open an address in the user's browser; absent without a desktop. */
   openBrowser?(url: string): void;
   /** Show a file of this computer in the user's editor; resolves when it ends. */
@@ -103,7 +112,8 @@ export type AppOptions = {
   viewSettingsPath?: string;
   log?(text: string): void;
   /** The app is over and the terminal is restored; `problem` says why, if not by request. */
-  ended(problem?: string): void;
+  /** `notice` is for the shell after a requested quit. */
+  ended(problem?: string, notice?: string): void;
 };
 
 export type App = {
@@ -113,6 +123,7 @@ export type App = {
 };
 
 export function createApp(options: AppOptions): App {
+  linksInEveryTerminal();
   const { terminal, theme, target, keys = createKeymap() } = options;
   /** Its directories are ours: the server was started or joined here. */
   const local = target.kind === "own";
@@ -403,7 +414,7 @@ export function createApp(options: AppOptions): App {
     const back = cameFrom;
     goBack = back === undefined ? undefined : () => returnTo(at, back);
     show(page("Schaltpult", new VStack([
-      { component: new TextBlock(() => [problem !== undefined ? theme.error(problem) : local && !own ? theme.dim(`Using the server that already runs at ${at.origin}`) : ""]), shrink: 0 },
+      { component: new TextBlock(() => [problem !== undefined ? theme.error(problem) : local && !own ? theme.dim(`Using the server that already runs at ${at.origin}`) : own && target.kind === "own" && target.exposedHost !== undefined ? theme.warning(`The network can reach this server (${target.exposedHost}). The connection is not encrypted.`) : ""]), shrink: 0 },
       { component: list, basis: 0, grow: 1 },
     ])), list);
   }
@@ -575,6 +586,11 @@ export function createApp(options: AppOptions): App {
     const composer = new ComposerView({
       theme, keys, tui, feed: client.feed,
       command: client.command,
+      ownCommands: () => sessionSettings(client).length === 0 ? [] : [...(modelPage(client, theme) === undefined ? [] : [{
+        name: "model", description: "Choose the model", run: (query: string) => { openMenu([modelPage(client, theme)!], query); render(); },
+      }]), {
+        name: "options", description: "Model and other options of this chat", run: query => { openMenu([settingsPage(client, theme)], query); render(); },
+      }],
       notice: () => {
         const { currentChatId, currentUsage, availableCommands } = client.feed.model.session;
         const notice = memoryOf(client).contextNotices.of(currentChatId, currentUsage, availableCommands);
@@ -603,6 +619,10 @@ export function createApp(options: AppOptions): App {
     const paneEntries = (): readonly MenuEntry[] => agentPaneEntries(client, theme, menuHost(client, composer), startChat);
     const chatScreen = createChatScreen({
       theme, keys, client, timers: nodeTimers, composer, panel,
+      settings: new SettingsLine(theme, () => sessionSettings(client), id => {
+        const page = settingPage(client, theme, id);
+        if (page !== undefined) openMenu([page]);
+      }),
       listDocked: wide,
       listHeight: () => overlay?.kind === "chats" ? Math.max(3, terminal.rows - 6) : Math.max(1, terminal.rows - 3 - PROJECT_LINE_HEIGHT),
       onOpen: (chatId, childId) => {
@@ -739,18 +759,17 @@ export function createApp(options: AppOptions): App {
     const list = new ListView({
       theme, scrollbars, title: "Start a new chat with", filter: true, empty: "Loading the agents…",
       height: () => Math.max(3, terminal.rows - 6),
-      onOpen: agentKey => { closeOverlay(); if (agentKey === OTHER_PROJECT) return showOtherProjects(true); tui.setFocus(null); client.startChat(agentKey); settleFocus(); render(); },
+      onOpen: agentKey => { closeOverlay(); if (agentKey === OTHER_PROJECT) return showOtherProjects(true); if (agentKey === ADD_AGENT) return addAgent(client); tui.setFocus(null); client.startChat(agentKey); settleFocus(); render(); },
     });
     openList("agents", "Enter: start  Esc: close  Letters: filter", list);
     run(async () => {
       try {
         const agents = launcherEntries(await listAgents(at, client.project.projectId));
         loaded = true;
-        if (agents.length === 0) throw new Error("This project has no agents. Add one in the web app.");
         list.setRows([...agents.map(agent => ({
           id: agent.agentKey, label: cleanLine(agent.displayName),
           ...(agent.description === undefined ? {} : { detail: cleanLine(agent.description) }),
-        })), { id: OTHER_PROJECT, label: "In another project or directory…" }]);
+        })), { id: ADD_AGENT, label: `${AGENT_MANAGEMENT_COPY.add}…` }, { id: OTHER_PROJECT, label: "In another project or directory…" }]);
         render();
       } catch (error) {
         if (overlay?.kind === "agents") closeOverlay();
@@ -760,21 +779,34 @@ export function createApp(options: AppOptions): App {
     });
   }
 
+  function addAgent(client: TuiClient): void {
+    client.agentDefinitions.read();
+    openDialog(agentForm(client.agentDefinitions, theme, { close: () => { closeOverlay(); settleFocus(); }, newChat: openAgents }), []);
+    render();
+  }
+
   /** Show the last page; Esc goes back to the one before it. */
-  function openMenu(pages: readonly MenuPage[]): void {
+  function openMenu(pages: readonly MenuPage[], query = ""): void {
     const page = pages[pages.length - 1]!;
+    const all = (): readonly MenuEntry[] => (page.all ?? page.entries)();
     closeOverlay();
     const list = new ListView({
-      theme, scrollbars, title: page.title, empty: page.empty ?? "", filter: true,
+      theme, scrollbars, title: page.title, empty: page.empty ?? "", filter: page.all === undefined ? true : { all: () => menuRows(all()) },
       ...(page.note === undefined ? {} : { note: width => noteLines(page.note!(), theme, width) }),
-      onToggle: id => { page.entries().find(entry => entry.id === id)?.toggle?.(); render(); },
+      onToggle: id => { all().find(entry => entry.id === id)?.toggle?.(); render(); },
       height: () => Math.max(3, terminal.rows - 6),
       onOpen: id => {
-        const entry = page.entries().find(candidate => candidate.id === id);
+        const entry = all().find(candidate => candidate.id === id);
         if (entry === undefined) return;
         if (entry.open !== undefined) openMenu([...pages, entry.open()]);
         else if (entry.ask !== undefined) openDialog(entry.ask(), pages);
-        else if (entry.stays === true) entry.run?.();
+        else if (entry.stays === true) {
+          entry.run?.();
+          if (entry.thenSelect !== undefined) {
+            list.restore({ ...list.place(), selected: entry.thenSelect, detached: false, query: "" });
+            refreshMenu();
+          }
+        }
         else { closeOverlay(); under = pages; entry.run?.(); if (overlay === undefined) under = undefined; settleFocus(); }
         render();
       },
@@ -782,6 +814,7 @@ export function createApp(options: AppOptions): App {
     menu = { pages, list };
     openList("menu", `Enter: choose  Esc: ${pages.length > 1 ? "back" : "close"}  ${page.keys ?? "Letters: filter"}`, list, page.dropDown);
     refreshMenu();
+    if (query !== "") list.search(query);
   }
 
   function openDialog(model: Dialog, pages: readonly MenuPage[]): void {
@@ -927,6 +960,17 @@ export function createApp(options: AppOptions): App {
     settleFocus(next.chatId);
   }
 
+  /** The server's address and the chat on the screen, for a browser. */
+  function linkForBrowser(client: TuiClient): BrowserLink {
+    const at = link!;
+    const { currentChatId } = client.feed.model.session;
+    return {
+      onlyHere: !insecureHost(at.origin),
+      endsWithClient: own,
+      urls: browserLink(at, client.project.projectId, currentChatId === "" ? undefined : currentChatId),
+    };
+  }
+
   function menuHost(client: TuiClient, composer: ComposerView): MenuHost {
     const { canonicalDir } = client.project;
     /** For the chat displayed now. The server takes files only for the chat on
@@ -945,6 +989,9 @@ export function createApp(options: AppOptions): App {
       close: () => { closeOverlay(); settleFocus(); },
       waiting: () => groupsOf(client).waiting,
       nextInput: () => nextInput(client),
+      browserLink: () => linkForBrowser(client),
+      ...(own ? { keepServer: () => void quit(undefined, "keep-server") } : {}),
+      ...(local && !own && options.stopServer !== undefined ? { stopServer: () => void quit(undefined, "stop-server") } : {}),
       tell: text => tell(text, LONG_HINT_MS),
       copy,
       displayMode,
@@ -1090,9 +1137,11 @@ export function createApp(options: AppOptions): App {
     tui.requestRender(true);
   }
 
+  const menuRows = (entries: readonly MenuEntry[]) => entries.map(({ toggle, ...entry }) => ({ ...entry, toggles: toggle !== undefined }));
+
   function refreshMenu(): void {
     const page = menu?.pages[menu.pages.length - 1];
-    if (page !== undefined) menu!.list.setRows(page.entries().map(({ toggle, ...entry }) => ({ ...entry, toggles: toggle !== undefined })), page.current?.());
+    if (page !== undefined) menu!.list.setRows(menuRows(page.entries()), page.current?.());
     finder?.setRows(chat?.screen.find("") ?? []);
   }
 
@@ -1176,6 +1225,11 @@ export function createApp(options: AppOptions): App {
         if (!wasMenu) openMenu([chatMenu(client, theme, menuHost(client, composer))]);
         return true;
       }
+      case "options":
+        closeOverlay();
+        if (client.feed.surface() !== "chat") tell("Open a chat first.");
+        else openMenu([settingsPage(client, theme)]);
+        return true;
       case "nextInput":
         if (groupsOf(client).waiting === 0) tell("No chat needs your answer.");
         else { closeOverlay(); nextInput(client); }
@@ -1295,7 +1349,7 @@ export function createApp(options: AppOptions): App {
     // Starting a second server could overwrite the chats of a busy first one.
     if (answer === "silent") throw new Error(`A Schaltpult server at ${running.origin} does not answer. Stop it, or try again.`);
     if (answer === "joined") {
-      if (serverArgs.length > 0) throw new Error(`A Schaltpult server already runs at ${running.origin} with its own agent definitions. Start without --config to use it.`);
+      if (serverArgs.length > 0) throw new Error(`A Schaltpult server already runs at ${running.origin} with its own settings. Start without ${serverArgs.filter(arg => arg.startsWith("--")).join(", ")} to use it, or stop it first.`);
       return at;
     }
     return undefined;
@@ -1381,12 +1435,12 @@ export function createApp(options: AppOptions): App {
     const again = keys.name("quit");
     const running = own ? (chat?.client.cards() ?? []).filter(hasWork).length : 0;
     tell(running > 0
-      ? `${running} running chat${running === 1 ? "" : "s"} will stop. Press ${again} again to quit.`
-      : own && openedProjects.size > 1 ? `Chats in all projects will stop. Press ${again} again to quit.`
+      ? `${running} running chat${running === 1 ? "" : "s"} will stop. Press ${again} again to quit. ${KEEP_HINT}`
+      : own && openedProjects.size > 1 ? `Chats in all projects will stop. Press ${again} again to quit. ${KEEP_HINT}`
       : `Press ${again} again to quit.`);
   }
 
-  function quit(problem?: string): Promise<void> {
+  function quit(problem?: string, how: "usual" | "keep-server" | "stop-server" = "usual"): Promise<void> {
     ending ??= (async () => {
       over = true;
       nodeTimers.cancel(hintTimer);
@@ -1400,8 +1454,14 @@ export function createApp(options: AppOptions): App {
       await kept?.saved();
       await view?.saved();
       const started = server ?? await serverStart?.catch(() => undefined);
+      if (how === "keep-server" && started !== undefined && await started.release()) {
+        options.ended(problem, `The Schaltpult server keeps running at ${started.link.origin}.\nStart schaltpult-tui again to use it, or to stop it from the menu.`);
+        return;
+      }
       await started?.stop();
-      options.ended(problem);
+      const failure = how === "keep-server" ? "The server could not be kept running. It was stopped."
+        : how === "stop-server" && link !== undefined ? await options.stopServer?.(link.origin) : undefined;
+      options.ended(problem ?? failure);
     })();
     return ending;
   }

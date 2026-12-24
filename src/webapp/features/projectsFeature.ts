@@ -4,6 +4,7 @@
 // `catalogEntries`, `preselection`) is private state with one writer; the
 // launcher/palette read it through main's ctx forwarders.
 
+import { webAppPath } from "../../wire/sessionLink.js";
 import type { ClientHttp } from "../../client/ports.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import { launcherEntries, type CatalogRecord, type LauncherCatalogEntry } from "../../client/agentChoices.js";
@@ -356,7 +357,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
       openTab.title = openTabLabel;
       openTab.append(icon("external-link", 14));
       openTab.addEventListener("click", () => {
-        window.open(`/?project=${encodeURIComponent(record.id)}`, "_blank", "noopener");
+        window.open(webAppPath(record.id), "_blank", "noopener");
       });
       row.append(openTab);
       // Forget is offered only for rows whose directory is gone; the server

@@ -12,7 +12,7 @@ export type VirtualTerminal = Terminal & {
   waitForNoText(text: string, timeoutMs?: number): Promise<string>;
   press(data: string): void;
   type(text: string): void;
-  /** Click the last place on the screen that shows `text`. */
+  /** Click the last place on the screen that shows `text`, once it does. */
   click(text: string): Promise<void>;
   /** Paste as a terminal does, in one piece. */
   paste(text: string): void;
@@ -73,14 +73,11 @@ export function createVirtualTerminal(columns = 120, rows = 30): VirtualTerminal
     setProgramStatus: status => { statuses.push(status); },
     statuses: () => statuses,
     async click(text) {
-      const rows = await terminal.screen();
-      for (let row = rows.length - 1; row >= 0; row--) {
-        const column = rows[row]!.indexOf(text);
-        if (column === -1) continue;
-        for (const end of ["M", "m"]) terminal.press(`\x1b[<0;${column + 1};${row + 1}${end}`);
-        return;
-      }
-      throw new Error(`Nothing to click: ${text}\n${rows.join("\n")}`);
+      // The place can be redrawn since the caller saw it, e.g. a list row that
+      // is cut while its chat starts.
+      const rows = (await waitForScreen(() => terminal.text(), screen => screen.includes(text), `something to click: ${text}`)).split("\n");
+      const row = rows.map(line => line.includes(text)).lastIndexOf(true);
+      for (const end of ["M", "m"]) terminal.press(`\x1b[<0;${rows[row]!.indexOf(text) + 1};${row + 1}${end}`);
     },
     paste: text => terminal.press(`\x1b[200~${text}\x1b[201~`),
     async screen() {

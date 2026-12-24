@@ -1,5 +1,6 @@
 // The screen for one project: chat list, transcript, messages, status.
 
+import { clickOf } from "./quickClick.js";
 import { changesReceipts, turnReceipts, type TurnReceipt } from "../../presentation/turnReceipt.js";
 import { awayParts, awaySummary } from "../../presentation/awaySummary.js";
 import { basename } from "node:path";
@@ -84,6 +85,8 @@ export type ChatScreenOptions = {
   /** A key name in the status line was clicked. */
   onHint(action: KeyAction): void;
   composer: Component;
+  /** Below the message box. */
+  settings: Component;
   panel: Component;
   requestRender(): void;
 };
@@ -391,6 +394,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
             { component: options.panel, shrink: 0 },
             { component: new TextBlock(queue), shrink: 0 },
             { component: options.composer, shrink: 0, visible: () => client.feed.surface() === "chat" },
+            { component: options.settings, shrink: 0, visible: () => client.feed.surface() === "chat" },
           ]),
           basis: 0, grow: 1,
         },
@@ -532,8 +536,9 @@ class ProjectLine implements Component {
   constructor(private readonly text: () => string, private readonly onOpen: () => void) {}
   invalidate(): void {}
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "click" || event.button !== "left") return undefined;
-    this.onOpen();
+    const click = clickOf(event);
+    if (click === undefined) return undefined;
+    if (click === "click") this.onOpen();
     return { handled: true };
   }
   render(width: number): string[] { return [truncateToWidth(this.text(), width)]; }
@@ -545,7 +550,9 @@ class StatusBar implements Component {
   invalidate(): void {}
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (event.type !== "click" || event.button !== "left") return undefined;
+    const click = clickOf(event);
+    if (click === undefined) return undefined;
+    if (click === "claim") return { handled: true };
     const target = this.targets.find(({ from, to }) => event.x >= from && event.x < to);
     if (target !== undefined) this.onHint(target.action);
     return { handled: true };

@@ -170,6 +170,32 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText("Saving messages is turned off");
   });
 
+  it("a dialog's button takes a second click right after one that came too early", async () => {
+    const terminal = await open();
+    await chat(terminal, "one", "Conversation 1");
+    await menu(terminal, "Send later");
+    await terminal.waitForText("For example: 20m");
+    await terminal.click("ancel  "); // ignored: the question has just appeared. Not on the first letter
+    await new Promise(resolve => setTimeout(resolve, 420));
+    await terminal.click("ancel  ");
+    await terminal.waitForNoText("For example: 20m");
+  });
+
+  it("a menu entry takes every quick click", async () => {
+    const terminal = await open();
+    await chat(terminal, "one", "Conversation 1");
+    terminal.press(KEYS.f5);
+    await terminal.waitForText("Letters: filter");
+    terminal.type("terminal client");
+    await terminal.waitForText("Filter: terminal client");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Show scrollbars.* on/);
+    for (const mark of ["off", "on", "off"]) {
+      await terminal.click("crollbars where");
+      await terminal.waitForText(new RegExp(`Show scrollbars.* ${mark}`));
+    }
+  });
+
   it("sends a message later, changes it, and sends it now", async () => {
     const terminal = await open();
     await chat(terminal, "one", "Conversation 1");

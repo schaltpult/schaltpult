@@ -1,0 +1,47 @@
+// "Continue in the browser": a link to the displayed chat in the web app, with
+// a one-time token that signs the browser in.
+
+import type { Dialog } from "./chatMenu.js";
+import { cleanLine } from "./sanitize.js";
+import { terminalLink } from "./terminalLink.js";
+import type { Theme } from "./theme.js";
+import type { PromptRow } from "./views/promptPanel.js";
+
+export const KEEP_SERVER = "Quit, but keep the server running";
+
+export type BrowserLink = {
+  /** Only a browser on this computer reaches the address this client uses. */
+  readonly onlyHere: boolean;
+  /** The server ends with this client. */
+  readonly endsWithClient: boolean;
+  /** The first is the address this client uses; the others are for other
+   * computers. Built from checked parts, so they are safe to draw. */
+  readonly urls: Promise<readonly string[]>;
+};
+
+const hostOf = (url: string): string => new URL(url).host;
+
+export function browserDialog(theme: Theme, link: BrowserLink, host: { copy(text: string): void; close(): void; refresh(): void }): Dialog {
+  let urls: readonly string[] | undefined;
+  let problem: string | undefined;
+  void link.urls.then(value => { urls = value; }, (error: unknown) => { problem = cleanLine(error instanceof Error ? error.message : String(error)); }).then(host.refresh);
+  const words = (text: string): PromptRow => ({ kind: "text", text });
+  return () => {
+    const close: PromptRow = { kind: "choice", label: "Close", run: host.close };
+    const title = "Continue in the browser";
+    if (urls === undefined) return { key: "browser-link:waiting", title, rows: [words(problem === undefined ? "Getting a link…" : theme.error(problem)), close] };
+    const several = urls.length > 1;
+    return {
+      key: "browser-link:ready", title,
+      rows: [
+        ...urls.map(url => words(theme.accent(terminalLink(url, url)))),
+        words(`${several ? "These links sign" : "The link signs"} one browser in without a password, once and for 5 minutes: do not share ${several ? "them" : "it"}.`),
+        ...(link.onlyHere ? [words(several ? "The first works only on the computer where this terminal client runs. Use another on other devices; that connection is not encrypted."
+          : "It works only on the computer where this terminal client runs.")] : []),
+        ...(link.endsWithClient ? [words(`This client started the server, so the server stops when you quit here, unless you choose "${KEEP_SERVER}" in the menu.`)] : []),
+        ...urls.map((url): PromptRow => ({ kind: "choice", label: several ? `Copy the link for ${hostOf(url)}` : "Copy the link", run: () => { host.close(); host.copy(url); } })),
+        close,
+      ],
+    };
+  };
+}

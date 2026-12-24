@@ -49,7 +49,7 @@ describe("authorize host policy", () => {
 describe("startStandalone --host", () => {
   it("a wildcard bind serves forged external Host headers on routes and the WS upgrade", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "acp-host-bind-"));
-    const runtime = await startStandalone({ port: 0, host: "0.0.0.0", config: { kind: "default" }, stateDir });
+    const runtime = await startStandalone({ port: 0, host: "0.0.0.0", config: { kind: "path", path: join(stateDir, "agents.json") }, stateDir });
     const port = (runtime.server.address() as { port: number }).port;
     const external = `192.0.2.10:${port}`;
     try {
@@ -72,7 +72,7 @@ describe("startStandalone --host", () => {
 
   it("the default bind still refuses an external Host header", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "acp-host-bind-"));
-    const runtime = await startStandalone({ port: 0, config: { kind: "default" }, stateDir });
+    const runtime = await startStandalone({ port: 0, config: { kind: "path", path: join(stateDir, "agents.json") }, stateDir });
     const port = (runtime.server.address() as { port: number }).port;
     try {
       assert.equal((await request(port, "/", "GET", { host: `192.0.2.10:${port}` })).status, 403);

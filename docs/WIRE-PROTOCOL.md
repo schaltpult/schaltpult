@@ -93,6 +93,7 @@ restarted server process from the dying one (reset-all uses it).
 | `POST /api/session` | bootstrap | Strict JSON `{"token":"<bootstrap token>"}`, body ≤ 4096 bytes. | Exchanges the one-time bootstrap token (printed in the startup URL fragment) for a session cookie: `200 {"ok":true}` + `Set-Cookie`. Invalid/used/revoked token → `401`. |
 | `POST /api/session/password` | bootstrap | Strict JSON `{"username","password"}` (content type validated), body ≤ 4096 bytes. Registered only when a credential is configured. | `200 {"ok":true}` + `Set-Cookie`; wrong credentials `401`; bad request `400`; throttled `429 {"error":"rate-limited","retryAfterMs":<n>}`. The throttle is keyed by the TCP peer address, never `X-Forwarded-For`. |
 | `POST /api/session/local` | bootstrap | Strict JSON `{"nonce":"<43 b64url>","proof":"<base64url>"}`, body ≤ 1024 bytes. | Same-user join through `server.json`: verifies the HMAC proof described in §1.5, sets a shared local session cookie, answers `200 {"ok":true,"proof":"<server proof>"}`; otherwise `401`. |
+| `POST /api/session/link` | session | — | A one-time token for another browser: `200 {"token":"<43 b64url>","expiresInMs":300000,"origins":[...]}`. `origins` are the addresses where other computers reach the server, empty on loopback. `POST /api/session` accepts it once until it expires, a logout or a restart. At most 8 are open; a new one replaces the oldest. |
 | `POST /api/logout` | session | — | Revokes every session and the bootstrap token, closes all sockets (`1008`), clears the cookie, `200 {"ok":true}`. |
 | `GET /api/projects` | session | — | `{"catalog": <catalog state>, "projects": [...]}`; each saved project carries `directory` state, `selected`, `active`, `liveChats`. |
 | `POST /api/projects/select` | session | Strict JSON `{"directory":"<absolute path>"}`, body ≤ 4096 bytes. | Adds or reopens a saved project: `{"projectId","canonicalDir","existed"}`. Invalid path/dir → `400 {"error":"<reason>"}`; catalog failure → `500`. |
@@ -1142,8 +1143,11 @@ The TUI is a Node process that uses the same client core over Node ports
   `/api/session/local` routes as the browser. A login link is accepted only
   via `SCHALTPULT_LOGIN_URL` or an interactive prompt, never as an argument.
   The TUI's "own server" mode spawns `dist/server/main.js --host 127.0.0.1
-  --port 0` on an IPC channel, parses the startup login link from stdout, and
+  --port 0`, or the given `--host` and `--port`, on an IPC channel, parses the startup login link from stdout, and
   posts it to `/api/session`; the server exits when the IPC channel closes.
+  After `schaltpult/keep` on that channel, answered with `schaltpult/kept`, it
+  keeps running. A client that joined stops a server with `SIGTERM` to the
+  `pid` in `server.json`, after the server proved the key again.
 - **Join.** Reads `server.json` from the state root (regular file, mode
   `0600`, owned by the user, `version: 1`), runs the HMAC proof exchange in
   §1.5, and joins the existing server with a session cookie. If the file names

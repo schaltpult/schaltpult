@@ -48,7 +48,9 @@ serves the app over loopback HTTP + WebSocket and spawns the same agent child
 processes. Full specification: `docs/WEBAPP.md`.
 
 The same server also has a terminal client (`npm run build:tui`, then
-`npm run start:tui`). Full specification: `docs/TUI.md`.
+`npm run start:tui`). Its menu gives a link that continues the chat in the
+browser, and can keep the server running after you quit. Full specification:
+`docs/TUI.md`.
 
 **All your projects in one place.** The web app and the terminal client show the
 running agents of every project on the server, grouped by project, and the saved
@@ -78,7 +80,7 @@ it and run `node server/main.js`; no build step is needed.
 - **Loopback by default.** The server prints a URL carrying a one-time fragment
   token on stdout at startup (one line per bound address for a wildcard bind);
   the page exchanges it for a session cookie on first load. `--port`/`--host` override the bind;
-  binding a non-loopback address is explicit network exposure.
+  binding a non-loopback address is explicit network exposure and prints a warning on stderr.
 - **Phone layout.** At widths of 600 px or less the web app collapses the rail
   to an icon strip and opens each region in a drawer. To use it from a phone,
   connect the phone and server over a VPN — **WireGuard in particular** — and

@@ -68,6 +68,30 @@ describe("terminal client: menu and mouse", function () {
     await terminal.waitForText("Answer to: again");
   });
 
+  it("continues in the browser: the link names the chat and signs one browser in", async () => {
+    const terminal = await open();
+    await start(terminal);
+    await menu(terminal, "Continue in the browser");
+    const page = await terminal.waitForText("Copy the link");
+    assert.match(page, /works only on the computer/);
+    const shown = /\x1b\]8;[^;]*;(http[^\x07\x1b]+)/.exec(terminal.written())![1]!;
+    await pastGuard();
+    assert.doesNotMatch(page, /stops when you quit/, "this client joined the server");
+    await terminal.click("Copy the link");
+    await terminal.waitForText("Copied, if your terminal allows it.");
+    const copied = /\x1b\]52;c;([^\x07]+)\x07/.exec(terminal.written())![1]!;
+    assert.equal(Buffer.from(copied, "base64").toString("utf8"), shown, "the link on the screen is the whole address");
+    const url = new URL(shown);
+    assert.equal(url.origin, server.origin);
+    assert.equal(url.searchParams.get("project"), server.projectId);
+    assert.ok(url.searchParams.get("chat"));
+    const signIn = (): Promise<Response> => fetch(`${server.origin}/api/session`, {
+      method: "POST", headers: { origin: server.origin, "content-type": "application/json" }, body: JSON.stringify({ token: url.hash.slice(1) }),
+    });
+    assert.equal((await signIn()).status, 200);
+    assert.equal((await signIn()).status, 401);
+  });
+
   it("lists a subagent, opens it, and Esc goes back to the chat", async () => {
     const terminal = await open();
     await start(terminal);
@@ -354,7 +378,7 @@ describe("terminal client: menu and mouse", function () {
   });
 
   it("finds a chat by its agent, and filters a menu by letters", async () => {
-    const terminal = await open();
+    const terminal = await open({ rows: 34 });
     await start(terminal);
     await server.startChat("from the browser");
     await terminal.waitForText(/\n[ *]+Conversation 2/);

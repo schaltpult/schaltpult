@@ -4,7 +4,7 @@
 
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
 import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
-import { SCOPE_LABELS } from "../scopeLabels.js";
+import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import type { ShellController } from "../shell.js";
 import { renderStatusChip } from "../statusChip.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";

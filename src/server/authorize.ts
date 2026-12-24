@@ -1,7 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import type { createRuntimeAuthorization } from "./auth.js";
 import { parseAllowedHost } from "./authFile.js";
-import { isLoopbackHost } from "./loopback.js";
+import { isLoopbackHost } from "../util/loopback.js";
 import { readSessionCookie } from "./sessionCookie.js";
 
 /** Canonical `host:port` for comparisons: lowercase DNS and compressed IPv6. */

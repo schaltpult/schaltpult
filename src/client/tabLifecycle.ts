@@ -280,7 +280,8 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     } else if (fragment.kind === "invalid-clone") {
       ctx.clearBootFragment();
     }
-    freshBootstrap = fragment.kind === "token";
+    // A link that also names a project or chat asks for it.
+    freshBootstrap = fragment.kind === "token" && ctx.switchTarget === undefined;
     if (fragment.kind === "token") {
       ctx.clearBootFragment();
       await ctx.http("/api/session", { method: "POST", json: { token: fragment.token } });
@@ -391,7 +392,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       sendReady(ws);
       return true;
     }
-    // A fresh bootstrap token never auto-opens; the recents surface
+    // A fresh bootstrap token alone never auto-opens; the recents surface
     // highlights the durable hint and reopening stays explicit. An
     // explicit ?project= request lands on its own open action instead.
     if (!freshBootstrap && bootProjectHint === null) void tryRestoreLastChat();

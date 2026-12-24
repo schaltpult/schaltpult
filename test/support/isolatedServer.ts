@@ -48,7 +48,9 @@ export async function startIsolatedStandalone(options: IsolatedStandaloneOptions
   try {
     await mkdir(stateDir);
     await prepare?.(paths);
-    const config = typeof configOption === "function" ? await configOption(paths) : configOption ?? { kind: "default" };
+    const chosen = typeof configOption === "function" ? await configOption(paths) : configOption;
+    // The default file is the developer's own, which a test must not touch.
+    const config: ServerOptions["config"] = chosen === undefined || chosen.kind === "default" ? { kind: "path", path: join(root, "agents.json") } : chosen;
     runtime = await startStandalone({ ...rest, config, stateDir });
   } catch (error) {
     await rm(root, { recursive: true, force: true });

@@ -2,6 +2,7 @@
 
 import type { ServerLink } from "./nodePorts.js";
 import { parseSessionLoginMethods } from "../wire/sessionProbe.js";
+import { parseSessionLink, SESSION_LINK_PATH, webAppPath } from "../wire/sessionLink.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
 import type { CatalogRecord } from "../client/agentChoices.js";
 import type { Project } from "./client.js";
@@ -32,6 +33,16 @@ export async function signInWithPassword(link: ServerLink, username: string, pas
     return { ok: false, reason: seconds === undefined ? "Too many attempts. Try again later." : `Too many attempts. Try again in ${seconds} s.` };
   }
   return { ok: false, reason: response.status === 401 ? "Wrong username or password." : `The server refused the sign-in (${response.status}).` };
+}
+
+/** A chat, or only its project, at every address of the server; the first is
+ * the one this client uses. One token signs one browser in. */
+export async function browserLink(link: ServerLink, projectId: string, chatId?: string): Promise<string[]> {
+  const response = await link.http(SESSION_LINK_PATH, { method: "POST", timeoutMs: TIMEOUT_MS });
+  if (response.status === 404) throw new Error("This server is too old for it. Update the server.");
+  const issued = response.ok ? parseSessionLink(await response.json().catch(() => undefined)) : undefined;
+  if (issued === undefined) throw new Error(`The server gave no sign-in link (${response.status}).`);
+  return [...new Set([link.origin, ...issued.origins])].map(origin => `${origin}${webAppPath(projectId, chatId)}#${issued.token}`);
 }
 
 export async function listProjects(link: ServerLink): Promise<ListedProject[]> {

@@ -1,11 +1,27 @@
 import { strict as assert } from "node:assert";
-import { createRuntimeAuthorization, MAX_SESSIONS, type AuthHandoff } from "../src/server/auth.js";
+import { createRuntimeAuthorization, LINK_TOKEN_MS, MAX_SESSIONS, type AuthHandoff } from "../src/server/auth.js";
 import type { AuthCredential } from "../src/server/authFile.js";
 
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const CREDENTIAL: AuthCredential = { username: "alice", passwordHash: `scrypt$${"A".repeat(22)}$${"A".repeat(43)}` };
 
 describe("runtime authorization sessions", () => {
+  it("a link token signs in once, until it expires or a logout, and leaves the bootstrap token alone", () => {
+    let time = 0;
+    const auth = createRuntimeAuthorization(undefined, undefined, () => time);
+    const first = auth.mintLinkToken();
+    const session = auth.redeem(first);
+    assert.ok(session !== undefined && auth.valid(session));
+    assert.equal(auth.redeem(first), undefined, "it works once");
+    const late = auth.mintLinkToken();
+    time += LINK_TOKEN_MS;
+    assert.equal(auth.redeem(late), undefined, "it expires");
+    assert.ok(auth.redeem(auth.bootstrapToken) !== undefined);
+    const revoked = auth.mintLinkToken();
+    auth.revoke();
+    assert.equal(auth.redeem(revoked), undefined, "a logout ends it");
+  });
+
   it("redeems the bootstrap token once, then keeps the session valid until revoke kills both", () => {
     const auth = createRuntimeAuthorization();
     assert.match(auth.bootstrapToken, SECRET);

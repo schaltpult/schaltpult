@@ -6,7 +6,7 @@ import { cleanLine } from "./sanitize.js";
 
 export type KeyAction =
   | "previousMessage" | "nextMessage" | "ownMessages" | "earlierMessages" | "writeInEditor"
-  | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "details" | "nextInput" | "pasteImage" | "sendOther"
+  | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "options" | "details" | "nextInput" | "pasteImage" | "sendOther"
   | "focus" | "close" | "quit" | "follow" | "lineUp" | "lineDown";
 
 type Binding = {
@@ -15,7 +15,7 @@ type Binding = {
   /** Where the keys themselves do not say it well. */
   readonly label?: string;
   readonly help: string;
-  /** Said after the first key in the status line, most useful first. */
+  /** Said after the first key in the status line. */
   readonly hint?: string;
 };
 
@@ -27,6 +27,7 @@ const BINDINGS: readonly Binding[] = [
   { action: "agents", keys: ["f8"], help: "Show or hide the agents and their saved sessions", hint: "agents" },
   { action: "newChat", keys: ["f4", "ctrl+n"], help: "Start a new chat", hint: "new" },
   { action: "menu", keys: ["f5"], help: "Menu: model, copy, files, queue, fork, display, rename, close", hint: "menu" },
+  { action: "options", keys: ["alt+o"], help: "Model and other options of this chat" },
   { action: "details", keys: ["f6"], help: "Show or hide the details of tools and thoughts", hint: "details" },
   { action: "nextInput", keys: ["f7"], help: "Go to the next chat that needs your answer" },
   { action: "projects", keys: ["f3", "ctrl+o"], help: "Choose another project", hint: "projects" },
@@ -87,6 +88,9 @@ function isTyping({ id }: ReadKey): boolean {
   return !/^(?:ctrl|alt|super)\+/.test(id) && !/^shift\+(?:up|down|left|right|home|end|pageup|pagedown|insert)$/.test(id);
 }
 
+/** F1 to F12 by number; other keys come after them, in the order of the table. */
+const functionKey = (id: string): number => Number(/^f(\d+)$/.exec(id)?.[1] ?? 99);
+
 export type Keymap = {
   action(data: string): KeyAction | undefined;
   helpRows(): readonly (readonly [string, string])[];
@@ -131,7 +135,10 @@ export function createKeymap(chosen: Readonly<Record<string, unknown>> = {}, pro
   return {
     action: data => bindings.find(({ keys }) => keys.some(({ id }) => matchesKey(data, id)))?.action,
     helpRows: () => [...bindings.filter(({ label }) => label !== "").map(({ label, help }) => [label, help] as const), ...VIEW_HELP],
-    statusHints: () => bindings.flatMap(({ action, hint, keys: [first] }) => hint === undefined || first === undefined ? [] : [{ action, text: `${first.label} ${hint}` }]),
+    statusHints: () => bindings
+      .flatMap(({ action, hint, keys: [first] }) => hint === undefined || first === undefined ? [] : [{ action, text: `${first.label} ${hint}`, id: first.id }])
+      .sort((a, b) => functionKey(a.id) - functionKey(b.id))
+      .map(({ action, text }) => ({ action, text })),
     name: action => bindings.find(binding => binding.action === action)?.keys[0]?.label ?? "the menu",
   };
 }

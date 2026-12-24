@@ -42,7 +42,12 @@ mkdirSync(cache, { recursive: true });
 const child = spawn(command, args, {
   stdio: "inherit",
   shell: process.platform === "win32",
-  env: { PWTEST_CACHE_DIR: cache, ...process.env, TMPDIR: directory, TMP: directory, TEMP: directory },
+  env: {
+    PWTEST_CACHE_DIR: cache, ...process.env, TMPDIR: directory, TMP: directory, TEMP: directory,
+    // A server that a test starts without an agents file would use the one of
+    // the developer, and a reset would delete it.
+    SCHALTPULT_CONFIG: join(directory, "agents.json"),
+  },
 });
 // The terminal sends Ctrl+C to the command as well; wait for it to end.
 process.on("SIGINT", () => {});

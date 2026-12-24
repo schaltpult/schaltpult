@@ -44,6 +44,7 @@ import { createHostMessageFeed } from "../client/hostMessages.js";
 import type { ShellFrameHandler } from "../client/frameHandler.js";
 import { icon } from "../webview/icons.js";
 import { readResumeToken } from "../client/resumeToken.js";
+import { parseFragment } from "../client/cloneBootstrap.js";
 import { takeSwitchTarget, type SwitchTarget } from "../client/switchTarget.js";
 import { createProjectSwitchFeature } from "./features/projectSwitchFeature.js";
 import { createConnectionRecord } from "../client/connection.js";
@@ -346,13 +347,16 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const LAST_PROJECT_KEY = "schaltpult.lastProject";
   /** Read once, so that no later start of this tab follows it again. */
   const storedTarget = takeSwitchTarget(sessionStorage);
-  // The address names a project, and maybe a chat of it to show at once.
+  // The address names a project, and maybe a chat of it. With a chat, or in a
+  // sign-in link, that is where to go; otherwise the project is only suggested.
   const bootParams = new URLSearchParams(location.search);
   const bootProject = bootParams.get("project");
-  const bootChat = bootParams.get("chat");
-  const namesChat = bootProject !== null && bootProject !== "" && bootChat !== null && bootChat !== "";
-  const switchTarget: SwitchTarget | undefined = namesChat ? { projectId: bootProject, chatId: bootChat } : bootProject !== null ? undefined : storedTarget;
-  if (namesChat) history.replaceState(null, "", location.pathname + location.hash);
+  const bootChat = bootParams.get("chat") || undefined;
+  const signsIn = parseFragment(location.hash.slice(1)).kind === "token";
+  const addressTarget: SwitchTarget | undefined = bootProject && (bootChat !== undefined || signsIn)
+    ? { projectId: bootProject, ...(bootChat === undefined ? {} : { chatId: bootChat }) } : undefined;
+  const switchTarget = addressTarget ?? (bootProject === null ? storedTarget : undefined);
+  if (addressTarget !== undefined) history.replaceState(null, "", location.pathname + location.hash);
   // Answer authority learned from the host's interaction facts — the
   // typed wire owner id and the owning generation, echoed verbatim on answer.
   // The same facts carry the host-pushed URL target for the gesture-bound
@@ -1007,7 +1011,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
 
   /** The request this document was opened with, captured before any
    * replaceState. It outranks the tab's stored project hint. */
-  const bootProjectHint = namesChat ? null : bootProject;
+  const bootProjectHint = addressTarget !== undefined ? null : bootProject;
 
   /** N-7: boot, the refresh restore, the clone-ticket and resume state, the
    * authorized handshake and the `tab/*` lifecycle frames. */

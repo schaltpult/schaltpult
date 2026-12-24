@@ -14,7 +14,12 @@ export const LOCAL_SIGN_IN_PATH = "/api/session/local";
 const SECRET = /^[A-Za-z0-9_-]{43}$/;
 const ANSWER_TIMEOUT_MS = 5000;
 
-export type LocalServerRecord = { origin: string; key: string };
+/** Over the IPC channel to a client's own server: outlive me, and the answer. */
+export const KEEP_MESSAGE = "schaltpult/keep";
+export const KEPT_MESSAGE = "schaltpult/kept";
+
+/** `pid` counts only while the server proves the key. */
+export type LocalServerRecord = { origin: string; key: string; pid?: number };
 export type LocalSignInRequest = { nonce: string; proof: string };
 
 /** `origin` is part of the proof, so it cannot be relayed to another server. */
@@ -57,7 +62,7 @@ export async function readLocalServer(stateDir: string): Promise<LocalServerReco
   }
   let fields: Record<string, unknown>;
   try { fields = fieldsOf(JSON.parse(text)); } catch { return undefined; }
-  const { version, origin, key } = fields;
+  const { version, origin, key, pid } = fields;
   if (version !== 1 || typeof origin !== "string" || typeof key !== "string" || !SECRET.test(key)) return undefined;
   try {
     const url = new URL(origin);
@@ -65,7 +70,7 @@ export async function readLocalServer(stateDir: string): Promise<LocalServerReco
   } catch {
     return undefined;
   }
-  return { origin, key };
+  return { origin, key, ...(typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? { pid } : {}) };
 }
 
 export type LocalResponse = { status: number; ok: boolean; json(): Promise<unknown> };

@@ -1,6 +1,8 @@
 // The agent-management form DOM builders: element creation, ids, labels and
 // append order; no listeners.
 
+import { PROTOCOL_HINT, SCOPE_HINT } from "../../presentation/agentManagement.js";
+
 export type ConfigurationDom = {
   readonly configurationShell: HTMLElement;
   readonly configurationPanel: HTMLElement;
@@ -62,7 +64,7 @@ export function buildConfigurationDom(): ConfigurationDom {
 
   const configurationHint = document.createElement("p");
   configurationHint.className = "configuration-hint";
-  configurationHint.textContent = "Global definitions apply to every project; a project override wins for this project.";
+  configurationHint.textContent = SCOPE_HINT;
 
   const configurationStatus = document.createElement("p");
   configurationStatus.id = "configuration-status";
@@ -155,7 +157,7 @@ export function buildConfigurationDom(): ConfigurationDom {
   const configurationProtocolHint = document.createElement("p");
   configurationProtocolHint.id = "configuration-protocol-hint";
   configurationProtocolHint.className = "configuration-hint";
-  configurationProtocolHint.textContent = "Auto tries ACP v2 and reconnects with ACP v1 when the agent only speaks v1.";
+  configurationProtocolHint.textContent = PROTOCOL_HINT;
 
   const configurationArgsLabel = document.createElement("p");
   configurationArgsLabel.textContent = "Arguments";

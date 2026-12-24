@@ -25,7 +25,7 @@ function setup() {
     tui,
     feed,
     command: (command, extra) => { sent.push({ command, ...(extra === undefined ? {} : { extra }) }); },
-    listFiles: async () => [],
+    ownCommands: () => [], listFiles: async () => [],
     focus: () => {},
     tell: () => {},
   });

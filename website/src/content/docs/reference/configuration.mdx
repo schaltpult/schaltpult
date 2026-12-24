@@ -95,5 +95,7 @@ These settings exist in VS Code and in the web app. The terminal client follows 
 - `autoApprovePermissions`: `ask` (default) or `allowAll`.
 - `busySendMode`: `queue` (default) or `sendNow`. <Kbd>Enter</Kbd>'s mode on live ACP v2 chats while busy; the `Send now` / `Queue` send-action button and <Kbd>Alt+Enter</Kbd> send with the other mode. v1 always queues and the setting is never inferred from agent options.
 - `inactivityWarningSeconds`: whole seconds, default `300`. `0` disables the warning. In the web app the value must be between `0` and `86400`.
+- `promptHistory`: `save` (default) or `off`. Whether sent messages are kept for **Search earlier messages**. They can contain secrets; `off` also removes the saved ones.
+- `keepUnsent`: `save` (default) or `off`. Whether drafts and waiting messages are kept, so that they survive a restart. Nothing is sent by itself. They can contain secrets; `off` also removes the saved ones.
 
 The full VS Code list is in [VS Code settings and commands](/reference/vscode/).

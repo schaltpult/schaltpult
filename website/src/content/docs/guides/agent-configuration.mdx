@@ -5,6 +5,7 @@ description: Install and add Claude Code, Codex, OpenCode 2, Antigravity, Cursor
 
 import { Aside } from '@astrojs/starlight/components';
 import HostBadge from '../../../components/HostBadge.astro';
+import Kbd from '../../../components/Kbd.astro';
 
 Schaltpult runs any agent that speaks the Agent Client Protocol (ACP) over stdio. This page shows how to add popular coding agents: **Claude Code**, **Codex**, **OpenCode 2**, **Google Antigravity**, **Cursor**, **GitHub Copilot**, **Cline**, **Kilo** and **Pi**. For all definition fields and storage locations, see [Configuration](/reference/configuration/).
 
@@ -69,6 +70,8 @@ Use the **Agent management** drawer, or write the global file at `~/.config/scha
 ```
 
 The server reads the file at startup, so restart it after editing the file by hand. The drawer applies changes immediately.
+
+In the terminal client, open the menu with <Kbd>F5</Kbd> and choose **Agent definitions…**. It adds, edits and removes agents, for all projects (**Global**) or for this one.
 
 ## Claude Code
 

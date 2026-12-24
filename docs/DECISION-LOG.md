@@ -457,7 +457,8 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   2026-12-23 terminal client plan.* Since D-73 the client's own server saves
   the drafts of open chats; the client keeps no second copy of those.
 - **D-59 — Terminal client scope: own tarball with the server, HTTP only.** Settings, agent definitions, diagnostics, appearance, tab duplication
-  and the command palette stay in the web app. The client reports only chat
+  and the command palette stay in the web app. (Agent definitions came later, see
+  D-80.) The client reports only chat
   counts to the terminal (OSC 7501); clipboard access through the terminal (OSC
   5522) came later, see D-68. *(Why: cover daily chat work first; test only what is
   claimed.) Source: 2026-12-23 terminal client plan.* The original limit to
@@ -560,6 +561,19 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   runs as the user and reports the command and the files itself. *(Why: a
   repository must not be able to grant itself permissions.) Source: user request
   2026-12-24.*
+
+- **D-78 — The terminal client's server outlives it only on request.** Amends
+  D-53: a menu entry releases it; a crash or a kill still stops it. A joined
+  server is stopped by a signal to the process that just proved the key, not by
+  an HTTP route, so a browser session cannot do it. *(Why: chats go on in the
+  browser, and no server stays by accident.) Source: user request 2026-12-24.*
+- **D-79 — The client shows a sign-in link and does not open the browser.** Other
+  users can read process arguments, and the server refuses page loads from
+  another site or a file. *Source: user decision 2026-12-24.*
+- **D-80 — The terminal client manages agent definitions.** It adds, edits and
+  removes them with the rules and words of the web app, which both take from
+  `src/presentation/agentManagement.ts`. Hidden options and raw JSON stay in the
+  web app: they are rarely needed. *Source: user decision 2026-12-24.*
 
 ## 9. Several projects in one client
 

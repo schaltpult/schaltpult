@@ -142,6 +142,7 @@ On ACP v2 agents, a send-action button appears next to the main button while the
 ## Permissions, forms and sign-in
 
 - Permission requests are blocking cards you answer explicitly. The settled card is an immutable audit record. `allowAll` is available in Settings.
+- **Always allow…** on a permission card saves a rule: **Read and search in this project**, or **This exact command**. It shows in full what the rule covers before you save it. A rule belongs to the project and to the agent definition, answers with a one-time allow, and matches exact data; anything unclear asks again. **Settings** lists the project's rules under **Always allowed**, each with **Remove**. It saves clicks rather than sandboxing the agent, which reports the command and files itself.
 - Optional agent interactions (forms and URL requests) settle explicitly and are shared by every tab viewing the conversation.
 - **Cancel** applies to the captured turn only. **Stop conversation** asks for confirmation, and an unsent draft stays recoverable and is never auto-submitted.
 - When an agent needs authentication, the chat shows a sign-in state.

@@ -29,9 +29,25 @@ The server that the client starts spawns real agent processes under your user ac
 - **`--server <url>`** connects to another server. Sign in with its user name and password, or paste its login link. A login link is refused as an argument, because other users can read process arguments; use the prompt or the `SCHALTPULT_LOGIN_URL` variable.
 - **`--choose`** begins with the list of projects. Otherwise the client goes on in the project and chat of the last time, or in the current directory if that is a saved project.
 - **`--project <dir>`** opens a directory without asking.
-- **`--config <path>`** gives agent definitions to a server that the client starts. It is refused when a server is joined.
+- **`--config <path>`** gives agent definitions to a server that the client starts.
+- **`--host <addr>`** and **`--port <n>`** choose the address of a server that the client starts, and **`--auth-file <path>`** its password file. Without them the server is on `127.0.0.1` with a free port.
+
+`--config`, `--host`, `--port` and `--auth-file` are refused with `--server` and when a server is joined.
 
 The connection is plain HTTP. Reach a server on another computer through an SSH tunnel or a VPN such as WireGuard.
+
+### Keep the server running
+
+**Quit, but keep the server running** in the menu closes the client and leaves its server and the agents running. Start `schaltpult-tui` again to come back: it joins that server. **Stop the server and quit…** in the menu then stops it. It asks first, because every browser and terminal loses its connection.
+
+### Continue in the browser
+
+**Continue in the browser…** in the menu shows a link to the open chat in the web app, and **Copy the link** copies it. Many terminals open the link with a click; because the client uses the mouse itself, hold <Kbd>Shift</Kbd> or <Kbd>Ctrl</Kbd>.
+
+- The link signs one browser in without a password. It works once and for 5 minutes, so do not share it.
+- Use it in the terminal or paste it into the address bar. The server refuses to load the page from a link on another website.
+- With a server on `127.0.0.1` it works only on that computer. For a phone, start the client with the computer's VPN address, for example `--host 10.0.0.2`; the menu then shows a link with that address. See [Remote access](/security/#remote-access).
+- A server that this client started stops when you quit, unless you keep it running.
 
 ## The screen
 
@@ -85,6 +101,7 @@ You work in one project at a time, but the chat list covers every project with a
 | <Kbd>Alt+J</Kbd> | List your messages in this chat and go to one |
 | <Kbd>Ctrl+R</Kbd> | Search what you sent before, in any chat of the project |
 | <Kbd>Alt+E</Kbd> | Write the message in your editor |
+| <Kbd>Alt+O</Kbd> | Model and other options of this chat |
 | <Kbd>/</Kbd>, <Kbd>@</Kbd> | Complete an agent command, a project file |
 | <Kbd>Ctrl+Shift+F</Kbd> | Search the transcript |
 | <Kbd>Esc</Kbd> twice | Stop the turn |
@@ -143,6 +160,10 @@ Subagents are listed under their chat. Open one to read its transcript and answe
 
 ## History
 
+The line below the message box shows the model and the other options of the chat. Click one to change it, or press <Kbd>Alt+O</Kbd> or `/options` for all of them on one page: <Kbd>Enter</Kbd> unfolds an option's values, a choice folds them away again, and typing finds a value of any option, even a folded one. `/model` opens the list of models; type to filter it, or start with a word, as in `/model opus`.
+
+**Agent definitions…** in the menu adds, edits and removes agents, for all projects or for this one; **Add agent…** also stands in the list of a new chat. Text you typed stays when you close the form with <Kbd>Esc</Kbd>. If another client changed the same agent meanwhile, you choose which version stays.
+
 **Saved sessions** in the menu lists the sessions of each agent. Open one, copy its id, or forget it. Listing needs the same consent as in the [web app](/guides/webapp/#history).
 
 ## Reset
@@ -165,7 +186,7 @@ The log is `~/.local/state/schaltpult/tui.log`; an error message names the file.
 
 ## Limitations
 
-- **Web app only:** most settings, agent definitions, diagnostics, appearance, tab duplication and the command palette.
+- **Web app only:** most settings, diagnostics, appearance, tab duplication and the command palette.
 - **Platform.** Linux is the tested platform. macOS is expected to work but untested; on Windows, use WSL2.
 - Images are shown as text, and files cannot be dropped on the terminal.
 - A client that joined the server of another terminal client loses its connection when that client quits. Start it again to continue.

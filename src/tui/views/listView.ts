@@ -1,6 +1,7 @@
 // A keyboard list that draws only the rows that fit. The host says how tall it
 // may be, so the same list works in a pane and in an overlay.
 
+import { clickOf } from "./quickClick.js";
 import { stripVTControlCharacters } from "node:util";
 import { decodePrintableKey, matchesKey, truncateToWidth, visibleWidth, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { filterTokens, matchesTokens } from "../../presentation/textFilter.js";
@@ -40,8 +41,9 @@ export type ListViewOptions = {
   /** Lines below the title. */
   note?(width: number): readonly string[];
   /** Letters filter the rows. "tree" also finds words of the rows above an
-   * entry and keeps those rows. A function finds the rows itself. */
-  filter?: true | "tree" | ((query: string) => readonly ListRow[]);
+   * entry and keeps those rows; with `all` it also finds rows that are folded
+   * away. A function finds the rows itself. */
+  filter?: true | "tree" | { all(): readonly ListRow[] } | ((query: string) => readonly ListRow[]);
 };
 
 /** What a key or a paste adds to the filter. */
@@ -98,6 +100,7 @@ export class ListView implements Component, Focusable {
     const { filter } = this.options;
     if (filter === undefined || this.query.trim() === "") return this.all;
     if (filter === "tree") return foundInTree(this.all, this.query).rows;
+    if (typeof filter === "object") return foundInTree(filter.all(), this.query).rows;
     if (filter !== true) return filter(this.query);
     const tokens = filterTokens(this.query);
     return this.all.filter(row => matchesTokens([row.label, row.detail ?? ""], tokens));
@@ -111,10 +114,14 @@ export class ListView implements Component, Focusable {
     this.detached = false;
     this.query = next;
     this.rows = this.filtered();
-    if (this.options.filter !== "tree") this.selected = this.rows[0]?.id;
+    const { filter } = this.options;
+    if (filter !== "tree" && typeof filter !== "object") this.selected = this.rows[0]?.id;
     // Without a filter the entry that was found stays selected.
-    else if (next.trim() !== "") this.selected = foundInTree(this.all, next).first;
+    else if (next.trim() !== "") this.selected = foundInTree(filter === "tree" ? this.all : filter.all(), next).first;
   }
+
+  /** Filter as if the user had typed `query`. */
+  search(query: string): void { this.edit(query); }
 
   /** Show everything again; false when nothing was filtered. */
   clearFilter(): boolean {
@@ -177,9 +184,10 @@ export class ListView implements Component, Focusable {
       this.top += Math.sign(event.wheelDelta ?? 0) * (this.rowHeight() === 2 ? 1 : 2);
       return { handled: true };
     }
-    if (event.type !== "click" || event.button !== "left") return undefined;
+    const click = clickOf(event);
     const id = this.lineIds[event.y];
-    if (id === undefined) return undefined;
+    if (click === undefined || id === undefined) return undefined;
+    if (click === "claim") return { handled: true };
     this.selected = id;
     // The mark is one cell at the right edge; its neighbour is easy to hit.
     if (event.x >= this.width - 2 && this.lineIds[event.y - 1] !== id && this.toggle(id)) return { handled: true };

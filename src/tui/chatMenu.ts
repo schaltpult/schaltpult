@@ -1,8 +1,9 @@
 // The menu of the displayed chat: everything that is used now and then and
 // would otherwise need its own key.
 
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { isLivePhase } from "../client/chatModel.js";
-import { buildOptionsPanel } from "../presentation/sessionOptions.js";
+import { buildOptionsPanel, findCategoryOption } from "../presentation/sessionOptions.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { missingAttachmentsText, parseWhen, scheduledText, SEND_LATER_COPY } from "../presentation/sendLater.js";
 import type { QueuedPromptView } from "../wire/protocol.js";
@@ -16,17 +17,21 @@ import { reviewSummary, REVIEW_COPY } from "../presentation/changeReview.js";
 import { changesPage, chatReview } from "./changesPage.js";
 import { permissionRulesPage } from "./permissionRulesPage.js";
 import { PERMISSION_RULE_COPY } from "../presentation/permissionRulesView.js";
+import { agentDefinitionsPage } from "./agentDefinitions.js";
+import { AGENT_MANAGEMENT_COPY } from "../presentation/agentManagement.js";
 import { savedPromptsPage } from "./savedPromptsPage.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
 import { CONTEXT_NOTICE_COPY } from "../presentation/contextNotice.js";
 import { QUOTE_COPY, quoted } from "../presentation/messageParts.js";
 import type { ChatMemory } from "../presentation/chatMemory.js";
 import { copyPage, quotePage } from "./copyPage.js";
+import { browserDialog, KEEP_SERVER, type BrowserLink } from "./browserPage.js";
 import { historyPage } from "./agentRows.js";
 import type { TuiClient } from "./client.js";
 import type { KeptText } from "./keptText.js";
 import { cleanLine, cleanText } from "./sanitize.js";
 import type { Keymap } from "./keymap.js";
+import type { Setting } from "./views/settingsLine.js";
 import type { Theme } from "./theme.js";
 import type { ViewSettings } from "./viewSettings.js";
 import { chatMarkdown, hasMessages, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
@@ -38,6 +43,8 @@ import type { PromptModel, PromptRow } from "./views/promptPanel.js";
 export type Dialog = () => PromptModel;
 
 export type MenuEntry = {
+  /** With `stays`: without a filter, select this entry after `run`. */
+  readonly thenSelect?: string;
   readonly id: string;
   readonly label: string;
   readonly detail?: string;
@@ -66,6 +73,8 @@ export type MenuPage = {
   readonly dropDown?: boolean;
   /** Read on every change, so an open page never offers what is gone. */
   entries(): readonly MenuEntry[];
+  /** With the entries that are folded away, which the filter finds, too. */
+  all?(): readonly MenuEntry[];
   /** The entry in effect now. */
   current?(): string | undefined;
 };
@@ -117,6 +126,11 @@ export type MenuHost = {
   /** Chats and subagents that wait, in all projects. */
   waiting(): number;
   nextInput(): void;
+  browserLink(): BrowserLink;
+  /** Quit without stopping the server this client started. */
+  keepServer?(): void;
+  /** Stop a server of this computer that others may use too, and quit. */
+  stopServer?(): void;
   setView(change: Partial<ViewSettings>): void;
   /** Open the file with the user's keys and colours; absent without one. */
   editSettings?(): void;
@@ -127,55 +141,104 @@ export const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost): Me
   notes: () => host.memory().reviewNotes(client.feed.model.session.currentChatId), view: host.viewChanges, add: host.append, tell: host.tell,
 });
 
+/** The values of one session option, such as the models. */
+function optionPage(client: TuiClient, theme: Theme, id: string, title: string): MenuPage {
+  const { feed } = client;
+  const block = () => buildOptionsPanel(feed.model.session.sessionOptions).blocks.find(entry => entry.pickers.some(picker => picker.id === id));
+  const picker = () => block()?.pickers.find(entry => entry.id === id);
+  /** As in the web app, only models can be favourites; they come first. */
+  const starred = block()?.category === "Model";
+  const favorites = (): readonly string[] => starred ? getOwnValue(feed.favorites(), id) ?? [] : [];
+  const favoritesFirst = <T extends { value: string }>(values: readonly T[]): T[] => {
+    const chosen = new Set(favorites());
+    return [...values.filter(value => chosen.has(value.value)), ...values.filter(value => !chosen.has(value.value))];
+  };
+  return {
+    title,
+    ...(starred ? { keys: "Letters: filter  Ctrl+F or ☆: favourite" } : {}),
+    empty: "The agent no longer offers this option.",
+    current: () => picker()?.currentValue,
+    entries: () => favoritesFirst(picker()?.values ?? []).map(value => ({
+      id: value.value,
+      ...(starred ? {
+        mark: favorites().includes(value.value) ? theme.warning("★") : "☆",
+        toggle: () => client.command("chat/option-favorite", { configId: id, value: value.value, favorite: !favorites().includes(value.value) }),
+      } : {}),
+      label: `${value.group === undefined ? "" : `${cleanLine(value.group)}: `}${cleanLine(value.label)}`,
+      ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
+      run: () => {
+        if (value.value === picker()?.currentValue) return;
+        if (!client.command("chat/option-select", { configId: id, value: value.value })) return;
+        feed.model.session.pendingPicks[id] = value.value;
+      },
+    })),
+  };
+}
+
+/** The options of the displayed chat with the value in effect or on its way. */
+export function sessionSettings(client: TuiClient): readonly Setting[] {
+  const { session } = client.feed.model;
+  return buildOptionsPanel(session.sessionOptions).blocks.flatMap(block => block.pickers).map(picker => {
+    const pending = session.pendingPicks[picker.id];
+    const shown = pending === undefined ? picker.currentLabel : picker.values.find(value => value.value === pending)?.label ?? pending;
+    return { id: picker.id, name: cleanLine(picker.name), value: cleanLine(shown), changing: pending !== undefined };
+  });
+}
+
+const optionEntries = (client: TuiClient, theme: Theme): MenuEntry[] => sessionSettings(client).map(({ id, name, value, changing }) => ({
+  id: `option:${id}`,
+  label: `${name}…`,
+  mark: `${value}${changing ? theme.dim(" (changing)") : ""}`,
+  open: () => optionPage(client, theme, id, name),
+}));
+
+/** All options on one page. The values of an option unfold below it, one option
+ * at a time, and fold away after a choice. */
+export function settingsPage(client: TuiClient, theme: Theme): MenuPage {
+  let unfolded: string | undefined;
+  const rows = (shows: (id: string) => boolean): MenuEntry[] => {
+    const settings = sessionSettings(client);
+    const nameWidth = Math.max(0, ...settings.map(({ name }) => visibleWidth(name)));
+    return settings.flatMap(({ id, name, value, changing }): MenuEntry[] => {
+      const self = `option:${id}`;
+      const page = optionPage(client, theme, id, name);
+      const current = client.feed.model.session.pendingPicks[id] ?? page.current?.();
+      return [{
+        id: self, level: 0, stays: true, thenSelect: self,
+        label: `${name}${" ".repeat(nameWidth - visibleWidth(name) + 3)}${value} ${unfolded === id ? "▴" : "▾"}${changing ? theme.dim(" (changing)") : ""}`,
+        run: () => { unfolded = unfolded === id ? undefined : id; },
+      }, ...(shows(id) ? page.entries().map(({ detail, run, ...entry }): MenuEntry => ({
+        ...entry, id: `${self}:${entry.id}`, level: 1, stays: true, thenSelect: self,
+        label: `  ${entry.id === current ? "●" : "○"} ${entry.label}${detail === undefined ? "" : theme.dim(`  ${detail}`)}`,
+        run: () => { run?.(); unfolded = undefined; },
+      })) : [])];
+    });
+  };
+  return {
+    title: "Session options",
+    keys: "Letters: filter  Ctrl+F or ☆: favourite",
+    empty: "The agent has not named any options. Some agents do so after the first message.",
+    entries: () => rows(id => id === unfolded),
+    all: () => rows(() => true),
+  };
+}
+
+/** The values of one option; undefined when the agent no longer offers it. */
+export function settingPage(client: TuiClient, theme: Theme, id: string): MenuPage | undefined {
+  const setting = sessionSettings(client).find(entry => entry.id === id);
+  return setting === undefined ? undefined : optionPage(client, theme, id, setting.name);
+}
+
+/** The models of the displayed chat; undefined while the agent named none. */
+export function modelPage(client: TuiClient, theme: Theme): MenuPage | undefined {
+  const options = client.feed.model.session.sessionOptions;
+  const option = options?.source === "configOptions" ? findCategoryOption(options.options, "model") : undefined;
+  return option === undefined ? undefined : optionPage(client, theme, option.id, cleanLine(option.name));
+}
+
 export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuPage {
   const { feed } = client;
   const command = (name: string, extra?: Readonly<Record<string, unknown>>) => () => client.command(name, extra);
-
-  function options(): MenuEntry[] {
-    const { session } = feed.model;
-    return buildOptionsPanel(session.sessionOptions).blocks.flatMap(block => block.pickers).map(picker => {
-      const pending = session.pendingPicks[picker.id];
-      const shown = pending === undefined ? picker.currentLabel : picker.values.find(value => value.value === pending)?.label ?? pending;
-      return {
-        id: `option:${picker.id}`,
-        label: `${cleanLine(picker.name)}…`,
-        mark: `${cleanLine(shown)}${pending === undefined ? "" : theme.dim(" (changing)")}`,
-        open: () => optionPage(picker.id, cleanLine(picker.name)),
-      };
-    });
-  }
-
-  function optionPage(id: string, title: string): MenuPage {
-    const block = () => buildOptionsPanel(feed.model.session.sessionOptions).blocks.find(entry => entry.pickers.some(picker => picker.id === id));
-    const picker = () => block()?.pickers.find(entry => entry.id === id);
-    /** As in the web app, only models can be favourites; they come first. */
-    const starred = block()?.category === "Model";
-    const favorites = (): readonly string[] => starred ? getOwnValue(feed.favorites(), id) ?? [] : [];
-    const favoritesFirst = <T extends { value: string }>(values: readonly T[]): T[] => {
-      const chosen = new Set(favorites());
-      return [...values.filter(value => chosen.has(value.value)), ...values.filter(value => !chosen.has(value.value))];
-    };
-    return {
-      title,
-      ...(starred ? { keys: "Ctrl+F or ☆: favourite" } : {}),
-      empty: "The agent no longer offers this option.",
-      current: () => picker()?.currentValue,
-      entries: () => favoritesFirst(picker()?.values ?? []).map(value => ({
-        id: value.value,
-        ...(starred ? {
-          mark: favorites().includes(value.value) ? theme.warning("★") : "☆",
-          toggle: () => client.command("chat/option-favorite", { configId: id, value: value.value, favorite: !favorites().includes(value.value) }),
-        } : {}),
-        label: `${value.group === undefined ? "" : `${cleanLine(value.group)}: `}${cleanLine(value.label)}`,
-        ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
-        run: () => {
-          if (value.value === picker()?.currentValue) return;
-          if (!client.command("chat/option-select", { configId: id, value: value.value })) return;
-          feed.model.session.pendingPicks[id] = value.value;
-        },
-      })),
-    };
-  }
 
   function queuePage(): MenuPage {
     return {
@@ -562,7 +625,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const markable = card !== undefined && !card.unread && card.permittedActions.includes("mark-unread");
     return [
       ...contextEntries(),
-      ...options(),
+      ...optionEntries(client, theme),
       {
         id: "auto-approve", label: "Allow every permission request in this chat",
         mark: interactions.autoApprove ? theme.warning("on") : "off",
@@ -621,7 +684,20 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       ...(host.waiting() === 0 ? [] : [{ id: "next-input", label: "Go to the next chat that needs input", mark: String(host.waiting()), run: host.nextInput }]),
       { id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage },
       ...(host.keptTexts().length === 0 ? [] : [{ id: "kept", label: "Unsent texts…", mark: String(host.keptTexts().length), open: keptPage }]),
+      { id: "browser", label: "Continue in the browser…", ask: () => browserDialog(theme, host.browserLink(), { copy: host.copy, close: host.close, refresh: client.refresh }) },
+      ...(host.keepServer === undefined ? [] : [{ id: "keep-server", label: KEEP_SERVER, run: host.keepServer }]),
+      ...(host.stopServer === undefined ? [] : [{
+        id: "stop-server", label: "Stop the server and quit…",
+        ask: (): Dialog => () => ({
+          key: "stop-server", title: "Stop the server?",
+          rows: [
+            words("Running turns stop in every project, and every browser and terminal loses its connection. Saved sessions stay."),
+            answer("Keep it"), answer("Stop the server and quit", host.stopServer),
+          ],
+        }),
+      }]),
       { id: "client", label: "This terminal client…", open: clientPage },
+      { id: "agent-definitions", label: `${AGENT_MANAGEMENT_COPY.title}…`, open: () => agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }) },
       { id: "permission-rules", label: `${PERMISSION_RULE_COPY.title}…`, open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }) },
       { id: "sent-messages", label: "Saving messages…", open: sentMessagesPage },
       { id: "reset", label: "Reset settings and state…", ask: reset },

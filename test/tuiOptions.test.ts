@@ -21,6 +21,16 @@ describe("terminal client options", () => {
     });
   });
 
+  it("passes an address to the server it starts, and marks one that the network reaches", () => {
+    assert.deepEqual(parse(["--host", "0.0.0.0", "--port", "8080", "--auth-file", "auth.json"]), {
+      kind: "run", target: { kind: "own", serverArgs: ["--host", "0.0.0.0", "--port", "8080", "--auth-file", "/work/auth.json"], exposedHost: "0.0.0.0" },
+    });
+    assert.deepEqual(parse(["--host", "[::1]"]), { kind: "run", target: { kind: "own", serverArgs: ["--host", "::1"] } });
+    refused(["--host", "a b"], {}, /--host needs/);
+    refused(["--port", "70000"], {}, /--port needs/);
+    refused(["--server", "http://box", "--host", "0.0.0.0"], {}, /--host only applies/);
+  });
+
   it("connects to a named server and leaves its paths alone", () => {
     assert.deepEqual(parse(["--server", "http://box:8080/", "--project", "/srv/p"]), {
       kind: "run", target: { kind: "remote", origin: "http://box:8080" }, project: "/srv/p",

@@ -23,6 +23,7 @@ describe("terminal client: own keys and colours", () => {
     assert.equal(keys.action("\x1b[21~"), "find");
     assert.equal(keys.action("\x1bf"), "find");
     assert.equal(keys.name("menu"), "Ctrl+G");
+    assert.deepEqual(keys.statusHints().map(({ text }) => text.split(" ")[0]), ["F1", "F2", "F3", "F4", "F6", "F8", "Ctrl+G", "Ctrl+C"], "function keys by number, then the others");
     assert.ok(keys.statusHints().some(({ text }) => text === "Ctrl+G menu"));
     assert.ok(keys.helpRows().some(([names]) => names === "F10, Alt+F"));
   });

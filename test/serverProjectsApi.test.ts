@@ -29,7 +29,7 @@ type Listing = {
 };
 
 async function boot(stateDir: StateDirInput) {
-  const runtime = await startStandalone({ port: 0, config: { kind: "default" }, stateDir });
+  const runtime = await startStandalone({ port: 0, config: { kind: "path", path: join(typeof stateDir === "string" ? stateDir : tmpdir(), "agents.json") }, stateDir });
   const url = new URL(runtime.url);
   const session = await fetch(`${url.origin}/api/session`, {
     method: "POST",

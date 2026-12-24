@@ -9,7 +9,7 @@ import { isImeComposing } from "../../webview/ime.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
 import type { EscapeStack } from "../escapeStack.js";
-import { SCOPE_LABELS } from "../scopeLabels.js";
+import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import { cardById } from "../../client/overviewLookup.js";
 import type { ShellController } from "../shell.js";
 import {

@@ -63,8 +63,8 @@ sign-in** below.
 for a VM whose browser runs on the host, or the WireGuard interface address
 for a phone over a VPN tunnel. A wildcard bind (`0.0.0.0` or `::`)
 prints one URL per non-internal IPv4 address; any other address prints only
-its own line. Binding a non-loopback host exposes the server to
-the network and relaxes the `Host`-header check from the exact loopback
+its own line. Binding a non-loopback host prints a warning on stderr, exposes
+the server to the network and relaxes the `Host`-header check from the exact loopback
 allowlist to a port match (the token/session, `Origin` and fetch-site checks
 are unchanged). **Never open or port-forward the Schaltpult port to the
 internet.** For phone access put the phone and server on a VPN — WireGuard in
@@ -260,6 +260,10 @@ runtime.
     credentials get an identical 401; `400` is an invalid request and `429`
     carries `retryAfterMs` during the sign-in delay. Sets the same session
     cookie as the token exchange.
+  - `POST /api/session/link` — a signed-in client gets a token for another
+    browser, exchanged like the fragment token. It works once, for 5 minutes,
+    and not after a logout or restart. The terminal client puts it into
+    `/?project=<id>&chat=<id>#<token>`.
   - `POST /api/logout` — global: revokes every session and the bootstrap
     token, closes all sockets and clears the cookie. With password sign-in
     configured the password can sign in again; the token URL stays dead until

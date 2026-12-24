@@ -6,12 +6,12 @@ import type { ClientHttp } from "../../client/ports.js";
 import type { AgentProtocol } from "../../domain/agentProtocol.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import {
-  agentDefinitionFromForm,
   agentDefinitionToManagementForm,
-  MANAGEMENT_FORM_CAPABILITIES,
-  validateLiteralAgentForm,
   type ManagementFormValues,
 } from "../../discovery/agentConfig.js";
+import {
+  AGENT_MANAGEMENT_COPY as COPY, formProblem, readEnvironment, revisionsOf, saveCommand, savePreview, type AgentScope, type ConfigurationEntry, type ConfigurationFacts,
+} from "../../presentation/agentManagement.js";
 import { createArgumentListEditor } from "../../webview/argumentList.js";
 import { buildConfigurationDom } from "./configurationDom.js";
 import { createConfigurationFrameHandlers, parseAdvertisedOptions, type ConfigurationPendingState } from "./configurationFrames.js";
@@ -20,13 +20,9 @@ import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
 import type { ShellController } from "../shell.js";
 import { renderStatusChip } from "../statusChip.js";
-import { isObjectLike } from "../../util/guards.js";
 import {
   createConfigurationView,
-  type AgentDefinition,
   type ConfigurationDraft,
-  type ConfigurationEntry,
-  type ConfigurationFacts,
   type ConfigurationViewState,
 } from "./configurationView.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
@@ -60,10 +56,6 @@ export type ConfigurationFeature = {
   scopeForAgent(agentKey: string): "global" | "project" | undefined;
   setAuthorized(authorized: boolean): void;
 };
-
-export function agentDefinitionFromValues(values: ManagementFormValues): AgentDefinition {
-  return agentDefinitionFromForm(values, MANAGEMENT_FORM_CAPABILITIES);
-}
 
 export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): ConfigurationFeature {
   const shell = ctx.shell;
@@ -105,7 +97,16 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     ctx.postToHost({ command: "configuration/read" });
   }
 
+  /** The scope the user chose before "Add agent"; it holds for the project it was chosen in. */
+  let chosenScope: { projectId: string; scope: "global" | "project" } | undefined;
+
+  function selectedFactsKey(): string {
+    const selection = ctx.session.selection;
+    return selection.kind === "present" ? selection.projectId : GLOBAL_FACTS_KEY;
+  }
+
   function preselectedScope(): "global" | "project" {
+    if (chosenScope?.projectId === selectedFactsKey()) return chosenScope.scope;
     return ctx.session.selection.kind === "present" ? "project" : "global";
   }
 
@@ -146,7 +147,6 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     appendEnvRow,
     renderHiddenOptions,
     readHiddenOptions,
-    agentProtocolLabel,
     showConfigurationChangedNotice,
     renderConfigurationConflict,
     renderRejectedRemoval,
@@ -229,32 +229,15 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   }
 
   function readEnvRows(): { env: Record<string, string>; error?: string } {
-    // Own keys must survive verbatim, including "__proto__".
-    const env: Record<string, string> = Object.create(null) as Record<string, string>;
-    for (const row of state.configurationDraft?.envRows ?? []) {
-      const key = row.key.value;
-      if (key.length === 0) return { env, error: "Environment keys must not be empty" };
-      if (Object.prototype.hasOwnProperty.call(env, key)) return { env, error: `Duplicate environment key \"${key}\"` };
-      env[key] = row.value.value;
-    }
-    return { env };
+    return readEnvironment((state.configurationDraft?.envRows ?? []).map(row => ({ key: row.key.value, value: row.value.value })));
   }
+
+  const chosenFormScope = (): AgentScope => configurationScope.value === "project" ? "project" : "global";
 
   function updateConfigurationPreview(): void {
     if (state.configurationDraft === undefined) return;
-    const scope = configurationScope.value === "project" ? "This project" : "Global";
-    const args = state.configurationDraft.argsEditor.read();
-    const env = readEnvRows().env;
-    const envKeys = Object.keys(env);
-    const hidden = readHiddenOptions();
-    const protocol = configurationProtocol.value as AgentProtocol;
-    const facts = currentConfigurationFacts();
-    const existing = facts?.entries.find(entry => entry.name === configurationName.value);
-    // A global save still resolves to a project override when one exists.
-    const effective = configurationScope.value === "project"
-      ? "This project"
-      : existing?.layers.project !== undefined ? "This project (project override wins)" : "Global";
-    configurationPreview.textContent = `Will save a ${scope} agent definition: ${configurationCommand.value || "(no command yet)"}, ${agentProtocolLabel(protocol)}, ${args.length} argument(s)${envKeys.length > 0 ? `, ${envKeys.length} environment value(s)` : ""}${hidden.length > 0 ? `, ${hidden.length} hidden option(s)` : ""}. Effective after save: ${effective}.`;
+    const existing = currentConfigurationFacts()?.entries.find(entry => entry.name === configurationName.value);
+    configurationPreview.textContent = savePreview(formValues(), chosenFormScope(), existing);
   }
 
   function applyEntryToForm(entry: ConfigurationEntry): string | undefined {
@@ -282,10 +265,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     const draft: ConfigurationDraft = {
       editingName: entry?.name ?? null,
       dirty: false,
-      revisions: {
-        global: entry?.layers.global?.revision ?? null,
-        project: entry?.layers.project?.revision ?? null,
-      },
+      revisions: revisionsOf(entry),
       argsEditor,
       envRows: [],
     };
@@ -351,21 +331,16 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   }
 
 
-  function draftValues(): { values: ManagementFormValues; error?: string } {
-    const envResult = readEnvRows();
-    const values: ManagementFormValues = {
+  function formValues(): ManagementFormValues {
+    return {
       name: configurationName.value,
       displayName: configurationDisplayName.value,
       command: configurationCommand.value,
       args: state.configurationDraft?.argsEditor.read() ?? [],
-      env: envResult.env,
+      env: readEnvRows().env,
       protocol: configurationProtocol.value as AgentProtocol,
       hiddenOptions: readHiddenOptions(),
     };
-    if (envResult.error !== undefined) return { values, error: envResult.error };
-    const verdict = validateLiteralAgentForm(values);
-    if (!verdict.ok) return { values, error: Object.values(verdict.errors).filter(Boolean).join("; ") };
-    return { values };
   }
 
   function submitConfiguration(explicitRevision?: string | null): void {
@@ -374,27 +349,15 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       setConfigurationStatus("Select a project before saving agent definitions.", "refused");
       return;
     }
-    const { values, error } = draftValues();
+    const values = formValues();
+    const error = formProblem(values, readEnvRows().error);
     if (error !== undefined) {
       setConfigurationStatus(`Refused: ${error}`, "refused");
       return;
     }
-    // Creation in the target layer is `null`; an edit compares against that
-    // layer's own revision (never the effective entry of another layer).
-    let expectedRevision: string | null;
-    if (explicitRevision !== undefined) {
-      expectedRevision = explicitRevision;
-    } else {
-      expectedRevision = state.configurationDraft.revisions[configurationScope.value === "project" ? "project" : "global"];
-    }
-    ctx.postToHost({
-      command: "configuration/agent-definition-save",
-      scope: configurationScope.value,
-      name: values.name,
-      agentDefinition: agentDefinitionFromValues(values),
-      expectedRevision,
-    });
-    setConfigurationStatus("Saving…", "pending");
+    const scope = chosenFormScope();
+    ctx.postToHost(saveCommand(values, scope, explicitRevision !== undefined ? explicitRevision : state.configurationDraft.revisions[scope]));
+    setConfigurationStatus(COPY.saving, "pending");
   }
 
   function useCurrentConfigurationValue(): void {
@@ -408,7 +371,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     const effective = facts?.entries.find(candidate => candidate.name === state.configurationDraft!.editingName);
     if (effective === undefined) {
       closeConfigurationForm();
-      setConfigurationStatus("This agent definition no longer exists — the draft was discarded.", "refused");
+      setConfigurationStatus(COPY.gone, "refused");
       return;
     }
     // The notice is fed by an env-free broadcast: re-read the management
@@ -421,19 +384,17 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       return;
     }
     applyEntryToForm(entry);
-    state.configurationDraft.revisions = {
-      global: entry.layers.global?.revision ?? null,
-      project: entry.layers.project?.revision ?? null,
-    };
+    state.configurationDraft.revisions = revisionsOf(entry);
     state.configurationDraft.dirty = false;
     hideConfigurationNotice();
     hideConfigurationConflict();
-    setConfigurationStatus("Using the current value.", "current");
+    setConfigurationStatus(COPY.usingCurrent, "current");
     updateConfigurationPreview();
   }
 
   function closeConfigurationForm(): void {
     state.configurationDraft = undefined;
+    chosenScope = undefined;
     syncConfigurationListVisibility();
     pendingState.editorOpen = undefined;
     pendingState.useCurrent = false;
@@ -449,16 +410,6 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     state.pendingRemovalPlan = undefined;
     configurationRemoval.replaceChildren();
     configurationRemoval.hidden = true;
-  }
-
-  /** The projects whose durable grant write failed, if any. */
-  function revokeFailureProjects(message: Record<string, unknown>): string[] {
-    if (!Array.isArray(message.revokeFailures)) return [];
-    return message.revokeFailures.flatMap(entry => {
-      if (!isObjectLike(entry)) return [];
-      const projectId = entry.projectId;
-      return typeof projectId === "string" ? [projectId] : [];
-    });
   }
 
   async function refreshConfiguration(): Promise<void> {
@@ -529,7 +480,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     hideRemovalPlan,
     renderRemovalPartial,
     refreshConfiguration,
-    revokeFailureProjects,
+    currentConfigurationFacts,
   });
 
   function handleConfigurationMessage(message: Record<string, unknown>): void {
@@ -554,6 +505,8 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       if (state.configurationDraft !== undefined) {
         state.configurationDraft.dirty = true;
         updateConfigurationPreview();
+      } else {
+        chosenScope = { projectId: selectedFactsKey(), scope: configurationScope.value === "project" ? "project" : "global" };
       }
     });
 
@@ -606,6 +559,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   }
 
   function openInDrawer(): void {
+    chosenScope = undefined;
     applyConfigurationPreselect();
     renderConfigurationList();
     bindConfiguration();

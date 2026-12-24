@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,13 +38,15 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
   let stateDir: string;
   let child: ChildProcess;
   let output: string;
+  /** Never the developer's own: the tests below reset the app. */
+  const configPath = (): string => join(stateDir, "agents.json");
 
   beforeEach(async () => {
     stateDir = await mkdtemp(join(tmpdir(), "schaltpult-tui-"));
     output = "";
     // `script` (util-linux) gives the process a pseudo-terminal.
     child = spawn("script", ["-qfec", `stty rows 24 cols 100; exec "${process.execPath}" "${MAIN}"`, "/dev/null"], {
-      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, TERM: "xterm-256color", SHELL: "/bin/sh" },
+      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: configPath(), TERM: "xterm-256color", SHELL: "/bin/sh" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     child.stdout!.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
@@ -114,7 +117,7 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
     const serverPid = await pidOf("server/main.js");
     let joinedOutput = "";
     const joined = spawn("script", ["-qfec", `stty rows 24 cols 100; exec "${process.execPath}" "${MAIN}"`, "/dev/null"], {
-      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, TERM: "xterm-256color", SHELL: "/bin/sh" },
+      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: configPath(), TERM: "xterm-256color", SHELL: "/bin/sh" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     try {
@@ -134,10 +137,51 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
     }
   });
 
+  const startAgain = (args: string): void => {
+    output = "";
+    child = spawn("script", ["-qfec", `stty rows 24 cols 100; exec "${process.execPath}" "${MAIN}" ${args}`, "/dev/null"], {
+      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: configPath(), TERM: "xterm-256color", SHELL: "/bin/sh" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdout!.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
+  };
+  /** Choose a menu entry by its words, in the project `args` names. */
+  async function chooseInMenu(words: string): Promise<void> {
+    await until(() => output.includes("Connected"), () => `the chat screen; got ${JSON.stringify(output.slice(-600))}`);
+    child.stdin!.write("\x1b[15~");
+    await until(() => output.includes("Letters: filter"), () => "the menu");
+    output = "";
+    child.stdin!.write(words);
+    await until(() => output.includes(`Filter: ${words}`), () => `the entry; got ${JSON.stringify(output.slice(-600))}`);
+    child.stdin!.write("\r");
+  }
+
+  it("quits and keeps its server, which the next client joins and stops", async () => {
+    child.kill("SIGKILL");
+    await gone();
+    startAgain(`--project "${stateDir}" --host 0.0.0.0`);
+    await chooseInMenu("keep the server");
+    await until(() => child.exitCode !== null, () => "the client to end");
+    restored();
+    assert.match(output, /keeps running at http:\/\/127\.0\.0\.1:\d+/);
+    const serverPid = await pidOf("server/main.js");
+    await pause(500); // the closed channel must not stop it
+    assert.equal(await pidOf("server/main.js"), serverPid);
+    startAgain(`--project "${stateDir}"`);
+    await chooseInMenu("stop the server");
+    await until(() => output.includes("Stop the server?"), () => "the question");
+    await pause(500); // the question ignores an early Enter
+    child.stdin!.write("\x1b[B");
+    child.stdin!.write("\r");
+    await gone();
+    restored();
+    assert.equal(child.exitCode, 0);
+  });
+
   it("two clients that start together use one server", async () => {
     let otherOutput = "";
     const other = spawn("script", ["-qfec", `stty rows 24 cols 100; exec "${process.execPath}" "${MAIN}"`, "/dev/null"], {
-      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, TERM: "xterm-256color", SHELL: "/bin/sh" },
+      env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: configPath(), TERM: "xterm-256color", SHELL: "/bin/sh" },
       stdio: ["pipe", "pipe", "pipe"],
     });
     try {
@@ -158,7 +202,7 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
       await writeFile(join(project, "notes.txt"), "some notes");
       output = "";
       child = spawn("script", ["-qfec", `stty rows 24 cols 100; exec "${process.execPath}" "${MAIN}" --project "${project}"`, "/dev/null"], {
-        env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, TERM: "xterm-256color", SHELL: "/bin/sh", VISUAL: "echo editor-is-open; sleep 30; :" },
+        env: { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: configPath(), TERM: "xterm-256color", SHELL: "/bin/sh", VISUAL: "echo editor-is-open; sleep 30; :" },
         stdio: ["pipe", "pipe", "pipe"],
       });
       child.stdout!.on("data", (chunk: Buffer) => { output += chunk.toString("utf8"); });
@@ -190,6 +234,7 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
 
   /** Reset through the menu; needs an open project. */
   async function reset(): Promise<void> {
+    await writeFile(configPath(), "{}");
     child.stdin!.write("\r");
     await until(() => output.includes("Connected"), () => `the chat screen; got ${JSON.stringify(output.slice(-600))}`);
     child.stdin!.write("\x1b[15~");
@@ -201,6 +246,7 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
     await pause(500); // the question ignores an early Enter
     output = "";
     for (const key of ["\x1b[B", "\x1b[B", "\r"]) child.stdin!.write(key);
+    await until(() => !existsSync(configPath()), () => "the agents file of this test to be deleted");
   }
 
   it("resets its own server and continues with a fresh one", async () => {
@@ -222,7 +268,7 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
     await gone();
     await rm(stateDir, { recursive: true, force: true, maxRetries: 5 });
     stateDir = await mkdtemp(join(tmpdir(), "schaltpult-tui-"));
-    const env = { ...process.env, SCHALTPULT_STATE_DIR: stateDir, TERM: "xterm-256color", SHELL: "/bin/sh" };
+    const env = { ...process.env, SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_CONFIG: configPath(), TERM: "xterm-256color", SHELL: "/bin/sh" };
     const server = spawn(process.execPath, [join(process.cwd(), "dist-test/src/server/main.js"), "--port", "0"], { env, stdio: ["ignore", "pipe", "pipe"] });
     try {
       let line = "";

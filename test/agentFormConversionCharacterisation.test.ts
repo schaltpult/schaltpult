@@ -9,7 +9,7 @@ import {
   type AgentLiteralFormValues,
   type ManagementFormValues,
 } from "../src/discovery/agentConfig.js";
-import { agentDefinitionFromValues } from "../src/webapp/features/configurationFeature.js";
+import { agentDefinitionFromValues } from "../src/presentation/agentManagement.js";
 import { validateAgentDefinitionSavePayload } from "../src/server/authority/payloads.js";
 import {
   mergeAgentDefinitionSource,

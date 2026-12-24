@@ -3,7 +3,8 @@
 
 import { agentDefinitionToManagementForm, rawJsonToManagementForm, validateLiteralAgentForm } from "../../discovery/agentConfig.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
-import type { ConfigurationEntry, ConfigurationViewState } from "./configurationView.js";
+import type { ConfigurationEntry } from "../../presentation/agentManagement.js";
+import type { ConfigurationViewState } from "./configurationView.js";
 
 export type ConfigurationRawCtx = {
   readonly state: ConfigurationViewState;

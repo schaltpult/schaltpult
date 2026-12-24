@@ -16,6 +16,7 @@ import { createNavigation } from "../client/navigation.js";
 import type { ClientTimers, KeyValueStore } from "../client/ports.js";
 import { noteAnswerAuthority, type PendingAuthority } from "../client/answerAuthority.js";
 import { framesOf } from "../client/frameHandler.js";
+import { missingAgentDefinitionSentence } from "../messages/missingAgentDefinition.js";
 import { createReadAcks } from "../client/readAcks.js";
 import { createReceiptsFeature, type RejectedRow } from "../client/receipts.js";
 import type { ConnectionState } from "../client/reconnect.js";
@@ -46,6 +47,7 @@ import type { EarlierPrompts } from "./promptList.js";
 import type { SavedPromptsRequest } from "../chat/savedPrompts.js";
 import type { PermissionRulesAnswer, SavedPromptsAnswer } from "../wire/protocol.js";
 import { createUnreadLine } from "./unreadLine.js";
+import { createAgentDefinitions, type AgentDefinitions } from "./agentDefinitions.js";
 
 export type Project = { projectId: string; canonicalDir: string };
 
@@ -103,6 +105,8 @@ export type ProjectFile = { readonly text: string } | { readonly refused: string
 
 export type StopDecision = { readonly chatId: string; readonly consequences: readonly string[] };
 
+const MISSING_AGENT_HINT = "Add it under Agent definitions in the menu.";
+
 export type TuiClient = {
   readonly feed: ChatFeed;
   readonly project: Project;
@@ -127,6 +131,7 @@ export type TuiClient = {
   earlierPrompts(): Promise<EarlierPrompts | undefined>;
   /** Read or change the saved prompts; undefined when the connection is lost. */
   savedPrompts(request: SavedPromptsRequest): Promise<SavedPromptsAnswer | undefined>;
+  readonly agentDefinitions: AgentDefinitions;
   /** Read this project's "always allow" rules, or remove one; undefined when the connection is lost. */
   permissionRules(removeId?: string): Promise<PermissionRulesAnswer | undefined>;
   /** Let the server save sent or unsent messages, or remove the saved ones and stop. */
@@ -585,6 +590,16 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     }
   }, ["settings/management", "settings/effective", "settings/saved", "settings/rejected"]);
 
+  const agentDefinitions = createAgentDefinitions({
+    post: message => commands.postToHost(message as Parameters<typeof commands.postToHost>[0]),
+    live: () => connectionState() === "live",
+    projectId: () => project.projectId,
+    nameOf: id => agentProjects.saved().find(saved => saved.projectId === id)?.name ?? id,
+    tell: options.tell,
+    changed: () => changed(),
+  });
+  const missingFrames = framesOf<{ t: string; name?: unknown }>("early", frame => startFailed(missingAgentDefinitionSentence(String(frame.name), MISSING_AGENT_HINT)), ["configuration/missing-agent-definition"]);
+
   type ResetFrame = Extract<HostMessage, { t: "app/reset-done" | "app/reset-refused" }>;
   const resetFrames = framesOf<ResetFrame>("early", frame => {
     if (frame.t === "app/reset-refused") return options.tell(`Nothing was reset: ${frame.reason}.`);
@@ -613,13 +628,14 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       settlePrompts(undefined);
       settleSaved(undefined);
       settleRules(undefined);
+      agentDefinitions.disconnected();
       settleTexts();
       wanted = undefined;
       settingsAsked = false;
       if (starting) startFailed(messageText("launch.connection-lost"));
     },
     onDisconnected: noop,
-    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...rulesFrames, ...textFrames, ...settingsFrames]),
+    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...rulesFrames, ...textFrames, ...settingsFrames, ...agentDefinitions.frames, ...missingFrames]),
     agentsListeners: { emit: snapshot => agentProjects.receiveOwn(snapshot) },
     overviewListeners: {
       emit: () => {
@@ -726,6 +742,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     earlierPrompts,
     savedPrompts,
     permissionRules,
+    agentDefinitions,
     keepsUnsent: () => keepsUnsent,
     queuedText,
     saveMessages(key, on) {

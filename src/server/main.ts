@@ -1,10 +1,12 @@
 import { startStandalone, type ConfigSource } from "./server.js";
 import { defaultAuthPath } from "./authFile.js";
-import { resolveStartupCredential, startupAuthNotices } from "./startupAuth.js";
+import { networkExposureWarning, resolveStartupCredential, startupAuthNotices } from "./startupAuth.js";
 import { runSetWebappAuth } from "./setWebappAuth.js";
 import { resolveStateDir } from "../util/stateDir.js";
 import { resolveStandaloneClientVersion, type BrowserElicitationSupport } from "./standalonePorts.js";
-import { networkInterfaces } from "node:os";
+import { networkOrigins } from "./networkOrigins.js";
+import { isWildcardHost, parseBindHost, parseBindPort } from "../util/bindAddress.js";
+import { KEEP_MESSAGE, KEPT_MESSAGE } from "../util/localServer.js";
 import {
   BIND_RETRY_MS,
   CHILD_ENV_FLAG,
@@ -42,7 +44,8 @@ a one-time token on stdout (one line per address for a wildcard bind).
 Server options:
   --port <n>              Port to bind, 0-65535 (default: 0, a free port is picked)
   --host <addr>           Address to bind (default: 127.0.0.1). A non-loopback
-                          address exposes the server to the network.
+                          address exposes the server to the network and prints
+                          a warning on stderr.
   --config <path>         Agent definitions file
                           (default: $SCHALTPULT_CONFIG, else ~/.config/schaltpult/agents.json)
   --auth-file <path>      Password credential file
@@ -106,8 +109,8 @@ async function main(args = process.argv.slice(2), env = process.env) {
   // evidence entry so it can run before the literal flip.
   let support: BrowserElicitationSupport | undefined;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--port" && args[i + 1] !== undefined) { const value = args[++i]; if (!/^\d+$/.test(value) || Number(value) > 65535) throw new Error("Invalid port"); port = Number(value); portExplicit = true; }
-    else if (args[i] === "--host" && args[i + 1] !== undefined) { const value = args[++i]; if (!/^[A-Za-z0-9.:[\]-]+$/.test(value)) throw new Error("Invalid host"); host = value.replace(/^\[(.*)\]$/, "$1"); }
+    if (args[i] === "--port" && args[i + 1] !== undefined) { const value = parseBindPort(args[++i]); if (value === undefined) throw new Error("Invalid port"); port = value; portExplicit = true; }
+    else if (args[i] === "--host" && args[i + 1] !== undefined) { host = parseBindHost(args[++i]); if (host === undefined) throw new Error("Invalid host"); }
     else if (args[i] === "--config" && args[i + 1]) config = { kind: "path", path: args[++i] };
     else if (args[i] === "--auth-file") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid auth file path"); authFilePath = value; }
     else if (args[i] === "--set-auth") setAuth = true;
@@ -229,26 +232,31 @@ async function main(args = process.argv.slice(2), env = process.env) {
   // referenced while a listener is installed; unreference it so a completed
   // shutdown can still let the process exit.
   if (process.send !== undefined) {
+    let kept = false;
+    process.on("disconnect", () => { if (!kept) void stop(); });
+    // The terminal client that started this server quits and leaves it running.
+    process.on("message", (message: unknown) => {
+      if (message !== KEEP_MESSAGE || stopping) return;
+      kept = true;
+      process.stdout.on("error", () => {});
+      process.send?.(KEPT_MESSAGE);
+    });
     process.channel?.unref();
-    process.on("disconnect", () => { void stop(); });
   }
   console.log(runtime.url);
-  for (const notice of startupAuthNotices(credential, handoff?.host ?? host ?? "127.0.0.1")) console.error(notice);
+  const effectiveHost = handoff?.host ?? host ?? "127.0.0.1";
+  const exposureWarning = networkExposureWarning(effectiveHost);
+  if (exposureWarning !== undefined) console.error(exposureWarning);
+  for (const notice of startupAuthNotices(credential, effectiveHost)) console.error(notice);
   if (isRestartChild) {
     console.error("restarted after reset");
     process.send?.({ type: LISTENING_MESSAGE });
   }
   // A wildcard bind is reachable via every interface address; list the
   // non-internal IPv4 ones (the printed loopback URL stays valid in-VM).
-  if (host === "0.0.0.0" || host === "::") {
+  if (host !== undefined && isWildcardHost(host)) {
     const url = new URL(runtime.url);
-    for (const addresses of Object.values(networkInterfaces())) {
-      for (const address of addresses ?? []) {
-        if (address.internal || address.family !== "IPv4") continue;
-        url.hostname = address.address;
-        console.log(url.toString());
-      }
-    }
+    for (const origin of networkOrigins(host, Number(url.port || 80))) console.log(`${origin}/${url.hash}`);
   }
   return runtime;
 }

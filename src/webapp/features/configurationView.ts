@@ -2,51 +2,15 @@
 // moved bodies are the pre-split text; the drawer elements, the shared draft/plan
 // state and the controller callbacks they used as closure names arrive as `deps`.
 
-import type { AgentProtocol } from "../../domain/agentProtocol.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import { agentDefinitionToManagementForm, type ManagementFormValues } from "../../discovery/agentConfig.js";
+import {
+  adoptedRevisions, AGENT_MANAGEMENT_COPY as COPY, definitionSummary, rejectionOf, removalPartialText, removalPlanText,
+  removeOverrideCommand, storeNotice, type AgentRemovalPlan, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
+} from "../../presentation/agentManagement.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
-import { SCOPE_LABELS } from "../scopeLabels.js";
+import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
-
-export type AgentDefinition = {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-  displayName?: string;
-  protocol?: AgentProtocol;
-  hiddenOptions?: string[];
-};
-
-export type ConfigurationLayer = { agentDefinition: AgentDefinition; revision: string };
-
-export type ConfigurationEntry = {
-  name: string;
-  scope: "global" | "project";
-  entryRevision: string;
-  agentDefinition: AgentDefinition;
-  layers: { global?: ConfigurationLayer; project?: ConfigurationLayer };
-};
-
-export type ConfigurationFacts = {
-  revision: string;
-  entries: ConfigurationEntry[];
-  storeState?: "ready" | "error";
-  diagnostics?: string[];
-  /** Each agent's last advertised session options for the hidden-options checkboxes. */
-  advertisedOptions?: Record<string, AdvertisedSessionOption[]>;
-};
-
-/** The plan the user is confirming — scope, affected set, revealed layer. */
-export type AgentRemovalPlan = {
-  name: string;
-  scope: "global" | "project";
-  projectId?: string;
-  entryRevision: string;
-  revision: string;
-  affected: Array<{ projectId: string; chatIds: string[] }>;
-  reveals: "global" | "none";
-};
 
 export type EnvRow = { key: HTMLInputElement; value: HTMLInputElement; row: HTMLElement };
 
@@ -55,7 +19,7 @@ export type ConfigurationDraft = {
   dirty: boolean;
   /** Revisions the form was opened against — the CAS basis for every scope,
    * captured when the entry was read (a broadcast never silently advances it). */
-  revisions: { global: string | null; project: string | null };
+  revisions: LayerRevisions;
   argsEditor: ArgumentListEditor;
   envRows: EnvRow[];
 };
@@ -108,7 +72,6 @@ export type ConfigurationView = {
   appendEnvRow(key: string, value: string): void;
   renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void;
   readHiddenOptions(): string[];
-  agentProtocolLabel(protocol: AgentProtocol | undefined): string;
   showConfigurationChangedNotice(): void;
   renderConfigurationConflict(rejected: Record<string, unknown>): void;
   renderRejectedRemoval(rejected: Record<string, unknown>): void;
@@ -127,10 +90,6 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     hideRemovalPlan, refreshConfiguration, currentConfigurationFacts, advertisedOptionsFor, preselectedScope,
     syncConfigurationListVisibility, openConfigurationEditor,
   } = deps;
-
-  function hiddenOptionCountSuffix(hidden: readonly string[] | undefined): string {
-    return hidden !== undefined && hidden.length > 0 ? `, ${hidden.length} hidden option(s)` : "";
-  }
 
   function renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void {
     configurationHiddenOptions.replaceChildren();
@@ -216,16 +175,10 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     state.configurationDraft.envRows.push({ key: keyInput, value: valueInput, row });
   }
 
-  function agentProtocolLabel(protocol: AgentProtocol | undefined): string {
-    if (protocol === "v2") return "ACP v2";
-    if (protocol === "auto") return "Auto";
-    return "ACP v1";
-  }
-
   function showConfigurationChangedNotice(): void {
     configurationNotice.replaceChildren();
     const text = document.createElement("span");
-    text.textContent = "Configuration changed in another tab. Your edits are kept.";
+    text.textContent = COPY.changed("another tab");
     const use = document.createElement("button");
     use.type = "button";
     use.dataset.role = "configuration-notice-use-current";
@@ -238,24 +191,19 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
   function renderConfigurationConflict(rejected: Record<string, unknown>): void {
     if (state.configurationDraft === undefined) return;
     configurationConflict.replaceChildren();
+    const rejection = rejectionOf(rejected, "another tab", true);
+    const { current } = rejection;
     const heading = document.createElement("p");
-    heading.textContent = "This entry changed in another tab. Nothing was written.";
-    const scope = typeof rejected.scope === "string" ? rejected.scope : "";
-    const revision = typeof rejected.entryRevision === "string" ? rejected.entryRevision : "(no revision)";
-    const current = rejected.current as AgentDefinition | null;
-    const projection = current === null ? undefined : agentDefinitionToManagementForm(current);
+    heading.textContent = rejection.heading;
     const detail = document.createElement("p");
     detail.dataset.role = "configuration-current";
-    detail.textContent = projection?.ok
-      ? `Current in ${scope === "project" ? "This project" : scope === "global" ? "Global" : scope}: ${projection.values.command} — ${projection.values.args.length} argument(s)${Object.keys(projection.values.env).length > 0 ? `, ${Object.keys(projection.values.env).length} environment value(s)` : ""}${hiddenOptionCountSuffix(projection.values.hiddenOptions)} (revision ${revision}).`
-      : current === null ? `Current: this entry no longer exists (revision ${revision}).` : `Current: the stored entry cannot be shown in the structured form (revision ${revision}). Use current to adopt it.`;
+    detail.textContent = rejection.detail;
     const applyMine = document.createElement("button");
     applyMine.type = "button";
     applyMine.dataset.role = "configuration-apply-mine";
-    applyMine.textContent = "Apply mine with current revision";
+    applyMine.textContent = COPY.applyMine;
     applyMine.addEventListener("click", () => {
-      const expected = typeof rejected.entryRevision === "string" ? rejected.entryRevision : null;
-      submitConfiguration(expected);
+      submitConfiguration(rejection.revision);
     });
     const useCurrent = document.createElement("button");
     useCurrent.type = "button";
@@ -271,15 +219,12 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       const agentName = state.configurationDraft!.editingName ?? configurationName.value;
       configurationName.value = agentName;
       applyFormValues(values.values, agentName);
-      configurationScope.value = rejected.scope === "project" ? "project" : "global";
-      state.configurationDraft!.revisions = {
-        global: rejected.scope === "global" && typeof rejected.entryRevision === "string" ? rejected.entryRevision : state.configurationDraft!.revisions.global,
-        project: rejected.scope === "project" && typeof rejected.entryRevision === "string" ? rejected.entryRevision : state.configurationDraft!.revisions.project,
-      };
+      configurationScope.value = rejection.scope;
+      state.configurationDraft!.revisions = adoptedRevisions(state.configurationDraft!.revisions, rejection);
       state.configurationDraft!.dirty = false;
       hideConfigurationConflict();
       hideConfigurationNotice();
-      setConfigurationStatus("Using the current value.", "current");
+      setConfigurationStatus(COPY.usingCurrent, "current");
       updateConfigurationPreview();
     });
     configurationConflict.append(heading, detail, applyMine, useCurrent);
@@ -292,34 +237,20 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
    */
   function renderRejectedRemoval(rejected: Record<string, unknown>): void {
     configurationRemoval.replaceChildren();
-    const operation = rejected.operation === "remove" ? "remove" : "save";
-    const name = typeof rejected.name === "string" ? rejected.name : "This entry";
-    const scope = typeof rejected.scope === "string" ? rejected.scope : "";
-    const revision = typeof rejected.entryRevision === "string" ? rejected.entryRevision : "(no revision)";
-    const current = rejected.current as AgentDefinition | null;
-    const projection = current === null ? undefined : agentDefinitionToManagementForm(current);
+    const { operation, name, revision, heading: headingText, detail: detailText } = rejectionOf(rejected, "another tab", false);
     const heading = document.createElement("p");
-    heading.textContent = operation === "remove"
-      ? "This entry changed in another tab. Nothing was removed."
-      : "This entry changed in another tab. Nothing was saved.";
+    heading.textContent = headingText;
     const detail = document.createElement("p");
     detail.dataset.role = "configuration-current";
-    detail.textContent = projection?.ok
-      ? `Current in ${scope === "project" ? "This project" : scope === "global" ? "Global" : scope}: ${projection.values.command} — ${projection.values.args.length} argument(s)${Object.keys(projection.values.env).length > 0 ? `, ${Object.keys(projection.values.env).length} environment value(s)` : ""}${hiddenOptionCountSuffix(projection.values.hiddenOptions)} (revision ${revision}).`
-      : current === null ? `Current: this entry no longer exists (revision ${revision}).` : `Current: the stored entry cannot be shown in the structured form (revision ${revision}).`;
+    detail.textContent = detailText;
     configurationRemoval.append(heading, detail);
-    if (operation === "remove" && typeof rejected.entryRevision === "string") {
+    if (operation === "remove" && revision !== null) {
       const retry = document.createElement("button");
       retry.type = "button";
       retry.dataset.role = "configuration-retry-remove";
-      retry.textContent = "Retry removal with the current revision";
+      retry.textContent = COPY.retryRemoval;
       retry.addEventListener("click", () => {
-        ctx.postToHost({
-          command: "configuration/agent-definition-remove",
-          scope: "project",
-          name,
-          expectedRevision: rejected.entryRevision,
-        });
+        ctx.postToHost(removeOverrideCommand(name, revision));
         hideRemovalPlan();
         setConfigurationStatus("Removing override…", "pending");
       });
@@ -335,39 +266,27 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     void refreshConfiguration();
   }
 
-  /** The revealed layer in user words — never a raw scope enum. */
-  function revealedLabel(reveals: AgentRemovalPlan["reveals"]): string {
-    return reveals === "global" ? "the Global agent definition" : "nothing (no definition remains)";
-  }
-
   /** Inline confirmation — scope, current affected set and the revealed layer. */
   function renderRemovalPlan(plan: AgentRemovalPlan, renewed: boolean): void {
     state.pendingRemovalPlan = plan;
+    const copy = removalPlanText(plan);
     configurationRemoval.replaceChildren();
     const heading = document.createElement("p");
     heading.dataset.role = "configuration-removal-heading";
-    heading.textContent = `Remove ${plan.name} (${plan.scope === "project" ? "This project" : "Global"})?`;
+    heading.textContent = copy.title;
     const scope = document.createElement("p");
     scope.dataset.role = "configuration-removal-scope";
-    scope.textContent = plan.scope === "project"
-      ? "Only this project's override is deleted. Every live process keeps running."
-      : "Only projects inheriting the Global agent definition are affected; projects with their own override keep running.";
+    scope.textContent = copy.scope;
     const affected = document.createElement("p");
     affected.dataset.role = "configuration-removal-affected";
-    const live = plan.affected.reduce((sum, group) => sum + group.chatIds.length, 0);
-    affected.textContent = live === 0
-      ? "No live chats will be stopped."
-      : `${live} live chat(s) will be stopped: ${plan.affected
-        .filter(group => group.chatIds.length > 0)
-        .map(group => `${group.projectId} (${group.chatIds.length})`)
-        .join(", ")}.`;
+    affected.textContent = copy.affected;
     const reveals = document.createElement("p");
     reveals.dataset.role = "configuration-removal-reveals";
-    reveals.textContent = `After removal this name reveals ${revealedLabel(plan.reveals)}.`;
+    reveals.textContent = copy.reveals;
     const confirm = document.createElement("button");
     confirm.type = "button";
     confirm.dataset.role = "configuration-removal-confirm";
-    confirm.textContent = renewed ? "Confirm renewed removal" : "Confirm removal";
+    confirm.textContent = renewed ? COPY.confirmRenewed : COPY.confirmRemoval;
     confirm.addEventListener("click", () => {
       if (state.pendingRemovalPlan === undefined) return;
       ctx.postToHost({ command: "configuration/agent-remove-confirm", name: state.pendingRemovalPlan.name });
@@ -392,13 +311,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     configurationRemoval.replaceChildren();
     const heading = document.createElement("p");
     heading.dataset.role = "configuration-removal-outcome";
-    const name = typeof message.name === "string" ? message.name : "";
-    const survivors = Array.isArray(message.survivors) ? message.survivors.filter((id): id is string => typeof id === "string") : [];
-    const stage = message.stage === "retirement" ? "retirement" : "write";
-    const reason = typeof message.reason === "string" ? message.reason : "";
-    heading.textContent = stage === "retirement"
-      ? `Removal stopped: ${survivors.length} chat(s) could not be retired (${survivors.join(", ")}; ${reason}). ${name} was not removed and consent was kept.`
-      : `Processes were stopped but ${name} was not removed (${reason}). The entry is still stored — nothing was rolled back.`;
+    heading.textContent = removalPartialText(message);
     configurationRemoval.append(heading);
     configurationRemoval.hidden = false;
   }
@@ -414,7 +327,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       syncConfigurationListVisibility();
       return;
     }
-    if (facts.entries.length === 0) configurationEmpty.textContent = "No agents.";
+    if (facts.entries.length === 0) configurationEmpty.textContent = COPY.empty;
     syncConfigurationListVisibility();
     for (const entry of facts.entries) {
       const row = document.createElement("li");
@@ -428,7 +341,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       badge.textContent = SCOPE_LABELS[entry.scope];
       const summary = document.createElement("span");
       summary.className = "configuration-summary";
-      summary.textContent = `${entry.name} — ${entry.agentDefinition.command} — ${(entry.agentDefinition.args ?? []).length} argument(s)${entry.agentDefinition.env !== undefined ? `, ${Object.keys(entry.agentDefinition.env).length} environment value(s)` : ""}, ${agentProtocolLabel(entry.agentDefinition.protocol)}${hiddenOptionCountSuffix(entry.agentDefinition.hiddenOptions)}`;
+      summary.textContent = `${entry.name} — ${definitionSummary(entry.agentDefinition)}`;
       row.append(badge, summary);
       const projection = agentDefinitionToManagementForm(entry.agentDefinition);
       if (!projection.ok) {
@@ -474,12 +387,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
         removeOverride.dataset.role = "configuration-remove-override";
         removeOverride.textContent = "Remove override";
         removeOverride.addEventListener("click", () => {
-          ctx.postToHost({
-            command: "configuration/agent-definition-remove",
-            scope: "project",
-            name: entry.name,
-            expectedRevision: entry.layers.project!.revision,
-          });
+          ctx.postToHost(removeOverrideCommand(entry.name, entry.layers.project!.revision));
           setConfigurationStatus("Removing override…", "pending");
         });
         row.append(removeOverride);
@@ -494,7 +402,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
         if (layer === undefined) continue;
         const item = document.createElement("li");
         item.dataset.layer = key;
-        item.textContent = `${label}: ${layer.agentDefinition.command} — ${(layer.agentDefinition.args ?? []).length} argument(s)${layer.agentDefinition.env !== undefined ? `, ${Object.keys(layer.agentDefinition.env).length} environment value(s)` : ""}, ${agentProtocolLabel(layer.agentDefinition.protocol)}${hiddenOptionCountSuffix(layer.agentDefinition.hiddenOptions)}`;
+        item.textContent = `${label}: ${definitionSummary(layer.agentDefinition)}`;
         layerList.append(item);
       }
       layers.append(layersSummary, layerList);
@@ -505,21 +413,10 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
 
   /** An unreadable store or skipped raw records are never silent. */
   function renderConfigurationStoreNotice(facts: ConfigurationFacts | undefined): void {
-    const diagnostics = facts?.diagnostics ?? [];
-    if (facts?.storeState === "error") {
-      configurationStoreNotice.dataset.state = "error";
-      configurationStoreNotice.textContent = `Configuration files could not be read${diagnostics.length > 0 ? `: ${diagnostics.join("; ")}` : "."} Writes are refused until they are fixed.`;
-      configurationStoreNotice.hidden = false;
-      return;
-    }
-    if (diagnostics.length > 0) {
-      configurationStoreNotice.dataset.state = "skipped";
-      configurationStoreNotice.textContent = `Some stored agent definitions were skipped: ${diagnostics.join("; ")}.`;
-      configurationStoreNotice.hidden = false;
-      return;
-    }
-    configurationStoreNotice.textContent = "";
-    configurationStoreNotice.hidden = true;
+    const notice = storeNotice(facts);
+    configurationStoreNotice.textContent = notice?.text ?? "";
+    configurationStoreNotice.hidden = notice === undefined;
+    if (notice !== undefined) configurationStoreNotice.dataset.state = notice.state;
   }
 
   return {
@@ -528,7 +425,6 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     appendEnvRow,
     renderHiddenOptions,
     readHiddenOptions,
-    agentProtocolLabel,
     showConfigurationChangedNotice,
     renderConfigurationConflict,
     renderRejectedRemoval,

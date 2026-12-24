@@ -21,7 +21,7 @@ type OpenBody = { projectId: string; canonicalDir: string; persisted: boolean; e
 type ForgetBody = { ok?: boolean; error?: string };
 
 async function boot(stateDir: string) {
-  const runtime = await startStandalone({ port: 0, config: { kind: "default" }, stateDir });
+  const runtime = await startStandalone({ port: 0, config: { kind: "path", path: join(stateDir, "agents.json") }, stateDir });
   const url = new URL(runtime.url);
   const session = await fetch(`${url.origin}/api/session`, {
     method: "POST",
