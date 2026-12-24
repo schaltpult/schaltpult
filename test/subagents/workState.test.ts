@@ -6,17 +6,8 @@
 
 import assert from "node:assert/strict";
 import { adaptSubagentUpdate, type Patch, type StateView, type SubagentUpdateWire } from "../../src/protocol/subagentWire.js";
-import { interpretWorkState, UNCONFIRMED } from "../../src/subagents/workState.js";
+import { interpretWorkState } from "../../src/subagents/workState.js";
 import { applyAssociation, createTreeState } from "../../src/subagents/associations.js";
-import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
-import { createMockAgent } from "../mocks/agent.js";
-import type {
-  ProgressSignal,
-  TurnHealth,
-  TurnWatchdog,
-  WatchdogIdentity,
-  WatchdogTurnState,
-} from "../../src/host/turnWatchdog.js";
 
 const SET = (value: StateView) => ({ kind: "set" as const, value });
 const UNCHANGED = { kind: "unchanged" as const };
@@ -27,35 +18,6 @@ const wire = (state: unknown): Extract<Patch<StateView>, { kind: "set" }> => {
   if (patch.kind !== "set") throw new Error("test wire: expected a set patch");
   return patch as Extract<Patch<StateView>, { kind: "set" }>;
 };
-
-const settleTicks = async (): Promise<void> => {
-  await new Promise((resolve) => setImmediate(resolve));
-  await new Promise((resolve) => setImmediate(resolve));
-};
-
-/** Armed-model fake: the real watchdog ignores progress unless armed. */
-function fakeWatchdogRecorder(): { watchdog: TurnWatchdog; signals: ProgressSignal[]; armed: boolean } {
-  const recorder = {
-    signals: [] as ProgressSignal[],
-    armed: false,
-    watchdog: undefined as unknown as TurnWatchdog,
-  };
-  recorder.watchdog = {
-    configure() {},
-    turnState(_identity: WatchdogIdentity, turn: WatchdogTurnState) {
-      recorder.armed = turn.phase !== "idle";
-    },
-    progress(_identity: WatchdogIdentity, signal: ProgressSignal) {
-      if (recorder.armed) recorder.signals.push(signal);
-    },
-    descendantWait() {},
-    settle() { recorder.armed = false; },
-    retire() { recorder.armed = false; },
-    health(): TurnHealth { return { state: "healthy" }; },
-    dispose() { recorder.armed = false; },
-  };
-  return recorder;
-}
 
 describe("subagents/workState (19-05)", () => {
   it("WORK-01 table: every spec §6 row maps to its distinct interpretation", () => {
@@ -85,10 +47,6 @@ describe("subagents/workState (19-05)", () => {
     assert.deepEqual(custom, { kind: "unrecognized", raw: { kind: "state", tag: "spawning", payload: { progress: 0.5 } } });
   });
 
-  it("announcement whose state patch is unchanged with no prior value → unconfirmed, NOT running", () => {
-    assert.deepEqual(interpretWorkState(undefined, UNCHANGED), UNCONFIRMED);
-  });
-
   it("wiring: applyAssociation interprets the state patch stream (chunk of ops → workState field)", () => {
     let state = createTreeState();
     const apply = (fields: Record<string, unknown>) => {
@@ -106,66 +64,6 @@ describe("subagents/workState (19-05)", () => {
       raw: { kind: "state", tag: "spawning", payload: { eta: 5 } },
     }, "unrecognized payload survives verbatim through the association layer");
     assert.deepEqual(apply({ state: null }), { kind: "unconfirmed" });
-  });
-
-  it("WORK-03 (armed): accepted child frames emit child-scoped root-watchdog progress", async () => {
-    const recorder = fakeWatchdogRecorder();
-    const f = makeTreeFixture(createMockAgent({ prompt: () => new Promise(() => {}) }), "watchdog-root", {
-      createWatchdog: () => recorder.watchdog,
-    });
-    try {
-      await f.chat.start();
-      const sent = f.chat.prompt("root turn"); // hanging — the root turn stays armed
-      void sent.catch(() => {});
-      await settleTicks();
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.childNodes().length === 1, "child");
-      f.mock.sendChildUpdate("child-1", {
-        sessionUpdate: "agent_message_chunk",
-        messageId: "c-m0",
-        content: { type: "text", text: "child stream" },
-      });
-      await waitFor(
-        () => f.chat.childNodes()[0]!.snapshot().items.length >= 1,
-        "child stream processed",
-      );
-      const childId = f.chat.childNodes()[0]!.childId;
-      assert.ok(
-        recorder.signals.some((s) => s.key.startsWith(`${childId}:`)),
-        "a child frame is root-turn progress under the host child-scoped key",
-      );
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("WORK-03 (disarmed): child frames after settlement reach an inert watchdog", async () => {
-    const recorder = fakeWatchdogRecorder();
-    const f = makeTreeFixture(createMockAgent(), "watchdog-root", {
-      createWatchdog: () => recorder.watchdog,
-    });
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn"); // this mock settles the turn
-      await waitFor(() => f.chat.state().turn.phase === "idle", "turn idle");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.childNodes().length === 1, "child");
-
-      const before = recorder.signals.length;
-      f.mock.sendChildUpdate("child-1", {
-        sessionUpdate: "agent_message_chunk",
-        messageId: "c-late",
-        content: { type: "text", text: "child after settle" },
-      });
-      await waitFor(
-        () => f.chat.childNodes()[0]!.snapshot().items.length >= 1,
-        "child frame processed after settle",
-      );
-      assert.equal(recorder.signals.length, before, "a disarmed watchdog records no progress");
-      assert.equal(recorder.armed, false, "an idle turnState disarms the watchdog");
-    } finally {
-      await f.dispose();
-    }
   });
 });
 

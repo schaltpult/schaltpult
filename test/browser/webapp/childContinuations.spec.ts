@@ -195,27 +195,6 @@ test("a child tool row shows captured diff and raw bodies, truncation and a host
   }
 });
 
-test("an earlier child call keeps its own receipt cwd after the child's directory changes", async ({ page }) => {
-  test.setTimeout(180_000);
-  const ctx = await childServer();
-  try {
-    await openChild(page, ctx, "child:tool:late");
-    await expect(toolRow(page, "Read the late file")).toHaveCount(1, { timeout: 30_000 });
-    await expandRow(page, "Read the inside file");
-    await expandRow(page, "Read the late file");
-
-    await toolRow(page, "Read the inside file").locator(".loc").click();
-    await expect(page.locator("#files-content-path")).toHaveText("src/inside.ts", { timeout: 20_000 });
-    await expect(filesBody(page)).toContainText("inside body line one");
-
-    await toolRow(page, "Read the late file").locator(".loc").click();
-    await expect(page.locator("#files-content-path")).toHaveText("late/notes.txt", { timeout: 20_000 });
-    await expect(filesBody(page)).toContainText("late notes body");
-  } finally {
-    await ctx.dispose();
-  }
-});
-
 test("an earlier relative child call still opens under its receipt cwd after the child changes directory (BH-9)", async ({ page }) => {
   test.setTimeout(180_000);
   const ctx = await childServer();

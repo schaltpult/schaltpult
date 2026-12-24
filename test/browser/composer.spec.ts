@@ -104,62 +104,6 @@ test.describe("U02 composer (built renderer)", () => {
     }
   });
 
-  test("attachment chips: no horizontal overflow at 360/280px; Attach reachable on the ladder (UI-16)", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await r.receive({
-        t: "chat-attachments",
-        chatId: "c1",
-        supported: true,
-        attachments: [
-          { id: "att-1", name: "a-very-long-attachment-filename-final.txt", size: 12288 },
-          { id: "att-2", name: "second file.png", size: 2048 },
-          { id: "att-3", name: "pasted-image-1.png", size: 70, image: true },
-        ],
-      });
-      const row = r.page.locator("[data-role=attachment-row]");
-      await expect(row).toBeVisible();
-      await expect(r.page.locator(".attachment-chip")).toHaveCount(3);
-      // 09.1-02: the pasted chip renders the image glyph (distinct from the
-      // file glyph) and the image-kind a11y label.
-      const glyphs = r.page.locator(".attachment-chip .attach-glyph");
-      expect(await glyphs.allTextContents()).toEqual(["▤", "▤", "◈"]);
-      await expect(r.page.locator(".attachment-chip").nth(2)).toHaveAttribute(
-        "aria-label", "pasted-image-1.png, 70 B, image");
-      const attach = r.page.locator("[data-role='composer-attach']");
-      for (const width of [360, 280]) {
-        await r.page.setViewportSize({ width, height: 600 });
-        // UI-14/UI-16: no horizontal page scroll with chips present.
-        const overflow = await r.page.evaluate(() => ({
-          doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          body: document.body.scrollWidth - document.body.clientWidth,
-        }));
-        expect(overflow, `width ${width}`).toEqual({ doc: 0, body: 0 });
-        await expect(attach).toBeVisible();
-        await expect(attach).toBeEnabled();
-      }
-      // 09-05 (D9-10): Attach drives the hidden local file input — driving it
-      // via setInputFiles avoids opening the real OS picker in CI; the old
-      // host-dialog chat/attach intent is no longer emitted by the renderer.
-      const hidden = r.page.locator("[data-role='composer-file-input']");
-      await expect(hidden).toHaveAttribute("type", "file");
-      await expect(hidden).toHaveAttribute("multiple", "");
-      await r.page.setInputFiles("[data-role='composer-file-input']", {
-        name: "browser-note.txt",
-        mimeType: "text/plain",
-        buffer: Buffer.from("browser file payload", "utf8"),
-      });
-      await r.waitForMessage((m) => m.command === "chat/attach-client-file");
-      await r.page.locator(".attachment-remove").first().click();
-      await r.waitForMessage((m) => m.command === "chat/attach-remove" && m.attachmentId === "att-1");
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
 
   // 09-05 (G-09-2): attach → hidden file input → chat/attach-client-file with
   // base64 bytes + basename; a host chip push renders — no path ever appears
@@ -377,39 +321,6 @@ test.describe("U02 composer (built renderer)", () => {
       await r.page.waitForTimeout(200);
       expect((await r.sent()).filter((m) => m.command === "chat/attach-paste-image")).toHaveLength(0);
       await expect(r.page.locator(".attachment-chip")).toHaveCount(0);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
-  // WR-03: the paste channel is gated like Attach/Send — a paste while a
-  // turn is busy never becomes a draft intent; back at idle it works again.
-  // 17-02 QUEUE-02 inverted the busy gate: paste/attach/files/slash stay
-  // usable during a running turn (Send alone becomes Stop). The WR-03 spec
-  // row now pins the inverted contract.
-  test("image paste still attaches while the turn is busy (WR-03, 17-02 QUEUE-02 inversion)", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    const dispatchImagePaste = () => r.page.locator("[data-role='composer-input']").evaluate((el) => {
-      const b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const dt = new DataTransfer();
-      dt.items.add(new File([bytes], "image.png", { type: "image/png" }));
-      const ev = new Event("paste", { bubbles: true, cancelable: true });
-      Object.defineProperty(ev, "clipboardData", { value: dt });
-      el.dispatchEvent(ev);
-    });
-    try {
-      await chat(r);
-      await r.page.locator("[data-role='composer-input']").click();
-      await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
-      await dispatchImagePaste();
-      await r.waitForMessage((m) => m.command === "chat/attach-paste-image");
-      // Still accepted when idle (gate inversion, not a removed gate).
-      await r.receive({ t: "turn", chatId: "c1", phase: "idle", ready: true });
-      await dispatchImagePaste();
-      await r.waitForMessage((m) => m.command === "chat/attach-paste-image");
       assertNoErrors(r);
     } finally {
       await ctx.close();

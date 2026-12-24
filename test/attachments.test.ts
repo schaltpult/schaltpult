@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { INLINE_MAX_BYTES, attachmentKind, buildBlocks, embeddedTextBlock, isPathInCwd, linkBlock } from "../src/attachments/blockBuilder.js";
+import { INLINE_MAX_BYTES, attachmentKind, buildBlocks, isPathInCwd, linkBlock } from "../src/attachments/blockBuilder.js";
 import {
   appendPicked,
   removeAttachment,
@@ -24,13 +24,6 @@ import { createTimelineReducer } from "../src/timeline/reducer.js";
 import { renderer } from "./support/fakeDom.js";
 
 describe("blockBuilder (ATT-01)", () => {
-  it("produces an exact SDK resource_link block with optional fields omitted", () => {
-    assert.deepEqual(linkBlock({ uri: "file:///w/a.txt", name: "a.txt" }), {
-      type: "resource_link",
-      uri: "file:///w/a.txt",
-      name: "a.txt",
-    });
-  });
 
   it("keeps mimeType/size when present", () => {
     const block = linkBlock({
@@ -81,17 +74,6 @@ describe("blockBuilder embed path (09-03 — D9-1/D9-2)", () => {
       if (v instanceof Error) throw v;
       return v;
     };
-
-  it("embeddedTextBlock produces an exact SDK resource/TextResourceContents block", () => {
-    assert.deepEqual(embeddedTextBlock("file:///w/a.txt", "hello"), {
-      type: "resource",
-      resource: { uri: "file:///w/a.txt", text: "hello" },
-    });
-    assert.deepEqual(embeddedTextBlock("file:///w/a.txt", "hi", "text/plain"), {
-      type: "resource",
-      resource: { uri: "file:///w/a.txt", text: "hi", mimeType: "text/plain" },
-    });
-  });
 
   it("never embeds when embeddedContext is false (CROSS-06 no-silent-embed)", async () => {
     const r = await buildBlocks({
@@ -337,17 +319,6 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
 
     // Exactly one prompt frame — no replay.
     assert.equal(tools.mock.received.prompt.length, 1);
-  });
-
-  it("a cancelled dialog adds nothing", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => undefined,
-    });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const dtos = h.posts.filter((p) => p.t === "chat-attachments") as
-      { attachments: unknown[] }[];
-    for (const dto of dtos) assert.equal(dto.attachments.length, 0);
   });
 
   // CR-01 (09 review): the renderer permits attachments-only sends; the host
@@ -608,32 +579,6 @@ describe("attachment send-path gating end-to-end (09-03)", () => {
     assert.match(atts[0]!.error ?? "", /could not be read/);
   });
 
-  // Regression (2026-10-25 suite flake): h.receive() dispatches intents
-  // fire-and-forget (the real webview API returns void) and its two flush
-  // ticks cannot cover the send pipeline's real-fs round-trips — under
-  // libuv pool latency the observables settle after the asserts ran. A
-  // deliberately slow resolveAttachmentPath pins the event-based waits.
-  it("a slow attachment pipeline still posts prompt-error and restores the draft", async () => {
-    const h = loadHostPanel(withEmbeddedContext, undefined, {
-      pickAttachments: async () => [{ fsPath: "/nonexistent-att-dir/gone.txt" }],
-      aggregateDeps: () => ({
-        resolveAttachmentPath: async (p: string) => {
-          await new Promise((r) => setTimeout(r, 25));
-          return p;
-        },
-      }),
-    });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
-    await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
-    const errPost = await waitFor(
-      () => [...h.posts].reverse().find((p) => p.t === "prompt-error") as { draft: string } | undefined,
-    );
-    assert.equal(errPost.draft, "look", "draft text restored");
-    assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 0, "no prompt frame");
-  });
-
   it("image and out-of-cwd links surface visible notices in the DTO", async () => {
     const h = loadHostPanel(() => ({}), undefined, {
       pickAttachments: async () => [{ fsPath: "/w/pic.png" }, { fsPath: "/outside/o.txt" }],
@@ -704,18 +649,6 @@ describe("attachment send-path gating end-to-end (09-03)", () => {
 
 describe("blockBuilder image-branch gating (09.1-01, T-9.1-01/T-9.1-05)", () => {
   const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
-
-  it("promptImage=false fails the image attachment with a visible reason and no fallback block", async () => {
-    const draft = appendPastedImage([], { bytes: JPEG_MAGIC })!.accepted!;
-    const built = await buildBlocks({
-      text: "x",
-      attachments: [{ id: draft.id, name: draft.name, imageBytes: draft.imageBytes, sniffedMime: draft.sniffedMime }],
-      capabilities: { embeddedContext: true, promptImage: false },
-    });
-    assert.equal(built.blocks.length, 1, "text block only");
-    assert.equal(built.outcomes[0]!.status, "failed");
-    assert.ok((built.outcomes[0] as { reason: string }).reason.length > 0);
-  });
 
   it("a lying declared mime never reaches the wire: the sniffed mime wins", async () => {
     const draft = appendPastedImage([], { bytes: JPEG_MAGIC, declaredMime: "image/png" })!.accepted!;

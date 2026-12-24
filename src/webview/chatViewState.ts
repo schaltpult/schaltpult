@@ -7,6 +7,10 @@
 // shell, and the model's `apply*`/`present*` functions take it as it is.
 
 import type { PromptSearchPanel } from "./promptSearchPanel.js";
+import type { ContextNoticeBar } from "./contextNoticeBar.js";
+import type { QuoteButton } from "./quoteButton.js";
+import type { OwnPromptsPanel } from "./ownPromptsPanel.js";
+import type { SavedPromptsPanel } from "./savedPromptsPanel.js";
 import type { ReviewPanel } from "./reviewPanel.js";
 import type { AuthAccountView } from "../wire/protocol.js";
 import {
@@ -71,6 +75,12 @@ export type ViewHandles = {
   reviewPanel: ReviewPanel | null;
   /** "Search earlier messages" of a root chat; dies the same way. */
   promptSearch: PromptSearchPanel | null;
+  /** "Saved prompts" of a root chat; dies the same way. */
+  savedPrompts: SavedPromptsPanel | null;
+  /** "Your messages in this chat"; dies the same way. */
+  ownPrompts: OwnPromptsPanel | null;
+  quoteButton: QuoteButton | null;
+  contextNotice: ContextNoticeBar | null;
   /** The child shell's middle region; the child recovery banner installs before it. */
   childRecoveryAnchor: HTMLElement | null;
   /** The banner's visibility-menu subscription; dies with the view. */
@@ -118,6 +128,10 @@ export function createChatViewState(): ChatViewState {
       jumpToLatest: null,
       reviewPanel: null,
       promptSearch: null,
+      savedPrompts: null,
+      ownPrompts: null,
+      quoteButton: null,
+      contextNotice: null,
       childRecoveryAnchor: null,
       visibilityControls: null,
     },

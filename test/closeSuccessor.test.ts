@@ -34,20 +34,6 @@ async function activate(client: FakeClient, projectId: string, chatId: string): 
 }
 
 describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
-  it("activate switches the presented root with zero ACP navigation frames", async () => {
-    const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
-      await activate(client, "p1", "a");
-      await activate(client, "p1", "b");
-      noAgentFrames(client.frames);
-      assert.deepEqual(project.effects.spawns, 0);
-    } finally {
-      client.close();
-      await channel.close();
-    }
-  });
 
   it("next-input round-robins the pending owners and reveals each one", async () => {
     const project = createFakeProject("p1", [

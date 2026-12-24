@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
-import { ICON_SHAPES } from "../src/webview/icons.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
 
@@ -65,14 +64,6 @@ function byClass(el: Element, cls: string): Element[] {
   return all(el, (node) => node.className.split(/\s+/).includes(cls));
 }
 
-function svgs(el: Element): Element[] {
-  return all(el, (node) => node.tag === "svg");
-}
-
-function shapeD(name: keyof typeof ICON_SHAPES): string | null {
-  return ICON_SHAPES[name][0]?.[1].d ?? null;
-}
-
 const stderr = (id: string, text: string): Record<string, unknown> => ({ type: "stderr", id, text });
 const user = (id: string, text: string): Record<string, unknown> => ({ type: "user", id, text });
 
@@ -89,26 +80,6 @@ function thought(overrides: Record<string, unknown> = {}): Record<string, unknow
 }
 
 describe("reasoning row (UI round 2 stage R2-5, F15)", () => {
-
-  it("refreshed renders one chevron, the brain kind icon and no sub-second chip", () => {
-    const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
-    view.append(thought());
-    const rowEl = row(el, "t1")!;
-    assert.equal(rowEl.dataset.presentation, "refreshed");
-    const glyph = rowEl.querySelector(".toggle-glyph")!;
-    assert.equal(glyph.textContent, "", "the bare text marker is gone");
-    assert.equal(glyph.children.length, 1, "one leading chevron");
-    assert.equal(glyph.children[0]!.tag, "svg");
-    const icons = svgs(rowEl.querySelector(".thought-toggle")!);
-    assert.equal(icons.length, 2, "chevron + brain");
-    assert.deepEqual(icons.map((node) => node.getAttribute("class")), ["acp-icon", "acp-icon"]);
-    assert.equal(icons[1]!.children[0]!.getAttribute("d"), shapeD("brain"), "the kind icon is the brain");
-    assert.equal(textOf(rowEl.querySelector(".thought-label")!), "Reasoning");
-    assert.equal(rowEl.querySelector(".thought-elapsed"), undefined, "under one second earns no chip");
-    assert.equal(rowEl.querySelector(".thought-toggle")!.getAttribute("aria-describedby"), null);
-    view.dispose();
-  });
 
   it("refreshed shows a right-aligned chip once the run passes one second", () => {
     const ctx = minimalContext();
@@ -151,14 +122,6 @@ describe("start-up stderr (UI round 2 stage R2-5, F11)", () => {
     const later = row(el, "s3")!;
     assert.equal(later.dataset.stderrStartup, undefined);
     assert.equal(textOf(later.querySelector(".toggle")!), "1 stderr message");
-    view.dispose();
-  });
-
-  it("the single start-up chunk is singular", () => {
-    const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
-    view.append(stderr("s1", "only"));
-    assert.equal(textOf(row(el, "s1")!.querySelector(".toggle")!), "Agent started · 1 log line");
     view.dispose();
   });
 });

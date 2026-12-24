@@ -18,6 +18,7 @@ import {
   type SubmissionOwner,
 } from "../application/byteOwnership.js";
 import { createShutdownDeadline, type ProcessOwnership } from "../host/processOwnership.js";
+import { canonicalDirectoryState } from "../files/directoryState.js";
 import type { DiscoveryOperations } from "./discoveryOperations.js";
 import { createMemoryHistoryStores, type ProjectHistoryStores } from "./historyDocuments.js";
 import type { StandaloneAuthFlow } from "./standaloneAuth.js";
@@ -41,21 +42,6 @@ import type {
 } from "./projectTypes.js";
 
 export type ProjectRuntimes = ReturnType<typeof createProjectRuntimes>;
-
-/**
- * Canonical-identity directory state. The saved canonicalDir is authoritative:
- * an alias that now resolves elsewhere is `missing`, never the new target.
- */
-export async function canonicalDirectoryState(dir: string): Promise<"available" | "missing" | "unreachable"> {
-  try {
-    if (await realpath(dir) !== dir) return "missing";
-    const info = await stat(dir);
-    return info.isDirectory() ? "available" : "missing";
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreachable";
-  }
-}
 
 export function createProjectRuntimes(
   catalog: ProjectCatalog,
@@ -147,6 +133,7 @@ export function createProjectRuntimes(
     const tabContexts = createTabContextStore({
       projectId,
       ...(options.tabContextLimits ?? {}),
+      onDraft: (token, chatId, text) => app?.service.noteDraft(chatId, token, text),
       externalChars: token => app?.service.acceptance().pendingTextChars(token) ?? 0,
       onEvict: context => {
         app?.service.acceptance().releaseOwner(context.token);
@@ -210,6 +197,8 @@ export function createProjectRuntimes(
           resolveCwd,
           createHostDeps: deps.createHostDeps,
           history: runtime.stores().recorder,
+          unsent: runtime.stores().unsent,
+          hostIdentity: { runtimeId: options.runtimeId ?? "", projectId },
           ...(authFlow !== undefined ? { auth: authFlow } : {}),
           // One capture path into the chat-owned store and
           // one settlement fan-out for queued receipts.
@@ -304,13 +293,15 @@ export function createProjectRuntimes(
       failedWork: () => failedWork,
       bytes: () => bytes,
       shutdown() {
+        // First: closing the chats empties their queues.
+        const saving = historyStores?.unsent.close();
         // registry.shutdownAll clears membership and invokes every chat's
         // "shutdown" retirement in its synchronous prefix — kills start now.
         // A lazily created discovery registry is retired in the same tick.
         const discovering = discoveryOperations === undefined ? Promise.resolve() : discoveryOperations.shutdown();
         const chats = app === undefined ? Promise.resolve() : app.registry.shutdownAll({ kind: "await-retirement" });
         const flushing = runtime.stores().flush();
-        return Promise.all([discovering, chats, flushing]).then(() => {
+        return Promise.all([saving, discovering, chats, flushing]).then(() => {
           // Runtime end releases every remaining failed item.
           failedWork.dispose();
           // Runtime end releases every remaining host byte.

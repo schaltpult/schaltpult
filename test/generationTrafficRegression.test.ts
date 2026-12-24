@@ -197,6 +197,8 @@ function production() {
   const children: Array<{ child: ChildProcess; stdin: PassThrough; stdout: PassThrough }> = [];
   const vscode = {
     EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string) => key === "logTraffic" ? settings.logTraffic : undefined }),
       registerFileSystemProvider: () => ({ dispose: () => undefined }),
       onDidCloseTextDocument: () => ({ dispose: () => undefined }),

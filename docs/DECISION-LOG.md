@@ -198,7 +198,8 @@ Status: all entries are active unless listed under **Superseded decisions**.
   reconnecting installs a revisioned snapshot base plus buffered newer ops; a
   locally newer draft wins; superseded connections are fenced read-only;
   reconnect uses bounded backoff and stops on authorization failure. No
-  transcript, draft, queue or uploaded bytes survive a full server restart.
+  transcript or uploaded bytes survive a full server restart; the texts of
+  drafts and queues do since D-73.
   Source: v2.3 P41, v2.3 P47, v2.3 P49, v2.3 P52.*
 - **D-20 — Submissions have identity and explicit receipts.** Every send receives
   a host-minted `actionId` and immutable captured payload, ordered by server
@@ -230,9 +231,10 @@ Status: all entries are active unless listed under **Superseded decisions**.
   busy: a send made then joins the queue and is delivered once the chat is
   ready, never refused as "not ready" (user decision, 2026-12-19); a chat
   waiting for sign-in or in an error state still refuses.
-  There is no editing or reordering; in the standalone app ordering is
-  server-owned so tabs agree; the queue, next rows and mode do not survive a
-  full server restart. Source: temp/queue-steer-functional-spec.md §12 (stage 2
+  There is no reordering, and only scheduled rows can be edited (D-74); in the
+  standalone app ordering is server-owned so tabs agree; the mode does not
+  survive a full server restart, the texts of queued and next rows do, paused
+  (D-73). Source: temp/queue-steer-functional-spec.md §12 (stage 2
   decisions), 2026-12-19.*
 - **D-22 — Retained work has one owner and explicit recovery.** A draft transfers
   to a chat-owned submission/failed item only at acceptance; failed and
@@ -452,7 +454,8 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
 - **D-58 — Unsent text of ended chats is saved on the client's computer.**
   `tui-unsent.json`, mode `0600`, the newest 50 texts, removed by a reset.
   *(Why: server-side drafts belong to one connection and end with it.) Source:
-  2026-12-23 terminal client plan.*
+  2026-12-23 terminal client plan.* Since D-73 the client's own server saves
+  the drafts of open chats; the client keeps no second copy of those.
 - **D-59 — Terminal client scope: own tarball with the server, HTTP only.** Settings, agent definitions, diagnostics, appearance, tab duplication
   and the command palette stay in the web app. The client reports only chat
   counts to the terminal (OSC 7501); clipboard access through the terminal (OSC
@@ -501,6 +504,62 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   mode of the protocol stays off and copying stays OSC 52. *(Why: it works over
   SSH; the paste mode would change every text paste.) Source: user request
   2026-12-23.*
+- **D-69 — Your messages in the open chat are a list, on `Alt+J` in every
+  client.** It reads the rows on the screen, so it asks the server nothing. The
+  keys for the previous and next message stay as they were. *Source: user
+  request 2026-12-24.*
+- **D-70 — The line after a finished turn is derived, not a transcript row.**
+  Clients count the tools from the rows; the host adds only the time, on the
+  turn's last row. No count of changed files: tools do not report what commands
+  and subagents change, and the disk does not say who changed a file. Replayed history has no time. Text alone gets the line
+  from 30 seconds on. *(Why: a row would count as unread, move fork points and be
+  exported.) Source: user request 2026-12-24.*
+- **D-71 — One table holds the keys of the chat and the web app.** Handlers match
+  from `src/webview/shortcuts.ts`, and the list behind `?` is written from it.
+  Usual keys of lists and menus (arrows, Home, End) are not in it. VS Code has no
+  such list: its few chat keys are in the tooltips of the View menu. *Source:
+  user request 2026-12-24.*
+- **D-73 — Drafts and queues survive a restart, as text, and never send
+  themselves.** This reverses parts of D-19, D-47 and the "No automatic
+  continuity" non-goal; no agent starts and no prompt is sent by itself after a
+  restart. A session's draft goes into the message box when the session is
+  opened again, never over a text there, and its queue comes back paused. Texts
+  of a chat that never got a session are offered in the next new chat of the
+  same agent and directory. Attachments are not saved; a row says how many are
+  missing. A prompt leaves the saved copy before the agent gets it, so a crash
+  can lose one but never send one twice. Kept in the state root (`0600`) or in
+  VS Code's workspace storage, never in the repository or a log. `keepUnsent`
+  is on by default; `off` removes what is saved. *(Why: the texts can hold
+  secrets, so as with D-63 the off switch deletes.) Source: user request
+  2026-12-24.*
+- **D-74 — "Send later" needs a running host and an open chat, and says so.**
+  The client sends an absolute instant and the host's clock decides. A scheduled
+  row does not hold up the queue; when due it is sent to an idle chat, and joins
+  the queue of a busy or paused one. Closing the chat discards it like a queued
+  row. *(Why: a scheduler that starts agents would break the rule that only the
+  user starts one.) Source: user request 2026-12-24.*
+- **D-75 — A scheduled message the host could not send in time is held.** After a
+  restart always, and when it is more than 15 minutes late, for example because
+  the computer slept. The row says why and waits for "Send now" or a new time.
+  *(Why: a message written for one moment can be wrong hours later.) Source: user
+  request 2026-12-24.*
+- **D-76 — "Always allow" rules compare exact data and ask when in doubt.** Two
+  kinds only: reads and searches whose files are all inside the project, and one
+  exact command. No prefixes, wildcards, normalising or trimming; titles and
+  descriptions never count; every raw input field but `description` and `timeout`
+  is part of the rule. The offer and the check are one function over the frame as
+  the agent sent it, because the SDK drops fields and locations it does not know.
+  A match gives the agent's one `allow_once` answer, never `allow_always`.
+  *(Why: a rule that matches too much is far worse than one that matches too
+  little.) Source: user request 2026-12-24.*
+- **D-77 — Rules are the user's, visible and outside the repository.** Only a
+  confirmed action on a permission card makes one, after it showed in full what it
+  covers. A rule is bound to the project and to the agent definition as consent
+  is; a changed definition ends it. Rules are listed with Remove, go with Reset,
+  and a list that cannot be read means no rules. They are no sandbox: the agent
+  runs as the user and reports the command and the files itself. *(Why: a
+  repository must not be able to grant itself permissions.) Source: user request
+  2026-12-24.*
 
 ## 9. Several projects in one client
 
@@ -564,8 +623,11 @@ to the web app and the terminal client; VS Code shows one workspace. All entries
   PROJECT, research/SUMMARY, v2.3 REQ.)*
 - **No automatic continuity:** no automatic agent startup, automatic prompt
   replay, automatic reconnect to an old generation, auto-restore of chats after
-  restart, or persistent drafts/queues/uploaded bytes across server restart.
-  *(Source: v1 P2, v2.3 P49, v2.3 P52, v2.3 P57.)*
+  restart, or persistent uploaded bytes across server restart. The texts of
+  drafts and queues are kept (D-73), but nothing is sent by itself: a message
+  scheduled with "Send later" (D-74) is held after a restart.
+  *(Source: v1 P2, v2.3 P49, v2.3 P52, v2.3 P57; changed by the user
+  2026-12-24.)*
 - **No child control beyond restricted observation:** no child process, direct
   child prompting/mutation, child transcript store, per-child policy overrides
   or speculative ancestor cancellation cascade. *(Source: v2.0 P19, v2.0 P20,

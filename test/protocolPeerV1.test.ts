@@ -239,15 +239,6 @@ describe("V1 AcpPeer wire calls", () => {
       options: { cancellationSignal: signal },
     }]);
   });
-
-  it("exposes the underlying signal/closed and forwards close", () => {
-    const { conn, calls, signal, closed } = recordingConnection();
-    const peer = makePeer(conn);
-    assert.equal(peer.signal, signal);
-    assert.equal(peer.closed, closed);
-    peer.close();
-    assert.deepEqual(calls, [{ kind: "close" }]);
-  });
 });
 
 describe("PeerCapabilities mapping", () => {

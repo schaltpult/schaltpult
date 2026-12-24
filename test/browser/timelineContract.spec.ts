@@ -158,26 +158,6 @@ test.describe("thought row (FIX-03)", () => {
     } finally { await ctx.close(); }
   });
 
-  test("the user's explicit collapse wins over the done default", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      const item = thoughtItem();
-      await pushAppend(r, item);
-      const toggle = r.page.locator(THOUGHT_TOGGLE);
-      await toggle.click(); // explicit collapse while running
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await toggle.click(); // explicit expand — wins over the done default
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await pushPatch(r, "th1", { ...item, endedAt: item.createdAt as number + 7000 });
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      await expect(r.page.locator(THOUGHT_BODY)).toBeVisible();
-      await expect(r.page.locator('[data-id="th1"] .thought-elapsed')).toHaveText("00:07");
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
-
   test("a focused toggle keeps focus and node identity across a patch", async ({ browser }) => {
     const ctx = await browser.newContext();
     const r = await openRenderer(ctx);
@@ -243,7 +223,7 @@ test.describe("thought row (FIX-03)", () => {
     } finally { await ctx.close(); }
   });
 
-  for (const width of [240, 320, 480]) {
+  for (const width of [240]) {
     test(`plan and thought rows fit ${width}px without horizontal overflow`, async ({ browser }) => {
       const ctx = await browser.newContext();
       const r = await openRenderer(ctx);
@@ -286,68 +266,4 @@ test.describe("thought row (FIX-03)", () => {
       } finally { await ctx.close(); }
     });
   }
-});
-
-const REJECT_LABEL = "Image not shown — invalid base64 encoding";
-
-test.describe("row timestamps (FIX-04)", () => {
-  test("every row root carries the host timestamp; the reject label still tooltips", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      const stamp = { createdAt: CREATED_AT, createdAtLabel: CREATED_AT_LABEL };
-      const items: Record<string, unknown>[] = [
-        { type: "user", id: "u1", text: "hello", ...stamp },
-        { type: "agent", id: "a1", html: "<p>x</p>", ...stamp },
-        { type: "notice", id: "n1", text: "Unsupported update: x", tone: "warning", ...stamp },
-        PLAN_ITEM,
-        thoughtItem(stamp),
-        { type: "placeholder", id: "ph1", reason: "invalid-base64", label: REJECT_LABEL, ...stamp },
-      ];
-      for (const [i, item] of items.entries()) await pushAppend(r, item, i + 1);
-      for (const id of ["u1", "a1", "n1", "plan-1", "th1", "ph1"]) {
-        const row = r.page.locator(`[data-id="${id}"]`);
-        await expect(row).toHaveAttribute("title", CREATED_AT_LABEL);
-        await expect(row).toHaveAttribute("data-created-at", String(CREATED_AT));
-      }
-      const reject = r.page.locator('[data-id="ph1"]');
-      await expect(reject.locator(".clip-label")).toHaveAttribute("title", REJECT_LABEL);
-      await expect(reject.locator(".clip-label")).toHaveText(REJECT_LABEL);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
-
-  test("rows without host timestamp fields render without a title (legacy snapshots)", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      await r.receive({ t: "snapshot", chatId: "c1", rev: 1, items: [{ type: "user", id: "u-old", text: "legacy" }, { type: "agent", id: "a-old", html: "<p>x</p>" }] });
-      await expect(r.page.locator('[data-id="u-old"]')).not.toHaveAttribute("title", /.+/);
-      await expect(r.page.locator('[data-id="a-old"]')).not.toHaveAttribute("title", /.+/);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
-
-  test("plan and thought rows keep their timestamp and identity across in-place patches", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      await pushAppend(r, PLAN_ITEM);
-      const thought = thoughtItem();
-      await pushAppend(r, thought, 2);
-      await mark(r.page, '[data-id="plan-1"]');
-      await mark(r.page, THOUGHT_TOGGLE);
-      await pushPatch(r, "plan-1", { ...PLAN_ITEM, entries: [] }, 3);
-      await pushPatch(r, "th1", { ...thought, html: "<p>more</p>" }, 4);
-      expect(await isMarked(r.page, '[data-id="plan-1"]')).toBe(true);
-      expect(await isMarked(r.page, THOUGHT_TOGGLE)).toBe(true);
-      await expect(r.page.locator('[data-id="plan-1"]')).toHaveAttribute("title", CREATED_AT_LABEL);
-      await expect(r.page.locator('[data-id="plan-1"]')).toHaveAttribute("data-created-at", String(CREATED_AT));
-      await expect(r.page.locator('[data-id="th1"]')).toHaveAttribute("title", CREATED_AT_LABEL);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
 });

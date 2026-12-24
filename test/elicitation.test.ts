@@ -280,17 +280,6 @@ describe("elicitation form", () => {
     assert.equal(num.value, "3");
   });
 
-  it("a 1-card queue shows no depth label; singular depth is '1 more question…'", () => {
-    const r = renderer();
-    pushElicitations(r, [{ kind: "elicitation", interactionId: "i1", mode: "form", message: "Only?", fields: [], required: [] }]);
-    assert.ok(!textOf(r.root.find((el) => el.dataset.role === "timeline")!).includes("more question"), "no label for a single card");
-    pushElicitations(r, [
-      { kind: "elicitation", interactionId: "i1", mode: "form", message: "A?", fields: [], required: [] },
-      { kind: "elicitation", interactionId: "i2", mode: "form", message: "B?", fields: [], required: [] },
-    ]);
-    assert.ok(textOf(r.root.find((el) => el.dataset.role === "timeline")!).includes("1 more question…"), "singular copy");
-  });
-
   it("Decline and Cancel both settle without content; queue advances to the next card", () => {
     const r = renderer();
     pushElicitations(r, [

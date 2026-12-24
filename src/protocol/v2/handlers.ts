@@ -13,6 +13,7 @@ import {
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { parsePermissionLocations, parsePermissionOptions, stringifyRawInput } from "../../connection/connection.js";
 import type { AgentRequestEvents, AgentRequestPort } from "../../connection/agentRequestTypes.js";
+import { factsOfV2Request } from "../../connection/rawPermissionRequests.js";
 import { completeElicitationNotification, requestChildOf, requestOwnerScopeOf } from "../../connection/requestScope.js";
 import { createElicitationRequest } from "../elicitationRequest.js";
 import { trackPermissionRequest } from "../permissionRequest.js";
@@ -116,6 +117,8 @@ export function registerV2ClientHandlers<T extends ClientApp>(
   hooks: AgentRequestPort,
   deps: V2HandlerDeps,
   events: AgentRequestEvents = {},
+  /** The unparsed params of a permission request; absent: no rule applies. */
+  rawRequest?: (requestId: unknown) => unknown,
 ): T {
   const withUpdates = registerV2SessionUpdateListener(app, hooks, deps);
   return (withUpdates
@@ -125,6 +128,7 @@ export function registerV2ClientHandlers<T extends ClientApp>(
         const params: Record<string, unknown> = isPlainObject(ctx.params) ? ctx.params : {};
         const child = requestChildOf(scope, params.sessionId);
         const subjectFacts = applyToolCallSubject(hooks, params, deps);
+        const facts = factsOfV2Request(rawRequest?.(ctx.requestId));
         try {
           hooks.registerInteraction({
             kind: "permission",
@@ -136,6 +140,7 @@ export function registerV2ClientHandlers<T extends ClientApp>(
             rawInput: subjectFacts.rawInput,
             locations: subjectFacts.locations,
             options: parsePermissionOptions(params.options),
+            ...(facts !== undefined ? { facts } : {}),
           });
         } catch (error) {
           // One failing card settles exactly this request cancelled.

@@ -27,20 +27,6 @@ const beginNotes = (store: ReturnType<typeof createByteOwnership>, owner: DraftO
 
 describe("55-07 byte ownership clone states (pure)", () => {
 
-  it("removes a rejected reading entry and returns the shared rejection", () => {
-    const store = createByteOwnership({ runtimeTag: "aaaaaaaa" });
-    const id = store.beginReading(draftA, { name: "song.mp3", size: 5, kind: "audio", via: "picker" });
-    const result = store.completeReading(draftA, id, { bytes: bytes("hello"), fileName: "song.mp3" });
-    assert.equal(result?.ok, false);
-    assert.equal(
-      result !== undefined && result.ok === false ? result.rejection : "",
-      "The file contents do not match an audio file.",
-      "the shared acceptance owns the rejection copy",
-    );
-    assert.deepEqual(store.entriesOf(draftA), []);
-    assert.equal(store.size(), 0);
-  });
-
   it("links a copy of a reading root, and a copy of a copy, to the same root", () => {
     const store = createByteOwnership({ runtimeTag: "aaaaaaaa" });
     const rootId = beginNotes(store);

@@ -1,7 +1,7 @@
 // The timeline as a self-contained view component —
 // mount/append/patch/replaceSnapshot/dispose over the sole conversation
 // scroll region. Owns the keyed tool-row handles, the batched
-// growth-compensated autoscroll burst, the anchor/first-unseen
+// growth-compensated autoscroll burst (one per drawn frame), the anchor/first-unseen
 // ordering, and the item-count-derived empty state. Settled
 // interaction cards stay with the coordinator and render separately.
 
@@ -19,7 +19,10 @@ import {
 } from "./toolRun.js";
 import { icon } from "./icons.js";
 import { createTranscript, type Transcript } from "../client/transcript.js";
-import { createUnseenMarker } from "./unseenMarker.js";
+import { awaySummary } from "../presentation/awaySummary.js";
+import { changesReceipts, turnReceipts } from "../presentation/turnReceipt.js";
+import { createTurnReceiptRows } from "./turnReceiptRows.js";
+import { createUnseenMarker, type UnseenLinks } from "./unseenMarker.js";
 import { ViewPreferences } from "./viewPreferences.js";
 import type { VisibilityKey, VisibilityState } from "./chatVisibility.js";
 import type { VisibilityMode } from "../wire/visibilityMode.js";
@@ -37,6 +40,10 @@ import { buildCrashRow } from "./timelineRows/crash.js";
 import { buildNoticeRow } from "./timelineRows/notice.js";
 
 type TranscriptOp = Parameters<Transcript["apply"]>[0];
+/** Reading every unseen row for each streamed word would cost too much. */
+const UNSEEN_SUMMARY_MS = 1_000;
+/** The same for the receipts while a history streams in. */
+const RECEIPT_MS = 300;
 /** Space above a message that was jumped to. */
 const MESSAGE_JUMP_GAP_PX = 8;
 
@@ -77,6 +84,10 @@ export interface TimelineEnv {
   enableDiffViewer?: boolean;
   /** Forward the host native diff review capability to tool rows. */
   hostDiffReview?: boolean;
+  /** Where the counts on the first-unseen marker lead. */
+  unseenLinks?: UnseenLinks;
+  /** A line after each finished turn; absent in a subagent's transcript. */
+  receipts?: boolean;
   /** Absent means native VSIX. */
   presentation?: "refreshed";
   /** The refreshed empty state's session facts. Absent keeps the
@@ -132,12 +143,18 @@ export interface TimelineView {
   /** The browser-only first-unseen marker, placed before the
    * named row (re-applied on every re-render) or removed on null. */
   setUnseenMarker(itemId: string | null): void;
+  /** How many questions wait now, for that marker. */
+  setQuestionsWaiting(count: number): void;
   /** Every tool row's data in transcript order, whatever is displayed. */
   toolItems(): readonly Item[];
   /** Every row's data in transcript order, whatever is displayed. */
   items(): readonly object[];
   /** Scroll to the user's message before or after the top of the view. */
   jumpToMessage(direction: "previous" | "next"): void;
+  /** Scroll to a row and put the reading focus on it; false when it is not shown. */
+  goTo(id: string): boolean;
+  /** Whether a turn is running, for the line after each finished one. */
+  setTurnRunning(running: boolean): void;
   /** Unfold a row and the tool run holding it; undefined when the row is not shown. */
   revealRow(id: string): HTMLElement | undefined;
   /** Re-render the guidance from the current session facts. */
@@ -251,7 +268,38 @@ export function decorateCodeBlocks(
 interface ScrollBurst {
   preScrollTop: number;
   preScrollHeight: number;
-  patches: { row: HTMLElement; top: number; oldHeight: number }[];
+  /** At the bottom before the first mutation; the 40px edge is inclusive. */
+  pinned: boolean;
+  /** By item id: where a patched row was, and how high, before its first patch. */
+  patches: Map<string, { row: HTMLElement; top: number; oldHeight: number }>;
+  cancel(): void;
+}
+
+/** The longest a burst waits where no frame is drawn (a page in the background). */
+const FRAME_FALLBACK_MS = 200;
+
+/** Run once before the next drawn frame. Without frames (tests): after this message. */
+function beforeNextFrame(run: () => void): () => void {
+  let done = false;
+  const once = (): void => {
+    if (done) return;
+    cancel();
+    run();
+  };
+  let frame: number | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = (): void => {
+    done = true;
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+  if (typeof requestAnimationFrame === "function") {
+    frame = requestAnimationFrame(once);
+    timer = setTimeout(once, FRAME_FALLBACK_MS);
+    return cancel;
+  }
+  void Promise.resolve().then(once);
+  return () => { done = true; };
 }
 
 /** The row-building state the timeline's builders and snapshot paths share,
@@ -313,10 +361,61 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   });
 
   let burst: ScrollBurst | null = null;
+  /** Inside apply(): the burst is not complete yet. */
+  let mutating = false;
   let disposed = false;
   /** The row the first-unseen marker precedes, null when none. */
   let unseenItemId: string | null = null;
-  const unseenMarker = createUnseenMarker();
+  const unseenMarker = createUnseenMarker(document, env.unseenLinks);
+  let questionsWaiting = 0;
+  let summaryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Say again what happened since the marker: now, or soon while rows stream in. */
+  function summarizeUnseen(now: boolean): void {
+    if (disposed || unseenItemId === null || unseenMarker.element() === null) return;
+    if (!now) {
+      summaryTimer ??= setTimeout(() => { summaryTimer = undefined; summarizeUnseen(true); }, UNSEEN_SUMMARY_MS);
+      return;
+    }
+    clearTimeout(summaryTimer);
+    summaryTimer = undefined;
+    unseenMarker.describe(awaySummary(transcript.items(), unseenItemId, questionsWaiting));
+  }
+  const receiptRows = env.receipts !== true ? undefined
+    : createTurnReceiptRows(el, node => restyleStderrRunAround(node));
+  let turnRunning = false;
+  let receiptTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function syncReceipts(): void {
+    clearTimeout(receiptTimer);
+    receiptTimer = undefined;
+    if (disposed || receiptRows === undefined) return;
+    const items = transcript.items();
+    const topOf = (id: string): HTMLElement | undefined => {
+      const row = el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
+      return row != null ? topLevelNode(row) : undefined;
+    };
+    const changed = receiptRows.sync(turnReceipts(items, { running: turnRunning }), ({ rowId, nextIndex }) => {
+      if (nextIndex === undefined) return null;
+      const last = topOf(rowId);
+      // The next row can be hidden by a display mode, or folded with this turn's last.
+      for (let index = nextIndex; index < items.length; index++) {
+        const top = topOf(items[index]!.id);
+        if (top === undefined || top === last) continue;
+        const marker = unseenMarker.element();
+        return marker !== null && marker.nextElementSibling === top ? marker : top;
+      }
+      return null;
+    });
+    // A line that stood between two tool rows kept them from folding.
+    if (changed) syncToolRuns();
+  }
+  /** Now, or soon while a history streams in. */
+  function receiptsChanged(item: object | undefined): void {
+    if (receiptRows === undefined || !changesReceipts(item, turnRunning)) return;
+    if (turnRunning || item === undefined || (item as Item).turnMs !== undefined) syncReceipts();
+    else receiptTimer ??= setTimeout(() => apply(syncReceipts), RECEIPT_MS);
+  }
   /** The last programmatic reading target — its temporary
    * `tabindex="-1"` is released on the next activation. */
   let focusTarget: HTMLElement | null = null;
@@ -331,7 +430,8 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   /** The single emission point. `grewBelow` is one-shot and never
    * latched here; every other caller passes false. */
   function reportViewport(grewBelow: boolean): void {
-    if (disposed || env.onViewport === undefined) return;
+    // An open burst reports when it settles; until then the bottom is ahead of a follower.
+    if (disposed || burst !== null || env.onViewport === undefined) return;
     env.onViewport({ detached: !nearBottom(), grewBelow });
   }
 
@@ -475,6 +575,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   function revealRow(id: string): HTMLElement | undefined {
     const row = el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
     if (row == null) return undefined;
+    settle();
     if (foldedRunMember(row)) {
       const container = topLevelNode(row);
       const group = container === undefined ? undefined : groupByContainer(container);
@@ -733,6 +834,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
           for (const handle of thoughtRows.values()) handle.reResolve();
         }
         applyToolVisibility();
+        syncReceipts();
       });
     },
   );
@@ -801,6 +903,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
    * the viewport top and restore its viewport offset after the DOM writes so
    * a Hide/Show toggle never moves the reader. */
   function withScrollAnchor(mutate: () => void): void {
+    settle();
     const preScrollTop = el.scrollTop;
     const anchors = childElements(el)
       .map((node) => {
@@ -850,40 +953,54 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     );
   }
 
+  /** Mutations of one frame share one burst: reading the layout after every
+   * streamed message makes the browser restyle the page for each of them. */
   function apply(mutate: () => void): void {
     if (disposed) return;
     if (burst === null) {
-      const b: ScrollBurst = {
-        preScrollTop: el.scrollTop,
-        preScrollHeight: el.scrollHeight,
-        patches: [],
+      const preScrollTop = el.scrollTop;
+      const preScrollHeight = el.scrollHeight;
+      burst = {
+        preScrollTop,
+        preScrollHeight,
+        pinned: preScrollHeight - preScrollTop - el.clientHeight <= AUTOSCROLL_PIN_PX,
+        patches: new Map(),
+        cancel: beforeNextFrame(settle),
       };
-      burst = b;
-      void Promise.resolve().then(() => {
-        if (burst !== b) return;
-        burst = null;
-        if (disposed) return;
-        // Pinned is decided on PRE-mutation metrics; the 40px edge is inclusive.
-        const pinned = b.preScrollHeight - b.preScrollTop - el.clientHeight <= AUTOSCROLL_PIN_PX;
-        let aboveDelta = 0;
-        if (pinned) {
-          // Layout guard: under the options panel's display:none the raw pin
-          // test reads true and would snap a detached reader.
-          if (el.clientHeight > 0) el.scrollTop = el.scrollHeight; // follow
-        } else {
-          for (const p of b.patches) {
-            const grown = offsetHeight(p.row) - p.oldHeight;
-            if (grown > 0 && p.top < b.preScrollTop) aboveDelta += grown;
-          }
-          if (aboveDelta > 0) el.scrollTop = b.preScrollTop + aboveDelta; // once per flush
-        }
-        // Growth above the viewport was compensated, so only the remainder
-        // landed below the reader.
-        const growth = el.scrollHeight - b.preScrollHeight;
-        reportViewport(!pinned && growth - aboveDelta > 0);
-      });
     }
-    mutate();
+    const outer = mutating;
+    mutating = true;
+    try { mutate(); } finally { mutating = outer; }
+  }
+
+  /** Finish the open burst: follow the bottom, or keep the reader's place.
+   * Whoever reads or moves the scroll position calls this first. */
+  function settle(): void {
+    if (burst === null || mutating) return;
+    const b = burst;
+    burst = null;
+    b.cancel();
+    if (disposed) return;
+    const scrollTop = el.scrollTop;
+    // The reader can scroll between the first mutation and the frame.
+    const pinned = b.preScrollHeight - scrollTop - el.clientHeight <= AUTOSCROLL_PIN_PX ||
+      (scrollTop !== b.preScrollTop && nearBottom());
+    let aboveDelta = 0;
+    if (pinned) {
+      // Layout guard: under the options panel's display:none the raw pin
+      // test reads true and would snap a detached reader.
+      if (el.clientHeight > 0) el.scrollTop = el.scrollHeight; // follow
+    } else {
+      for (const p of b.patches.values()) {
+        const grown = offsetHeight(p.row) - p.oldHeight;
+        if (grown > 0 && p.top < b.preScrollTop) aboveDelta += grown;
+      }
+      if (aboveDelta > 0) el.scrollTop = scrollTop + aboveDelta; // once per flush
+    }
+    // Growth above the viewport was compensated, so only the remainder
+    // landed below the reader.
+    const growth = el.scrollHeight - b.preScrollHeight;
+    reportViewport(!pinned && growth - aboveDelta > 0);
   }
 
   /** The guidance node. Refreshed mounts follow the session; the
@@ -1082,6 +1199,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     if (item.type === "tool") {
       appendToolRow(item);
       syncUnseenMarker();
+      summarizeUnseen(false);
       return;
     }
     if (item.type === "thought" && reasoningHidden()) {
@@ -1098,10 +1216,12 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     // An `unseen` frame names its row before the append that creates it
     // arrives, so the retained marker is re-anchored on every append.
     syncUnseenMarker();
+    summarizeUnseen(false);
   }
 
   function patch(id: string, patch: Item): void {
     if (disposed) return;
+    summarizeUnseen(false);
     // A patch on a hidden tool id updates the retained copy and
     // its notice — no DOM row exists, so the fallback never runs.
     const hiddenTool = hiddenToolItems.get(id);
@@ -1142,11 +1262,14 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     const existing = el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
     if (!existing) return;
     const folded = foldedRunMember(existing);
-    const top = folded ? 0 : rowTop(existing);
-    const oldHeight = folded ? 0 : offsetHeight(existing);
+    // A follower of the bottom needs no measures, and later patches of a frame add none.
+    const known = burst?.patches.get(id);
+    const measured = burst !== null && !burst.pinned && !folded && known === undefined;
+    const top = known?.top ?? (measured ? rowTop(existing) : 0);
+    const oldHeight = known?.oldHeight ?? (measured ? offsetHeight(existing) : 0);
     const full = patch.id ? patch : { ...patch, id };
     const record = (row: HTMLElement): void => {
-      if (burst !== null && !folded) burst.patches.push({ row, top, oldHeight });
+      if (burst !== null && (measured || known !== undefined)) burst.patches.set(id, { row, top, oldHeight });
     };
     // Stateful rows update in place — identity, disclosure state and focus
     // survive the patch; only the keyed host or stderr own state.
@@ -1228,6 +1351,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
 
   function replaceSnapshot(items: Item[], target: ScrollTarget): void {
     if (disposed) return;
+    settle();
     const appendSnapshotRow = (row: HTMLElement, item: Item): void => {
       applyTimestamp(row, item);
       const id = typeof item.id === "string" ? item.id : "";
@@ -1314,8 +1438,27 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     syncEmpty();
     restyleAllStderrRuns();
     syncUnseenMarker();
+    syncReceipts();
+    summarizeUnseen(true);
     applyScrollTarget(target);
     reportViewport(false);
+  }
+
+  /** Put the keyboard and the screen reader on a row that takes no focus itself. */
+  function focusReading(target: HTMLElement): void {
+    // Release the previous reading target before re-targeting; removing the
+    // attribute from the focused node would blur it in Chromium.
+    const retargeting = focusTarget !== target;
+    if (focusTarget !== null && retargeting && focusTarget.isConnected
+      && focusTarget !== document.activeElement && focusTargetTabindexAdded) {
+      focusTarget.removeAttribute("tabindex");
+    }
+    // Remember only an attribute this component adds; a pre-existing one
+    // (the child shell's `[data-role='timeline']` hand-off target) is never released.
+    if (retargeting) focusTargetTabindexAdded = !target.hasAttribute("tabindex");
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    focusTarget = target;
+    target.focus({ preventScroll: true });
   }
 
   return {
@@ -1323,17 +1466,20 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     append(item) {
       transcript.apply({ kind: "append", item } as unknown as TranscriptOp);
       append(item);
+      receiptsChanged(item);
       if (item.type === "tool") env.onToolsChanged?.();
     },
     patch(id, change) {
       transcript.apply({ kind: "patch", id, patch: change } as unknown as TranscriptOp);
       patch(id, change);
+      receiptsChanged(transcript.get(id) ?? change);
       if (lastToolItems.has(id)) env.onToolsChanged?.();
     },
     remove(id) {
       const wasTool = lastToolItems.has(id);
       transcript.apply({ kind: "remove", id });
       remove(id);
+      receiptsChanged(undefined);
       if (wasTool) env.onToolsChanged?.();
     },
     apply,
@@ -1345,12 +1491,29 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     toolItems: () => [...lastToolItems.values()],
     items: () => transcript.items(),
     jumpToMessage(direction) {
+      settle();
       const tops = childElements(el).filter(row => row.classList.contains("user")).map(rowTop);
       const here = el.scrollTop + MESSAGE_JUMP_GAP_PX;
       const target = direction === "previous" ? tops.filter(top => top < here - 1).pop() : tops.find(top => top > here + 1);
       if (target !== undefined) el.scrollTop = target - MESSAGE_JUMP_GAP_PX;
       else if (direction === "next") el.scrollTop = el.scrollHeight;
       reportViewport(false);
+    },
+    goTo(id) {
+      const row = revealRow(id);
+      if (row === undefined) return false;
+      el.scrollTop = rowTop(row) - MESSAGE_JUMP_GAP_PX;
+      reportViewport(false);
+      focusReading(row);
+      return true;
+    },
+    setTurnRunning(running) {
+      if (running === turnRunning) return;
+      turnRunning = running;
+      // A turn that begins leaves the line before it: the message that ends the
+      // earlier turn can come later, and a line that went and came back would
+      // move a reader who is just above the end to the end.
+      if (receiptRows !== undefined && !running) apply(syncReceipts);
     },
     revealRow,
     copyOutcome(chatId, toolCallId, field, outcome) {
@@ -1360,11 +1523,19 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       return toolRows.diffOutcome(chatId, toolCallId, diffIndex, state);
     },
     setUnseenMarker(itemId: string | null): void {
+      if (itemId !== unseenItemId) unseenMarker.describe(undefined);
       unseenItemId = itemId;
       syncUnseenMarker();
+      summarizeUnseen(true);
+    },
+    setQuestionsWaiting(count) {
+      if (count === questionsWaiting) return;
+      questionsWaiting = count;
+      summarizeUnseen(true);
     },
     refreshEmpty,
     anchorFromViewport(): string | undefined {
+      settle();
       // The unseen marker is a direct child with no item id. It is a
       // separator, not a reading position — skip it instead of reporting none.
       for (const row of childElements(el)) {
@@ -1403,12 +1574,17 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       }
       return undefined;
     },
-    nearBottom,
+    nearBottom(): boolean {
+      settle();
+      return nearBottom();
+    },
     scrollToBottom(): void {
+      settle();
       el.scrollTop = el.scrollHeight;
       reportViewport(false);
     },
     refreshViewport(): void {
+      settle();
       reportViewport(false);
     },
     focusNewest(): boolean {
@@ -1423,20 +1599,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       if (target === undefined) {
         for (const node of rows) if (node.classList.contains("question-turn")) target = node;
       }
-      if (target === undefined) target = el;
-      // Release the previous reading target before re-targeting; removing the
-      // attribute from the focused node would blur it in Chromium.
-      const retargeting = focusTarget !== target;
-      if (focusTarget !== null && retargeting && focusTarget.isConnected
-        && focusTarget !== document.activeElement && focusTargetTabindexAdded) {
-        focusTarget.removeAttribute("tabindex");
-      }
-      // Remember only an attribute this component adds; a pre-existing one
-      // (the child shell's `[data-role='timeline']` hand-off target) is never released.
-      if (retargeting) focusTargetTabindexAdded = !target.hasAttribute("tabindex");
-      if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-      focusTarget = target;
-      target.focus({ preventScroll: true });
+      focusReading(target ?? el);
       return true;
     },
     resetReconnect() {
@@ -1447,7 +1610,11 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       }
     },
     dispose() {
+      clearTimeout(summaryTimer);
+      clearTimeout(receiptTimer);
       disposed = true;
+      burst?.cancel();
+      burst = null;
       registerTimelineToolRunSync(el, null);
       el.removeEventListener("scroll", onScroll);
       resizeObserver?.disconnect();

@@ -58,6 +58,7 @@ export type OverviewProviderDeps = {
     nextInput(): void;
     rename(chatId: string, title: string): void;
     pin(chatId: string, pinned: boolean): void;
+    markUnread(chatId: string): void;
     cancelTurn(chatId: string): void;
     /** Arm the shared host-owned Restart confirmation for the named
      * chat (the SAME conversationRecovery lease — never a second
@@ -166,6 +167,9 @@ export function createOverviewProvider(
               return;
             case "overview/pin":
               deps.actions.pin(intent.chatId, intent.pinned);
+              return;
+            case "overview/mark-unread":
+              deps.actions.markUnread(intent.chatId);
               return;
             case "overview/cancel-turn":
               deps.actions.cancelTurn(intent.chatId);

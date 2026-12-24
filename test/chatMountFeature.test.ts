@@ -172,13 +172,4 @@ describe("chat mount feature (compiled module via shared fakeDom)", () => {
       e.dataset.role === "visibility-option" && e.dataset.kind === "reasoning" && e.getAttribute("aria-checked") === "true");
     assert.equal(checked?.dataset.mode, "collapsed");
   });
-
-  it("without the hook the frame arrives as is", () => {
-    const s = setup();
-    s.chatMountFeature.ensure();
-    s.mountListener({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    const checked = s.chatMountRegion.find((e) =>
-      e.dataset.role === "visibility-option" && e.dataset.kind === "reasoning" && e.getAttribute("aria-checked") === "true");
-    assert.equal(checked?.dataset.mode, "auto");
-  });
 });

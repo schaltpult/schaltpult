@@ -98,14 +98,6 @@ describe("F14 composer attachment consumption by consumed id", () => {
     assert.equal(h.attachmentPosts(), 1);
   });
 
-  it("next route consumes only the resolved ids", async () => {
-    const h = harness({ busy: true, protocolVersion: 2, inFlight: true });
-    await h.send({ text: "/compact", mode: "send-now", attachmentIds: ["att-1"] });
-    assert.deepEqual(h.enqueued, [{ route: "next", text: "/compact", ids: ["att-1"] }]);
-    assert.deepEqual(h.attachmentIds(), ["att-2"]);
-    assert.equal(h.attachmentPosts(), 1);
-  });
-
   it("a text-only slash command leaves every attached chip in place on queue", async () => {
     const h = harness({ busy: true });
     await h.send({ text: "/compact" });

@@ -1,10 +1,13 @@
 import { cssEscape } from "./cssEscape.js";
 import { resyncTimelineToolRuns } from "./toolRun.js";
+import { TURN_RECEIPT_CLASS } from "./turnReceiptRows.js";
 
 type QuestionRow = { el: HTMLElement; afterItemId: string | null | undefined; hidesEmpty: boolean; order: number | undefined };
 
 function isRowAnchor(el: HTMLElement): boolean {
-  return (el.dataset.id !== undefined && el.dataset.id !== "") || el.classList.contains("tool-run");
+  return (el.dataset.id !== undefined && el.dataset.id !== "") || el.classList.contains("tool-run")
+    // A question of a turn stays above the line that closes the turn.
+    || el.classList.contains(TURN_RECEIPT_CLASS);
 }
 
 /** The direct timeline child holding `row` (a row inside a folded tool run

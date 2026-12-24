@@ -1,5 +1,5 @@
-// R2 alignment follow-up: the refreshed chrome's left edges. The project
-// switcher's name shares the rail heading's inset, the composer's queue rows
+// R2 alignment follow-up: the refreshed chrome's left edges. The header
+// brand shares the rail heading's inset (the switcher's name on phones, where the brand is hidden), the composer's queue rows
 // share the field's text line, a card's first-level agent rows start their
 // chevron on the content edge, and an agent's sessions share its icon column. Geometry only —
 // the rules are layout, not taste. Real server + real Chromium.
@@ -70,7 +70,7 @@ async function receiptServer(): Promise<{ url: string; project: string; markerLi
 const promptStarts = async (ctx: { markerLines(): Promise<string[]> }): Promise<string[]> =>
   (await ctx.markerLines()).filter(line => line.startsWith("prompt-start:"));
 
-test("the project switcher name shares the Agents heading's left edge", async ({ page }) => {
+test("the header brand shares the Agents heading's left edge", async ({ page }) => {
   const server = await startServer();
   const project = await mkdtemp(join(tmpdir(), "acp-align-project-"));
   try {
@@ -83,9 +83,9 @@ test("the project switcher name shares the Agents heading's left edge", async ({
         if (el === null) throw new Error(`missing ${selector}`);
         return el.getBoundingClientRect().x;
       };
-      return { heading: left("#agents-heading"), switcherName: left(".project-switcher-name") };
+      return { heading: left("#agents-heading"), brand: left("#shell-identity .brand-mark") };
     });
-    expect(edges.switcherName, "the name sits on the rail heading's content line").toBe(edges.heading);
+    expect(edges.brand, "the mark sits on the rail heading's content line").toBe(edges.heading);
   } finally {
     await rm(project, { recursive: true, force: true }).catch(() => {});
     await server.dispose();

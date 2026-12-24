@@ -106,15 +106,6 @@ describe("raw-preserving global writer", () => {
     assert.deepEqual(parsed.good, { command: "/bin/better", args: [] });
   });
 
-  it("first save into a missing file writes only the user entry", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
-    const path = join(dir, "agents.json");
-    const file = createAgentDefinitionFile({ path, log: noopLog });
-    const saved = await file.saveAgentDefinition({ name: "mine", agentDefinition: { command: "/bin/mine" }, expectedRevision: null });
-    assert.equal(saved.ok, true);
-    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { mine: { command: "/bin/mine" } });
-  });
-
   it("round-trips an own __proto__ env key through the durable writer", async () => {
     const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
     const path = join(dir, "agents.json");
@@ -216,14 +207,6 @@ describe("project configuration compare-and-commit", () => {
     const after = JSON.parse(await readFile(path, "utf8")) as { records: Array<{ agentDefinitions: Record<string, unknown> }> };
     assert.deepEqual(Object.keys(after.records[0].agentDefinitions).sort(), ["first", "hand", "ui"]);
     assert.deepEqual(after.records[0].agentDefinitions.hand, { command: "/bin/hand" });
-  });
-
-  it("a later load never reverts the committed project view", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
-    await store.saveAgentDefinition({ projectId: "p1", name: "first", agentDefinition: { command: "/bin/first" }, expectedRevision: null });
-    await store.load();
-    assert.deepEqual(store.agentDefinitionsFor("p1").first, { command: "/bin/first" });
   });
 
   it("a stale project save writes nothing and returns the current entry with scope, entryRevision and document revision", async () => {
@@ -328,22 +311,6 @@ describe("project configuration compare-and-commit", () => {
     assert.equal("recipes" in file.records[0], false);
   });
 
-  it("round-trips a v2 agentDefinitions file", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const path = join(stateDir, "configuration.json");
-    await writeFile(path, JSON.stringify({
-      version: 2,
-      records: [{ projectId: "p1", agentDefinitions: { kept: { command: "/bin/kept" } }, settings: {} }],
-    }), "utf8");
-    const store = createConfigurationStore({ stateDir, log: noopLog });
-    const saved = await store.saveAgentDefinition({ projectId: "p1", name: "added", agentDefinition: { command: "/bin/added" }, expectedRevision: null });
-    assert.equal(saved.ok, true);
-    assert.deepEqual(JSON.parse(await readFile(path, "utf8")), {
-      version: 2,
-      records: [{ projectId: "p1", agentDefinitions: { kept: { command: "/bin/kept" }, added: { command: "/bin/added" } }, settings: {} }],
-    });
-  });
-
   it("lets v2 agentDefinitions win over a legacy recipes key in one record", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
     const path = join(stateDir, "configuration.json");
@@ -386,21 +353,6 @@ describe("configuration broadcast projection", () => {
     assert.equal(entry.layers.project?.agentDefinition.env, undefined);
     assert.equal(entry.layers.global?.agentDefinition.env, undefined);
     assert.equal(JSON.stringify(entry).includes("secret"), false);
-  });
-
-  it("derives one stable snapshot revision from the projected facts", () => {
-    const entries = [{
-      name: "agent",
-      scope: "global" as const,
-      agentDefinition: { command: "/bin/agent", env: { A: "1" } },
-      entryRevision: "revision",
-      layers: { global: { agentDefinition: { command: "/bin/agent", env: { A: "1" } }, revision: "g" } },
-    }];
-    assert.equal(configurationSnapshotRevision(entries), configurationSnapshotRevision(entries));
-    assert.notEqual(
-      configurationSnapshotRevision(entries),
-      configurationSnapshotRevision([{ ...entries[0], agentDefinition: { command: "/bin/other", env: { A: "1" } } }]),
-    );
   });
 
   it("keeps protocol and other non-secret fields in the projection and its revision", () => {

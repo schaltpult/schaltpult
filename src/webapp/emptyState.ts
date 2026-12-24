@@ -3,6 +3,7 @@
 // the stage-3 SVG module, so this module carries no markup sink.
 
 import { icon, type IconName } from "../webview/icons.js";
+import { brandMark } from "./brand.js";
 
 export type EmptyStateAction = {
   label: string;
@@ -13,7 +14,8 @@ export type EmptyStateAction = {
 };
 
 export type EmptyStateOptions = {
-  icon: IconName;
+  /** "brand" shows the product mark in place of a badge glyph. */
+  icon: IconName | "brand";
   title: string;
   body: string;
   action?: EmptyStateAction;
@@ -28,7 +30,12 @@ export function emptyState(options: EmptyStateOptions): HTMLElement {
   const badge = document.createElement("div");
   badge.className = "acp-empty-icon";
   badge.setAttribute("aria-hidden", "true");
-  badge.append(icon(options.icon, 40));
+  if (options.icon === "brand") {
+    badge.classList.add("acp-empty-brand");
+    badge.append(brandMark(56));
+  } else {
+    badge.append(icon(options.icon, 40));
+  }
   root.append(badge);
 
   const title = document.createElement("h3");

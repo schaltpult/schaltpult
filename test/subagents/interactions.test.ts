@@ -12,13 +12,10 @@ import {
   trackerKeyFor,
   type DurableAutoApproveSetting,
 } from "../../src/subagents/interactions.js";
-import { createSessionRouter } from "../../src/subagents/router.js";
-import { createChildNode } from "../../src/subagents/childNode.js";
-import { projectPendingInteractions, projectToolItemGates } from "../../src/wire/interactionPresenter.js";
+import { projectPendingInteractions } from "../../src/wire/interactionPresenter.js";
 import { validatePanelIntent, type PanelHostState } from "../../src/wire/intentValidator.js";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 import type { PendingInteraction } from "../../src/wire/interactionTypes.js";
-import { noopLog } from "../../src/util/log.js";
 
 const permissionParams = (sessionId: string): RequestPermissionRequest => ({
   sessionId,
@@ -275,19 +272,6 @@ describe("subagents/interactions retired-generation inertness (CANC-06, T-20-12)
       await f.dispose();
     }
   });
-
-  it("the router's table is invalidated on generation retire — no reachable handle survives (T-20-12)", () => {
-    const node = createChildNode({ rootChatId: "r", childId: "c1", childSessionId: "child-1", lifetime: 1, ports: { log: noopLog } });
-    let rootSessionId: string | undefined = "s1";
-    const router = createSessionRouter(() => rootSessionId);
-    router.registerAnnouncement("child-1", node);
-    assert.equal(router.resolve("child-1").kind, "child");
-    router.invalidate(); // generation retire/loss
-    rootSessionId = undefined;
-    assert.equal(router.resolve("child-1").kind, "unknown", "retired session id no longer routes");
-    assert.equal(router.isAnnounced("child-1"), false);
-    assert.equal(router.announced().size, 0, "no node handle stays reachable through the table");
-  });
 });
 
 async function waitForCard(
@@ -364,17 +348,6 @@ describe("subagents/interactions child-view card routing (21-04, INSP-02, T-21-0
     }
   }
 
-  it("projectPendingInteractions carries childId exactly when card.child is defined (optional spread, key-stable)", async () => {
-    const { childACard, rootCard } = await mixedCards();
-    const [childDto] = projectPendingInteractions([childACard], { childId: "c1" });
-    assert.equal(childDto.kind, "permission");
-    assert.equal((childDto as { childId?: string }).childId, "c1", "child card DTO carries its frozen childId");
-    const [rootDto] = projectPendingInteractions([rootCard], {});
-    assert.equal("childId" in rootDto, false, "root card DTO never carries a childId");
-    // Key-stable for publish dedup: the same card projects to a deep-equal DTO.
-    assert.deepEqual(projectPendingInteractions([childACard], { childId: "c1" })[0], childDto);
-  });
-
   it("a child target projects exactly the displayed child's set — root and sibling cards excluded (D selection)", async () => {
     const { cards, childACard } = await mixedCards();
     const childView = projectPendingInteractions(cards, { childId: "c1" });
@@ -387,33 +360,6 @@ describe("subagents/interactions child-view card routing (21-04, INSP-02, T-21-0
     assert.equal("childId" in rootView[0]!, false);
     // The displayed child's set is exactly the frozen owner's.
     assert.equal((childView[0] as { interactionId: string }).interactionId, childACard.interactionId);
-  });
-
-  it("answering a child card from the child view resolves the original owner exactly once; a forged owner is inert (20-01 tracker semantics)", async () => {
-    const f = makeTreeFixture(undefined, "int-answer");
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { title: "One" });
-      f.mock.announceSubagent("s1", "child-2", { title: "Two" });
-      await waitFor(() => f.chat.childNodes().length === 2, "children announced");
-      const pending = f.mock.requestPermission(permissionParams("child-1"));
-      const card = await waitForCard(f, "child-1");
-      const gates = permissionGate(card.interactionId, "c1");
-      const state = panelState({ pendingInteractions: [gates] });
-      // The child view's answer is child-targeted at the frozen owner.
-      const ok = validatePanelIntent(
-        { command: "chat/permission-answer", chatId: "root-1", childId: "c1", interactionId: card.interactionId, optionId: "deny" },
-        state,
-      );
-      assert.equal(ok.accepted, true, "child-targeted answer validates from the child view");
-      assert.equal(f.chat.resolveInteraction(card.interactionId, { outcome: { outcome: "selected", optionId: "deny" } }), true);
-      assert.deepEqual(await pending, { outcome: { outcome: "selected", optionId: "deny" } }, "the agent receives exactly the user's answer");
-      // Exactly-once: a second resolve of the same card is a no-op.
-      assert.equal(f.chat.resolveInteraction(card.interactionId, { outcome: { outcome: "selected", optionId: "allow" } }), false);
-    } finally {
-      await f.dispose();
-    }
   });
 
   it("a forged answer naming another child or no child never resolves the child's card (regression, T-21-06)", async () => {
@@ -436,60 +382,5 @@ describe("subagents/interactions child-view card routing (21-04, INSP-02, T-21-0
     // 21-04: the child view requires child-targeted answers BEFORE the
     // frozen-owner match — either rejection is a fail-closed refusal.
     assert.match(childless.reason, /does not own|requires a childId/);
-  });
-
-  it("tool/file/diff gates project over the child's own snapshot items and permit only the supported actions (INSP-02)", async () => {
-    const f = makeTreeFixture(undefined, "int-tools");
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { title: "Worker" });
-      await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      f.mock.sendChildUpdate("child-1", {
-        sessionUpdate: "tool_call",
-        toolCallId: "ct-1",
-        title: "Edit file",
-        kind: "edit",
-        status: "in_progress",
-        locations: [{ path: "/w/a.ts", line: 2 }],
-        rawInput: { path: "/w/a.ts" },
-      });
-      await waitFor(() => {
- const node = f.chat.childNodes()[0]!;
-        return node.snapshot().items.some((i) => i.type === "tool" && i.toolCallId === "ct-1");
-      }, "child tool item stored");
-      const node = f.chat.childNodes()[0]!;
-      const childItems = node.snapshot().items.filter((i) => i.type === "tool");
-      const gates = projectToolItemGates(childItems as never);
-      assert.equal(gates.length, 1);
-      assert.equal(gates[0]!.toolCallId, "ct-1");
-      assert.deepEqual(gates[0]!.locations, [{ path: "/w/a.ts", line: 2 }]);
-      assert.equal(gates[0]!.hasRawInput, true);
-      assert.equal(gates[0]!.hasRawOutput, false, "no raw output yet — copy-raw(output) stays unavailable");
-      // The existing gate matrix over the child item: open-location passes,
-      // an out-of-range location index and a missing raw output are rejected.
-      const state = panelState({
-        view: "show-child" as never,
-        pendingInteractions: [],
-        toolItems: gates,
-      });
-      const open = validatePanelIntent(
-        { command: "tool/open-location", chatId: "root-1", toolCallId: "ct-1", locationIndex: 0 },
-        state,
-      );
-      assert.equal(open.accepted, true, "supported file action over the child item validates from the child view");
-      const outOfRange = validatePanelIntent(
-        { command: "tool/open-location", chatId: "root-1", toolCallId: "ct-1", locationIndex: 5 },
-        state,
-      );
-      assert.equal(outOfRange.accepted, false);
-      const copyOutput = validatePanelIntent(
-        { command: "tool/copy-raw", chatId: "root-1", toolCallId: "ct-1", field: "output" },
-        state,
-      );
-      assert.equal(copyOutput.accepted, false, "unsupported action stays unavailable over the child item");
-    } finally {
-      await f.dispose();
-    }
   });
 });

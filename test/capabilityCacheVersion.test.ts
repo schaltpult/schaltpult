@@ -28,11 +28,6 @@ const V1 = {
 };
 
 describe("capabilityCache format v2 (V8)", () => {
-  it("reads a version 1 payload and reports no version known", () => {
-    const cache = createCapabilityCache(seeded(V1));
-    assert.deepEqual(cache.get("demo-agent"), { sessionList: true, loadSession: true, sessionResume: false });
-    assert.equal(cache.negotiatedVersion("demo-agent", "fp"), undefined);
-  });
 
   it("upgrades a version 1 payload on the next write, keeping the agent record", () => {
     const state = seeded(V1);

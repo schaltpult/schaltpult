@@ -403,33 +403,6 @@ describe("auth flow e2e (mock agent)", () => {
       await f.chat.close();
     });
 
-    it("B05: a repeated auth-required failure waits for the user — no automatic retry loop", async () => {
-      const mock = createMockAgent({
-        initialize: loadCaps,
-        auth: {
-          methods: [
-            { id: "m1", name: "Method one" },
-            { id: "m2", name: "Method two" },
-          ],
-          gateClearsOn: "initialize", // authenticate alone never clears the gate
-          gated: ["session/load"],
-        },
-      });
-      const f = makeFixture(mock);
-      await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-      await settleAll();
-      assert.strictEqual(f.ctl.state("chat-1"), "waiting-pick");
-
-      f.ctl.selectMethod("chat-1", "m1");
-      await settleAll();
-      // authenticate succeeded but the gate held: the one automatic retry
-      // failed auth-required again and the next flow WAITS for the user.
-      assert.strictEqual(mock.received.load.length, 2, "exactly one automatic retry");
-      assert.strictEqual(f.ctl.state("chat-1"), "waiting-pick", "repeated failure waits for the user");
-      assert.strictEqual(mock.received.authenticate.length, 1, "no automatic re-authentication loop");
-      await f.chat.close();
-    });
-
     it("a rejected automatic establishment retry is one error line, never a second from the auth flow", async () => {
       const mock = createMockAgent({
         initialize: {

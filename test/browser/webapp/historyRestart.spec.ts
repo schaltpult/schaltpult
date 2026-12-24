@@ -52,8 +52,8 @@ test("after a real restart every agent is collapsed with no session, card or cha
     await first.waitForMarker("prompt-text");
     await expect.poll(async () => (await persistedEntries(stateDir, projectId)).map(entry => entry.firstPrompt), { timeout: 20_000 })
       .toContain("remember this");
-    await composer(page).fill("an unsent draft that must not survive");
-    await expect(composer(page)).toHaveValue("an unsent draft that must not survive");
+    await composer(page).fill("an unsent draft");
+    await expect(composer(page)).toHaveValue("an unsent draft");
     await agentRow(page).click();
     await expect(sessionRows(page)).not.toHaveCount(0);
 
@@ -94,6 +94,10 @@ test("after a real restart every agent is collapsed with no session, card or cha
     // The persisted session is metadata only: it is not open in any chat.
     await expect(page.locator("#running-region .card")).toHaveCount(0);
     await expect(sessionRows(page).locator(".row-label")).not.toContainText("(open in Chat)");
+
+    // Opening the session is the user's own act; only then the draft is back.
+    await sessionRows(page).first().click();
+    await expect(composer(page)).toHaveValue("an unsent draft", { timeout: 20_000 });
 
     expect(errors.page).toEqual([]);
     expect(errors.console).toEqual([]);

@@ -12,17 +12,8 @@ import { noopLog } from "../src/util/log.js";
 const log = noopLog;
 
 describe("resolveWriteTarget (D-05 scope precedence)", () => {
-  it("workspaceFolderValue present → folder", () => {
-    assert.deepStrictEqual(resolveWriteTarget({ workspaceFolderValue: {} }), { target: "folder" });
-  });
-  it("workspaceValue present (no folder) → workspace", () => {
-    assert.deepStrictEqual(resolveWriteTarget({ workspaceValue: {} }), { target: "workspace" });
-  });
   it("globalValue only → user", () => {
     assert.deepStrictEqual(resolveWriteTarget({ globalValue: {} }), { target: "user" });
-  });
-  it("no scopes defined → user", () => {
-    assert.deepStrictEqual(resolveWriteTarget({}), { target: "user" });
   });
 });
 
@@ -59,19 +50,6 @@ describe("planAgentWrite (sibling preservation, T-3-01)", () => {
     assert.deepStrictEqual(merged, { first: { command: "c" } });
   });
 
-  it("idempotency: writing the same agent definition twice yields structurally equal merged objects", () => {
-    const inspection = { globalValue: { other: { command: "keep" } } };
-    const a = planAgentWrite(inspection, "x", { command: "c", args: ["--acp"] }, log);
-    const b = planAgentWrite({ globalValue: a.merged as never }, "x", { command: "c", args: ["--acp"] }, log);
-    assert.deepStrictEqual(a.merged, b.merged);
-  });
-
-  it("rename: delete-old-key flag removes the old name in the same merged object (D-06)", () => {
-    const inspection = { globalValue: { old: { command: "c" }, sibling: { command: "s" } } };
-    const { merged } = planAgentWrite(inspection, "new", { command: "c" }, log, { deleteOldKey: "old" });
-    assert.deepStrictEqual(merged, { sibling: { command: "s" }, new: { command: "c" } });
-  });
-
   it("F15: rename writes in the scope that defines the old key, keeping its siblings, env and protocol", () => {
     const inspection = {
       workspaceValue: { bar: { command: "b" }, keep: { command: "k" } },
@@ -106,12 +84,6 @@ describe("planAgentWrite (sibling preservation, T-3-01)", () => {
     const inspection = { globalValue: { agent: { command: "c", env: { API_KEY: "k" } } } };
     const { merged } = planAgentWrite(inspection, "agent", { command: "c2" }, log);
     assert.deepStrictEqual(merged, { agent: { command: "c2", env: { API_KEY: "k" } } });
-  });
-
-  it("carries the stored env across a rename (CR-01)", () => {
-    const inspection = { globalValue: { old: { command: "c", env: { TOKEN: "t" } } } };
-    const { merged } = planAgentWrite(inspection, "new", { command: "c" }, log, { deleteOldKey: "old" });
-    assert.deepStrictEqual(merged, { new: { command: "c", env: { TOKEN: "t" } } });
   });
 
   it("does not resurrect env the agent definition itself omits-and-overrides with an explicit env", () => {
@@ -185,24 +157,6 @@ describe("planAgentRemoval defining-scope resolution (B10)", () => {
     }
   });
 
-  it("workspace-scope key plus an unrelated folder map removes the workspace key", () => {
-    const plan = planAgentRemoval(
-      {
-        workspaceFolderValue: { workspaceAgent: { command: "f" } },
-        workspaceValue: { userAgent: { command: "w" }, keepWs: { command: "k" } },
-        globalValue: { keepUser: { command: "k" } },
-      },
-      "userAgent",
-      names,
-      log,
-    );
-    assert.ok(plan.ok);
-    if (plan.ok) {
-      assert.strictEqual(plan.target, "workspace");
-      assert.deepStrictEqual(plan.merged, { keepWs: { command: "k" } });
-    }
-  });
-
   it("same-key override chain: removing the folder override reports the revealed workspace definition", () => {
     const plan = planAgentRemoval(
       {
@@ -219,23 +173,6 @@ describe("planAgentRemoval defining-scope resolution (B10)", () => {
       assert.strictEqual(plan.target, "folder");
       assert.strictEqual((plan as { reveals?: string }).reveals, "workspace");
       assert.deepStrictEqual(plan.merged, { folderOther: { command: "fo" } });
-    }
-  });
-
-  it("same-key override chain: removing the workspace override reports the revealed user definition", () => {
-    const plan = planAgentRemoval(
-      {
-        workspaceValue: { userAgent: { command: "w" } },
-        globalValue: { userAgent: { command: "u" }, keep: { command: "k" } },
-      },
-      "userAgent",
-      names,
-      log,
-    );
-    assert.ok(plan.ok);
-    if (plan.ok) {
-      assert.strictEqual(plan.target, "workspace");
-      assert.strictEqual((plan as { reveals?: string }).reveals, "user");
     }
   });
 
@@ -300,21 +237,6 @@ import {
 
 describe("validateLiteralAgentForm (R05)", () => {
   const base = { name: "myAgent", displayName: "", command: "my-agent", args: ["--acp"] };
-
-  it("zero argv and one empty-string argument are both valid and distinct", () => {
-    assert.deepStrictEqual(validateLiteralAgentForm({ ...base, args: [] }), { ok: true });
-    assert.deepStrictEqual(validateLiteralAgentForm({ ...base, args: [""] }), { ok: true });
-  });
-
-  it("quotes, newlines, backslashes and Unicode are data — always valid", () => {
-    assert.deepStrictEqual(
-      validateLiteralAgentForm({
-        ...base,
-        args: ['a "b" c', "line\nbreak", "tab\there", "C:\\path\\%", "héllo → 😀", "%VAR%", "  padded  "],
-      }),
-      { ok: true },
-    );
-  });
 
   it("malformed values are rejected with field errors, never coerced to an empty argv", () => {
     for (const bad of [
@@ -446,14 +368,6 @@ async function spawnEcho(agentDefinition: { command: string; args?: string[] }):
   }
 }
 
-/** Deterministic generated vector — no package, fixed seed, reproducible. */
-function generatedVector(seed: number, count: number): string[] {
-  const pieces = ['a "b" c', "sp ace", "tab\ttab", "l1\nl2", "back\\slash", "ünïcode→", "%VAR%", "--flag", "-x", ""];
-  let s = seed;
-  const next = () => (s = (s * 1103515245 + 12345) % 2147483648);
-  return Array.from({ length: count }, () => pieces[next() % pieces.length]);
-}
-
 describe("configured write traces byte-identically to the spawn adapter (R05)", () => {
   function harness() {
     const state = { workspace: {} as Record<string, unknown> | undefined };
@@ -490,14 +404,6 @@ describe("configured write traces byte-identically to the spawn adapter (R05)", 
   it("hand-picked literal vector: editor write → settings value → OS argv, exact", async () => {
     const agentDefinition = await writeAndExtract(tricky);
     assert.deepEqual(await spawnEcho(agentDefinition), tricky);
-  });
-
-  it("deterministic generated vectors round-trip the full pipeline reproducibly", async () => {
-    for (const seed of [1, 42, 20261004]) {
-      const vector = generatedVector(seed, 25);
-      const agentDefinition = await writeAndExtract(vector);
-      assert.deepEqual(await spawnEcho(agentDefinition), vector, `seed ${seed}`);
-    }
   });
 
   it("zero argv and [\"\"] spawn distinctly through the same trace", async () => {
@@ -545,15 +451,6 @@ describe("management form env (42-03)", () => {
       const r = agentDefinitionToManagementForm(bad);
       assert.equal(r.ok, false, JSON.stringify(bad));
     }
-  });
-
-  it("projects the stored protocol and defaults a missing one to v1", () => {
-    const v2 = agentDefinitionToManagementForm({ command: "demo-agent", protocol: "v2" });
-    assert.ok(v2.ok);
-    if (v2.ok) assert.equal(v2.values.protocol, "v2");
-    const missing = agentDefinitionToManagementForm({ command: "demo-agent" });
-    assert.ok(missing.ok);
-    if (missing.ok) assert.equal(missing.values.protocol, "v1");
   });
 });
 

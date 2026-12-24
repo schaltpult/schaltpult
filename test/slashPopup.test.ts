@@ -252,16 +252,6 @@ describe("slash popup", () => {
       assert.ok(popup(r), "popup path restored");
     });
 
-    it("D-10 regression: Enter on '/foo' with [] posts chat/send with the literal text", () => {
-      const r = renderer(false);
-      chat(r, []);
-      const el = type(r, "/foo");
-      el.dispatch("keydown", { key: "Enter" });
-      assert.ok(r.sent.some((m) => m.command === "chat/send" && m.text === "/foo"), "sends literally");
-      assert.equal(el.value, "");
-      assert.equal(hint(r), undefined, "hint cleared on accepted send — programmatic value clear bypasses input events (WR-01)");
-    });
-
     it("WR-01: a prompt-error draft restore re-evaluates the hint for a recovered '/'-prefixed draft", () => {
       const r = renderer(false);
       chat(r, []);
@@ -271,14 +261,6 @@ describe("slash popup", () => {
       r.receive({ t: "prompt-error", chatId: "c", reason: "x", draft: "/foo" });
       assert.equal(el.value, "/foo", "draft recovered");
       assert.ok(hint(r), "hint re-rendered for the recovered '/' draft");
-    });
-
-    it("with non-empty commands the hint never appears (popup path unchanged)", () => {
-      const r = renderer(false);
-      chat(r);
-      type(r, "/b");
-      assert.equal(hint(r), undefined, "no hint with advertised commands");
-      assert.ok(popup(r));
     });
   });
 

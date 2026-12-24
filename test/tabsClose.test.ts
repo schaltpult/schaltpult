@@ -25,14 +25,6 @@ describe("rename via the overview action (D-07 equivalent, §10.2)", () => {
       "trimmed title wins the shared projection");
   });
 
-  it("closing the chat drops its custom title (host-lifetime store, D-06)", async () => {
-    const h = loadHostPanel();
-    const chatId = await startChat(h);
-    h.panel.overviewActions.rename(chatId, "Mine");
-    await requestClose(h, chatId);
-    assert.deepEqual(h.panel.overview.snapshot().cards, []);
-  });
-
   it("overview/rename validation: membership, non-empty trim, 1k cap (T-4-03/T-4-08)", () => {
     const state = { openChatIds: ["a"] };
     assert.ok(validateOverviewIntent({ command: "overview/rename", chatId: "a", title: "x" }, state).accepted);

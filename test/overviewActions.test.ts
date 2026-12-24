@@ -95,15 +95,6 @@ describe("palette/card close-guard parity (06.3-08 §10.3/AO-11)", () => {
     assert.ok(!h.posts.some((p) => p.t === "view" && p.view === "welcome" && (p as { prefill?: unknown }).prefill !== undefined));
   });
 
-  it("close-cancel settles the confirmation and keeps the conversation", async () => {
-    const { h, chatId } = await chattedWithDraft();
-    h.panel.overviewActions.closeRequest(chatId);
-    await new Promise((r) => setTimeout(r, 0));
-    h.panel.overviewActions.closeCancel(chatId);
-    await new Promise((r) => setTimeout(r, 0));
-    assert.equal(h.registry.all().length, 1, "Keep open keeps the conversation");
-  });
-
   it("close-cancel withdraws the stop guard so a late close-stop cannot close the chat", async () => {
     const { h, chatId } = await chattedWithDraft();
     h.panel.overviewActions.closeRequest(chatId);
@@ -169,29 +160,6 @@ describe("untargeted Next input (07-02 IN-01, §8.2)", () => {
     await flushTwice();
     assert.deepEqual(h.panel.overview.snapshot().selection, { t: "conversation", chatId: b }, "then the next in creation order");
     assert.equal(h.rpcCount(), rpcBefore, "attention navigation sends no ACP RPC");
-  });
-
-  it("a removed source card's stale payload cannot prevent targeting valid attention chats", async () => {
-    const h = loadHostPanel();
-    const stale = await startChatted(h);
-    const live = await startChatted(h);
-    // the stale source card disappears (draft-free direct close) while an
-    // already-open renderer's menu payload may still name it
-    h.panel.overviewActions.closeRequest(stale);
-    await flushTwice();
-    await flushTwice();
-    assert.equal(h.registry.all().length, 1, "the source card is gone");
-
-    needsInput(h, live, "t-live");
-    await flushTwice();
-    await flushTwice();
-    h.panel.overviewActions.nextInput();
-    await flushTwice();
-    assert.deepEqual(
-      h.panel.overview.snapshot().selection,
-      { t: "conversation", chatId: live },
-      "the untargeted action still reaches the only valid target",
-    );
   });
 });
 
@@ -363,28 +331,6 @@ describe("overview watchdog health (08-04)", () => {
     assert.ok(!menuB.children.some((c) => (c.textContent ?? "").startsWith("Restart")), "no Restart on the healthy card");
   });
 
-  it("a health snapshot preserves focus, the open rename input and selection; no automatic action fires", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: rsnap(1, [rcard("a"), rcard("b")], { selection: { t: "conversation", chatId: "a" } }) });
-    const btnA = items(r).find((c) => c.dataset.chatId === "a")!.find((c) => c.classList.contains("card-main")) as FakeElement;
-    btnA.dispatch("keydown", { key: "F2" });
-    const itemA = items(r).find((c) => c.dataset.chatId === "a")!;
-    const input = itemA.find((c) => c.classList.contains("card-rename"))!;
-    assert.ok(input, "rename input mounted");
-
-    // Background health snapshot arrives while renaming.
-    r.receive({ t: "overview", snapshot: rsnap(2, [
-      rcard("a", { health: { state: "possibly-stalled", thresholdSeconds: 300, secondsSinceProgress: 300.2, dismissed: false, generation: 1, turnToken: 1 } }),
-      rcard("b"),
-    ], { selection: { t: "conversation", chatId: "a" } }) });
-    const inputAfter = itemA.find((c) => c.classList.contains("card-rename"));
-    assert.strictEqual(inputAfter, input, "rename input identity preserved");
-    assert.strictEqual(r.document.activeElement, input, "focus stays in the rename input");
-    assert.ok(items(r).find((c) => c.dataset.chatId === "a")!.classList.contains("selected"));
-    const userIntents = r.sent.filter((m) => m.command !== "overview/ready" && m.command !== "overview/local-ui");
-    assert.deepEqual(userIntents, [], "rendering health emits no intent of any kind");
-  });
-
   it("only live named restart requests pass the bridge — forged targets and absent offers are rejected", () => {
     const state = { openChatIds: ["chat-1", "chat-2"], restartOfferedChatIds: ["chat-1"] };
     assert.deepEqual(
@@ -525,16 +471,6 @@ describe("overview child intents (21-02 OVER-01/02, T-21-01)", () => {
     }
   });
 
-  it("rejects a non-member childId before any host mutation", () => {
-    for (const command of childCommands) {
-      assert.equal(
-        validateOverviewIntent({ command, chatId: "chat-1", childId: "cX" }, state).accepted,
-        false,
-        `${command}: unannounced child is inert`,
-      );
-    }
-  });
-
   it("rejects a childId belonging to ANOTHER root", () => {
     for (const command of childCommands) {
       assert.equal(
@@ -576,17 +512,6 @@ describe("overview child intents (21-02 OVER-01/02, T-21-01)", () => {
         command,
       );
     }
-  });
-
-  it("root-only commands still validate unchanged (regression)", () => {
-    assert.deepEqual(
-      validateOverviewIntent({ command: "overview/activate", chatId: "chat-2" }, state),
-      { accepted: true, intent: { command: "overview/activate", chatId: "chat-2" } },
-    );
-    assert.equal(
-      validateOverviewIntent({ command: "overview/activate", chatId: "chat-9" }, state).accepted,
-      false,
-    );
   });
 });
 

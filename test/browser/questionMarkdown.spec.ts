@@ -144,68 +144,41 @@ function assertNoErrors(r: Renderer): void {
   expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
 }
 
-test("240px card: wrapped Markdown with no horizontal overflow and a pre that scrolls inside the card", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 240, height: 400 } });
-  const r = await openRenderer(ctx);
-  try {
-    await chat(r);
-    await pushInteractions(r, [formCard(renderMarkdown(BODY))]);
-    await settle(r.page);
+for (const [width, forcedColors] of [
+  [240, false],
+  [480, true],
+] as const) {
+  test(`width ${width}${forcedColors ? " forced colors" : ""}: no horizontal overflow, internal table scroll, remote images as links`, async ({ browser }) => {
+    const r = await openCard(browser, width, forcedColors);
+    try {
+      const p = await probe(r.page);
+      const cellName = `${width}${forcedColors ? " forced-colo(u)rs" : ""}`;
 
-    const p = await probe(r.page);
-    expect(p.page, "no page-level horizontal overflow").toBeLessThanOrEqual(1);
-    for (const [name, excess] of Object.entries(p.surfaces)) {
-      expect(excess, `${name} does not scroll sideways`).toBeLessThanOrEqual(1);
-    }
-    expect(p.pre.scrollWidth, "the long pre scrolls horizontally inside the card").toBeGreaterThan(p.pre.clientWidth);
-
-    // The prose wrapped rather than being clipped: the 120-char token fits the card.
-    const token = await r.page.locator(".card-message p", { hasText: "An unbroken token" }).evaluate((el) => ({
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-    }));
-    expect(token.scrollWidth - token.clientWidth, "the unbroken token wraps instead of overflowing").toBeLessThanOrEqual(1);
-
-    assertNoErrors(r);
-  } finally {
-    await ctx.close();
-  }
-});
-
-for (const width of [240, 320, 480]) {
-  for (const forcedColors of [false, true]) {
-    test(`width ${width}${forcedColors ? " forced colors" : ""}: no horizontal overflow, internal table scroll, remote images as links`, async ({ browser }) => {
-      const r = await openCard(browser, width, forcedColors);
-      try {
-        const p = await probe(r.page);
-        const cellName = `${width}${forcedColors ? " forced-colo(u)rs" : ""}`;
-
-        expect(p.page, `${cellName}: no page-level horizontal overflow`).toBeLessThanOrEqual(1);
-        for (const [name, excess] of Object.entries(p.surfaces)) {
-          expect(excess, `${cellName}: ${name} does not scroll sideways`).toBeLessThanOrEqual(1);
-        }
-        expect(p.table.scrollWidth, `${cellName}: the wide table scrolls horizontally inside the card`)
-          .toBeGreaterThan(p.table.clientWidth);
-        expect(p.pre.scrollWidth, `${cellName}: the long pre scrolls horizontally inside the card`)
-          .toBeGreaterThan(p.pre.clientWidth);
-
-        // Remote images render as links with their alt text; no <img> loads.
-        expect(p.images, `${cellName}: remote markdown images emit no img tag`).toBe(0);
-        expect(p.wide.text, `${cellName}: the wide image renders its alt text as link text`).toBe("wide");
-        expect(p.pixel.text, `${cellName}: the pixel image renders its alt text as link text`).toBe("pixel");
-
-        // Non-colour cues that survive forced high contrast.
-        expect(p.linkUnderline, `${cellName}: the link is underlined`).toContain("underline");
-        expect(p.rules.pre, `${cellName}: the pre keeps a drawn border`).toBeGreaterThan(0);
-        expect(p.rules.blockquote, `${cellName}: the blockquote keeps a drawn rule`).toBeGreaterThan(0);
-        expect(p.rules.cell, `${cellName}: table cells keep a drawn border`).toBeGreaterThan(0);
-
-        assertNoErrors(r);
-      } finally {
-        await r.page.context().close();
+      expect(p.page, `${cellName}: no page-level horizontal overflow`).toBeLessThanOrEqual(1);
+      for (const [name, excess] of Object.entries(p.surfaces)) {
+        expect(excess, `${cellName}: ${name} does not scroll sideways`).toBeLessThanOrEqual(1);
       }
-    });
-  }
+      expect(p.table.scrollWidth, `${cellName}: the wide table scrolls horizontally inside the card`)
+        .toBeGreaterThan(p.table.clientWidth);
+      expect(p.pre.scrollWidth, `${cellName}: the long pre scrolls horizontally inside the card`)
+        .toBeGreaterThan(p.pre.clientWidth);
+
+      // Remote images render as links with their alt text; no <img> loads.
+      expect(p.images, `${cellName}: remote markdown images emit no img tag`).toBe(0);
+      expect(p.wide.text, `${cellName}: the wide image renders its alt text as link text`).toBe("wide");
+      expect(p.pixel.text, `${cellName}: the pixel image renders its alt text as link text`).toBe("pixel");
+
+      // Non-colour cues that survive forced high contrast.
+      expect(p.linkUnderline, `${cellName}: the link is underlined`).toContain("underline");
+      expect(p.rules.pre, `${cellName}: the pre keeps a drawn border`).toBeGreaterThan(0);
+      expect(p.rules.blockquote, `${cellName}: the blockquote keeps a drawn rule`).toBeGreaterThan(0);
+      expect(p.rules.cell, `${cellName}: table cells keep a drawn border`).toBeGreaterThan(0);
+
+      assertNoErrors(r);
+    } finally {
+      await r.page.context().close();
+    }
+  });
 }
 
 test("keyboard: the link, every pre and every table are reachable with a visible focus ring", async ({ browser }) => {

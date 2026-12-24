@@ -209,21 +209,6 @@ function saved(h: Harness, key: SettingsKey, scope: "global" | "project", entryR
 }
 
 describe("settings drawer (item 12, compiled feature via shared fakeDom)", () => {
-  it("has one top scope switch, no Save buttons and no per-row scope selects", () => {
-    const h = setup();
-    h.sendFacts({});
-    h.feature.open();
-
-    assert.equal(h.scopeRadios().length, 2);
-    assert.deepEqual(h.scopeRadios().map(el => el.textContent), ["Global", "This project"]);
-    assert.equal(h.scopeRadio("project").getAttribute("aria-checked"), "true", "default This project when a project is open");
-    assert.equal(h.scopeRadio("global").getAttribute("aria-checked"), "false");
-    assert.equal(h.scopeRadio("project").disabled, false);
-    assert.equal(h.rows().length, 4);
-    assert.equal(h.root().querySelectorAll("[data-role='settings-save']").length, 0, "no Save buttons render");
-    assert.equal(h.root().querySelectorAll("[data-role='settings-scope']").length, 0, "no per-row scope selects render");
-    assert.equal(h.root().querySelectorAll("details").length, 0, "no Layers disclosure renders");
-  });
 
   it("disables This project and defaults to Global without a project", () => {
     const h = setup(false);

@@ -41,7 +41,8 @@ function activateHarness() {
       },
       fs: new Proxy({}, { get() { throw new Error("filesystem write/read APIs must not be used by this document adapter"); } }),
     },
-    languages: { setTextDocumentLanguage: async (doc: { languageId: string }, languageId: string) => { assert.equal(languageId, "typescript"); return doc; } },
+    CodeActionKind: { QuickFix: "quickfix" },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }), setTextDocumentLanguage: async (doc: { languageId: string }, languageId: string) => { assert.equal(languageId, "typescript"); return doc; } },
     env: { createTelemetryLogger: () => ({ logUsage() {}, logError() {} }) },
     window: {
       createOutputChannel: () => ({ appendLine() {}, dispose() {} }),

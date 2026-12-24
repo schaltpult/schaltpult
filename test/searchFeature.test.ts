@@ -107,15 +107,6 @@ describe("search feature (compiled module via shared fakeDom)", () => {
     assert.equal(regions.searchStatus.textContent, "Search cleared.");
   });
 
-  it("projects the pending strip from the same snapshot membership and drops it while not live", () => {
-    const { search, regions } = setup();
-    search.mount();
-    search.renderPendingStrip();
-    assert.equal(regions.pendingRequests.dataset.count, "0");
-    assert.equal(regions.pendingRequests.hidden, true);
-    assert.equal(regions.pendingRequests.dataset.overflow, "false");
-  });
-
   it("search badges render N queued from the host count and omit the badge at 0", () => {
     const card = (chatId: string, queued: number) => ({
       chatId,

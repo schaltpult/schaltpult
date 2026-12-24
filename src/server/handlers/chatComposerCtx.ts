@@ -14,6 +14,8 @@ import type { Log } from "../../util/log.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 import type { ModelFavoritesStore } from "../modelFavoritesStore.js";
+import type { SavedPrompts } from "../../chat/savedPrompts.js";
+import type { ProjectFilesIo } from "../../files/projectFiles.js";
 import type { ProjectEvents } from "../projectEvents.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { ProjectRuntime } from "../projectTypes.js";
@@ -27,6 +29,8 @@ export type ChatComposerHandlersCtx = {
     readonly projects: ProjectRuntimes;
     readonly modelFavorites?: ModelFavoritesStore;
     readonly projectEvents: ProjectEvents;
+    readonly filesIo?: ProjectFilesIo;
+    readonly savedPrompts?: SavedPrompts;
     readonly maxPromptFrameBytes?: number;
   };
   readonly ingress: UploadIngress;
@@ -34,7 +38,7 @@ export type ChatComposerHandlersCtx = {
   readonly post: (message: HostMessage) => void;
   readonly log: Log;
   publishRoots(): void;
-  readonly state: Pick<ConnectionState, "viewContext" | "context" | "lease" | "focusedChatId">;
+  readonly state: Pick<ConnectionState, "viewContext" | "context" | "lease" | "focusedChatId" | "rootsPresentation">;
   favoritesFor(runtime: ProjectRuntime, entry: ChatRegistryEntry): Record<string, readonly string[]>;
   /** This connection's tab identity (4C: per-tab delivery status keys). */
   readonly tabId: string;

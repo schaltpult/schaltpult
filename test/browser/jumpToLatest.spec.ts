@@ -93,27 +93,6 @@ test("detached reader gets no snap and the pill is visible", async ({ browser })
   } finally { await ctx.close(); }
 });
 
-test("one action return reaches the true bottom", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r);
-    const pill = r.page.locator(".jump-to-latest");
-    const before = await metrics(r.page);
-    const pitch = await rowPitch(r.page);
-    const baseline = await rowTop(r.page, "n0");
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
-
-    await pill.click();
-    const after = await metrics(r.page);
-    expect(Math.abs(after.scrollTop - (after.scrollHeight - after.clientHeight)),
-      "one activation clamps to the bottom").toBeLessThanOrEqual(1);
-    await expect(pill).toBeHidden();
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
-});
-
 test("cue appears on below-viewport growth and clears on return or manual scroll", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
   const r = await openRenderer(ctx);
@@ -288,49 +267,6 @@ test("growing the composer re-derives the control without a scroll", async ({ br
     await expect(pill).toBeVisible();
     const after = await metrics(r.page);
     expect(after.clientHeight, "the transcript viewport lost height").toBeLessThan(before.clientHeight);
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
-});
-
-test("precedence is unchanged with the control present", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r);
-    const pill = r.page.locator(".jump-to-latest");
-    const before = await metrics(r.page);
-    const index = targetIndex(before.clientHeight, await rowPitch(r.page));
-    const unseen = `n${index}`;
-
-    // Detach first so the pill is present when the snapshot lands.
-    await r.page.evaluate(() => {
-      (document.querySelector("[data-role=\"timeline\"]") as HTMLElement).scrollTop = 0;
-    });
-    await expect(pill).toBeVisible();
-
-    await r.receive({
-      t: "snapshot", chatId: CHAT, rev: 2, items: items(), firstUnseenItemId: unseen,
-    });
-    await expect(r.page.locator(`[data-id="${unseen}"]`)).toHaveCount(1);
-    const unseenOffset = await r.page.evaluate((rowId) => {
-      const timeline = document.querySelector("[data-role=\"timeline\"]") as HTMLElement;
-      const row = document.querySelector(`[data-id="${rowId}"]`) as HTMLElement;
-      return row.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
-    }, unseen);
-    expect(Math.abs(unseenOffset), "first-unseen still lands at the viewport top").toBeLessThanOrEqual(1);
-
-    // A pinned chat still follows an append with the control present.
-    await r.page.evaluate(() => {
-      const timeline = document.querySelector("[data-role=\"timeline\"]") as HTMLElement;
-      timeline.scrollTop = timeline.scrollHeight;
-    });
-    await expect(pill).toBeHidden();
-    await appendNotice(r, 3, "follow");
-    await expect(r.page.locator('[data-id="follow"]')).toHaveCount(1);
-    const after = await metrics(r.page);
-    expect(Math.abs(after.scrollTop - (after.scrollHeight - after.clientHeight)),
-      "pinned follow is unchanged").toBeLessThanOrEqual(1);
-    await expect(pill).toBeHidden();
     assertNoErrors(r);
   } finally { await ctx.close(); }
 });

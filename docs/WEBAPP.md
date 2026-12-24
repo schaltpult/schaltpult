@@ -3,6 +3,8 @@
 The standalone surface runs the **same** agent chats as the VS Code extension,
 served to a local browser over loopback HTTP + WebSocket. It is an additional
 delivery target — the native VSIX is unchanged and remains supported.
+The server↔client wire contract (HTTP routes, WebSocket frames, commands and
+their authority rules) is specified in `docs/WIRE-PROTOCOL.md`.
 
 **Run it sandboxed.** The server spawns real agent child processes under its
 user account and credentials. There are no per-user accounts; an optional
@@ -215,7 +217,9 @@ runtime.
 - `history.json`, `session-capabilities.json`, `session-options.json` and
   `session-commands.json` live in the same state root, keyed by project id; see
   **History** for what they hold, their caps and the 1 s write debounce.
-- `prompt-history.json` lives there too; see **Search earlier messages**.
+- `prompt-history.json` lives there too; see **Search earlier messages**. So do
+  `unsent.json`, see **Unsent messages over a restart**, and
+  `saved-prompts.json`; see **Files, quotes and saved prompts in a message**.
 - `model-favorites.json` lives in the same application state root and is
   `version: 1`: `records[{ projectId, agents{ agentName: { configId: string[] } } }]`,
   one record per saved project and one list per agent and config id. It is
@@ -452,6 +456,10 @@ listing or from local metadata, and never fabricates saved-session rows.
 agents, marked `Pinned`, in every client of the project. The pin belongs to the
 session: it is there again when the session is reopened.
 
+**Mark as unread** in the same menu puts a chat aside for later: it stays unread
+in every client, whatever else is read, until someone opens it or writes in it.
+The mark is kept while the server runs.
+
 ## Project files
 
 The shell's fourth region is a read-only browser for the selected project. It
@@ -603,11 +611,40 @@ VS Code and, as a menu entry, in the terminal client.
 - `Escape` or **Back to chat** returns to the transcript. The page also closes
   when the chat is presented again, for example after a reconnect.
 
+**Comments.** Click a line of a diff to comment on it; `Shift`+click extends the
+choice. With the keyboard: arrow keys, `Shift`+arrow keys, `Enter`. The comments
+stay with their lines while the agent goes on, also when the page is closed.
+**Put … comments into the message** adds all of them to the message box, each
+with file, line numbers and the lines themselves. Nothing is sent. Reloading
+the page discards comments that were not put into the message.
+
 ### Jump between your messages
 
 `Alt+Up` and `Alt+Down`, or the View menu, scroll to your previous and next
 message. On a Mac the keys keep their editing meaning while the message box has
 text. VS Code has the same keys.
+
+**Your messages in this chat** in the View menu, or `Alt+J`, lists all of them,
+newest first, with the first line and the position ("3 of 12"). Typing filters;
+choosing one scrolls to it and puts the focus on it. While you read further up,
+new text does not move the view. VS Code has the same list and key.
+
+### The line after a finished turn
+
+Below a finished turn one line says how long it took and how many tools it
+called: "4 min 12 s, 23 tool calls". A turn with text alone gets the line only
+from 30 seconds on. It names no changed files: commands and subagents change
+files that no tool reports, so a count would be wrong.
+
+The server measures the time from sending the prompt to the end of the turn;
+waiting for your answer counts. Turns under one second, turns the agent began
+by itself and history loaded from the agent have no time. A subagent's
+transcript has no such lines.
+
+### Keyboard shortcuts
+
+`?` outside of text fields, **Keyboard shortcuts** in the header's More menu,
+or the command palette shows all keys of the web app.
 
 ### Search earlier messages
 
@@ -621,6 +658,32 @@ project: the newest 300, each text once, none longer than 10,000 characters.
 They can contain secrets. The setting `promptHistory` (`save` by default, or
 `off`) turns saving off, and `off` also removes what is saved. Forgetting the
 project and the reset remove it as well. Attachments are not kept.
+
+### Files, quotes and saved prompts in a message
+
+- **Files.** `@` in the message box offers the files and directories of the
+  chat's working directory; `Enter` or `Tab` takes one, and a directory goes on
+  inside. The message holds the text `@path`; no file is attached. Names with a
+  space are not offered.
+- **Quote.** Select text in the transcript and choose **Quote in message**.
+- **Saved prompts** in the View menu, or in the command palette, keeps texts
+  under a name, for every project. Choosing one adds it to the message; the
+  current message can be saved there. The server keeps at most 200 in
+  `saved-prompts.json` in the state root. Unlike earlier messages they are saved
+  only when you ask for it. The reset removes them.
+
+### Context window notice
+
+From 80 % on, a notice above the message box says how full the context window
+is, where the agent reports it. It offers a new chat, and the agent's own
+`/compact` or `/compress` when it advertises one; that needs an empty message
+box. A dismissed notice returns only after the use has fallen below 60 %.
+
+### New since your last view
+
+The line where unseen text begins says what came: answers, changed files, failed
+tools and waiting questions. The files lead to **Review changes**, the questions
+to the first open one.
 
 ### Save as Markdown
 
@@ -787,7 +850,8 @@ creates no context and never affects the source tab.
 - **Retained work stays with its tab.** The retained stopped-work record is tied
   to the tab context that created it: it is not duplicated, and it survives a
   refresh or a disconnect-and-return within one server runtime. It never
-  survives a full server restart.
+  survives a full server restart. (Drafts of open chats do; see **Unsent
+  messages over a restart**.)
 
 ## Reconnect, resume and receipts
 
@@ -979,8 +1043,49 @@ transient disconnect for as long as one server runtime serves the project.
   clear scoped to the presented chat emits nothing when nothing is still
   queued; the cleared count and announcement count only queued rows, never the
   handoff row or next rows.
-- The queue lives for the server runtime only. It is rehydrated silently on
-  resume; it does not survive a full server restart.
+- The queue is rehydrated silently on resume. After a full server restart its
+  texts come back paused; see **Unsent messages over a restart**.
+
+### Send later
+
+The clock button beside Send asks for a time: in some minutes or hours, or a time
+of today or tomorrow. The message becomes a row under **Scheduled** in the queue
+area, with its local time, **Send now**, **Edit** (text and time) and remove.
+
+- The browser sends an absolute instant; the server's clock decides when it has
+  come (checked at least every 30 s, so a clock change counts too).
+- A scheduled row does not hold up queued rows and is not in the queued count.
+  When due it is sent to an idle chat as a normal prompt. In a busy chat it joins
+  the back of the queue, and in a paused queue it stays paused.
+- The server must keep running and the chat must stay open; the form says so.
+  Stopping or closing the chat discards scheduled rows and counts them with the
+  queued ones in the confirmation. Clear all and Discard leave them alone.
+- More than 15 minutes late, for example because the computer slept: the row is
+  held and says that the time has passed. **Send now** or a new time ends that.
+- **Send now** goes past a paused queue. In a busy chat the message is the next
+  row on ACP v2 and a queued row on v1.
+
+### Unsent messages over a restart
+
+The server saves the texts of drafts and of queued, next and scheduled rows in
+`unsent.json` in the state root (mode `0600`), per project, for the agent, the
+directory and the session. Nothing is sent and no agent starts by itself.
+
+- Opening the session again puts the draft into the message box, never over a
+  text that is there. The queue comes back paused with **Send queued** and
+  **Discard**; scheduled rows show their time and are held.
+- Of the drafts of several tabs, the newest that is not empty comes back.
+- Texts of a chat that never got a session are offered in the next new chat of
+  the same agent and directory.
+- Attachments are not saved. A row says how many are missing. A row that had
+  only attachments does not come back, and a draft does not mention its files.
+- A text is removed from the file before the agent gets it, so a crash never
+  sends one twice. Sending, discarding, closing the chat, forgetting the session
+  or the project, and the reset remove it too.
+- Writes are debounced by 1 s; a graceful shutdown saves the rest. A crash can
+  lose the last second.
+- The texts can contain secrets. The setting `keepUnsent` (`save` by default, or
+  `off`) turns this off, and `off` also removes what is saved.
 
 ### Failed to send
 
@@ -1056,10 +1161,10 @@ transient disconnect for as long as one server runtime serves the project.
 - Locally buffered text that never reached the host is not persisted across a
   page reload, and the UI never claims it was saved. Only the opaque resume
   token and pending action ids live in `sessionStorage`.
-- There is no server-restart transcript, draft or upload-byte recovery: a
+- There is no server-restart transcript or upload-byte recovery: a
   restart rejects stale runtime, action and upload-handle references and lands
   on the welcome/recents surface.
-- The shared queue and `Failed to send` work do not survive a server restart, and
+- `Failed to send` work does not survive a server restart, and
   there is no cross-chat failed-work inbox: failed work is reachable only from
   tabs bound to its own chat for the runtime's lifetime.
 - Evidence is Linux/Chromium headless only. These results do not establish
@@ -1394,7 +1499,7 @@ they are, further pages included.
 
 ### What a restart restores
 
-The server keeps five versioned (`version: 1`) documents under the application
+The server keeps these versioned (`version: 1`) documents under the application
 state root, each keyed by project id and never written inside a project
 repository:
 
@@ -1405,6 +1510,9 @@ repository:
 | `session-options.json` | The last session options snapshot per agent | one record per agent |
 | `session-commands.json` | Each agent's last advertised slash commands | one record per agent |
 | `prompt-history.json` | Texts of sent messages, unless `promptHistory` is `off` | 300 per project, 10,000 characters each |
+| `unsent.json` | Texts of drafts and waiting messages, unless `keepUnsent` is `off` | 100 entries and 1,000,000 characters per project |
+| `saved-prompts.json` | Prompts the user saved under a name, for all projects | 200, 100,000 characters each |
+| `permission-rules.json` | "Always allow" rules: project, agent definition fingerprint, directory, and the command with its raw input fields | 500, 4,000 characters of raw input each |
 
 History writes are debounced by 1 s (trailing); every document is written by one
 in-process FIFO through a same-directory temp file, `fsync` and atomic rename.
@@ -1414,7 +1522,9 @@ have closed; an abrupt kill can lose at most the last
 second of history metadata. A malformed or unsupported-version document is an
 explicit error with no write path. No transcript, answer, environment value,
 token or operation id is ever stored in them, and message texts only in
-`prompt-history.json`.
+`prompt-history.json`, `unsent.json` and `saved-prompts.json`. The exception is a
+rule in `permission-rules.json`: it keeps the command as the card showed it, with
+any environment values the agent put into the request.
 
 After a restart the tree restores history metadata, session capabilities,
 session options, slash commands and the durable discovery consent, every agent
@@ -1548,7 +1658,7 @@ and from a live chat. It groups the behavioral keys under **Permissions**,
 **Conversation** and **Logging**, named exactly as their VS Code counterparts
 minus the `schaltpult.` prefix: `autoApprovePermissions` (`ask` | `allowAll`,
 shipped default `ask`), `busySendMode` (`queue` | `sendNow`, shipped default
-`queue`), `promptHistory` (`save` | `off`, shipped default `save`),
+`queue`), `promptHistory` and `keepUnsent` (`save` | `off`, shipped default `save`),
 `inactivityWarningSeconds` (numeric seconds, shipped default `300`)
 and `logLevel` (`error` | `warn` | `info` | `debug`, shipped default `info`).
 It does not manage agent definitions; those live in the dedicated **Agent
@@ -1624,6 +1734,35 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   and the settled-card provenance names the durable layer
   (`Auto-approval enabled by Settings (global)` / `(this project)`); the toggle
   alone names `This conversation`.
+- **Always-allow rules (D-76, D-77).** Between "ask" and "allow all": a
+  permission card offers **Always allow…** when the request can have a rule. It
+  first shows in full what the rule covers; **Save rule and allow** then allows
+  this request and saves the rule. There are two kinds:
+  - *Read and search in this project*: the request's kind is read or search, it
+    names at least one file, and every file exists and is, with symlinks
+    followed, inside the chat's directory. A path in the raw input that leads
+    outside, or that is not certain (`..`, `~`, a variable, a link that leads
+    nowhere), asks. Paths, patterns and line numbers may differ from request to
+    request; every other raw input field has to be equal.
+  - *This exact command*: the request's kind is execute and the raw input names
+    one command, as text or as a list. The command, the working directory, the
+    tool name and every other raw input field have to be equal. There are no
+    prefixes and no wildcards, and nothing is trimmed.
+
+  Only the raw input fields `description` and `timeout` are ignored. Titles and
+  descriptions never count. A rule belongs to one project and to one agent
+  definition: its name, command, arguments and environment. It answers with the
+  agent's one "allow once" option, never with a lasting permission, and asks when
+  there is none. The settled card says **Allowed by your rule** and names it.
+  Subagents follow the same rules, with their own working directory. **Settings**
+  lists the open project's rules under **Always allowed**, each with **Remove**,
+  which counts from the next request. A list that cannot be read means no rules,
+  and Settings says so.
+
+  *What a rule is not:* a sandbox. The kind, the command and the files are what
+  the agent reports. The agent runs as you and could report something else, and
+  what a command does can change while its text stays the same: `npm test` runs
+  whatever `package.json` says. Rules save clicks.
 - **Temporary root-chat override.** The **Auto-approve in this chat** toggle
   emits an authority-validated intent. The fact lives once on the owning root
   chat aggregate: every tab of that chat mirrors it, descendant sessions
@@ -1915,6 +2054,13 @@ title when an agent finishes, fails or needs an answer while
 the page is not in front. A click opens the chat. Browsers offer notifications
 only on localhost or over HTTPS.
 
+**Play a sound for the same news** is a switch of its own. It needs no
+permission and works on a plain-HTTP address, where browsers offer no
+notifications. A browser plays it only after a click or key in the page.
+
+The title of the page begins with the number of waiting questions, as in
+`(2) Schaltpult`, so a tab in the background shows them.
+
 The notifications cover the chats of all projects. With more than one project
 the text names the project, and a click switches to it if needed. Several tabs
 show one notification for the same event. A project that appears for the first
@@ -1946,7 +2092,8 @@ bell and the pane are right afterwards.
 - **Command palette.** `Ctrl+K` / `⌘K`, or the header's search icon, opens it.
   Sources: saved projects (opens the project), open conversations (activates the
   chat), "New conversation with <agent>" (launcher preselected), the Files,
-  Projects, Settings, Agent management and Diagnostics panels, every theme and
+  Projects, Settings, Agent management and Diagnostics panels, Keyboard
+  shortcuts, every theme and
   Theme: System. Typing filters by subsequence match with the matched characters
   marked; `↑`/`↓`
   move, `Enter` runs the active entry, `Escape` closes and restores focus.

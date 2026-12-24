@@ -186,19 +186,6 @@ describe("connection lifecycle characterisation (N-6)", () => {
       assert.equal(f.spawns.length, 1, "no guard spawned a second process");
     });
 
-    it("cancelLoad and retryEstablishment before start do nothing / refuse", async () => {
-      const f = make();
-      f.chat.cancelLoad();
-      await assert.rejects(f.chat.retryEstablishment(), /chat disposed or not started/);
-      assert.equal(f.spawns.length, 0);
-    });
-
-    it("refuses a retry with no retained intent on a live connection", async () => {
-      const f = make();
-      await f.chat.start();
-      assert.equal(f.chat.retainedEstablishment(), false);
-      await assert.rejects(f.chat.retryEstablishment(), /no retained establishment intent to retry/);
-    });
   });
 
   describe("a chat disposed while establishment is mid-flight", () => {

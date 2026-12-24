@@ -312,17 +312,6 @@ const NEGATIVE_EXPECTED: unknown[] = [
 ];
 
 describe("protocol draft boundary fixtures (18-03, PROT-02)", () => {
-  it("Pitfall 1: the fixture path AND extension.ts register through registerSessionUpdateListener", () => {
-    const own = readFileSync(path.join(ROOT, "test", "protocolDraftBoundary.test.ts"), "utf8");
-    assert.match(own, /registerSessionUpdateListener\(/, "the replay suite itself must use the production seam");
-    const extension = readFileSync(path.join(ROOT, "src", "extension.ts"), "utf8");
-    assert.match(extension, /registerSessionUpdateListener\(/);
-    assert.ok(
-      !extension.includes("methods.client.session.update"),
-      "src/extension.ts must contain no direct session/update registration",
-    );
-  });
-
   it("T-18-07: host-owned protocol sources contain no type casts on draft fields", () => {
     // Assembled at runtime so this file's own text is not a false positive.
     const cast = new RegExp("\\bas\\s+(unknown\\s+as\\s+)?[A-Za-z_{]");

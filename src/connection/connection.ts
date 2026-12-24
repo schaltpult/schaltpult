@@ -11,6 +11,7 @@ import {
   type InitializeRequest,
   type RequestPermissionResponse,
 } from "@agentclientprotocol/sdk/unstable";
+import { factsOfV1Request } from "./rawPermissionRequests.js";
 import { requestInitialize } from "../protocol/v1/initializeRpc.js";
 import { createElicitationRequest } from "../protocol/elicitationRequest.js";
 import { trackPermissionRequest } from "../protocol/permissionRequest.js";
@@ -153,6 +154,8 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
   app: T,
   hooks: AgentRequestPort,
   events: AgentRequestEvents = {},
+  /** The unparsed params of a permission request; absent: no rule applies. */
+  rawRequest?: (requestId: unknown) => unknown,
 ): T {
   return app
     .onRequest(methods.client.session.requestPermission, (ctx) =>
@@ -161,6 +164,7 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
         const child = requestChildOf(scope, isObject(ctx.params) ? ctx.params.sessionId : undefined);
         const params: Record<string, unknown> = isObject(ctx.params) ? ctx.params : {};
         const toolCall = isObject(params.toolCall) ? params.toolCall : {};
+        const facts = factsOfV1Request(rawRequest?.(ctx.requestId));
         try {
           hooks.registerInteraction({
             kind: "permission",
@@ -172,6 +176,7 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
             rawInput: stringifyRawInput(toolCall.rawInput),
             locations: parsePermissionLocations(toolCall.locations),
             options: parsePermissionOptions(params.options),
+            ...(facts !== undefined ? { facts } : {}),
           });
         } catch (error) {
           // THIS card failed construction — settle exactly

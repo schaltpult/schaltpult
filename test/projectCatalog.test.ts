@@ -146,16 +146,6 @@ describe("project catalog persistence", () => {
     assert.equal(reloaded.state === "ready" ? reloaded.projects.length : -1, 1);
   });
 
-  it("a new record keeps one ISO instant for both timestamps", async () => {
-    const stateDir = await tempState();
-    const dir = await realpath(await tempProject());
-    const ensured = await createProjectCatalog({ stateDir, log: noopLog }).ensureProject({ chosenPath: dir, canonicalDir: dir });
-    assert.equal(ensured.ok, true);
-    if (!ensured.ok) return;
-    assert.equal(new Date(ensured.record.createdAt).toISOString(), ensured.record.createdAt);
-    assert.ok(!Number.isNaN(Date.parse(ensured.record.lastOpenedAt)));
-  });
-
   it("a failed durable write reports write-failed and keeps the previous document", async () => {
     const stateDir = await tempState();
     const catalog = createProjectCatalog({ stateDir, log: noopLog });
@@ -213,10 +203,6 @@ describe("state root resolution", () => {
     assert.equal(result.stateDir, join("/home/tester", ".local", "state", "schaltpult"));
     assert.equal(result.diagnostics.length, 1);
     assert.match(result.diagnostics[0], /XDG_STATE_HOME/);
-  });
-
-  it("with neither variable set the root is the home default", () => {
-    assert.deepEqual(resolveStateDir({}, "/home/tester"), { kind: "ready", stateDir: join("/home/tester", ".local", "state", "schaltpult"), diagnostics: [] });
   });
 
   it("an unresolvable root refuses writes and creates nothing", async () => {

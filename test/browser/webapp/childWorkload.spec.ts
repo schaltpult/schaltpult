@@ -16,10 +16,11 @@ const CHILDREN = 10;
 const ITEMS = 500;
 const SWITCHES = 10;
 // Load-tolerant ceiling: this spec shares the machine with the 4-worker webapp
-// suite (and often a parallel mocha run), where the p95 measured 551 to 2,558 ms
-// on unchanged code. The strict 500 ms switch-paint budget is enforced by
+// suite. With ten switches the p95 is the slowest one: the switch away from the
+// child that is streaming, 460 to 586 ms on an idle machine. A value near the
+// ceiling means that streaming blocks the page again. The strict 500 ms switch-paint budget is enforced by
 // test/browser/soakBudgets.spec.ts, which runs alone on one worker.
-const P95_BUDGET_MS = 3000;
+const P95_BUDGET_MS = 1500;
 
 type WireFrame = { command?: string; [key: string]: unknown };
 

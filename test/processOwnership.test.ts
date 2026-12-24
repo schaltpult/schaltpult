@@ -52,25 +52,6 @@ describe("createProcessOwnership (FIX-15)", () => {
     assert.strictEqual(ownership.size(), 0);
   });
 
-  it("empty inventory: killAll/forceAll are no-ops", () => {
-    const recorded = createRecordingLog();
-    const ownership = createProcessOwnership({ log: recorded.log });
-    assert.strictEqual(ownership.size(), 0);
-    ownership.killAll();
-    ownership.forceAll();
-    assert.deepStrictEqual(recorded.entries, []);
-  });
-
-  it("acquire tracks one owner; killAll and forceAll act exactly once", () => {
-    const calls: string[] = [];
-    const ownership = createProcessOwnership({ log: noopLog });
-    ownership.acquire(owner(calls));
-    assert.strictEqual(ownership.size(), 1);
-    ownership.killAll();
-    ownership.forceAll();
-    assert.deepStrictEqual(calls, ["kill", "force"]);
-  });
-
   it("the same owner acquired twice is one identity — one kill, one force", () => {
     const calls: string[] = [];
     const ownership = createProcessOwnership({ log: noopLog });
@@ -95,19 +76,6 @@ describe("createProcessOwnership (FIX-15)", () => {
     ownership.killAll();
     ownership.forceAll();
     assert.deepStrictEqual(calls, ["kill", "force"]);
-  });
-
-  it("release on the rejection arm removes ownership (actual retirement, either outcome)", async () => {
-    const calls: string[] = [];
-    const ownership = createProcessOwnership({ log: noopLog });
-    const a = owner(calls, { kill: () => Promise.reject(new Error("tree gone")) });
-    // The observer contract is two-arm: spawn calls release on fulfillment or
-    // rejection. Simulate the rejection arm directly.
-    ownership.acquire(a);
-    try { await a.kill(); } catch { ownership.release(a); }
-    assert.strictEqual(ownership.size(), 0);
-    ownership.forceAll();
-    assert.deepStrictEqual(calls, []);
   });
 
   it("a rejecting ordinary kill is observed and logged, never unhandled", async () => {

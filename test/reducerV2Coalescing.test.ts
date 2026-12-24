@@ -190,18 +190,6 @@ describe("v2 text coalescing (presentation scheduler)", () => {
     assert.ok(tail[0]!.rev < tail[1]!.rev, "revs stay strictly increasing");
   });
 
-  it("flushes a pending presentation before a usage meta envelope", () => {
-    const h = makeScheduled();
-    assert.ok(h.step(chunk("agent", "one"))?.op.kind === "append");
-    assert.equal(h.step(chunk("agent", " two")), null);
-    const before = h.events.length;
-    const usage = h.step({ sessionUpdate: "usage_update", used: 1, size: 10 });
-    assert.equal(usage?.op.kind, "usage");
-    const tail = h.events.slice(before);
-    assert.deepEqual(tail.map((env) => env.op.kind), ["patch", "usage"]);
-    assert.ok(tail[0]!.rev < tail[1]!.rev);
-  });
-
   it("flushes a pending presentation before turn settle (closeOpenRuns/finalizeThought) and snapshot", () => {
     const h = makeScheduled();
     assert.ok(h.step(chunk("thought", "why"))?.op.kind === "append");

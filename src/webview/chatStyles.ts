@@ -318,7 +318,45 @@ export const CHAT_TRANSCRIPT_RULES = `
     .prompt-row:hover, .prompt-row[aria-selected="true"] { background: var(--ui-hover); }
     .prompt-row[aria-selected="true"] { box-shadow: inset 2px 0 var(--ui-focus); }
     .prompt-row-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .prompt-row-line { -webkit-line-clamp: 1; }
     .prompt-row-about { color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+    .saved-prompt-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-md); padding: var(--ui-space-md) var(--ui-space-lg) 0; }
+    .saved-prompt-form > .prompt-search-input { flex: 1; min-width: 10em; margin: 0; }
+    .saved-prompt-form > .review-note { flex-basis: 100%; margin: 0; }
+    .saved-prompt-form > .review-note:empty { display: none; }
+    .saved-prompt-head { display: flex; align-items: center; gap: var(--ui-space-md); }
+    .saved-prompt-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+    .saved-prompt-remove { flex: none; font-size: var(--ui-text-xs); }
+    .quote-button { position: absolute; z-index: 1; box-shadow: var(--ui-elevation-raised); font-size: var(--ui-text-compact); }
+    .quote-button[hidden], .context-notice[hidden], .context-notice [hidden], .review-insert[hidden] { display: none; }
+    .context-notice {
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-md);
+      margin-block-end: var(--ui-space-md); padding: var(--ui-space-sm) var(--ui-space-md);
+      border: 1px solid var(--ui-border); border-radius: var(--ui-radius-card);
+      background: var(--ui-surface-widget); color: var(--ui-text); font-size: var(--ui-text-compact);
+    }
+    .context-notice-text { flex: 1; min-width: 14em; margin: 0; }
+    .review-insert { flex: none; font-size: var(--ui-text-compact); }
+    .review-problem { padding: var(--ui-space-sm) var(--ui-space-lg) 0; }
+    .review-panel .diff-line { cursor: pointer; }
+    .review-panel .diff-line:hover { box-shadow: inset 2px 0 var(--ui-border-strong); }
+    .review-panel .diff-line[data-selected] { box-shadow: inset 3px 0 var(--ui-focus); }
+    .review-panel .diff-unified:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
+    /* Between the lines of a diff, which keep their blanks and scroll sideways. */
+    .review-comment {
+      position: sticky; inset-inline-start: 0; box-sizing: border-box; max-width: 40em;
+      margin: var(--ui-space-sm) 0; padding: var(--ui-space-sm) var(--ui-space-md);
+      border: 1px solid var(--ui-border-strong); border-radius: var(--ui-radius-md);
+      background: var(--ui-surface-widget); color: var(--ui-text);
+      font-family: var(--ui-font-ui); font-size: var(--ui-text-compact); white-space: normal;
+    }
+    .review-comment:not(.review-comment-form) { display: flex; align-items: center; gap: var(--ui-space-md); }
+    .review-comment-text { flex: 1; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .review-comment textarea {
+      box-sizing: border-box; width: 100%; min-height: 4.5em; padding: var(--ui-space-sm); resize: vertical;
+      border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); background: var(--ui-surface-panel); color: var(--ui-text); font: inherit;
+    }
+    .review-comment-actions { display: flex; gap: var(--ui-space-md); margin-block-start: var(--ui-space-sm); }
     .review-title { margin: 0; font-size: var(--ui-text-sm); font-weight: 600; }
     .review-summary { flex: 1; color: var(--ui-text-muted); font-size: var(--ui-text-compact); }
     .review-back { flex: none; font-size: var(--ui-text-compact); }
@@ -546,6 +584,13 @@ export const CHAT_TRANSCRIPT_RULES = `
       color: var(--ui-accent-text);
       font-weight: 500;
     }
+
+    .chat-unseen-marker .marker-link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+    .chat-unseen-marker .marker-link:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 1px; }
+
+    /* The line after a finished turn. */
+    [data-role="timeline"] > .turn-receipt { margin-block: var(--ui-space-sm); color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+    [data-role="timeline"] > .turn-receipt + .row { margin-block-start: var(--ui-space-md); }
 
     /* 3d.7/3d.8: prose beats, one card per code block, and the Copy chrome. */
     .md { line-height: 1.6; }
@@ -981,6 +1026,7 @@ export const CHAT_COMPOSER_RULES = `
       padding: 0;
     }
     .composer .composer-actions > .composer-pending-chip { order: 2; align-self: center; min-height: 32px; }
+    .composer .composer-actions > .composer-later { order: 2; align-self: center; min-height: 32px; min-width: 32px; }
     .composer .composer-actions > .composer-send-now { order: 2; align-self: center; min-height: 32px; }
     .composer .composer-actions > [data-role="composer-btn"] {
       order: 3;
@@ -1007,7 +1053,7 @@ export const CHAT_COMPOSER_RULES = `
     }
 
     /* R2-4 (F14): the slash list is a card in the composer's column. */
-    [data-role="slash-popup"] {
+    :is([data-role="slash-popup"], [data-role="file-popup"]) {
       margin-block-end: var(--ui-space-md);
       padding: var(--ui-space-xs);
       border: 1px solid var(--ui-border-strong);
@@ -1016,18 +1062,18 @@ export const CHAT_COMPOSER_RULES = `
       box-shadow: var(--ui-elevation-raised);
       max-height: 240px;
     }
-    [data-role="slash-popup"] .slash-opt {
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt {
       gap: var(--ui-space-md);
       min-height: 28px;
       padding: var(--ui-space-xs) var(--ui-space-md);
       border-radius: var(--ui-radius-control);
     }
-    [data-role="slash-popup"] .slash-opt:hover { background: var(--ui-surface-sunken); }
-    [data-role="slash-popup"] .slash-opt.active {
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt:hover { background: var(--ui-surface-sunken); }
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt.active {
       background: var(--ui-selected);
       color: var(--ui-text-selected);
     }
-    [data-role="slash-popup"] .slash-empty {
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-empty {
       padding: var(--ui-space-md);
       color: var(--ui-text-muted);
       font-size: var(--ui-text-compact);
@@ -1055,7 +1101,7 @@ export const CHAT_COMPOSER_RULES = `
       .composer,
       .composer [data-role="status-bar"] :is(.model-picker-input, [data-role="options-opener"], [data-role="ctx-footer"]),
       .composer-key-hint .acp-kbd,
-      [data-role="slash-popup"] { border-color: CanvasText;
+      :is([data-role="slash-popup"], [data-role="file-popup"]) { border-color: CanvasText;
         forced-color-adjust: auto; }
       .composer:focus-within {
         outline: 2px solid Highlight;
@@ -1068,7 +1114,7 @@ export const CHAT_COMPOSER_RULES = `
         color: GrayText;
         forced-color-adjust: auto;
       }
-      [data-role="slash-popup"] .slash-opt.active {
+      :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt.active {
         background: Highlight;
         color: HighlightText;
         forced-color-adjust: auto;

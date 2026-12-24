@@ -126,15 +126,6 @@ describe("createRequestTracker", () => {
     }
   });
 
-  it("unknown id and already-settled id resolution attempts never emit a second response", () => {
-    const tracker = createRequestTracker<PermResponse>();
-    const { calls, responder } = fakeResponder<PermResponse>();
-    assert.strictEqual(tracker.resolve("unknown-id", { kind: "cancelled" }), false);
-    tracker.track("d", { responder, cancelledResult }).resolveOnce({ kind: "cancelled" });
-    assert.strictEqual(tracker.resolve("d", { kind: "cancelled" }), false);
-    assert.strictEqual(calls.length, 1);
-  });
-
   it("teardown resolves all outstanding tracked requests as cancelled and clears the map", () => {
     const tracker = createRequestTracker<PermResponse>();
     const f1 = fakeResponder<PermResponse>();

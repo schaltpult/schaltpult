@@ -375,6 +375,8 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
       }
     },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       isTrusted: opts.trusted !== false,
       get workspaceFolders() {

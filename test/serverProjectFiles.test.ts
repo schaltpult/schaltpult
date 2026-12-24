@@ -13,7 +13,7 @@ import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
 import { createRuntimeAuthorization } from "../src/server/auth.js";
 import { createViewChannel } from "../src/server/channel.js";
 import { resolveStoredLocation } from "../src/server/handlers/filesCaptured.js";
-import type { ProjectFilesIo } from "../src/server/projectFiles.js";
+import type { ProjectFilesIo } from "../src/files/projectFiles.js";
 import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import { createProjectEvents } from "../src/server/projectEvents.js";
 import { createProjectRuntimes } from "../src/server/projects.js";

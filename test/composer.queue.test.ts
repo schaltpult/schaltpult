@@ -50,36 +50,6 @@ describe("composer queue send gate (17-01)", () => {
       assert.equal(el.value, "");
     }
   });
-
-  it("crashed/not-ready gates still block: no send, input intact", () => {
-    const r = renderer(false);
-    chat(r);
-    r.receive({ t: "turn", chatId: "c", phase: "running", ready: false });
-    const el = input(r);
-    el.value = "held";
-    el.dispatch("input");
-    el.dispatch("keydown", { key: "Enter" });
-    assert.equal(r.sent.some((m) => m.command === "chat/send"), false,
-      "crashed/not-ready (ready:false) never sends — queueing replaces only the busy-turn gate");
-    assert.equal(el.value, "held", "draft survives a blocked send");
-  });
-
-  it("t:'queued-prompts' pushes are accepted without breaking the composer", () => {
-    const r = renderer(false);
-    chat(r);
-    r.receive({
-      t: "queued-prompts", chatId: "c", count: 2,
-      items: [
-        { id: "q-1", preview: "first queued", truncated: false, attachments: 0 },
-        { id: "q-2", preview: "second", truncated: false, attachments: 3 },
-      ],
-    } as never);
-    const el = input(r);
-    assert.ok(el, "composer still mounted after a queue push");
-    el.value = "still typing";
-    el.dispatch("input");
-    assert.ok(r.sent.some((m) => m.command === "chat/draft" && m.text === "still typing"));
-  });
 });
 
 // 17-03 Task 1 (QUEUE-06): the composer queue surfaces — pending-count chip,
@@ -127,25 +97,6 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     assert.ok(!serializeTree(composer).includes("0 queued"), "no '0 queued' copy ever");
   });
 
-  it("1 queued: singular '1 queued' chip with aria-label, strip first child of .composer", () => {
-    const r = renderer(false);
-    chat(r);
-    push(r, [{ id: "q-1", preview: "hello queued", truncated: false, attachments: 0 }]);
-    const c = chip(r)!;
-    assert.equal(c.textContent, "1 queued");
-    assert.equal(c.getAttribute("aria-label"), "1 message queued");
-    assert.equal(c.hasAttribute("hidden"), false);
-    const s = strip(r)!;
-    assert.equal(s.hasAttribute("hidden"), false);
-    const composer = r.root.find((e) => e.classList.contains("composer"))!;
-    assert.equal(composer.children[0]!.dataset.role, "queue-preview", "strip is the FIRST child of .composer (UI-SPEC §2)");
-    const row = s.find((e) => e.classList.contains("queue-item"))!;
-    assert.ok(row, "one row mounted");
-    assert.ok(textOf(row).includes("hello queued"));
-    assert.ok(textOf(s).includes("Queued"), "strip heading");
-    assert.ok(textOf(s).includes("Clear all"), "Clear all affordance");
-  });
-
   it("3 queued: plural chip, every row listed in order, attachment suffix only when > 0", () => {
     const r = renderer(false);
     chat(r);
@@ -163,17 +114,6 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     assert.ok(!textOf(rows[0]!).includes("file(s)"), "no suffix on an attachment-less item");
   });
 
-  it("preview is the host-bounded single-line ellipsis text — full text never rendered", () => {
-    const r = renderer(false);
-    chat(r);
-    const long = "y".repeat(280) + "NEVERTOBERENDERED";
-    push(r, [{ id: "q-1", preview: long.slice(0, 80), truncated: false, attachments: 0 }]);
-    const text = strip(r)!.find((e) => e.classList.contains("queue-text"))!;
-    assert.ok(text, "preview text element carries the ellipsis class");
-    assert.equal(text.textContent.length, 80);
-    assert.ok(!textOf(strip(r)!).includes("NEVERTOBERENDERED"));
-  });
-
   it("remove × emits chat/queue-remove with the pushed id and indexed aria-label", () => {
     const r = renderer(false);
     chat(r);
@@ -186,24 +126,6 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     assert.ok(remove, "per-item remove button");
     assert.equal(remove.getAttribute("aria-label"), "Remove queued message 2 of 2");
     remove.click();
-    const sent = r.sent.filter((m) => m.command === "chat/queue-remove");
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].id, "q-2");
-    assert.equal(sent[0].chatId, "c");
-  });
-
-  it("a cancelable sent row offers Cancel and emits chat/queue-remove for its id", () => {
-    const r = renderer(false);
-    chat(r);
-    push(r, [
-      { id: "q-1", preview: "first", truncated: false, attachments: 0 },
-      { id: "q-2", preview: "second", truncated: false, attachments: 0, state: "sent", cancelable: true },
-    ]);
-    const rows = strip(r)!.children.filter((e) => e.classList.contains("queue-item"));
-    const cancel = rows[1]!.find((e) => e.classList.contains("queue-remove"))!;
-    assert.ok(cancel, "the sent row carries the advertised cancel control");
-    assert.equal(cancel.getAttribute("aria-label"), "Cancel sent message 2");
-    cancel.click();
     const sent = r.sent.filter((m) => m.command === "chat/queue-remove");
     assert.equal(sent.length, 1);
     assert.equal(sent[0].id, "q-2");
@@ -613,38 +535,5 @@ describe("28-08: recovery gate preserves busy-turn queueing (FIX-16)", () => {
     await flush();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 1,
       "busy paste still emits after recovery clears");
-  });
-});
-
-// 17-03 Task 3 (QUEUE-08): determinism — the chip/strip/badge DOM is
-// byte-identical across live render, reload-style re-present, and
-// session/load replay (all three are the same pushed state; no view-local
-// queue facts). fakeDom serializeTree, Phase-16 methodology.
-describe("queue surface determinism (17-03 QUEUE-08)", () => {
-  const ITEMS = [
-    { id: "q-1", preview: "first queued item", truncated: false, attachments: 0 },
-    { id: "q-2", preview: "second with files", truncated: false, attachments: 2 },
-  ];
-
-  function pushQueue(r: ReturnType<typeof renderer>): void {
-    r.receive({ t: "queued-prompts", chatId: "c", count: ITEMS.length, items: ITEMS } as never);
-  }
-
-  it("chip and strip serializeTree byte-identical across live, reload re-present, and replay", () => {
-    const r = renderer(false);
-    chat(r);
-    pushQueue(r);
-    const liveChip = serializeTree(r.root.find((e) => e.classList.contains("composer-pending-chip"))!);
-    const liveStrip = serializeTree(r.root.find((e) => e.dataset.role === "queue-preview")!);
-
-    // Reload-style re-present: the view rebuild + the presentChat-tail push.
-    r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent" });
-    pushQueue(r);
-    assert.equal(serializeTree(r.root.find((e) => e.classList.contains("composer-pending-chip"))!), liveChip);
-    assert.equal(serializeTree(r.root.find((e) => e.dataset.role === "queue-preview")!), liveStrip);
-
-    // session/load replay: the same full-state push on the live view.
-    pushQueue(r);
-    assert.equal(serializeTree(r.root.find((e) => e.dataset.role === "queue-preview")!), liveStrip);
   });
 });

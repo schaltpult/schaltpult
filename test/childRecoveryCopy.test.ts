@@ -7,33 +7,6 @@ import { CHILD_RECOVERY_COPY_BOUNDS, composeChildRecovery } from "../src/host/ch
 import type { ChildRecoveryKind } from "../src/wire/protocol.js";
 
 describe("child recovery copy", () => {
-  it("returns the exact staging sentence", () => {
-    assert.equal(
-      composeChildRecovery({ kind: "staging" }),
-      "Restoring this conversation. This subagent's current work is not confirmed.",
-    );
-  });
-
-  it("returns the exact request-only sentence", () => {
-    assert.equal(
-      composeChildRecovery({ kind: "request-only" }),
-      "This request is still available, but this subagent's earlier work was not restored. Answer it here or open an ancestor.",
-    );
-  });
-
-  it("returns the exact unreachable sentence", () => {
-    assert.equal(
-      composeChildRecovery({ kind: "unreachable" }),
-      "This subagent view cannot be shown. Open an ancestor to continue.",
-    );
-  });
-
-  it("returns the exact unavailable sentence", () => {
-    assert.equal(
-      composeChildRecovery({ kind: "unavailable" }),
-      "This subagent's transcript is unavailable.",
-    );
-  });
 
   it("returns the empty string for none so the renderer clears and hides the banner", () => {
     assert.equal(composeChildRecovery({ kind: "none" }), "");

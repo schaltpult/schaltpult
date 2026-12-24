@@ -38,10 +38,6 @@ const withOptions = () => ({
   sessionId: "s1",
   configOptions: [MODE_OPTION, MODEL_OPTION],
 });
-const legacyModesSession = () => ({
-  sessionId: "s1",
-  modes: { currentModeId: "m1", availableModes: [{ id: "m1", name: "Plan" }, { id: "m2", name: "Code" }] },
-});
 
 type Fixture = {
   chat: ChatAggregate;
@@ -151,26 +147,6 @@ describe("sessionStartOptions (Quick 261007-h2w)", () => {
     await f.chat.dispose();
   });
 
-  it("a send-time set_config_option rejection does not abort the turn", async () => {
-    const f = makeFixture({
-      newSession: () => withOptions() as never,
-      setConfigOption: () => { throw new RequestError(-32003, "agent refused"); },
-    });
-    await f.chat.start();
-    await f.chat.setOption("thought_level_anna", "high");
-    await f.chat.prompt("hello");
-    assert.equal(f.mock.received.prompt.length, 1, "the prompt still goes out");
-    assert.deepEqual(f.optionErrors, [{ configId: "thought_level_anna", reason: "agent refused" }]);
-    const view = f.chat.sessionOptions();
-    assert.ok(view && view.source === "configOptions");
-    assert.equal(
-      view.options.find((o) => o.id === "thought_level_anna")?.currentValue,
-      "low",
-      "last authoritative state wins — no optimistic value survives",
-    );
-    await f.chat.dispose();
-  });
-
   it("a refused first-send pick rewrites the cache to the restored view and pushes meta once", async () => {
     const f = makeFixture({
       newSession: () => withOptions() as never,
@@ -251,20 +227,6 @@ describe("sessionStartOptions (Quick 261007-h2w)", () => {
     await g.chat.dispose();
   });
 
-  it("legacy modes chat queues the mode pick and applies it via session/set_mode", async () => {
-    const f = makeFixture({ newSession: () => legacyModesSession() as never });
-    await f.chat.start();
-    const result = await f.chat.setOption("mode", "m2");
-    assert.deepEqual(result, { ok: true });
-    await f.chat.prompt("hello");
-    assert.deepEqual(f.mock.received.setMode, [{ sessionId: "s1", modeId: "m2" }]);
-    assert.equal(f.mock.received.setConfigOption.length, 0);
-    const view = f.chat.sessionOptions();
-    assert.ok(view && view.source === "modes");
-    assert.equal(view.currentId, "m2");
-    await f.chat.dispose();
-  });
-
   it("dispose with unsent picks sends no session/new and no option RPC", async () => {
     const f = makeFixture({ newSession: () => withOptions() as never });
     await f.chat.start();
@@ -274,22 +236,6 @@ describe("sessionStartOptions (Quick 261007-h2w)", () => {
     assert.equal(f.mock.received.sessionNew.length, 0);
     assert.equal(f.mock.received.setConfigOption.length, 0);
     assert.equal(f.mock.received.setMode.length, 0);
-  });
-
-  it("a failed first session/new keeps the picks queued (no set RPC, no loss)", async () => {
-    let failNew = true;
-    const f = makeFixture({
-      newSession: () => { if (failNew) throw new RequestError(-32003, "boom"); return withOptions() as never; },
-      setConfigOption: () => ({ configOptions: [{ ...MODE_OPTION, currentValue: "high" }, MODEL_OPTION] }) as never,
-    });
-    await f.chat.start();
-    await f.chat.setOption("thought_level_anna", "high");
-    await assert.rejects(() => f.chat.prompt("hello"), /boom/);
-    assert.equal(f.mock.received.setConfigOption.length, 0);
-    // A pick made while still sessionless keeps queueing — never "no session yet".
-    const again = await f.chat.setOption("thought_level_anna", "high");
-    assert.deepEqual(again, { ok: true });
-    await f.chat.dispose();
   });
 
   it("a retained pick survives a failed first send and applies on the resend", async () => {

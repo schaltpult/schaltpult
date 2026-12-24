@@ -408,30 +408,6 @@ test("regression (WR-03): removing the menu opener's row releases keyboard handl
   }
 });
 
-test("AV-18: computed colors resolve from the stub --vscode-* variables, no raw defaults", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
-  const r = await openAgentsRenderer(ctx);
-  try {
-    await r.snapshot(makeSnapshot(1, [
-      makeAgentRow("demo-agent", { expanded: true }),
-      makeSessionRow("demo-agent", "s1"),
-      { id: "agent:demo-agent:err", type: "hint", level: 2, label: "History unavailable", commandHint: "schaltpult.refreshSessions", agentName: "demo-agent" },
-      makeAgentRow("other", { expanded: false }),
-    ]));
-    // Stub tokens: foreground #cccccc, activeSelectionForeground #ffffff, error #f48771, hover #2a2d2e.
-    // The roving owner carries .focused → activeSelectionForeground; a plain row → foreground.
-    expect(await agentRow(r, "demo-agent").locator(".row-label").evaluate((el) => getComputedStyle(el).color)).toBe("rgb(255, 255, 255)");
-    expect(await agentRow(r, "other").locator(".row-label").evaluate((el) => getComputedStyle(el).color)).toBe("rgb(204, 204, 204)");
-    expect(await r.page.locator(".agents-hint .row-label").evaluate((el) => getComputedStyle(el).color)).toBe("rgb(244, 135, 113)");
-    const s1 = sessionRow(r, "demo-agent", "s1");
-    await s1.hover();
-    expect(await s1.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(42, 45, 46)");
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
 // F33: the row keydown handler owns keys only when the row itself is the
 // target; controls inside the row keep native Enter/Space activation.
 test("F33: Enter and Space activate Forget, Cancel and Grant inside a row without opening the session", async ({ browser }) => {

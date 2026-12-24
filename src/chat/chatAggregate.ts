@@ -59,13 +59,15 @@ import {
 
 import type { UpdateParams, ChatHooks, ChatAggregateArgs, ChatAggregate, ChatAggregateDeps, GenerationOwner, PendingV2Echo } from "./chatTypes.js";
 import type { PendingInteraction } from "../wire/interactionTypes.js";
-import { chatDebug, chatLog, createTurnLog } from "./chatDebug.js";
+import { chatDebug, chatLog, chatNow, createTurnLog } from "./chatDebug.js";
 import { diagnosticLogLevel, type ChatDiagnosticKind } from "../subagents/diagnostic.js";
 import { isAuthIntent as defaultIsAuthIntent, isAuthRequired as defaultIsAuthRequired } from "../util/errors.js";
 
 
 /** V9: the early-update buffer is bounded by distinct message ids. */
 const MAX_BUFFERED_ECHO_IDS = 32;
+/** Shorter turns get no time: nobody waited. */
+const MIN_TURN_MS = 1000;
 
 /** The user-message id a normalized update reports, if it is a user message
  * upsert or chunk. v2 always carries one; v1 never reaches this path. */
@@ -234,6 +236,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   // Turn identity for the watchdog — incremented on every accepted
   // promptSent so stale progress/timer callbacks can never touch a newer turn.
   let turnToken = 0;
+  /** The running turn that began with a prompt of this chat. */
+  let timedTurn: { readonly startedAt: number; readonly lastRow: string | undefined; hasPrompt: boolean } | undefined;
   /** Debug only: the single "turn ended" line writer, shared with the lifecycle. */
   const turnLog = createTurnLog(deps);
   // N-6: the watchdog, its readable health, the stall dismissal and the sticky
@@ -292,6 +296,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   // CORE-7: the interaction cluster lives in src/chat/chatInteractions.ts.
   const interactions = createChatInteractions({
     chatId,
+    cwd,
+    agentDefinition: () => lc.agentDefinition(),
     deps,
     reducer,
     subagents,
@@ -364,6 +370,13 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     // Meta ops are intercepted in applyUpdate before emitOp; this guard keeps
     // the wire type (OutEnvelope) timeline-only and narrows for deps.emit.
     if (op.kind === "usage" || op.kind === "meta" || op.kind === "commands" || op.kind === "options") return;
+    if (op.kind === "append" && op.item.type === "user" && lc.turn().phase !== "idle") {
+      if (timedTurn?.hasPrompt === false) timedTurn.hasPrompt = true;
+      else {
+        reducer.markJoined(op.item.id);
+        op = { kind: "append", item: { ...op.item, joined: true } };
+      }
+    }
     deps.emit({ chatId, rev: ++rev, op });
     // A new prompt can take the position after its neighbour.
     if (op.kind === "append" && op.item.type === "user") syncForkActions();
@@ -575,7 +588,12 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     const { state, effects } = turnEvent(lc.turn(), event);
     if (!effects.accepted) return false;
     // Debug: one turn-ended line per turn, on the accepted transition to idle.
-    if (wasIdle && state.phase !== "idle") turnLog.start();
+    if (wasIdle && state.phase !== "idle") {
+      turnLog.start();
+      // Work the agent begins by itself may have begun before this host saw it.
+      // A prompt held behind the last turn can report its turn before its insertion.
+      timedTurn = event.type === "promptSent" || owner.pendingEcho !== undefined ? { startedAt: chatNow(deps), lastRow: lastRowId(), hasPrompt: false } : undefined;
+    }
     if (!wasIdle && state.phase === "idle") {
       const reason = outcome
         ?? (event.type === "promptResponse" || event.type === "foregroundState" ? event.stopReason : undefined)
@@ -628,11 +646,25 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       const stopRecord = stopReasonRecord(stopReason);
       if (stopRecord !== undefined) emitRecord(stopRecord);
     }
+    if (state.phase === "idle") {
+      const ended = timedTurn;
+      timedTurn = undefined;
+      // A turn cut off by the end of the process has no end of its own.
+      if (settles && ended !== undefined && owns(owner)) showTurnTime(ended);
+    }
     if (owns(owner) && effects.sendCancel) sendCancel(owner);
     // On v2 the settle arrives later than the prompt call, so the queue drain
     // must be armed here too (it still delivers only on idle).
     if (owns(owner) && !wasIdle && state.phase === "idle") promptDelivery.scheduleQueueDrain(owner);
     return true;
+  }
+  const lastRowId = (): string | undefined => reducer.rows().at(-1)?.id;
+  function showTurnTime(turn: { readonly startedAt: number; readonly lastRow: string | undefined }): void {
+    const ms = chatNow(deps) - turn.startedAt;
+    // A turn that left no row would put its time on the one before.
+    if (ms < MIN_TURN_MS || lastRowId() === turn.lastRow) return;
+    const op = reducer.setTurnTime(ms);
+    if (op !== null) emitOp(op);
   }
   function sendCancel(owner: GenerationOwner): void {
     if (owner.sessionId === undefined || !owner.connection) return;
@@ -1498,6 +1530,12 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     clearQueued(includeNext) {
       promptDelivery.clearQueued(includeNext === true);
     },
+    schedulePrompt: (text, attachments, sendAt, actionId, idempotencyKey) =>
+      promptDelivery.schedulePrompt(text, attachments, sendAt, actionId, idempotencyKey),
+    updateScheduled: (id, change) => promptDelivery.updateScheduled(id, change),
+    sendScheduled: (id) => promptDelivery.sendScheduled(id),
+    restoreUnsent: (rows) => promptDelivery.restoreUnsent(rows),
+    unsentRows: () => lc.isDisposed() ? undefined : promptDelivery.unsentRows(),
     resumeQueue() {
       return promptDelivery.resumeQueue();
     },

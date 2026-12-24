@@ -7,6 +7,7 @@ import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { randomUUID } from "node:crypto";
 import { AttachmentSendError } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
+import type { UnsentRow } from "../chat/promptQueue.js";
 import { PromptTooLargeError } from "../attachments/promptBudget.js";
 import { MAY_HAVE_RUN_REASON, NOT_SENT_CANCELLED_REASON } from "../domain/failedWorkReasons.js";
 import { classifyPromptFailure, isPromptFailureLogged } from "../util/errors.js";
@@ -46,6 +47,10 @@ export type SubmissionFlow = {
   settleQueuedDelivery(chatId: string, agentName: string, settled: QueuedDeliverySettlement): void;
   /** Remove/Clear/stop dropped a queued item without a delivery. */
   dropQueuedItem(chatId: string, actionId: string): void;
+  /** A scheduled message got a new text. */
+  editQueuedItem(chatId: string, actionId: string, text: string): void;
+  /** Put the rows of an earlier run back into the chat's queue. */
+  restoreRows(chatId: string, rows: readonly UnsentRow[]): void;
 };
 
 export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
@@ -206,7 +211,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     // runs in the verdict's synchronous block so FIFO order is acceptance order.
     const requestedMode: SubmissionMode = request.mode ?? "queue";
     const chat = entry.chat;
-    const route = routeChatSubmission(chat, {
+    const route = request.sendAt !== undefined ? "later" : routeChatSubmission(chat, {
       mode: requestedMode,
       queueAvailable: deps.onSubmissionSettled !== undefined,
     });
@@ -241,6 +246,17 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
         verdict.record.idempotencyKey,
       );
       return { status: "queued", chatId: request.chatId, acceptance: verdict.record };
+    }
+    if (route === "later") {
+      queuedRecords.set(queuedKey(request.chatId, verdict.record.actionId), verdict.record);
+      chat.schedulePrompt(
+        request.text,
+        request.attachmentDrafts,
+        request.sendAt!,
+        verdict.record.actionId,
+        verdict.record.idempotencyKey,
+      );
+      return { status: "scheduled", chatId: request.chatId, acceptance: verdict.record };
     }
     if (route === "next") {
       queuedRecords.set(queuedKey(request.chatId, verdict.record.actionId), verdict.record);
@@ -323,6 +339,33 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     acceptance.drop(record);
   }
 
+  function editQueuedItem(chatId: string, actionId: string, text: string): void {
+    const key = queuedKey(chatId, actionId);
+    const record = queuedRecords.get(key);
+    if (record !== undefined) queuedRecords.set(key, acceptance.amend(record, text));
+  }
+
+  /** With a failed-work owner every row needs an acceptance record, or a
+   * delivery that fails would leave no trace. */
+  function restoreRows(chatId: string, rows: readonly UnsentRow[]): void {
+    const chat = deps.registry.get(chatId)?.chat;
+    // A message of attachments only has nothing left to send.
+    const usable = rows.filter(row => row.text.trim() !== "");
+    if (chat === undefined) return;
+    const identity = deps.hostIdentity;
+    if (identity === undefined || deps.onSubmissionSettled === undefined) return chat.restoreUnsent(usable);
+    chat.restoreUnsent(usable.map(row => {
+      const verdict = acceptance.accept({
+        identity: { ...identity, chatId, tabId: "restored" },
+        actionId: randomUUID(), text: row.text, draftRevision: 0, idempotencyKey: randomUUID(), mode: "queue",
+      });
+      if (verdict.status !== "accepted") return row;
+      const { record } = verdict;
+      queuedRecords.set(queuedKey(chatId, record.actionId), record);
+      return { ...row, actionId: record.actionId, idempotencyKey: record.idempotencyKey };
+    }));
+  }
+
   return {
     submitPrompt,
     acceptSubmission,
@@ -330,5 +373,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     isQueuedSubmission: (chatId, actionId) => queuedRecords.has(queuedKey(chatId, actionId)),
     settleQueuedDelivery,
     dropQueuedItem,
+    editQueuedItem,
+    restoreRows,
   };
 }

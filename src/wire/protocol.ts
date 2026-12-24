@@ -16,18 +16,27 @@ import type { PartialFormValues } from "../application/partialForms.js";
 export type SubmissionMode = "queue" | "send-now";
 
 /** The wire-safe queued-prompt row (full text never crosses). `state` marks
- * a handoff row (`delivering`/`sent`) or a send-now row (`next`); absent for
- * every queued FIFO row. */
+ * a handoff row (`delivering`/`sent`), a send-now row (`next`) or a row with a
+ * time of its own (`scheduled`); absent for every queued FIFO row. */
 export type QueuedPromptView = {
   id: string;
   preview: string;
   /** True when `preview` is a prefix of the host-only full text. */
   truncated: boolean;
   attachments: number;
-  state?: "delivering" | "sent" | "next";
+  state?: "delivering" | "sent" | "next" | "scheduled";
   /** The delivering row may be cancelled while the agent still holds it. */
   cancelable?: true;
+  /** The message had this many attachments before a restart; only the text came back. */
+  missingAttachments?: number;
+  /** `scheduled` only: the instant (epoch ms) at which the host sends it. */
+  sendAt?: number;
+  /** `scheduled` only: why the host does not send it by itself any more. */
+  held?: ScheduledHold;
 };
+
+/** `late`: the time passed while the host could not send. `restart`: it came back after one. */
+export type ScheduledHold = "late" | "restart";
 
 /** Host-owned cause of the last membership change. */
 export type QueuedPromptDelta =
@@ -40,7 +49,11 @@ export type QueuedPromptDelta =
   | "failed"
   | "uncertain"
   | "paused"
-  | "resumed";
+  | "resumed"
+  | "scheduled"
+  | "schedule-changed"
+  | "schedule-late"
+  | "schedule-removed";
 
 export type CapturedBodyReason =
   | "missing"
@@ -340,6 +353,19 @@ export type DisplayDefaultsView = { reasoningMode?: string; toolMode?: string };
 
 /** One message the user sent before; `saving` off means there are none. */
 export type EarlierPrompt = { text: string; at: number; title?: string };
+
+/** A prompt the user keeps under a name. */
+export type NamedPrompt = { name: string; text: string };
+/** The whole list, and why the last request did not work. */
+export type SavedPromptsAnswer = { prompts: readonly NamedPrompt[]; problem?: string };
+
+/** An "always allow" rule in words: every part it compares, one per line. */
+export type PermissionRuleText = { title: string; lines: string[] };
+/** A rule a card can offer; `optionId` is the "allow once" answer it goes with. */
+export type PermissionRuleOffer = PermissionRuleText & { optionId: string };
+export type PermissionRuleView = PermissionRuleText & { id: string };
+/** The rules of one project, and why the last request did not work. */
+export type PermissionRulesAnswer = { rules: readonly PermissionRuleView[]; problem?: string };
 
 export type HostMessage =
   /** Browser-safe shared-component snapshots. Type-only variants —
@@ -743,6 +769,14 @@ export type HostMessage =
     ))
   /** Connection-scoped answer to `chat/prompts`, newest first. */
   | { t: "chat-prompts"; chatId: string; prompts: readonly EarlierPrompt[]; saving: boolean }
+  /** Connection-scoped answer to `chat/list-files`: one directory below the
+   * chat's own, for completing a path. Empty when it cannot be listed. */
+  | { t: "chat-files"; chatId: string; path: string; entries: readonly FilesEntryView[] }
+  /** Connection-scoped answer to the `chat/saved-prompt*` commands. */
+  | ({ t: "saved-prompts"; chatId: string } & SavedPromptsAnswer)
+  /** Connection-scoped answer to the `settings/permission-rule*` commands, and
+   * sent after a rule was saved on a card. */
+  | ({ t: "permission-rules"; projectId: string } & PermissionRulesAnswer)
   /** Shell-local acceptance answer for this connection's
    * pending send. Never host-posted; the browser delivers it directly. */
   | { t: "submission-state"; chatId: string; state: "accepted" | "refused" | "unconfirmed" }
@@ -895,6 +929,9 @@ export type PendingInteractionCard =
       rawInput: string;
       locations: { path: string; line?: number }[];
       options: { optionId: string; name: string; kind: string }[];
+      /** The "always allow" rule this card can offer, in full. Saving it also
+       * answers this request with `optionId`. */
+      rule?: PermissionRuleOffer;
       /** The typed wire owner id (verbatim string|number) — echoed by
        * the standalone authority against the live pending card; strictly
        * typed, never coerced. */
@@ -947,6 +984,8 @@ export type SettledPermissionCard = {
   /** Host-decided provenance of an automatic approval. The
    * renderer maps this field only; undefined means no source line at all. */
   autoApprovalSource?: AutoApprovalSource;
+  /** The rule behind an automatic approval, in one line. */
+  autoApprovalRule?: string;
   outcome?: "answered" | "cancelled";
 };
 

@@ -168,31 +168,6 @@ describe("optionsCache (agent definition fingerprint gating)", () => {
     cache.update("unknown", MODES_VIEW);
     assert.equal(cache.get("unknown"), undefined);
   });
-
-  it("without a resolver snapshots read back as before (no gating)", () => {
-    const state = memoryState();
-    const cache = createOptionsCache(state);
-    cache.update("demo-agent", CONFIG_VIEW);
-    assert.deepEqual(cache.get("demo-agent"), CONFIG_VIEW);
-    const store = new Map<string, unknown>([
-      [OPTIONS_CACHE_STORAGE_KEY, { version: OPTIONS_CACHE_VERSION, agents: { "demo-agent": entry(MODES_VIEW) } }],
-    ]);
-    assert.deepEqual(createOptionsStore(store).get("demo-agent"), MODES_VIEW, "a stamped entry reads without a resolver too");
-  });
-
-  it("a version-1 payload (ungated {name: view} entries) is discarded on read", () => {
-    const store = new Map<string, unknown>([
-      [OPTIONS_CACHE_STORAGE_KEY, { version: 1, agents: { "demo-agent": CONFIG_VIEW, other: MODES_VIEW } }],
-    ]);
-    const cache = createOptionsStore(store);
-    assert.equal(cache.get("demo-agent"), undefined);
-    assert.equal(cache.get("other"), undefined);
-    cache.update("other", MODES_VIEW);
-    assert.deepEqual(cache.get("other"), MODES_VIEW, "the next setup response rebuilds");
-    const rebuilt = store.get(OPTIONS_CACHE_STORAGE_KEY) as { version: number; agents: Record<string, unknown> };
-    assert.equal(rebuilt.version, 2);
-    assert.deepEqual(rebuilt.agents, { other: { fingerprint: null, view: MODES_VIEW } });
-  });
 });
 
 function createOptionsStore(

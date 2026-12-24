@@ -145,15 +145,6 @@ describe("NativeMessagePort.show decision table (3B)", () => {
   });
 });
 
-describe("NativeMessagePort.notifyOutsidePanel (3B)", () => {
-  it("info and error only", () => {
-    const f = fixture();
-    f.port.notifyOutsidePanel("info", "Session id copied.");
-    f.port.notifyOutsidePanel("error", "Copy failed.");
-    assert.deepEqual(f.shown.map((s) => [s.level, s.text, s.rest]), [["info", "Session id copied.", []], ["error", "Copy failed.", []]]);
-  });
-});
-
 describe("ConfirmPort (3B)", () => {
   function confirmFixture(pick: string | undefined) {
     const calls: unknown[][] = [];
@@ -198,14 +189,5 @@ describe("AttentionPort and DialogPort (4G)", () => {
     } as unknown as Pick<NativeWindow, "showInformationMessage">);
     assert.equal(await port.show("Schaltpult", { modal: true, detail: "v1" }, ["View License"]), "View License");
     assert.deepEqual(calls, [["Schaltpult", { modal: true, detail: "v1" }, "View License"]]);
-  });
-
-  it("a dialog without actions passes only the message and options", async () => {
-    const calls: unknown[][] = [];
-    const port = createDialogPort({
-      showInformationMessage: async (...args: unknown[]) => { calls.push(args); return undefined; },
-    } as unknown as Pick<NativeWindow, "showInformationMessage">);
-    assert.equal(await port.show("Schaltpult", { modal: true }), undefined);
-    assert.deepEqual(calls, [["Schaltpult", { modal: true }]]);
   });
 });

@@ -244,9 +244,18 @@ export type AuthorizedCommand = {
   /** The shared queue controls. Membership of the
    * chat and of the queued id are re-read host-side; a foreign tab or forged
    * id changes nothing. */
-  command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-show" | "chat/prompts";
+  command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-update" | "chat/queue-send" | "chat/queue-show" | "chat/prompts";
   target: Extract<CommandTarget, { kind: "chat" }>;
-  intent: Extract<PanelIntent, { command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-show" | "chat/prompts" }>;
+  intent: Extract<PanelIntent, { command: "chat/queue-remove" | "chat/queue-clear" | "chat/queue-resume" | "chat/queue-update" | "chat/queue-send" | "chat/queue-show" | "chat/prompts" }>;
+} | {
+  /** Requests for the message box; the answer goes to this connection only. */
+  command: "chat/list-files";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<PanelIntent, { command: "chat/list-files" }>;
+} | {
+  command: "chat/saved-prompts" | "chat/saved-prompt-set" | "chat/saved-prompt-remove";
+  target: Extract<CommandTarget, { kind: "chat" }>;
+  intent: Extract<PanelIntent, { command: "chat/saved-prompts" | "chat/saved-prompt-set" | "chat/saved-prompt-remove" }>;
 } | {
   /** The shared option pick. Advertised-value and
    * owning-chat gates live in the shared intent validator. */
@@ -399,6 +408,14 @@ export type AuthorizedCommand = {
   target: Extract<CommandTarget, { kind: "settings" }>;
   payload: SettingsRemovePayload;
 } | {
+  /** The project's "always allow" rules. Rules are made only by an answer on a card. */
+  command: "settings/permission-rules";
+  target: Extract<CommandTarget, { kind: "settings" }>;
+} | {
+  command: "settings/permission-rule-remove";
+  target: Extract<CommandTarget, { kind: "settings" }>;
+  payload: PermissionRuleRemovePayload;
+} | {
   /** The temporary root-chat approval override. Memory-only on the
    * owning aggregate; bounded boolean payload, no panel intent. */
   command: "chat/auto-approve-toggle";
@@ -468,9 +485,9 @@ export type AuthorizedCommand = {
 } | {
   /** Root navigation verbs. Chat-scoped intents are
    * validated by the shared overview validator against live membership. */
-  command: "overview/activate" | "overview/toggle-expand" | "overview/toggle-idle-group" | "overview/close-request" | "overview/close-confirm" | "overview/close-cancel" | "overview/restart-request" | "overview/cancel-turn";
+  command: "overview/activate" | "overview/toggle-expand" | "overview/toggle-idle-group" | "overview/close-request" | "overview/close-confirm" | "overview/close-cancel" | "overview/restart-request" | "overview/cancel-turn" | "overview/mark-unread";
   target: Extract<CommandTarget, { kind: "chat" }>;
-  intent: Extract<OverviewIntent, { command: "overview/activate" | "overview/toggle-expand" | "overview/toggle-idle-group" | "overview/close-request" | "overview/close-confirm" | "overview/close-cancel" | "overview/restart-request" | "overview/cancel-turn" }>;
+  intent: Extract<OverviewIntent, { command: "overview/activate" | "overview/toggle-expand" | "overview/toggle-idle-group" | "overview/close-request" | "overview/close-confirm" | "overview/close-cancel" | "overview/restart-request" | "overview/cancel-turn" | "overview/mark-unread" }>;
 } | {
   command: "overview/pin";
   target: Extract<CommandTarget, { kind: "chat" }>;
@@ -580,6 +597,7 @@ export type SettingsSavePayload = {
   expectedRevision: string | null;
 };
 
+export type PermissionRuleRemovePayload = { id: string };
 export type SettingsRemovePayload = {
   scope: SettingsWriteScope;
   key: SettingsKey;

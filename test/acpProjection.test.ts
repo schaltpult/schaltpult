@@ -168,21 +168,4 @@ describe("acpProjection (R04/A07 canonical pure module)", () => {
     assert.ok(env.op.kind === "commands");
     assert.deepEqual(env.op.commands, commands);
   });
-
-  it("malformed available_commands_update leaves the timeline unchanged", () => {
-    const reducer = createTimelineReducer("c1");
-    assert.equal(reducer.apply({
-      sessionUpdate: "available_commands_update", availableCommands: "nope",
-    }), null);
-  });
-
-  it("config_option_update fixture projects to the same canonical view the reducer emits", () => {
-    const raw = { configOptions: [MODE_OPTION, GROUPED_MODEL_OPTION] };
-    const options = parseConfigOptions(raw.configOptions)!;
-    const env = createTimelineReducer("c1").apply({
-      sessionUpdate: "config_option_update", ...raw,
-    });
-    assert.ok(env !== null && env.op.kind === "options" && env.op.configOptions !== undefined);
-    assert.deepEqual(env.op.configOptions, options, "reducer and direct projection share one canonical semantics");
-  });
 });

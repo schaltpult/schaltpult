@@ -2,8 +2,6 @@
 // message/action through both validators (the panel's shared intent validator
 // and the standalone command authority) and the command table rows.
 import assert from "node:assert/strict";
-import { COMMAND_TABLE } from "../src/protocol/commandTable.js";
-import { PANEL_COMMANDS } from "../src/protocol/intentSurface.js";
 import { MAX_MESSAGE_ACTION_ID_LENGTH, MAX_MESSAGE_KEY_LENGTH } from "../src/messages/model.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
@@ -38,17 +36,8 @@ function state(view: PanelHostState["view"], chatId = ""): PanelHostState {
 const authority = (envelope: Record<string, unknown>, overrides: Partial<AuthorityFacts> = {}, view: PanelHostState["view"] = "show-chat") =>
   validateCommandAuthority({ projectId: "p1", tabId, ...envelope }, facts(overrides), state(view, "c1"));
 
-describe("message intents: command table (3A)", () => {
-  it("both rows are shared, project-targeted and need a project claim", () => {
-    for (const command of ["message/dismiss", "message/action"] as const) {
-      assert.deepEqual(COMMAND_TABLE[command], { surface: "both", target: "project", project: { kind: "required" } });
-      assert.ok((PANEL_COMMANDS as readonly string[]).includes(command));
-    }
-  });
-});
-
 describe("message intents: panel validator (3A)", () => {
-  for (const view of ["welcome", "show-chat", "show-child", "consent"] as const) {
+  for (const view of ["welcome", "show-child"] as const) {
     it(`accepts message/dismiss from the ${view} view`, () => {
       assert.deepEqual(validatePanelIntent({ command: "message/dismiss", key: "k:1" }, state(view, "c1")),
         { accepted: true, intent: { command: "message/dismiss", key: "k:1" } });

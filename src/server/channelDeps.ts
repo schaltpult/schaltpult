@@ -14,7 +14,9 @@ import type { MutationResult } from "./agentDefinitionStoreSupport.js";
 import type { ProjectConsentStore } from "./consentStore.js";
 import type { ProjectMessageCenters } from "./messageCenters.js";
 import type { ModelFavoritesStore } from "./modelFavoritesStore.js";
-import type { ProjectFilesIo } from "./projectFiles.js";
+import type { ProjectFilesIo } from "../files/projectFiles.js";
+import type { PermissionRules } from "../chat/permissionRules.js";
+import type { SavedPrompts } from "../chat/savedPrompts.js";
 import type { ProjectEvents } from "./projectEvents.js";
 import type { ProjectRuntimes } from "./projects.js";
 import type { ServerReset } from "./resetAll.js";
@@ -87,6 +89,10 @@ export type ViewChannelDeps = {
    * `settings?` so hand-built fixtures keep compiling; the composition root
    * always supplies it and a favorite without it refuses loudly. */
   modelFavorites?: ModelFavoritesStore;
+  /** The prompts kept under a name, for all projects. */
+  savedPrompts?: SavedPrompts;
+  /** The user's "always allow" rules, per project. */
+  permissionRules?: PermissionRules;
   /** The deny-by-construction sanitized report. Undefined
    * project = server facts only; the handler decides whether project facts
    * may be served. */

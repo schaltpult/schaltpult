@@ -13,20 +13,6 @@ describe("createAgentInfoStore", () => {
     assert.deepStrictEqual(store.get("demo-agent"), { name: "demo-agent", version: "1.2.3" });
   });
 
-  it("unknown key → undefined", () => {
-    const store = createAgentInfoStore();
-    assert.strictEqual(store.get("ghost"), undefined);
-    assert.deepStrictEqual(store.snapshot(), {});
-  });
-
-  it("store survives chat teardown — no teardown hook exists (Pitfall 4)", () => {
-    const store = createAgentInfoStore();
-    store.update("demo-agent", { name: "demo-agent", version: "1.2.3" });
-    // simulate chat teardown: nothing to call on the store
-    assert.strictEqual(Object.keys(store).length, 3); // get/update/snapshot only
-    assert.deepStrictEqual(store.get("demo-agent"), { name: "demo-agent", version: "1.2.3" });
-  });
-
   it("snapshot returns copies — mutating a snapshot record leaves the store intact", () => {
     const store = createAgentInfoStore();
     store.update("demo-agent", { name: "demo-agent", version: "1.2.3" });

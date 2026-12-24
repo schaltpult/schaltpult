@@ -135,6 +135,8 @@ export const REFRESH_SURFACES = `
     padding: var(--acp-5); border: 1px solid var(--acp-border);
     border-radius: var(--acp-radius-md); background: var(--acp-surface);
   }
+  [data-role="login-form"] .brand { gap: var(--acp-3); font-size: var(--acp-text-xl); }
+  .acp-empty-icon.acp-empty-brand { background: none; border: 0; }
   [data-role="login-form"] h2 { margin: 0; font-size: var(--acp-text-xl); font-weight: 600; }
   [data-role="login-form"] label { font-size: var(--acp-text-sm); font-weight: 500; color: var(--acp-text-2); }
   [data-role="login-form"] input {

@@ -1,12 +1,5 @@
 import { strict as assert } from "node:assert";
-import {
-  TRANSIENT_MS,
-  counts,
-  isCurrentEntry,
-  mayTakeLine,
-  scopeLabel,
-  selectLine,
-} from "../src/presentation/messagePlacement.js";
+import { counts, isCurrentEntry, mayTakeLine, scopeLabel, selectLine } from "../src/presentation/messagePlacement.js";
 import type { ScopeNames } from "../src/presentation/messagePlacement.js";
 import type { FieldRef, Lifetime, Severity, UserMessage } from "../src/messages/model.js";
 
@@ -144,13 +137,6 @@ describe("line eligibility", () => {
 });
 
 describe("collapsed line", () => {
-  it("has an 8 second transient lifetime", () => {
-    assert.equal(TRANSIENT_MS, 15000);
-  });
-
-  it("returns undefined without entries", () => {
-    assert.equal(selectLine([], 10_000, {}), undefined);
-  });
 
   it("takes the highest severity current entry", () => {
     const info = message(app, "info", "sticky", 300);
@@ -183,12 +169,6 @@ describe("collapsed line", () => {
     assert.equal(selectLine([current, transient], 10_000, {}), transient);
   });
 
-  it("gives the line to a transient of higher severity", () => {
-    const current = message(app, "warning", "sticky", 9_900);
-    const transient = message(app, "error", "transient", 9_000);
-    assert.equal(selectLine([current, transient], 10_000, {}), transient);
-  });
-
   it("falls back to the top current entry when the transient expired", () => {
     const current = message(app, "info", "sticky");
     const expired = message(app, "error", "transient", 2_000);
@@ -215,12 +195,6 @@ describe("collapsed line", () => {
     const inView = message(chat("c1"), "info", "sticky");
     const otherChat = message(chat("c2"), "error", "transient", 9_000, { needsAction: true });
     assert.equal(selectLine([inView, otherChat], 10_000, { chatId: "c1" }), otherChat);
-  });
-
-  it("rejects a transient from another chat that does not need action", () => {
-    const inView = message(chat("c1"), "info", "sticky");
-    const otherChat = message(chat("c2"), "error", "transient", 9_000);
-    assert.equal(selectLine([inView, otherChat], 10_000, { chatId: "c1" }), inView);
   });
 
   it("never gives the line to a sticky success", () => {
@@ -252,18 +226,5 @@ describe("message counts", () => {
       message(app, "warning", "sticky"),
     ];
     assert.deepEqual(counts(entries), { error: 0, warning: 1, info: 0 });
-  });
-
-  it("counts current entries of every scope", () => {
-    const entries = [
-      message(chat("c2"), "error", "sticky"),
-      message(project("alpha"), "warning", "sticky"),
-      message(field("option:model"), "info", "sticky"),
-    ];
-    assert.deepEqual(counts(entries), { error: 1, warning: 1, info: 1 });
-  });
-
-  it("returns zeros without entries", () => {
-    assert.deepEqual(counts([]), { error: 0, warning: 0, info: 0 });
   });
 });

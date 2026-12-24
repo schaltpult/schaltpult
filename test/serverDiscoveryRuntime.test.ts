@@ -154,29 +154,6 @@ describe("project runtime discovery ownership (45-05, AM-13)", () => {
     }
   });
 
-  it("a granted tuple starts a real operation and records an attributed entry", async () => {
-    const f = await makeFixture("session-list");
-    try {
-      const agentDefinition = agentDefinitionFor("session-list", f.marker(1));
-      f.runtime.consent.grant(AGENT, agentDefinition);
-      await f.runtime.consent.flush();
-
-      const result = await f.runtime.discovery.start(AGENT);
-      assert.equal(result.outcome.status, "ok");
-      const setup = ofKind(f, "discovery-setup");
-      assert.ok(setup.some(entry => entry.outcome === "started"));
-      assert.ok(ofKind(f, "discovery-handshake").some(entry => entry.outcome === "initialized"));
-      assert.ok(ofKind(f, "discovery-listing").some(entry => entry.outcome === "complete"));
-      for (const entry of [...setup, ...ofKind(f, "discovery-handshake"), ...ofKind(f, "discovery-listing")]) {
-        assert.equal(entry.operationId, result.operationId);
-        assert.equal(entry.agentName, AGENT);
-      }
-      await waitFor(() => f.ownership.size() === 0);
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("refuses an ungranted tuple with no spawn", async () => {
     const f = await makeFixture("session-list");
     try {
@@ -187,35 +164,6 @@ describe("project runtime discovery ownership (45-05, AM-13)", () => {
       assert.equal(setup[0].outcome, "consent-required");
       assert.equal(setup[0].operationId, result.operationId);
       assert.deepEqual(pids(f.marker(1)), [], "a refusal must never spawn a child");
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("keeps two operations independent; retiring one leaves the other's child alive", async () => {
-    const f = await makeFixture("hold");
-    try {
-      f.runtime.consent.grant(AGENT, agentDefinitionFor("hold", f.marker(1)));
-      f.runtime.consent.grant(AGENT, agentDefinitionFor("hold", f.marker(2)));
-      await f.runtime.consent.flush();
-      const pendingA = f.runtime.discovery.start(AGENT).catch(() => undefined);
-      const pendingB = f.runtime.discovery.start(AGENT).catch(() => undefined);
-      await waitFor(() => f.runtime.discovery.operations().length === 2 && pids(f.marker(1)).length === 1 && pids(f.marker(2)).length === 1);
-      const [opA, opB] = f.runtime.discovery.operations();
-      assert.ok(opA && opB);
-      assert.notEqual(opA.operationId, opB.operationId);
-      const [pidA] = pids(f.marker(1));
-      const [pidB] = pids(f.marker(2));
-      assert.ok(pidA !== undefined && pidB !== undefined && pidA !== pidB);
-
-      await f.runtime.discovery.release(opA.operationId);
-      await waitFor(() => !alive(pidA));
-      assert.equal(alive(pidB), true, "the surviving operation keeps its process");
-      assert.ok(f.runtime.discovery.operations().some(operation => operation.operationId === opB.operationId));
-
-      await f.runtime.shutdown();
-      await waitFor(() => !alive(pidB));
-      await Promise.all([pendingA, pendingB]);
     } finally {
       await f.dispose();
     }

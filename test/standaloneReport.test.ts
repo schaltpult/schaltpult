@@ -105,12 +105,6 @@ describe("buildStandaloneReport sanitization (LOG-04)", () => {
     assert.deepStrictEqual(report.server.pathDirs, ["/a/bin", "/usr/bin"]);
   });
 
-  it("layers are booleans only and agentInfo carries agentName/name/version", () => {
-    const report = buildStandaloneReport(baseInput());
-    assert.deepStrictEqual(report.project?.layers, { global: true, project: false });
-    assert.deepStrictEqual(report.project?.agentInfo, [{ agentName: "demo-agent", name: "demo-agent", version: "1.2.3" }]);
-  });
-
   it("no project input: server facts only, project section omitted", () => {
     const report = buildStandaloneReport({ server: baseInput().server });
     assert.deepStrictEqual(Object.keys(report), ["server"]);

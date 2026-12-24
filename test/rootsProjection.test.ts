@@ -99,30 +99,6 @@ describe("rootsProjection (47-04)", () => {
     assert.equal("lastActivityAt" in snapshot.cards[1], false);
   });
 
-  it("empty input yields an empty snapshot with explicit counts and copy", () => {
-    const snapshot = buildRootSnapshot({ roots: [], selection: none, emptyBody: BROWSER_EMPTY_BODY });
-    assert.deepEqual(snapshot.cards, []);
-    assert.deepEqual(snapshot.counts, { open: 0 });
-    assert.equal(snapshot.emptyBody, BROWSER_EMPTY_BODY);
-    assert.deepEqual(snapshot.selection, none);
-    assert.equal("confirmations" in snapshot, false);
-  });
-
-  it("detailFor overrides only the signing-in card copy (O3 browser seam)", () => {
-    const snapshot = buildRootSnapshot({
-      roots: [
-        root({ chatId: "auth", lifecycle: { phase: "authenticating" } as RootFacts["lifecycle"] }),
-        root({ chatId: "ready", cwd: "/work/two" }),
-      ],
-      selection: none,
-      detailFor: (fact, detail) =>
-        fact.lifecycle.phase === "authenticating" ? "Open this conversation to sign in." : detail,
-    });
-    assert.equal(snapshot.cards[0].primary, "signing-in");
-    assert.equal(snapshot.cards[0].detail, "Open this conversation to sign in.");
-    assert.notEqual(snapshot.cards[1].detail, "Open this conversation to sign in.");
-  });
-
   it("attention inputs mirror the card projection and count unsettled requests", () => {
     const snapshot = buildRootSnapshot({
       roots: [

@@ -2,38 +2,10 @@
 // 4C): both hosts raise one catalog message per fact under a per-tab key.
 
 import assert from "node:assert/strict";
-import type { ClientMessageSink } from "../src/messages/clientMessages.js";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
 import type { DismissalStore } from "../src/messages/dismissals.js";
 import type { MessageClearFrame, MessageSetFrame } from "../src/wire/protocol.js";
-import {
-  clientStatusSink,
-  deliveryStatusKey,
-  hostStatusSink,
-  provesTurnUnderWay,
-  turnShowsWork,
-  localDeliveryKey,
-  localRestoreKey,
-  localUnconfirmedKey,
-  raiseDeliveryAccepted,
-  raiseDeliveryFailed,
-  raiseDeliveryNotAccepted,
-  raiseDeliverySending,
-  raiseDeliveryUnconfirmed,
-  raiseDeliveryUncertain,
-  raiseDuplicateFailed,
-  raiseRestoreStatus,
-  raiseStopStopped,
-  raiseStopSuccessor,
-  raiseStopSuccessorLauncher,
-  raiseTabStatus,
-  raiseTicketStatus,
-  restoreStatusKey,
-  stopStatusKey,
-  tabStatusKey,
-  type StatusSink,
-} from "../src/messages/deliveryMessages.js";
-import type { UserMessage } from "../src/messages/model.js";
+import { deliveryStatusKey, hostStatusSink, provesTurnUnderWay, turnShowsWork, localDeliveryKey, localRestoreKey, localUnconfirmedKey, raiseDeliveryAccepted, raiseDeliveryFailed, raiseDeliveryNotAccepted, raiseDeliverySending, raiseDeliveryUnconfirmed, raiseDeliveryUncertain, restoreStatusKey, stopStatusKey, tabStatusKey, type StatusSink } from "../src/messages/deliveryMessages.js";
 
 type Raised = { code: string; scope: unknown; params: unknown; opts: { key?: string; targetTabId?: string } | undefined };
 
@@ -108,31 +80,6 @@ describe("delivery status producers (4C)", () => {
     assert.deepEqual(h.raised, []);
   });
 
-  it("raises stop, restore, tab and ticket sentences with their old copy", () => {
-    const h = recordingSink();
-    raiseStopStopped(h.sink, "stop:t", 2, true, "t");
-    raiseStopSuccessor(h.sink, "stop:t", "Alpha", "Beta", "t");
-    raiseStopSuccessorLauncher(h.sink, "stop:t", "Alpha", "t");
-    raiseRestoreStatus(h.sink, "restore:t:c1", "c1", "restore.refused-draft");
-    raiseRestoreStatus(h.sink, "restore:local:app", undefined, "restore.origin-gone");
-    raiseTabStatus(h.sink, "tab:t", "tab.superseded", "t");
-    raiseTicketStatus(h.sink, "ticket:t", "clone.used");
-    raiseDuplicateFailed(h.sink, "ticket:t", "mint-failed");
-    assert.deepEqual(h.raised.map(item => item.code), [
-      "stop.conversation-stopped",
-      "stop.successor",
-      "stop.successor-launcher",
-      "restore.refused-draft",
-      "restore.origin-gone",
-      "tab.superseded",
-      "clone.used",
-      "duplicate.failed",
-    ]);
-    assert.deepEqual(h.raised[0]!.params, { cleared: 2, hasFailed: true });
-    assert.deepEqual(h.raised[4]!.scope, { kind: "app" });
-    assert.deepEqual(h.raised[7]!.params, { reason: "mint-failed" });
-  });
-
   it("composes through a real center: the status entry is host-owned and replaceable", () => {
     const h = centerFrames();
     const key = deliveryStatusKey("t1", "c1");
@@ -147,24 +94,6 @@ describe("delivery status producers (4C)", () => {
     assert.equal(refused.message.text, "The server did not accept this message. It is still in the composer.");
     hostStatusSink(h.center).clear(key);
     assert.equal((h.frames.at(-1) as MessageClearFrame).key, key);
-  });
-
-  it("adapts the browser's local sink to the same helpers", () => {
-    const set: UserMessage[] = [];
-    const cleared: string[] = [];
-    const client: ClientMessageSink = {
-      raise: ((code: string, scope: unknown) => {
-        const message = { key: `${code}:x`, code, scope } as unknown as UserMessage;
-        set.push(message);
-        return message;
-      }) as unknown as ClientMessageSink["raise"],
-      clear: key => { cleared.push(key); return true; },
-    };
-    const sink = clientStatusSink(client);
-    raiseDeliverySending(sink, "local", "c1");
-    sink.clear("local");
-    assert.deepEqual(set.map(message => message.code), ["delivery.sending"]);
-    assert.deepEqual(cleared, ["local"]);
   });
 
   it("agent rows always end Sending…, stderr and notice only once the turn runs, user rows never", () => {

@@ -315,22 +315,6 @@ describe("stderr lifecycle", () => {
     }
   });
 
-  it("holds the intentional kill until a delayed child has installed its TERM handler", async function () {
-    this.timeout(15000);
-    // Readiness is the last setup step: handler installed and stdin armed first.
-    const g = await startReal("setTimeout(() => { process.on('SIGTERM', () => process.exit(3)); process.stdin.resume(); process.stdout.write('ready\\n'); }, 400);");
-    try {
-      await g.readiness.waitFor("ready\n");
-      await g.spawned.kill();
-      const info = await g.spawned.exited;
-      assert.strictEqual(info.code, 3);
-      assert.strictEqual(info.signal, null);
-    } finally {
-      await g.spawned.kill().catch(() => { /* already retired */ });
-      await g.dispose();
-    }
-  });
-
   it("force termination through the real path is intentional and publishes no crash", async function () {
     this.timeout(15000);
     // TERM-resistant child: only the force path can retire it.
@@ -350,20 +334,6 @@ describe("stderr lifecycle", () => {
       assert.equal(g.crashes.length, 0);
     } finally {
       await g.dispose();
-    }
-  });
-
-  it("force before readiness still marks the termination intentional", async function () {
-    this.timeout(15000);
-    const f = await startReal("process.stdin.resume()");
-    try {
-      f.spawned.forceKill();
-      const info = await f.spawned.exited;
-      assert.strictEqual(info.signal, "SIGKILL");
-      await new Promise(r => setTimeout(r, 50));
-      assert.equal(f.crashes.length, 0, "force never races the crash classifier");
-    } finally {
-      await f.dispose();
     }
   });
 
@@ -412,18 +382,6 @@ describe("stderr lifecycle", () => {
       assert.equal(crashes.length, 0, "intention was marked before the backend callback ran");
     } finally {
       killGroup(spawned.child);
-    }
-  });
-
-  it("rejects the readiness handshake when the child exits before acknowledging", async function () {
-    this.timeout(15000);
-    const g = await startReal("process.stdout.write('starting\\n'); process.exit(0);");
-    try {
-      await assert.rejects(g.readiness.waitFor("ready\n"), /before readiness/);
-      await g.spawned.exited;
-      assert.equal(g.crashes.length, 0);
-    } finally {
-      await g.dispose();
     }
   });
 

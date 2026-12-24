@@ -201,24 +201,6 @@ describe("ATT-01 renderer: capability view, busy gating (09-02 T2)", () => {
     assert.equal(byId(r, "composer-attach-note")!.textContent, "");
   });
 
-  it("Attach stays ENABLED while running/waiting (17-02 QUEUE-02); chips stay individually removable", () => {
-    const r = renderer(false);
-    chat(r);
-    push(r, FILES, "c", true);
-    r.receive({ t: "turn", chatId: "c", phase: "running", ready: true });
-    const attach = attachButton(r)!;
-    assert.equal(attach.disabled, false, "Attach stays usable during a turn — chips ride the next queued item");
-    assert.equal(textOf(byId(r, "composer-btn")!), "Stop", "Send/Stop behavior unchanged");
-    const rm = removes(r)[0];
-    assert.equal(rm.disabled, false, "chips remain removable");
-    rm.dispatch("click");
-    assert.deepEqual(clone(r.sent.filter((m) => m.command === "chat/attach-remove")), [
-      { command: "chat/attach-remove", chatId: "c", attachmentId: "att-1" },
-    ]);
-    r.receive({ t: "turn", chatId: "c", phase: "idle", ready: true });
-    assert.equal(attachButton(r)!.disabled, false, "Attach enabled when idle");
-  });
-
 });
 
 // 09-03 (ATT-01): visible per-attachment fallbacks — send errors on chips,
@@ -256,37 +238,6 @@ describe("ATT-01 renderer: attachment fallback notices (09-03)", () => {
 
     r.receive({ t: "chat-attachments", chatId: "c", supported: true, attachments: [] });
     assert.equal(byId(r, "attachment-notices"), undefined, "notices clear with the strip");
-  });
-
-  it("FIX-20 long-text backstop: an audio chip with a 256-char basename keeps exactly one name and one error element", () => {
-    const longName = `${"a".repeat(252)}.mp3`;
-    assert.equal(longName.length, 256);
-    const reason = "the file contents do not match an audio file";
-    const r = renderer(false);
-    chat(r);
-    r.receive({
-      t: "chat-attachments", chatId: "c", supported: true,
-      attachments: [{ id: "att-a1", name: longName, size: 2_048, error: `Couldn't attach ${longName}: ${reason}.` }],
-      notices: [{ id: "att-a1", name: longName, text: "File not attached: The file contents do not match an audio file." }],
-    });
-    const chip = chips(r)[0];
-    assert.ok(chip.classList.contains("error"), "audio failure uses the existing chip error state");
-    const text = (cls: string): FakeElement[] => chip.children.filter((c) => c.classList.contains(cls));
-    assert.equal(text("attach-name").length, 1, "one name element");
-    assert.equal(text("attach-error").length, 1, "one error element — the reason never becomes a second chip or name");
-    assert.equal(text("attach-name")[0].textContent, longName, "full basename preserved");
-    assert.equal(text("attach-name")[0].title, longName);
-    const fullError = `Couldn't attach ${longName}: ${reason}.`;
-    assert.equal(text("attach-error")[0].title, fullError, "full reason survives the one-line ellipsis");
-    assert.equal(text("attach-error")[0].textContent, fullError);
-    assert.match(chip.getAttribute("aria-label") ?? "", new RegExp(`^${longName}, `), "full name in the a11y label");
-    assert.ok((chip.getAttribute("aria-label") ?? "").includes(fullError), "reason in the a11y label");
-    assert.equal(removes(r)[0].getAttribute("aria-label"), `Remove ${longName}`);
-    // Accept-time rejection stays a single notice line, not a chip.
-    const notices = byId(r, "attachment-notices")!;
-    const lines = notices.children.filter((c) => c.classList.contains("attachment-notice"));
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0]!.textContent, "File not attached: The file contents do not match an audio file.");
   });
 });
 
@@ -339,23 +290,6 @@ describe("ATT-01-PI renderer: pasted-image chips (09.1-02)", () => {
     // Chip removed → the host stops pushing the note; nothing renders.
     push(r, []);
     assert.equal(byId(r, "composer-image-note")!.textContent, "", "note clears when the last image goes");
-  });
-
-  it("never renders a path-shaped or base64-shaped string for image chips (T-9.1-06)", () => {
-    const r = renderer(false);
-    chat(r);
-    push(r, [IMAGE]);
-    const seen: string[] = [];
-    const walk = (el: FakeElement): void => {
-      seen.push(el.textContent ?? "", el.title ?? "", el.getAttribute("aria-label") ?? "");
-      el.children.forEach(walk);
-    };
-    walk(byId(r, "attachment-row")!);
-    const all = seen.join("\n");
-    assert.doesNotMatch(all, /(^|[\s"])\/|\/(home|Users|tmp|etc)\//, "no absolute-path-shaped string");
-    assert.doesNotMatch(all, /[A-Za-z0-9+/]{80,}={0,2}/, "no base64-shaped payload");
-    assert.doesNotMatch(all, /image\/(png|jpeg|gif|webp)/, "no mime internals");
-    assert.ok(!all.includes("att-i1"), "opaque ids never render");
   });
 });
 

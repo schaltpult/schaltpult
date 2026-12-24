@@ -104,13 +104,6 @@ describe("palette ranking (UI refresh stage 7)", () => {
     assert.equal(ranked.some(match => match.entry.id === "none"), false);
   });
 
-  it("reports the positions used for the <mark> highlight", () => {
-    const [match] = rankEntries([entry("files", "Files")], "fil");
-    assert.notEqual(match, undefined);
-    assert.equal(match!.tier, 0);
-    assert.deepEqual(match!.match.positions, [0, 1, 2]);
-  });
-
   it("hides the category chip when the title already starts with that category", () => {
     const ctx = minimalContext();
     const module = loadWebviewModule(

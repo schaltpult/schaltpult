@@ -3,7 +3,7 @@
 // only closure access became `ctx.*`. `chat/send` lives in chatSend.ts (Q-6) and keeps
 // its original acceptance ordering. No module-scope mutable state.
 
-import { clearQueuedPrompts, earlierPromptsFrame, readQueuedPromptText, removeQueuedPrompt, resumeQueuedPrompts, selectSessionOption } from "../../application/chatCommands.js";
+import { clearQueuedPrompts, earlierPromptsFrame, readQueuedPromptText, removeQueuedPrompt, resumeQueuedPrompts, sendScheduledPrompt, updateScheduledPrompt, selectSessionOption } from "../../application/chatCommands.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 import {
   hostStatusSink,
@@ -21,6 +21,8 @@ import {
 import type { PanelIntent } from "../../wire/intentValidator.js";
 import type { AuthorizedCommand } from "../authority/types.js";
 import { createChatSendHandler } from "./chatSend.js";
+import { chatFilesFrame } from "../../files/chatFiles.js";
+import { savedPromptsAnswer } from "../../chat/savedPrompts.js";
 import { liveChat } from "../liveChat.js";
 import type { ChatComposerHandlersCtx } from "./chatComposerCtx.js";
 
@@ -33,8 +35,14 @@ export const CHAT_COMPOSER_COMMANDS = [
   "chat/queue-remove",
   "chat/queue-clear",
   "chat/queue-resume",
+  "chat/queue-update",
+  "chat/queue-send",
   "chat/queue-show",
   "chat/prompts",
+  "chat/list-files",
+  "chat/saved-prompts",
+  "chat/saved-prompt-set",
+  "chat/saved-prompt-remove",
   "chat/option-select",
   "chat/option-favorite",
   "chat/anchor",
@@ -202,6 +210,16 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         resumeQueuedPrompts(chat);
         return;
       }
+      case "chat/queue-update":
+      case "chat/queue-send": {
+        // The row's own id decides; an unknown or already sent one is a logged no-op.
+        const chat = liveChat(ctx.deps.projects, authorized.target.projectId, authorized.target.chatId);
+        if (!chat) { ctx.log.warn(`channel: ${authorized.command} for an unknown chat`); return; }
+        const intent = authorized.intent as Extract<PanelIntent, { command: "chat/queue-update" | "chat/queue-send" }>;
+        const outcome = intent.command === "chat/queue-update" ? updateScheduledPrompt(chat, intent) : sendScheduledPrompt(chat, intent.id);
+        if (!outcome.acted) ctx.log.warn(`channel: ${authorized.command} for an unknown scheduled message`);
+        return;
+      }
       case "chat/queue-show": {
         // Connection-scoped answer only: full text never broadcasts and
         // never pushes queued-prompts. Unknown/forged ids answer absent.
@@ -216,6 +234,22 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         const { chatId, projectId } = authorized.target;
         const stores = ctx.deps.projects.get(projectId)?.stores();
         if (stores !== undefined) ctx.post(earlierPromptsFrame(chatId, stores.prompts, (...session) => stores.recorder.titleOf?.(...session)));
+        return;
+      }
+      case "chat/list-files": {
+        const { chatId } = authorized.target;
+        const entry = ctx.entryOf(chatId);
+        if (entry === undefined) { ctx.log.warn("channel: chat/list-files for an unknown chat"); return; }
+        ctx.runSafely("chat/list-files", chatFilesFrame(chatId, entry.cwd, authorized.intent.path, ctx.deps.filesIo).then(ctx.post));
+        return;
+      }
+      case "chat/saved-prompts":
+      case "chat/saved-prompt-set":
+      case "chat/saved-prompt-remove": {
+        const { chatId } = authorized.target;
+        const store = ctx.deps.savedPrompts;
+        if (store === undefined) return;
+        ctx.runSafely(authorized.command, savedPromptsAnswer(store, authorized.intent).then(answer => ctx.post({ t: "saved-prompts", chatId, ...answer })));
         return;
       }
       case "chat/option-select": {

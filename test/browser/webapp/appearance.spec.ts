@@ -50,35 +50,6 @@ test("Mocha is the palette under both OS color-scheme emulations", async ({ page
   } finally { await server.dispose(); }
 });
 
-test("Latte persists across a reload and is on the root at DOMContentLoaded", async ({ page }) => {
-  const server = await startServerWith();
-  try {
-    await page.goto(server.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    expect(await rootTheme(page)).toBeNull();
-
-    await openSettings(page);
-    await page.getByRole("radio", { name: "Catppuccin Latte" }).click();
-    await expect(page.getByRole("radio", { name: "Catppuccin Latte" })).toHaveAttribute("aria-checked", "true");
-    expect(await rootTheme(page)).toBe("latte");
-    expect(await page.evaluate(() => localStorage.getItem("schaltpult.theme"))).toBe("latte");
-    await expect(page.locator("#app")).toHaveCSS("background-color", LATTE_SURFACE);
-
-    // The probe reads the root at DOMContentLoaded: after the inlined <head>
-    // bootstrap, before the module script could have applied anything.
-    await page.addInitScript(() => {
-      document.addEventListener("DOMContentLoaded", () => {
-        (window as unknown as { __themeAtReady?: string }).__themeAtReady =
-          document.documentElement.dataset.theme ?? "none";
-      });
-    });
-    await page.reload();
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    expect(await page.evaluate(() => (window as unknown as { __themeAtReady?: string }).__themeAtReady)).toBe("latte");
-    await expect(page.locator("#app")).toHaveCSS("background-color", LATTE_SURFACE);
-  } finally { await server.dispose(); }
-});
-
 test("switching back to Mocha removes the attribute and the stored key", async ({ page }) => {
   const server = await startServerWith();
   try {

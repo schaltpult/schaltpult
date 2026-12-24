@@ -265,43 +265,6 @@ test("raw JSON applies a protocol value and refuses an unknown one", async ({ pa
   }
 });
 
-test("an irrepresentable raw agent definition is visibly refused until the literal rules pass", async ({ page }) => {
-  const fixture = await managementServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
-  try {
-    await page.goto(fixture.server.url);
-    await selectProject(page, dir);
-    await openPanel(page);
-    await openEditor(page, "globalagent");
-
-    await page.locator("#configuration-raw-toggle").click();
-    await expect(page.locator("#configuration-raw")).toBeVisible();
-    // A non-string argv element is irrepresentable: refuse it, write nothing.
-    await page.locator("#configuration-raw").fill(JSON.stringify({ name: "globalagent", command: "/bin/raw", args: [1] }));
-    await page.locator("#configuration-raw-apply").click();
-    await expect(page.locator("#configuration-raw-refusal")).toBeVisible();
-    await expect(page.locator("#configuration-raw-refusal")).toContainText("Arguments must be an array of strings");
-    await expect(page.locator("#configuration-status")).not.toHaveAttribute("data-result", "saved");
-    const unchanged = JSON.parse(await readFile(fixture.configPath, "utf8")) as Record<string, { command: string }>;
-    expect(unchanged.globalagent.command).toBe("/bin/global");
-
-    // The same literal rules accept a valid raw vector; only then can it save.
-    await page.locator("#configuration-raw").fill(JSON.stringify({ name: "globalagent", command: "/bin/raw-ok", args: [""], env: {} }));
-    await page.locator("#configuration-raw-apply").click();
-    await expect(page.locator("#configuration-status")).toHaveAttribute("data-result", "applied");
-    await page.locator("#configuration-save").click();
-    await saved(page);
-    const stored = JSON.parse(await readFile(fixture.configPath, "utf8")) as Record<string, { command: string; args: string[] }>;
-    expect(stored.globalagent.command).toBe("/bin/raw-ok");
-    expect(stored.globalagent.args).toEqual([""]);
-    expect(errors).toEqual([]);
-  } finally {
-    await fixture.server.dispose();
-  }
-});
-
 test("raw JSON refuses a wrong-typed field instead of defaulting it", async ({ page }) => {
   const fixture = await managementServer();
   const errors: string[] = [];

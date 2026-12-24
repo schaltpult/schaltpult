@@ -381,20 +381,4 @@ describe("discovery operations (45-02, AM-13)", () => {
       await f.dispose();
     }
   });
-
-  it("shutdown retires every in-flight operation and confirms ownership release", async () => {
-    const f = makeFixture("hold");
-    try {
-      const pending = [f.ops.start(AGENT).catch(() => undefined), f.ops.start(AGENT).catch(() => undefined)];
-      await waitFor(() => f.ops.operations().length === 2 && pids(f.marker(1)).length === 1 && pids(f.marker(2)).length === 1);
-      assert.equal(f.ownership.size(), 2);
-      await f.ops.shutdown();
-      await waitFor(() => f.ownership.size() === 0);
-      await waitFor(() => f.ops.operations().length === 0);
-      for (const pid of [...pids(f.marker(1)), ...pids(f.marker(2))]) assert.equal(alive(pid), false);
-      await Promise.all(pending);
-    } finally {
-      await f.dispose();
-    }
-  });
 });

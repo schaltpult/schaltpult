@@ -41,8 +41,4 @@ describe("48-08 cloneBootstrap — fragment classification", () => {
     const mixed = "AZaz09-_xyz";
     assert.deepEqual(parseFragment(`clone=${mixed}`), { kind: "clone", ticket: mixed });
   });
-
-  it("never consults a query string", () => {
-    assert.deepEqual(parseFragment("?clone=abc"), { kind: "token", token: "?clone=abc" });
-  });
 });

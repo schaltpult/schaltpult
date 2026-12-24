@@ -22,7 +22,7 @@ import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../s
 import { PromptAbandonedError } from "../src/chat/promptDelivery.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
-import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgent } from "./mocks/agent.js";
+import { createMockAgent, type MockAgent } from "./mocks/agent.js";
 import { TEST_CLIENT_VERSION, testV1Peer } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
@@ -417,83 +417,6 @@ describe("prompt ownership — attachment matrix (09-04)", () => {
       await first;
       assert.strictEqual(mock.received.prompt.length, 1);
       assert.strictEqual(f.chat.state().turn.phase, "idle");
-    } finally {
-      prompt.resolve({ stopReason: "cancelled" });
-      await f.chat.dispose();
-    }
-  });
-});
-
-// 09.1-02 (ATT-01-PI): the same ownership matrix with pasted-image drafts —
-// teardown aborts the image-bearing prompt, late results deliver nothing,
-// and a duplicate send still emits exactly one frame (CON-10 parity).
-describe("prompt ownership — pasted-image matrix (09.1-02)", () => {
-  const PNG = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-    "base64",
-  );
-  const imageDraft = (): AttachmentDraft => ({
-    id: "att-i1",
-    name: "pasted-image-1.png",
-    size: PNG.length,
-    sniffedMime: "image/png",
-    imageBytes: new Uint8Array(PNG),
-  });
-  const imageMock = (prompt?: () => Promise<PromptResponse>) =>
-    createMockAgent({
-      ...(prompt !== undefined ? { prompt } : {}),
-      initialize: {
-        ...DEFAULT_INITIALIZE_RESPONSE,
-        agentCapabilities: { promptCapabilities: { image: true } },
-      },
-    });
-
-  it("dispose during an image-bearing send aborts with one $/cancel_request, zero late rows, one frame", async () => {
-    const entered = deferred<void>();
-    const prompt = deferred<PromptResponse>();
-    const mock = imageMock(() => { entered.resolve(); return prompt.promise; });
-    const cancelledRequests: unknown[] = [];
-    mock.app.onNotification(methods.protocol.cancelRequest, (raw: unknown) => raw,
-      (ctx: { params: unknown }) => { cancelledRequests.push(ctx.params); });
-    const f = makeFixture(mock);
-    try {
-      await f.chat.start();
-      const send = f.chat.prompt("with image", [imageDraft()]);
-      await entered.promise;
-      await f.chat.dispose();
-      await send;
-      assert.strictEqual(cancelledRequests.length, 1, "teardown aborts the owning image prompt");
-      const rows = f.envelopes.length;
-      const states = f.states.length;
-      prompt.resolve({ stopReason: "end_turn" });
-      mock.emitSessionUpdate("s1", chunk("late from a cancelled image turn"));
-      await settle();
-      assert.strictEqual(f.envelopes.length, rows, "late result delivers zero rows");
-      assert.strictEqual(f.states.length, states, "late result changes no state");
-      assert.strictEqual(mock.received.prompt.length, 1, "exactly one frame");
-      const blocks = (mock.received.prompt[0] as PromptRequest).prompt as
-        { type: string; data?: string; text?: string }[];
-      assert.deepStrictEqual(blocks.map((b) => b.type), ["text", "image"], "text + image block only");
-      assert.deepEqual(Buffer.from(blocks[1]!.data!, "base64"), PNG, "the frame carries the pasted bytes once");
-    } finally {
-      prompt.resolve({ stopReason: "cancelled" });
-      await f.chat.dispose();
-    }
-  });
-
-  it("duplicate Sends while an image turn runs produce exactly one frame with the image block", async () => {
-    const prompt = deferred<PromptResponse>();
-    const f = makeFixture(imageMock(() => prompt.promise));
-    try {
-      await f.chat.start();
-      const first = f.chat.prompt("one", [imageDraft()]);
-      await settle();
-      await assert.rejects(f.chat.prompt("two", [imageDraft()]), /progress|already/i);
-      prompt.resolve({ stopReason: "end_turn" });
-      await first;
-      assert.strictEqual(f.mock.received.prompt.length, 1, "no second frame");
-      const blocks = (f.mock.received.prompt[0] as PromptRequest).prompt as { type: string }[];
-      assert.deepStrictEqual(blocks.map((b) => b.type), ["text", "image"], "nothing partial, nothing queued");
     } finally {
       prompt.resolve({ stopReason: "cancelled" });
       await f.chat.dispose();

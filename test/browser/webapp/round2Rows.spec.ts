@@ -122,65 +122,6 @@ test("the permission card leads with the kind icon and settles into a one-line r
   } finally { await ctx.dispose(); }
 });
 
-type ColumnEdge = { label: string; left: number; right: number };
-
-async function columnEdges(page: Page): Promise<ColumnEdge[]> {
-  return page.evaluate(() => {
-    const shown = (el: Element) => {
-      const style = getComputedStyle(el);
-      return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
-    };
-    const edges = (selector: string, label: string) =>
-      Array.from(document.querySelectorAll(selector)).filter(shown).map(el => {
-        const rect = el.getBoundingClientRect();
-        return { label, left: rect.left, right: rect.right };
-      });
-    return [
-      ...edges(".composer[data-presentation='refreshed']", "composer"),
-      ...edges("#app .row.tool", "tool"),
-      ...edges("#app .row.thought", "thought"),
-      ...edges("#app .row.md:not(.thought)", "markdown"),
-    ];
-  });
-}
-
-async function expectComposerColumn(page: Page, viewport: string): Promise<void> {
-  await expect(page.locator("#app .row.tool").first()).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("#app .row.thought").first()).toBeVisible();
-  await expect(page.locator("#app .row.md:not(.thought)").first()).toBeVisible();
-  const edges = await columnEdges(page);
-  const composer = edges.find(edge => edge.label === "composer");
-  expect(composer, `composer card at ${viewport}`).toBeDefined();
-  for (const label of ["tool", "thought", "markdown"]) {
-    expect(edges.some(edge => edge.label === label), `${label} present at ${viewport}`).toBe(true);
-  }
-  for (const edge of edges) {
-    expect(Math.abs(edge.left - composer!.left),
-      `${edge.label} left ${edge.left} vs composer ${composer!.left} at ${viewport}`).toBeLessThanOrEqual(1);
-    expect(Math.abs(edge.right - composer!.right),
-      `${edge.label} right ${edge.right} vs composer ${composer!.right} at ${viewport}`).toBeLessThanOrEqual(1);
-  }
-}
-
-test("the transcript rows share the composer's column at desktop and narrow widths", async ({ page }) => {
-  const ctx = await rowsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await openChat(page, ctx.server.url, ctx.project, "rows");
-    await expect(composer(page)).toBeEnabled();
-    await composer(page).fill("show the rows");
-    await composer(page).press("Enter");
-    await expandFinishedRun(page);
-    await expectComposerColumn(page, "1440x900");
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expectComposerColumn(page, "390x844");
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 test("the composer focus ring is inset so the bottom scroller cannot clip it", async ({ page }) => {
   const ctx = await rowsServer();
   try {

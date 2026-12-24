@@ -1,0 +1,124 @@
+// The time fields of "Send later": for a new message under the message box,
+// and for a scheduled row in the queue area.
+
+import { atTime, inAmount, SEND_LATER_COPY as COPY, timeOf, type Moment, type WhenKind } from "../presentation/sendLater.js";
+import { h } from "./dom.js";
+
+export type WhenFields = { readonly el: HTMLElement; readonly first: HTMLElement; value(): Moment };
+
+function select<T extends string>(label: string, role: string, options: readonly (readonly [T, string])[]): HTMLSelectElement {
+  const el = h("select", "send-later-field") as HTMLSelectElement;
+  el.setAttribute("aria-label", label);
+  el.dataset.role = role;
+  for (const [value, text] of options) {
+    const option = h("option") as HTMLOptionElement;
+    option.value = value;
+    option.textContent = text;
+    el.append(option);
+  }
+  return el;
+}
+
+/** `at`: the present time of a row that is changed. */
+function whenFields(at?: number): WhenFields {
+  const el = h("div", "send-later-when");
+  const kind = select<WhenKind>(COPY.when, "send-later-kind", [["in", COPY.in], ["today", COPY.today], ["tomorrow", COPY.tomorrow]]);
+  const amount = h("input", "send-later-field send-later-amount") as HTMLInputElement;
+  amount.type = "number";
+  amount.min = "1";
+  amount.max = "999";
+  amount.value = "30";
+  amount.setAttribute("aria-label", COPY.amount);
+  amount.dataset.role = "send-later-amount";
+  const unit = select<"minutes" | "hours">(COPY.unit, "send-later-unit", [["minutes", COPY.minutes], ["hours", COPY.hours]]);
+  const time = h("input", "send-later-field") as HTMLInputElement;
+  time.type = "time";
+  time.setAttribute("aria-label", COPY.time);
+  time.dataset.role = "send-later-time";
+  const now = Date.now();
+  time.value = timeOf(at ?? now + 3_600_000);
+  kind.value = at === undefined || at <= now ? "in"
+    : new Date(at).toDateString() === new Date(now).toDateString() ? "today" : "tomorrow";
+  unit.value = "minutes";
+  const sync = (): void => {
+    const relative = kind.value === "in";
+    for (const [field, shown] of [[amount, relative], [unit, relative], [time, !relative]] as const) {
+      if (shown) field.removeAttribute("hidden");
+      else field.setAttribute("hidden", "");
+    }
+  };
+  kind.addEventListener("change", sync);
+  sync();
+  el.append(kind, amount, unit, time);
+  return {
+    el,
+    first: kind,
+    value: () => kind.value === "in"
+      ? inAmount(Date.now(), amount.value, unit.value === "hours" ? "hours" : "minutes")
+      : atTime(Date.now(), kind.value === "today" ? "today" : "tomorrow", time.value),
+  };
+}
+
+export type SendLaterForm = { readonly el: HTMLElement; focus(): void };
+
+/** `text`: also edit the message. `submit` answers with a problem to show, or nothing. */
+export function createSendLaterForm(options: {
+  readonly confirm: string;
+  readonly at?: number;
+  readonly text?: string;
+  submit(change: { at?: number; text?: string }): string | undefined;
+  close(): void;
+}): SendLaterForm {
+  const el = h("form", "send-later-form") as HTMLFormElement;
+  el.dataset.role = "send-later-form";
+  el.setAttribute("aria-label", COPY.action);
+  const when = whenFields(options.at);
+  let text: HTMLTextAreaElement | undefined;
+  let timeChanged = options.at === undefined;
+  when.el.addEventListener("change", () => { timeChanged = true; });
+  when.el.addEventListener("input", () => { timeChanged = true; });
+  if (options.text !== undefined) {
+    text = h("textarea", "send-later-text") as HTMLTextAreaElement;
+    text.value = options.text;
+    text.rows = 3;
+    text.setAttribute("aria-label", COPY.text);
+    text.dataset.role = "send-later-text";
+    el.append(text);
+  }
+  const problem = h("p", "send-later-note");
+  problem.dataset.role = "send-later-problem";
+  problem.setAttribute("role", "alert");
+  const note = h("p", "send-later-note");
+  note.textContent = COPY.note;
+  const button = (label: string, role: string, type: "submit" | "button"): HTMLButtonElement => {
+    const made = h("button", "btn-secondary") as HTMLButtonElement;
+    made.type = type;
+    made.textContent = label;
+    made.dataset.role = role;
+    return made;
+  };
+  const confirm = button(options.confirm, "send-later-confirm", "submit");
+  const cancel = button(COPY.cancel, "send-later-cancel", "button");
+  cancel.addEventListener("click", () => options.close());
+  const row = h("div", "send-later-row");
+  row.append(when.el, confirm, cancel);
+  el.append(row, problem, note);
+  el.addEventListener("submit", (event: Event) => {
+    event.preventDefault();
+    // An untouched time stays: the user only wanted another text.
+    const moment = timeChanged ? when.value() : undefined;
+    if (moment !== undefined && "problem" in moment) { problem.textContent = moment.problem; return; }
+    if (text !== undefined && text.value.trim() === "") { problem.textContent = COPY.empty; return; }
+    problem.textContent = options.submit({
+      ...(moment !== undefined ? { at: moment.at } : {}),
+      ...(text !== undefined && text.value !== options.text ? { text: text.value } : {}),
+    }) ?? "";
+  });
+  el.addEventListener("keydown", (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation(); // not also "stop the agent"
+    options.close();
+  });
+  return { el, focus: () => (text ?? when.first).focus() };
+}

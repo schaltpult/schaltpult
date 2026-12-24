@@ -221,10 +221,28 @@ The Chat view hosts the shared chat renderer:
   The banner's **View options** menu carries the Reasoning and Tool calls
   display modes, **Review changes** (every file the chat's tools changed, with
   a **Review diff** editor per edit; see `docs/WEBAPP.md`), your previous and
-  next message (`Alt+Up`, `Alt+Down`), **Search earlier messages**, **Save as
+  next message (`Alt+Up`, `Alt+Down`), **Your messages in this chat** (`Alt+J`,
+  a list to go to one), **Search earlier messages**, **Save as
   Markdown** (VS Code's save dialog), **Write in an editor tab** (saving the tab
-  puts the text into the message box; nothing goes to disk), **Fork chat** while the agent offers one, and the **Agent
+  puts the text into the message box; nothing goes to disk), **Saved prompts**, **Fork chat** while the agent offers one, and the **Agent
   account** section when the agent reports status or accepts sign-out.
+- **After a finished turn** one line gives its time and tool calls. See
+  `docs/WEBAPP.md`.
+- **Add to chat.** The context menu of the editor adds the selection with its
+  file and line numbers, or the file; the explorer adds the selected files; the
+  light bulb at a problem has **Add to Schaltpult chat**. Each goes below what
+  is in the message box of the open chat, and nothing is sent. Paths are
+  relative to the chat's directory.
+- **Always allow…** on a permission card shows in full what a rule would cover,
+  then saves it and allows the request. **Schaltpult: Always Allowed Requests...**
+  lists the workspace's rules and removes them. What a rule compares, and what it
+  does not protect from, is in `docs/WEBAPP.md` (**Always-allow rules**). VS Code
+  keeps the rules in its workspace storage, apart from those of a standalone
+  server; Reset removes them.
+- `@` completes files, a selection in the transcript can be quoted, diff lines
+  can be commented on, and a notice says when the context window is nearly full.
+  All four work as `docs/WEBAPP.md` describes. Saved prompts are kept in VS
+  Code's global storage, apart from those of a standalone server.
 - Chat confirmations are inline, chat-scoped cards (consent, stop and close,
   recovery, restart, overwrite/removal confirmation on the welcome surface).
   Native confirmations are non-modal notifications; global modals are reserved
@@ -284,6 +302,7 @@ configuration layering (user/profile, workspace, workspace folder).
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` renders a card per request; `allowAll` auto-answers with the agent's first allow option and records an audit card. A per-chat toggle can override it for one chat. |
 | `schaltpult.busySendMode` | `queue` | Busy-send mode on ACP v2 while busy: `queue` holds until the turn ends; `sendNow` sends immediately and lets the agent decide to insert or hold. The send-action button and Alt+Enter send with the other mode. Hidden on ACP v1/unknown, where messages always queue. |
 | `schaltpult.promptHistory` | `save` | Whether sent messages are kept in this workspace's storage for **Search earlier messages**: the newest 300, at most 10,000 characters each. They can contain secrets. `off` also removes the saved ones. |
+| `schaltpult.keepUnsent` | `save` | Whether drafts and waiting messages are kept in this workspace's storage, so that they survive a restart. Only text. They can contain secrets. `off` also removes the saved ones. |
 | `schaltpult.notifyWhenFinished` | `false` | Show a notification when an agent finishes or fails while its chat is not in front. |
 | `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful activity before the Chat shows the inactivity warning. Not an ACP deadline. `0` disables it; malformed values fall back to 300 with a diagnostic. |
 | `schaltpult.responseReasoningDisplay` | `auto` | Starting reasoning display mode in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle wins for that conversation and the last toggle is remembered. Malformed values fall back to `auto`. |
@@ -470,6 +489,7 @@ is written inside a repository.
 | workspaceState | `schaltpult.optionsCache` | Last session options snapshot per agent, keyed to the launch-definition fingerprint captured with it. |
 | workspaceState | `schaltpult.commandsCache` | Last advertised slash commands per agent. |
 | workspaceState | `schaltpult.promptHistory` | Texts of sent messages, unless the setting is `off`. |
+| workspaceState | `schaltpult.unsent` | Texts of drafts and of queued and scheduled messages, unless `keepUnsent` is `off`. |
 | workspaceState | `schaltpult.modelFavorites` | Agent-scoped model favorites (per agent and config id). |
 | workspaceState | `schaltpult.messageDismissals` | Dismissed host messages (`key`, episode, expiry). |
 | workspaceState | `schaltpult.chatLocation` | `sidebar` or `editor`. |
@@ -517,6 +537,15 @@ not — reopening a session re-establishes it through the agent's load/resume.
   count shown on every surface is waiting-only. When a chat is stopped or
   closed, its queued and next rows are cleared with a visible notice naming the
   count.
+- **Send later.** The clock button beside Send schedules the message for a time;
+  it waits under **Scheduled** in the queue area. VS Code must keep running and
+  the chat must stay open. The rules are the web app's: see `docs/WEBAPP.md`
+  (**Send later**).
+- **After a restart.** Drafts and waiting messages come back as text when the
+  session is opened again: the draft in the message box, the queue paused,
+  scheduled messages held. Nothing is sent by itself. See `docs/WEBAPP.md`
+  (**Unsent messages over a restart**); VS Code keeps them in the workspace
+  storage, and the setting is `schaltpult.keepUnsent`.
 - **Failed sends.** A send refused by the host keeps the text in the composer.
   An accepted send that fails definitely restores the text and attachments and
   marks per-attachment send errors; a delivery outcome that may have reached
@@ -979,6 +1008,7 @@ All contributed commands are prefixed `Schaltpult:` in the Command Palette.
 | `schaltpult.resetAll` | Schaltpult: Reset Settings and State... |
 | `schaltpult.about` | Schaltpult: About |
 | `schaltpult.openSettings` | Schaltpult: Settings |
+| `schaltpult.permissionRules` | Schaltpult: Always Allowed Requests... |
 | `schaltpult.connectToAgent` | Schaltpult: Connect to Agent |
 | `schaltpult.addAgent` | Schaltpult: Add Agent Configuration |
 | `schaltpult.removeAgent` | Schaltpult: Remove Agent |

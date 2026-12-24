@@ -246,7 +246,7 @@ export const PANEL_RULES = `
   [data-role='queue-preview'][hidden] { display: none; }
   .queue-preview-head { display: flex; align-items: center; gap: var(--ui-space-xs); padding: var(--ui-space-xxs) var(--ui-space-xs); flex: none; }
   .queue-preview-title { font-size: var(--ui-text-sm); font-weight: 600; line-height: var(--ui-leading-normal); color: var(--ui-text-muted); flex: 1 1 auto; min-width: 0; }
-  .queue-clear, .queue-resume, .queue-discard { background: transparent; border: none; color: var(--ui-text-muted); font: inherit; font-size: var(--ui-text-sm); cursor: pointer; min-height: var(--ui-control-height-sm); padding: 0 var(--ui-space-xxs); text-decoration: underline; flex: none; }
+  .queue-clear, .queue-resume, .queue-discard, .queue-action { background: transparent; border: none; color: var(--ui-text-muted); font: inherit; font-size: var(--ui-text-sm); cursor: pointer; min-height: var(--ui-control-height-sm); padding: 0 var(--ui-space-xxs); text-decoration: underline; flex: none; }
   .queue-item { display: flex; align-items: center; gap: var(--ui-space-xs); padding: 0 var(--ui-space-xs); }
   .queue-item[data-expanded='true'] { justify-content: flex-end; }
   .queue-item .queue-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: normal; flex: 1 1 auto; min-width: 0; font-size: var(--ui-text-base); line-height: var(--ui-leading-relaxed); }
@@ -256,6 +256,25 @@ export const PANEL_RULES = `
   .queue-item .queue-show:hover { color: var(--ui-text); }
   .queue-item .queue-show:focus-visible { outline: 1px solid var(--ui-focus); }
   .queue-item .queue-show:is([aria-disabled='true'], [aria-busy='true']) { color: var(--ui-text-muted); text-decoration: none; cursor: default; opacity: .6; }
+  .queue-item[data-state='scheduled'] { flex-wrap: wrap; }
+  .queue-item[data-state='scheduled'] .queue-text { flex-basis: 100%; }
+  .queue-item[data-state='scheduled'] .queue-item-state { flex: 1 1 auto; font-size: var(--ui-text-sm); color: var(--ui-text-muted); }
+  .queue-item[data-held] .queue-item-state { color: var(--ui-text); font-weight: 600; }
+  .queue-action:is([aria-disabled='true']) { text-decoration: none; cursor: default; opacity: .6; }
+  .queue-action:focus-visible { outline: 1px solid var(--ui-focus); }
+  .send-later-form { display: flex; flex-direction: column; gap: var(--ui-space-xs); padding: var(--ui-space-xs) var(--ui-space-lg); flex: 1 1 100%; min-width: 0; box-sizing: border-box; }
+  .send-later-row, .send-later-when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-space-xs); }
+  .send-later-field, .send-later-text { box-sizing: border-box; min-height: var(--ui-control-height); font: inherit; color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, transparent); border: 1px solid var(--vscode-input-border, var(--ui-border)); border-radius: var(--ui-radius-md); padding: 0 var(--ui-space-xs); }
+  .send-later-field[hidden] { display: none; }
+  .send-later-amount { width: 5em; }
+  .send-later-text { width: 100%; resize: vertical; padding: var(--ui-space-xxs) var(--ui-space-xs); }
+  .composer .send-later-text:focus-visible, .send-later-field:focus-visible { outline: 1px solid var(--ui-focus); }
+  .send-later-note { margin: 0; font-size: var(--ui-text-sm); color: var(--ui-text-muted); }
+  .send-later-note[role='alert'] { color: var(--ui-error); }
+  .send-later-note:empty { display: none; }
+  .composer-later-slot:empty { display: none; }
+  .composer .composer-later { display: inline-flex; align-items: center; justify-content: center; align-self: stretch; flex: none; min-height: var(--ui-control-height); min-width: 24px; }
+  .composer .composer-later:disabled { cursor: default; color: var(--ui-text-muted); }
   .queue-full-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--ui-text-base); line-height: var(--ui-leading-relaxed); padding: var(--ui-space-xxs) var(--ui-space-lg); }
   .composer-pending-chip { color: var(--ui-text-badge); background: var(--ui-surface-badge); border-radius: var(--ui-radius-md); padding: 0 var(--ui-space-xs); font-size: var(--ui-text-sm); line-height: var(--ui-leading-normal); flex: none; min-height: var(--ui-control-height); display: inline-flex; align-items: center; }
   .composer-pending-chip[hidden] { display: none; }
@@ -348,6 +367,11 @@ export const PANEL_RULES = `
   .permission-card .badge-auto { color: var(--ui-warning); font-size: var(--ui-text-sm); margin-right: var(--ui-space-md); }
   .permission-card .auto-approval-source { font-size: var(--ui-text-sm); line-height: var(--ui-leading-normal); color: var(--ui-text-muted); margin: var(--ui-space-xs) 0 0; overflow-wrap: anywhere; }
   .permission-card .frozen-line { margin-top: var(--ui-space-xs); }
+  .permission-card .rule-offer-row, .permission-card .rule-confirm .opts { position: static; }
+  .permission-card .rule-offer-row[hidden] { display: none; }
+  .permission-card .rule-confirm { border-top: 1px solid var(--ui-border); margin-top: var(--ui-space-md); padding-top: var(--ui-space-md); }
+  .permission-card .rule-lines { margin: var(--ui-space-md) 0; padding-inline-start: var(--ui-space-xl); }
+  .permission-card .rule-lines li { white-space: pre-wrap; overflow-wrap: anywhere; }
   .permission-card .auto-approve { display: flex; align-items: center; gap: var(--ui-space-xs); margin-top: var(--ui-space-sm); color: var(--ui-text-muted); font-size: var(--ui-text-sm); }
   .mono { font-family: var(--ui-font-mono); font-size: var(--ui-text-sm); }
   button:focus-visible, input:focus-visible { outline: 1px solid var(--ui-focus); }
@@ -458,11 +482,11 @@ export const PANEL_RULES = `
   [data-role=options-panel] .group-label { color: var(--ui-text-muted); font-size: var(--ui-text-sm); flex-basis: 100%; }
   [data-role=options-panel] .auto-approve { display: flex; align-items: center; gap: var(--ui-space-xs); margin-top: var(--ui-space-lg); }
   /* 05-04 slash-command popup (D-10) — directly above the composer */
-  [data-role='slash-popup'] { border: 1px solid var(--ui-border); background: var(--ui-surface-widget); border-radius: var(--ui-radius-lg); margin: var(--ui-space-xs) 0; max-height: 240px; max-width: 100%; overflow-y: auto; }
-  [data-role='slash-popup'] .slash-opt { display: flex; gap: var(--ui-space-md); padding: 3px var(--ui-space-md); min-height: var(--ui-control-height-sm); cursor: pointer; align-items: baseline; }
-  [data-role='slash-popup'] .slash-opt.active { background: var(--ui-selected); color: var(--ui-text-selected); }
-  [data-role='slash-popup'] .slash-name { font-family: var(--ui-font-mono); font-size: var(--ui-text-sm); }
-  [data-role='slash-popup'] .slash-desc { color: var(--ui-text-muted); font-size: var(--ui-text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  :is([data-role='slash-popup'], [data-role='file-popup']) { border: 1px solid var(--ui-border); background: var(--ui-surface-widget); border-radius: var(--ui-radius-lg); margin: var(--ui-space-xs) 0; max-height: 240px; max-width: 100%; overflow-y: auto; }
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-opt { display: flex; gap: var(--ui-space-md); padding: 3px var(--ui-space-md); min-height: var(--ui-control-height-sm); cursor: pointer; align-items: baseline; }
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-opt.active { background: var(--ui-selected); color: var(--ui-text-selected); }
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-name { font-family: var(--ui-font-mono); font-size: var(--ui-text-sm); }
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-desc { color: var(--ui-text-muted); font-size: var(--ui-text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* 06-02 load overlay (HIST-08) — text-plus-spinner, motion-safe, --vscode-* only */
   .load-overlay { border: 1px solid var(--ui-border); background: var(--ui-surface-widget); padding: var(--ui-space-md) var(--ui-space-xl); margin: var(--ui-space-xl) 0; display: flex; flex-wrap: wrap; gap: var(--ui-space-xs); align-items: baseline; }
   .load-overlay .load-spinner { display: inline-block; color: var(--ui-text-muted); animation: acp-load-spin 1s linear infinite; }
@@ -473,7 +497,7 @@ export const PANEL_RULES = `
   .load-overlay .load-hint { color: var(--ui-text-muted); font-size: var(--ui-text-sm); line-height: var(--ui-leading-normal); }
   .load-overlay .cancel-load { min-height: var(--ui-control-height-sm); }
   .row.notice .notice-sub { color: var(--ui-text-muted); font-size: var(--ui-text-sm); line-height: var(--ui-leading-normal); margin-top: var(--ui-space-xxs); }
-  [data-role='slash-popup'] .slash-empty { color: var(--ui-text-muted); padding: 3px var(--ui-space-md); font-size: var(--ui-text-sm); }
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-empty { color: var(--ui-text-muted); padding: 3px var(--ui-space-md); font-size: var(--ui-text-sm); }
   /* G-05-4: D-10-compatible empty-state hint (no popup; '/' sends literally) */
   [data-role='slash-empty-hint'] { color: var(--ui-text-muted); padding: var(--ui-space-md); font-size: var(--ui-text-sm); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); margin: var(--ui-space-xs) 0; background: var(--ui-surface-widget); }
   /* 21-03 (INSP-02, E2 overflow/long-text): the restricted child header strip —
@@ -506,12 +530,12 @@ export const PANEL_RULES = `
   /* 21-04 (SUB-13): the child view's read-only usage/context footer —
      display-only, no controls; the child's OWN record, never the root's. */
   .child-footer { display: flex; gap: var(--ui-space-xl); padding: var(--ui-space-xxs) var(--ui-space-lg) var(--ui-space-xs); border-top: 1px solid var(--ui-border); white-space: nowrap; overflow: hidden; }
-  [data-role='slash-popup'] .slash-name {
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-name {
     color: var(--ui-text);
     font-family: var(--ui-font-mono);
     font-size: var(--ui-text-compact);
   }
-  [data-role='slash-popup'] .slash-desc {
+  :is([data-role='slash-popup'], [data-role='file-popup']) .slash-desc {
     color: var(--ui-text-muted);
     font-size: var(--ui-text-xs);
   }

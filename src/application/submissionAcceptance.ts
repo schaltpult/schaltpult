@@ -366,6 +366,15 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
     return true;
   }
 
+  /** The user edited a message that still waits: the same action, a new text. */
+  function amend(record: SubmissionAcceptanceRecord, text: string): SubmissionAcceptanceRecord {
+    const recordKey = key(record.identity, record.actionId);
+    if (records.get(recordKey) !== record || record.outcome !== "accepted") return record;
+    const next: SubmissionAcceptanceRecord = { ...record, text };
+    records.set(recordKey, next);
+    return next;
+  }
+
   /** Release every live record of an owner: settled now, in-flight on settle. */
   function releaseOwner(tabId: string): number {
     let released = 0;
@@ -429,6 +438,7 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
     mintActionId,
     transfer,
     drop,
+    amend,
     uncertainTombstonesByOwner,
     retireChat,
     record(identity: SubmissionIdentity, actionId: string): SubmissionAcceptanceRecord | undefined {

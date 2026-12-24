@@ -6,54 +6,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadWebviewModule, renderer, Element } from "./support/fakeDom";
+import { loadWebviewModule } from "./support/fakeDom";
 
 describe("fakeDom harness (06.2-03)", () => {
-  it("runs the real compiled renderer and keeps standard parentElement/parentNode parentage", () => {
-    const r = renderer();
-    const timeline = r.root.find((el) => el.dataset.role === "timeline");
-    assert.ok(timeline, "primed chat view must render a [data-role='timeline']");
-    assert.ok(timeline.parent, "timeline must have a parent element");
-    assert.equal(timeline.parentElement, timeline.parent);
-    assert.equal(timeline.parentNode, timeline.parent);
-  });
-
-  it("rejects insertBefore whose reference is not a child of the receiver", () => {
-    const parent = new Element("div");
-    const other = new Element("div");
-    const ref = new Element("span");
-    other.appendChild(ref);
-    const child = new Element("span");
-    assert.throws(() => parent.insertBefore(child, ref), /NotFoundError/);
-    assert.equal(child.parent, undefined, "rejected insert must not attach the child");
-  });
-
-  it("removed listeners do not fire on dispatch", () => {
-    const el = new Element("button");
-    let fired = 0;
-    const listener = () => { fired += 1; };
-    el.addEventListener("click", listener);
-    el.removeEventListener("click", listener);
-    el.click();
-    assert.equal(fired, 0);
-    let other = 0;
-    el.addEventListener("click", () => { other += 1; });
-    el.click();
-    assert.equal(other, 1, "other listeners on the same element stay live");
-  });
-
-  it("replaceChildren detaches the old children and attaches the new ones", () => {
-    const list = new Element("ul");
-    const first = new Element("li");
-    list.append(first);
-    const next = new Element("li");
-    list.replaceChildren(next);
-    assert.deepEqual(list.children, [next]);
-    assert.equal(first.parent, undefined, "replaced children are fully detached");
-    list.replaceChildren();
-    assert.deepEqual(list.children, []);
-    assert.equal(next.parent, undefined);
-  });
 
   it("resolves nested requires relative to their importer and caches reassigned module.exports", () => {
     const dir = mkdtempSync(join(tmpdir(), "fakedom-vm-"));

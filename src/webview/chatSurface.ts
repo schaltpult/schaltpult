@@ -5,7 +5,7 @@
 import type { ChatViewState } from "./chatViewState.js";
 import type { createChildStrip } from "./childStrip.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
-import { createReviewPanel } from "./reviewPanel.js";
+import { createReviewPanel, type ReviewPanelEnv } from "./reviewPanel.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 
 export function disposeAnchorReporter(viewState: ChatViewState): void {
@@ -28,7 +28,7 @@ export function mountReviewPanel(
     viewPrefs: ViewPreferences;
     emit(command: string, extra?: Record<string, unknown>): void;
   },
-  at: { middle: HTMLElement; timeline: HTMLElement; scope: string; directory: string | undefined; restoreFocus(): void },
+  at: { middle: HTMLElement; timeline: HTMLElement; scope: string; directory: string | undefined; restoreFocus(): void; comments?: ReviewPanelEnv["comments"] },
 ): void {
   const { viewState, capabilities, viewPrefs } = ctx;
   const chatId = (): string => viewState.session.currentChatId;
@@ -38,6 +38,7 @@ export function mountReviewPanel(
     directory: at.directory,
     transcript: at.timeline,
     restoreFocus: at.restoreFocus,
+    ...(at.comments === undefined ? {} : { comments: at.comments }),
     row: {
       chatId, scope: () => at.scope, prefs: viewPrefs,
       presentation: capabilities.presentation,
@@ -63,6 +64,13 @@ export function tearDownChatView(
   viewState.handles.reviewPanel = null;
   viewState.handles.promptSearch?.dispose();
   viewState.handles.promptSearch = null;
+  viewState.handles.savedPrompts?.dispose();
+  viewState.handles.savedPrompts = null;
+  viewState.handles.ownPrompts?.dispose();
+  viewState.handles.ownPrompts = null;
+  viewState.handles.quoteButton?.dispose();
+  viewState.handles.quoteButton = null;
+  viewState.handles.contextNotice = null;
   viewState.handles.visibilityControls?.dispose();
   viewState.handles.visibilityControls = null;
   childStrip.disposeChildStrip();

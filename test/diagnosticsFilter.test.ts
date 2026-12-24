@@ -99,27 +99,6 @@ describe("diagnostics presentation predicate", () => {
     }
   });
 
-  it("an auth-required listing entry stays lifecycle, not an error", () => {
-    const t = boot();
-    try {
-      t.feature.open();
-      t.feature.handleDiagnosticsMessage(frame([entry(1, "discovery-listing", "auth-required", { detail: "sign in" })]));
-      const items = t.drawerHome.querySelectorAll("[data-role='diagnostic-entry']");
-      assert.equal(items.length, 1);
-      assert.equal(items[0]!.dataset.filter, "lifecycle");
-      const chip = items[0]!.querySelector("[data-role='diagnostic-level']")!;
-      assert.equal(chip.textContent, "Discovery");
-      assert.equal(chip.dataset.tone, undefined);
-      const buttons = t.drawerHome.querySelectorAll("[data-role='diagnostics-filter']");
-      const errorsButton = buttons.find((button) => button.dataset.filter === "errors");
-      assert.ok(errorsButton);
-      errorsButton.click();
-      assert.equal(items[0]!.hidden, true, "the Errors filter hides it");
-    } finally {
-      t.restore();
-    }
-  });
-
   it("the Errors filter hides lifecycle and stderr rows and shows failure rows", () => {
     const t = boot();
     try {

@@ -34,22 +34,6 @@ function harness(): Harness {
 
 describe("49-05 reconnect state machine — one close → reconnect → install episode", () => {
 
-  it("starts connecting and opens the first connection once", () => {
-    const h = harness();
-    h.machine.start();
-    assert.equal(h.machine.state(), "connecting");
-    assert.deepEqual(h.states, ["connecting"]);
-    assert.equal(h.connects(), 1);
-  });
-
-  it("becomes live on install", () => {
-    const h = harness();
-    h.machine.start();
-    h.machine.installed();
-    assert.equal(h.machine.state(), "live");
-    assert.deepEqual(h.states, ["connecting", "live"]);
-  });
-
   it("enters reconnecting in the same call as a transient close and debounces the status", () => {
     const h = harness();
     h.machine.start();

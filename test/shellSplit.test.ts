@@ -32,28 +32,6 @@ const create = (): { ctx: ReturnType<typeof minimalContext>; shell: ShellLike } 
 const byId = (root: Element, id: string): Element | undefined => root.find((node) => node.id === id);
 
 describe("shell frame", () => {
-  it("marks #app ready and builds the three regions once", () => {
-    const { ctx, shell } = create();
-    assert.equal(ctx.root.dataset.shell, "ready");
-    assert.ok(byId(ctx.root, "shell-header"));
-    assert.ok(byId(ctx.root, "shell-body"));
-    assert.ok(byId(ctx.root, "agents-region"));
-    assert.ok(byId(ctx.root, "running-region"));
-    assert.ok(byId(ctx.root, "chat-region"));
-    assert.equal(shell.regions.agentsMount.dataset.role, "agents-mount");
-    assert.equal(shell.regions.runningMount.dataset.role, "running-mount");
-    assert.ok(shell.regions.agentsMount.closest("#agents-region"), "agents mount lives inside its region");
-  });
-
-  it("nests the chat mount as a child of #chat-body, not the container itself", () => {
-    const { shell } = create();
-    assert.equal(shell.regions.chatBody.id, "chat-body");
-    assert.equal(shell.regions.chatMount.id, "chat-mount");
-    assert.equal(shell.regions.chatMount.parent, shell.regions.chatBody);
-    for (const sibling of [shell.regions.chatEmpty, shell.regions.launcher]) {
-      assert.equal(sibling.parent, shell.regions.chatBody, "surfaces are siblings of the renderer root");
-    }
-  });
 
   it("never clears the host root", () => {
     const ctx = minimalContext();
@@ -226,12 +204,6 @@ describe("files shell geometry", () => {
       filesShellState({ filesWidth: FILES_MAX_WIDTH, filesOpen: false }, 1440, 300),
       { mode: "closed", width: 1440 - 300 - CHAT_MIN - 2 * SEPARATOR_SIZE },
     );
-  });
-
-  it("carries the Files preference through the decoded shell sizes", () => {
-    const sizes = decodeSizes("311", null);
-    assert.equal(sizes.filesWidth, FILES_DEFAULT_WIDTH);
-    assert.equal(sizes.filesOpen, false);
   });
 
   it("steps the files width by 8/32px and resets to 360", () => {

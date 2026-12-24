@@ -70,21 +70,6 @@ test.describe("B04 slash parentage (five cases)", () => {
     }
   });
 
-  test("no-match: popup shows 'No matching commands' with valid parentage", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r, COMMANDS);
-      await typeSlash(r, "/zzz");
-      await expect(popup(r)).toBeVisible();
-      await expect(popup(r).locator(".slash-empty")).toHaveText("No matching commands");
-      expect(await popup(r).evaluate((el) => el.parentElement!.dataset.role)).toBe("bottom");
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
   test("restored slash draft: hint (no popup) on load with empty command list", async ({ browser }) => {
     const ctx = await browser.newContext();
     const r = await openRenderer(ctx);

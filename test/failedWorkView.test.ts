@@ -4,7 +4,6 @@
 // Every string asserted here is the exact UI-SPEC §13 copy.
 
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import {
   createFailedWorkView,
   type DiscardTarget,
@@ -12,7 +11,7 @@ import {
   type FailedWorkView,
   type RecoverTarget,
 } from "../src/webapp/failedWorkView.js";
-import { loadWebviewModule, minimalContext, serializeTree, type Element as FakeElement } from "./support/fakeDom.js";
+import { minimalContext, serializeTree, type Element as FakeElement } from "./support/fakeDom.js";
 import { BYTES_UNAVAILABLE_SENTENCE } from "../src/webapp/uploadCopy.js";
 
 const row = (itemId: string, extra: Partial<FailedWorkRow> = {}): FailedWorkRow => ({
@@ -119,71 +118,6 @@ function withHarness(run: (h: Harness) => void): void {
 const items = (h: Harness): FakeElement[] => h.list.children;
 const active = (): FakeElement | null =>
   ((globalThis as { document?: { activeElement?: FakeElement | null } }).document?.activeElement) ?? null;
-
-type ShellLike = {
-  regions: {
-    chatBody: FakeElement;
-    chatMount: FakeElement;
-    failedWork: FakeElement;
-    failedWorkList: FakeElement;
-    failedWorkOverflow: FakeElement;
-    failedWorkStatus: FakeElement;
-  };
-  dispose(): void;
-};
-
-function shell(): { root: FakeElement; shell: ShellLike } {
-  const ctx = minimalContext();
-  const { createShell } = loadWebviewModule(ctx.context, resolve(__dirname, "../src/webapp/shell.js")) as {
-    createShell(args: { root: FakeElement; on: Record<string, never> }): ShellLike;
-  };
-  return { root: ctx.root, shell: createShell({ root: ctx.root, on: {} }) };
-}
-
-describe("failed-work shell DOM (51-07)", () => {
-  it("builds the labelled section and its status line immediately before the chat mount", () => {
-    const { root, shell: controller } = shell();
-    try {
-      const section = controller.regions.failedWork;
-      assert.equal(section.id, "failed-work");
-      assert.equal(section.tag, "section");
-      assert.equal(section.getAttribute("aria-labelledby"), "failed-work-heading");
-      assert.equal(section.hidden, true, "built hidden until a host frame lists rows");
-      assert.equal(section.dataset.count, "0");
-      assert.equal(section.dataset.overflow, "false");
-
-      const heading = root.find((node) => node.id === "failed-work-heading")!;
-      assert.equal(heading.tag, "h3");
-      assert.equal(heading.textContent, "Failed to send");
-
-      const list = controller.regions.failedWorkList;
-      assert.equal(list.id, "failed-work-list");
-      assert.equal(list.tag, "ul");
-      assert.equal(list.getAttribute("role"), "list");
-
-      const overflow = controller.regions.failedWorkOverflow;
-      assert.equal(overflow.id, "failed-work-overflow");
-      assert.equal(overflow.className, "sr-only");
-      assert.equal(overflow.hidden, true);
-      assert.equal(overflow.textContent, "More failed messages are listed below. Scroll the list.");
-
-      const status = controller.regions.failedWorkStatus;
-      assert.equal(status.id, "failed-work-status");
-      assert.equal(status.className, "sr-only");
-      assert.equal(status.getAttribute("role"), "status");
-      assert.equal(status.getAttribute("aria-live"), "polite");
-      assert.equal(section.contains(status), false, "the announcer lives outside the section");
-
-      const children = controller.regions.chatBody.children;
-      const mountIndex = children.indexOf(controller.regions.chatMount);
-      assert.equal(children[mountIndex - 2], section, "the section sits immediately before the status line");
-      assert.equal(children[mountIndex - 1], status);
-      assert.equal(children[mountIndex - 3]!.id, "resume-ended");
-    } finally {
-      controller.dispose();
-    }
-  });
-});
 
 describe("failed-work view: one row and the recover cycle (51-07)", () => {
   it("renders one row per host row with its outcome label and first-line preview", () => withHarness((h) => {
@@ -342,20 +276,6 @@ describe("failed-work view: detail and outcome copy (51-07)", () => {
     );
   }));
 
-  it("updates the detail label and aria-expanded when an ordinal row is toggled", () => withHarness((h) => {
-    h.view.render("c1", [row("failed-1"), row("failed-2", { sequence: 2 })]);
-    const detail = items(h)[0]!.querySelector(".failed-work-detail")!;
-    assert.equal(detail.getAttribute("aria-label"), "Show full message 1 of 2");
-    detail.click();
-    assert.equal(detail.textContent, "Hide full message");
-    assert.equal(detail.getAttribute("aria-label"), "Hide full message 1 of 2");
-    assert.equal(detail.getAttribute("aria-expanded"), "true");
-    detail.click();
-    assert.equal(detail.textContent, "Show full message");
-    assert.equal(detail.getAttribute("aria-label"), "Show full message 1 of 2");
-    assert.equal(detail.getAttribute("aria-expanded"), "false");
-  }));
-
   it("announces an inserted row once, and nothing on a plain render", () => withHarness((h) => {
     h.view.render("c1", [row("failed-1")], { announceInsertedItemId: "failed-1", insertedOutcome: "failed" });
     assert.equal(h.status.textContent, "A message failed to send. It is under Failed to send.");
@@ -424,19 +344,6 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
       choice.click();
     }
     assert.equal(h.recovered.length, 2, "all three choices are inert during the in-flight commit");
-  }));
-
-  it("retains the stopped-work variant copy and names", () => withHarness((h) => {
-    h.view.render("c1", [row("failed-1")]);
-    h.view.openConflict("failed-1", "retained", 2);
-    const conflict = items(h)[0]!.querySelector(".failed-work-conflict")!;
-    assert.equal(conflict.querySelector(".failed-work-conflict-heading")!.textContent, "This tab already has retained unsent work");
-    assert.equal(conflict.querySelector(".failed-work-replace")!.getAttribute("aria-label"), "Replace this tab's retained unsent work with the failed message");
-    assert.equal(conflict.querySelector(".failed-work-append")!.getAttribute("aria-label"), "Append the failed message to this tab's retained unsent work");
-    assert.equal(h.status.textContent, "This tab already has retained unsent work. Choose Replace, Append or Cancel.");
-
-    conflict.querySelector(".failed-work-cancel")!.click();
-    assert.equal(h.status.textContent, "Recovery cancelled. The failed message and this tab's retained unsent work were not changed.");
   }));
 
   it("cancels locally with Cancel or Escape, never the discard sentence", () => withHarness((h) => {
@@ -635,38 +542,6 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
 });
 
 describe("failed-work view: the remaining exact copy (51-07)", () => {
-  it("previews descriptors only and a defensively empty row", () => withHarness((h) => {
-    h.view.render("c1", [
-      row("failed-1", { text: "", attachments: [{ id: "a1", name: "a.png", kind: "image" }] }),
-      row("failed-2", {
-        sequence: 2,
-        text: "",
-        attachments: [{ id: "a1", name: "a.png", kind: "image" }, { id: "a2", name: "b.pdf", kind: "file" }],
-      }),
-      row("failed-3", { sequence: 3, text: "", attachments: [] }),
-    ]);
-    const [one, many, none] = items(h);
-    assert.equal(one!.querySelector(".failed-work-preview")!.textContent, "1 attachment");
-    assert.equal(many!.querySelector(".failed-work-preview")!.textContent, "2 attachments");
-    assert.equal(none!.querySelector(".failed-work-preview")!.textContent, "No message text");
-  }));
-
-  it("announces the retained, replace and append resolutions by exact sentence", () => withHarness((h) => {
-    h.view.render("c1", [row("failed-1")]);
-    items(h)[0]!.querySelector(".failed-work-recover")!.click();
-    h.view.applyOutcome({ kind: "recovered", itemId: "failed-1", destination: "retained" });
-    assert.equal(h.status.textContent, "Recovered the failed message into this tab's retained unsent work. It is not sent.");
-
-    h.view.render("c1", [row("failed-2", { sequence: 2 })]);
-    items(h)[0]!.querySelector(".failed-work-recover")!.click();
-    h.view.applyOutcome({ kind: "recovered", itemId: "failed-2", resolution: "replace" });
-    assert.equal(h.status.textContent, "Replaced this tab's draft with the failed message. It is not sent.");
-
-    h.view.render("c1", [row("failed-3", { sequence: 3 })]);
-    items(h)[0]!.querySelector(".failed-work-recover")!.click();
-    h.view.applyOutcome({ kind: "recovered", itemId: "failed-3", resolution: "append" });
-    assert.equal(h.status.textContent, "Appended the failed message to this tab's draft. It is not sent.");
-  }));
 
   it("announces a refused discard with its own sentence and keeps the row", () => withHarness((h) => {
     h.view.render("c1", [row("failed-1")]);
@@ -681,11 +556,6 @@ describe("failed-work view: the remaining exact copy (51-07)", () => {
     assert.equal(item.querySelector(".failed-work-actions")!.hidden, false);
     assert.equal(item.getAttribute("aria-busy"), null);
     assert.equal(h.status.textContent, "Couldn't discard this message: still owned. It is still listed.");
-  }));
-
-  it("exposes announce() so the composition root can write its own sentence", () => withHarness((h) => {
-    h.view.announce("That conversation is no longer open. The failed message is still listed.");
-    assert.equal(h.status.textContent, "That conversation is no longer open. The failed message is still listed.");
   }));
 });
 

@@ -3,7 +3,7 @@
 // where the user was.
 
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKeymap } from "../src/tui/keymap.js";
@@ -15,6 +15,7 @@ const SHIFT_UP = "\x1b[1;2A";
 const SHIFT_DOWN = "\x1b[1;2B";
 const CTRL_R = "\x12";
 const ALT_E = "\x1be";
+const ALT_J = "\x1bj";
 const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
 
 describe("terminal client: comforts", function () {
@@ -47,6 +48,16 @@ describe("terminal client: comforts", function () {
     terminal.type(prompt);
     terminal.press(KEYS.enter);
     await terminal.waitForText(new RegExp(`Agent  copy[\\s┃]*\\n.*${prompt}`));
+  }
+
+  /** Choose in the open menu, page after page; the list below may show the same text. */
+  async function pick(terminal: VirtualTerminal, ...entries: string[]): Promise<void> {
+    for (const entry of entries) {
+      terminal.type(entry);
+      await terminal.waitForText(`Filter: ${entry}`);
+      terminal.press(KEYS.enter);
+      await terminal.waitForNoText(`Filter: ${entry}`);
+    }
   }
 
   /** A chat the browser began; the answer names the prompt. */
@@ -87,6 +98,25 @@ describe("terminal client: comforts", function () {
     await terminal.waitForNoText("first question");
     await menu(terminal, "message before");
     await terminal.waitForText("first question");
+  });
+
+  it("lists the user's messages of the chat and goes to the chosen one", async () => {
+    const terminal = await open({ rows: 16 });
+    const chatId = await chat(terminal, "first question", "Conversation 1");
+    server.send(chatId, `second question ${"long ".repeat(400)}`);
+    await terminal.waitForText(/Working[\s\S]*Working|Ready \|/);
+    server.send(chatId, "third question");
+    await terminal.waitForText("third question");
+    await terminal.waitForText(/Ready \|/);
+    terminal.press(ALT_J);
+    await terminal.waitForText(/third question\s+3 of 3[\s\S]*first question\s+1 of 3/);
+    terminal.type("first");
+    await terminal.waitForText("Filter: first");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Scrolled (End: newest)");
+    await terminal.waitForText("first question");
+    await menu(terminal, "your messages");
+    await terminal.waitForText("3 of 3");
   });
 
   it("writes the message in the editor, and keeps the text when the editor fails", async () => {
@@ -132,12 +162,73 @@ describe("terminal client: comforts", function () {
   it("stops saving messages and removes the saved ones", async () => {
     const terminal = await open();
     await chat(terminal, "a secret", "Conversation 1");
-    await menu(terminal, "Saving sent");
-    await terminal.waitForText("They can contain secrets.");
-    await terminal.click("Do not save them");
+    await menu(terminal, "Saving messages");
+    await terminal.waitForText("They can contain");
+    await terminal.click("Do not save sent");
     await terminal.waitForText("The setting is changed.");
     terminal.press(CTRL_R);
     await terminal.waitForText("Saving messages is turned off");
+  });
+
+  it("sends a message later, changes it, and sends it now", async () => {
+    const terminal = await open();
+    await chat(terminal, "one", "Conversation 1");
+    await menu(terminal, "Send later");
+    await terminal.waitForText("For example: 20m");
+    terminal.type("soon");
+    await pastGuard();
+    await terminal.click("  Send later");
+    await terminal.waitForText("Send later: For example");
+    terminal.type("for later");
+    await terminal.waitForText("for later");
+    await menu(terminal, "Send later");
+    await terminal.waitForText("For example: 20m");
+    terminal.type("2h");
+    await pastGuard();
+    await terminal.click("  Send later");
+    await terminal.waitForText(/1 scheduled \(F5: manage\)\s*[┃│\s]*\[Sends (today|tomorrow) at \d\d:\d\d\] for later/);
+    await menu(terminal, "Queued messages");
+    await pick(terminal, "for later", "Change the text");
+    await terminal.waitForText("Message text");
+    terminal.type(" on");
+    await pastGuard();
+    await terminal.click("  Save");
+    await terminal.waitForText(/\] for later on/);
+    await menu(terminal, "Queued messages");
+    await pick(terminal, "for later on", "Send now");
+    await terminal.waitForText(/Agent  copy[\s┃]*\n.*for later on/);
+    await terminal.waitForNoText("1 scheduled");
+  });
+
+  it("a text that the server gives back is not also kept on this computer", async () => {
+    const keptTextsPath = join(tmpdir(), `tui-unsent-${process.pid}-${Date.now()}.json`);
+    try {
+      let terminal = await open({ keptTextsPath });
+      const chatId = await chat(terminal, "one", "Conversation 1");
+      terminal.type("half a thought");
+      await terminal.waitForText("half a thought");
+      await tui!.quit();
+      assert.match(await readFile(keptTextsPath, "utf8"), /half a thought/, "this server is not the client's own and may go on without it");
+      const { agentName, cwd } = server.runtime.server.projects.get(server.projectId)!.application()!.registry.get(chatId)!;
+      server.runtime.server.historyDocuments.forProject(server.projectId).unsent.giveBack("earlier", [{ agentName, cwd, draft: "half a thought", rows: [] }]);
+      tui = joinTui(server, { rows: 30, keptTextsPath });
+      terminal = tui.terminal;
+      await terminal.waitForText("1 unsent text");
+      terminal.press(KEYS.f4);
+      await terminal.waitForText(/Start a new chat with[\s\S]*Smoke/);
+      terminal.type("echo");
+      await terminal.waitForText("Filter: echo");
+      terminal.press(KEYS.enter);
+      await terminal.waitForText(/─\s*\n.*half a thought/);
+      let left = "half a thought";
+      for (const end = Date.now() + 10_000; left.includes("half a thought") && Date.now() < end;) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        left = await readFile(keptTextsPath, "utf8").catch(() => "");
+      }
+      assert.doesNotMatch(left, /half a thought/);
+    } finally {
+      await rm(keptTextsPath, { force: true });
+    }
   });
 
   it("pins a chat to the top and unpins it", async () => {

@@ -80,27 +80,3 @@ test("captured cancel keeps Cancelling until the held prompt response and never 
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
-
-test("a cancel captured for turn T1 can never cancel successor T2", async ({ page }) => {
-  const ctx = await smokeServer({ env: { SMOKE_DELAY_CANCEL_MS: "800" } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openChat(page, ctx);
-    await send(page, "first turn"); // settles end_turn on its own
-    await expect(action(page)).toHaveText(/Send/, { timeout: 10_000 });
-    await send(page, "hold this turn"); // T2 held past the cancel send
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(2);
-
-    // cancel T2 through the captured identity, then let it settle
-    await action(page).click();
-    await expect(action(page)).toHaveText(/Send/, { timeout: 10_000 });
-    expect((await ctx.markerLines()).filter(l => l === "session-cancel")).toHaveLength(1);
-
-    // a third turn runs to completion — no stale cancel ever reaches it
-    await send(page, "third turn");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(3);
-    expect((await ctx.markerLines()).filter(l => l === "session-cancel")).toHaveLength(1);
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});

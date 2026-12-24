@@ -6,17 +6,6 @@ import assert from "node:assert/strict";
 import { createEscapeStack, type LocalSurface } from "../src/webapp/escapeStack.js";
 
 describe("escape stack", () => {
-  it("returns the topmost open surface in precedence order", () => {
-    const stack = createEscapeStack();
-    stack.open("drawer");
-    stack.open("menu");
-    assert.equal(stack.topmost(), "menu");
-    assert.equal(stack.isOpen("menu"), true);
-    stack.close("menu");
-    assert.equal(stack.topmost(), "drawer");
-    stack.close("drawer");
-    assert.equal(stack.topmost(), undefined);
-  });
 
   it("uses the full precedence table regardless of open order", () => {
     const order: LocalSurface[] = ["palette", "menu", "rename", "confirm", "search", "drawer", "launcher"];

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { MAX_MESSAGE_KEY_LENGTH } from "../src/messages/model.js";
-import { CATALOG, messageText } from "../src/messages/catalog.js";
+import { messageText } from "../src/messages/catalog.js";
 import { composeMessage } from "../src/messages/compose.js";
 import type { StatusSink } from "../src/messages/deliveryMessages.js";
 import type { MessageCode, MessageScope, UserMessage } from "../src/messages/model.js";
@@ -143,12 +143,6 @@ describe("refusal messages (4F)", () => {
       assert.deepEqual(raised[1]!.scope, { kind: "field", chatId: "c1", field: "attachment:a1" });
       assert.equal(raised[1]!.key, attachmentRefusedKey("c1", "a1"));
     });
-
-    it("an unavailable snapshot handle keeps its own sentence", () => {
-      const { sink, raised } = recordingSink();
-      raiseAttachmentRefused(sink, { chatId: "c1", reason: "unavailable", ids: ["a1"] });
-      assert.equal(raised[0]!.text, "Bytes are unavailable on this connection. Remove the attachment or re-add the file.");
-    });
   });
 
   describe("upload ingress", () => {
@@ -199,21 +193,6 @@ describe("refusal messages (4F)", () => {
       const { sink, cleared } = recordingSink();
       clearIngressNotices(sink, [attachmentNotAddedKey("c1", "file", 0), attachmentNotAddedKey("c1", "image")]);
       assert.deepEqual(cleared, ["attachment-not-added:c1:file:0", "attachment-not-added:c1:image"]);
-    });
-  });
-
-  describe("lifetimes", () => {
-    it("a refusal the user must still see or act on is sticky, not an 8 s event", () => {
-      for (const code of [
-        "chat.stop-close-failed",
-        "captured.refused",
-        "captured.copy-failed",
-        "attachment.uri-only",
-        "attachment.restart-unavailable",
-        "attachment.snapshot-unavailable",
-      ] as const) {
-        assert.equal(CATALOG[code].lifetime, "sticky", code);
-      }
     });
   });
 

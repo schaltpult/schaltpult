@@ -26,7 +26,7 @@ export type SummaryCounts = {
  * computes for rendering — never authority; the host revalidates every
  * targeted intent against membership/state/ownership when handling it. */
 export type OverviewPermittedAction =
-  | "rename" | "pin" | "cancel-turn" | "restart-request" | "stop-and-close" | "new-with-agent";
+  | "rename" | "pin" | "mark-unread" | "cancel-turn" | "restart-request" | "stop-and-close" | "new-with-agent";
 
 /** Independent inactivity health detail — a browser-safe mirror of
  * the host watchdog's "possibly stalled" truth. Explains uncertainty only;
@@ -198,6 +198,7 @@ export type OverviewIntentCommand =
   | "overview/next-input"
   | "overview/rename"
   | "overview/pin"
+  | "overview/mark-unread"
   | "overview/cancel-turn"
   | "overview/restart-request"
   | "overview/close-request"
@@ -226,6 +227,7 @@ export type OverviewIntent =
   | { command: "overview/next-input"; chatId?: string }
   | { command: "overview/rename"; chatId: string; title: string }
   | { command: "overview/pin"; chatId: string; pinned: boolean }
+  | { command: "overview/mark-unread"; chatId: string }
   | { command: "overview/cancel-turn"; chatId: string }
   /** Request the host-owned Restart confirmation for the NAMED chat
    * (the conversationRecovery lease — never a direct process action). */

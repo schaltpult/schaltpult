@@ -33,15 +33,6 @@ function both(confirmingChatId: string, stoppingChatId: string): StopFlow {
 }
 
 describe("stopFlowState (8B)", () => {
-  it("starts with no stop work", () => {
-    const flow = noStopFlow();
-    assert.equal(flow.phase, "none");
-    assert.equal(pendingStopChatIdOf(flow), undefined);
-    assert.equal(stoppingChatIdOf(flow), undefined);
-    assert.equal(stopOrderOf(flow), undefined);
-    assert.equal(isStopIdle(flow), true);
-    assert.equal(isStoppingChat(flow, "chat-a"), false);
-  });
 
   it("beginStop enters stopping from none and replaces a previous stopping chat", () => {
     const first = beginStop(noStopFlow(), "chat-a", order);

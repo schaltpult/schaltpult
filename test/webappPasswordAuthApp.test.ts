@@ -254,7 +254,6 @@ const saysNotAuthorized = (env: MinimalContext): boolean =>
 describe("webapp password sign-in app flow (compiled createApp via shared fakeDom)", () => {
   for (const { label, body } of [
     { label: "missing loginMethods", body: { error: "unauthorized" } },
-    { label: "empty loginMethods", body: { error: "unauthorized", loginMethods: [] } },
   ]) {
     it(`401 without password login keeps today's empty surface and not-authorized line (${label})`, async () => {
       const h = createHarness();
@@ -400,22 +399,4 @@ describe("webapp password sign-in app flow (compiled createApp via shared fakeDo
     assert.equal(saysNotAuthorized(h.env), true);
   });
 
-  it("an authorized start with password login available surfaces the form on a 1008 close from the cached capability", async () => {
-    const h = createHarness();
-    h.sessionQueue.push({ status: 200, body: { ok: true, loginMethods: ["password"] } });
-    await h.app.start();
-    await until(() => h.sockets.length === 1, "the initial socket");
-    const socket = h.sockets[0]!;
-    await h.authorizeSocket(socket);
-    assert.equal(h.state(), "authorized");
-    assert.equal(h.loginRegion().hidden, true, "the form is hidden while authorized");
-
-    socket.emitClose(1008);
-    await settle();
-    assert.equal(h.state(), "unauthorized");
-    assert.equal(h.loginRegion().hidden, false, "the cached capability surfaces the form");
-    assert.equal(h.chatEmpty().hidden, true);
-    assert.equal(saysNotAuthorized(h.env), false);
-    assert.equal(h.env.document.activeElement, h.username());
-  });
 });

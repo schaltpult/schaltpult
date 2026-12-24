@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { MAX_FILE_BYTES } from "../src/files/contract.js";
-import { listProjectDirectory, readProjectFile, type ProjectFilesIo } from "../src/server/projectFiles.js";
+import { listProjectDirectory, readProjectFile, type ProjectFilesIo } from "../src/files/projectFiles.js";
 
 const defaultIo: ProjectFilesIo = {
   open: fsp.open,
@@ -327,7 +327,7 @@ describe("projectFiles.listProjectDirectory", () => {
 
 describe("projectFiles source discipline", () => {
   it("reads only through the opened descriptor", async () => {
-    const source = await readFile(join(__dirname, "..", "..", "src", "server", "projectFiles.ts"), "utf8");
+    const source = await readFile(join(__dirname, "..", "..", "src", "files", "projectFiles.ts"), "utf8");
     assert.match(source, /fh\.readFile\(\)/);
     assert.doesNotMatch(source, /readFileSync|createReadStream/);
     assert.doesNotMatch(source, /[^.\w]readFile\(/);

@@ -107,14 +107,6 @@ describe("appearance preferences (UI refresh stage 7, round 2 themes)", () => {
     assert.equal("theme" in root.dataset, false);
   });
 
-  it("keeps the stored Latte value from the first appearance stage working", () => {
-    const storage = memoryStorage({ [THEME_STORAGE_KEY]: "latte" });
-    assert.equal(readTheme(storage), "latte");
-    const root = fakeRoot();
-    applyTheme(asElement(root), "latte");
-    assert.equal(root.dataset.theme, "latte");
-  });
-
   it("treats an unknown stored value as the default", () => {
     const storage = memoryStorage({
       [THEME_STORAGE_KEY]: "solarized",

@@ -5,7 +5,7 @@ import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
 import { cleanLine } from "./sanitize.js";
 
 export type KeyAction =
-  | "previousMessage" | "nextMessage" | "earlierMessages" | "writeInEditor"
+  | "previousMessage" | "nextMessage" | "ownMessages" | "earlierMessages" | "writeInEditor"
   | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "details" | "nextInput" | "pasteImage" | "sendOther"
   | "focus" | "close" | "quit" | "follow" | "lineUp" | "lineDown";
 
@@ -37,6 +37,7 @@ const BINDINGS: readonly Binding[] = [
   { action: "quit", keys: ["ctrl+c"], help: "Empty the message box; twice when it is empty: quit", hint: "twice quit" },
   { action: "previousMessage", keys: ["shift+up"], help: "Go to your message before, or to the line where new text begins" },
   { action: "nextMessage", keys: ["shift+down"], help: "Go to your next message" },
+  { action: "ownMessages", keys: ["alt+j"], help: "List your messages in this chat and go to one" },
   { action: "earlierMessages", keys: ["ctrl+r"], help: "Search what you sent before, in any chat of the project" },
   { action: "writeInEditor", keys: ["alt+e"], help: "Write the message in your editor ($VISUAL or $EDITOR)" },
   { action: "follow", keys: ["end", "ctrl+end"], help: "Go to the newest text and follow it" },

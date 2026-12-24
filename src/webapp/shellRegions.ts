@@ -5,6 +5,8 @@
 import { FILES_MIN_WIDTH } from "../files/contract.js";
 import { icon, type IconName } from "../webview/icons.js";
 import { el } from "../webview/dom.js";
+import { keyText } from "../webview/shortcuts.js";
+import { brandLockup } from "./brand.js";
 import { RAIL_MIN, REGION_MIN } from "./shellSplit.js";
 import { focusableIn } from "./focusable.js";
 import { createMessageBarHandle, type MessageBarHandle } from "../webview/messageView.js";
@@ -42,7 +44,7 @@ function iconButton(id: string, label: string, name: IconName, size: 14 | 16 = 1
   return node;
 }
 
-/** The header: project switcher and the header actions (palette, bell, More menu). */
+/** The header: brand, project switcher and the header actions (palette, bell, More menu). */
 export function buildHeader() {
   const header = el("header", "shell-header");
   const identity = el("div", "shell-identity");
@@ -63,12 +65,12 @@ export function buildHeader() {
   projectsToggle.append(switcherName, icon("chevron-down", 14));
   projectName.textContent = "No project selected";
   projectPath.hidden = true;
-  identity.append(projectName, projectsToggle, projectPath, projectBranch);
+  identity.append(brandLockup(20), projectName, projectsToggle, projectPath, projectBranch);
   const headerActions = el("div", "shell-header-actions");
   // 7.3: the palette stays reachable at every width; the drawers live in the
   // More menu here and in the rail strip at narrow widths.
   const paletteToggle = iconButton("command-palette", "Command palette", "search");
-  paletteToggle.title = "Command palette (Ctrl+K)";
+  paletteToggle.title = `Command palette (${keyText("palette")})`;
   paletteToggle.setAttribute("aria-haspopup", "dialog");
   paletteToggle.setAttribute("aria-keyshortcuts", "Control+K Meta+K");
   const headerMore = iconButton("header-more", "More", "ellipsis");

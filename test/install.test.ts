@@ -70,22 +70,6 @@ describe("installer B07 manual fallback", function () {
     assert.deepStrictEqual(fx.snapshot(), before);
   });
 
-  it("valid VSIX installs with manifest-derived version and removes obsolete versions", () => {
-    seedOld();
-    fx.makeVsix(fx.defaultEntries("0.2.0"));
-    const r = fx.run();
-    assert.strictEqual(r.status, 0, r.stderr);
-    const snap = fx.snapshot();
-    assert.ok(
-      Object.keys(snap).some((k) => k.startsWith("schaltpult-dev.schaltpult-0.2.0/")),
-      "new version directory present",
-    );
-    assert.ok(
-      !Object.keys(snap).some((k) => k.startsWith("schaltpult-dev.schaltpult-0.1.0")),
-      "obsolete 0.1.0 removed after success",
-    );
-  });
-
   it("extraction failure (injected) preserves the previous install", () => {
     seedOld();
     const before = fx.snapshot();

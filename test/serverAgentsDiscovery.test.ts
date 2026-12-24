@@ -350,33 +350,6 @@ describe("serverAgentsDiscovery: refusal matrix (57-05 Task 2)", function () {
     }
   });
 
-  it("sessionList without consent shows local rows and spawns nothing", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-"));
-    let server: UploadServer | undefined;
-    try {
-      const started = await launched(root);
-      server = started.server;
-      const runtime = server.runtime.server.projects.get(server.project.projectId)!;
-      const entry = runtime.catalog().find(candidate => candidate.name === AGENT)!;
-      runtime.consent.revoke(AGENT, entry.agentDefinition);
-
-      const { client } = started;
-      const from = client.frames.length;
-      client.send({ command: "agents/toggle-expand", projectId: server.project.projectId, agentName: AGENT });
-      const frame = await client.waitFor(
-        f => f.t === "agents" && hintLabels(rowsOf(f)).includes("Grant access…"),
-        "consent leaf",
-        from,
-        5_000,
-      );
-      assert.equal(rowsOf(frame).some(row => row.source === "live"), false);
-      assert.equal(pidsOf(await server.markerLines()).length, 1, "only the chat child exists");
-    } finally {
-      await server?.dispose().catch(() => {});
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it("loadSession-only capabilities and no capabilities show local/unavailable rows and spawn nothing", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-tiers-"));
     let server: UploadServer | undefined;

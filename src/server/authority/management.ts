@@ -15,6 +15,7 @@ import {
   validateFilesReadPayload,
   validateRemovalConfirmPayload,
   validateRemovalPlanPayload,
+  validatePermissionRuleRemovePayload,
   validateSettingsRemovePayload,
   validateSettingsSavePayload,
 } from "./payloads.js";
@@ -42,6 +43,8 @@ const agentRemoveCancel = projectBound(keysOnlyAuthorizer<"configuration/agent-r
 
 const settingsRead = keysOnlyAuthorizer<"settings/read">("settings", SETTINGS_READ_KEYS);
 const settingsSave = payloadAuthorizer<"settings/save">("settings", validateSettingsSavePayload);
+const permissionRules = projectBound(keysOnlyAuthorizer<"settings/permission-rules">("settings", SETTINGS_READ_KEYS));
+const permissionRuleRemove = projectBound(payloadAuthorizer<"settings/permission-rule-remove">("settings", validatePermissionRuleRemovePayload));
 const settingsRemove = payloadAuthorizer<"settings/remove">("settings", validateSettingsRemovePayload);
 
 // 3A: message intents carry only the key (and an episode or action id).
@@ -74,6 +77,8 @@ export const MANAGEMENT_AUTHORIZERS = {
   "settings/read": settingsRead,
   "settings/save": settingsSave,
   "settings/remove": settingsRemove,
+  "settings/permission-rules": permissionRules,
+  "settings/permission-rule-remove": permissionRuleRemove,
   "message/dismiss": messageDismiss,
   "message/action": messageAction,
   "files/read": filesRead,

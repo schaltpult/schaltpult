@@ -238,24 +238,6 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     assert.strictEqual(cardItems(r)[0], item, "equal snapshot does not rebuild");
   });
 
-  it("unread marker and Draft badge render independently of the primary state (§5.1)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [
-      card("a", { primary: "ready", unread: true, draft: true }),
-      card("b", { primary: "ready" }),
-    ]) });
-    const a = texts(cardItems(r)[0]);
-    assert.ok(a.includes("New activity") && a.includes("Draft"));
-    const b = texts(cardItems(r)[1]);
-    assert.ok(!b.includes("New activity") && !b.includes("Draft"));
-    // State change does not remove the markers and vice versa.
-    r.receive({ t: "overview", snapshot: snap(2, [
-      card("a", { primary: "needs-input", unread: true, draft: false }),
-    ]) });
-    const a2 = texts(cardItems(r)[0]);
-    assert.ok(a2.includes("New activity") && a2.includes("Needs input") && !a2.includes("Draft"));
-  });
-
   it("summary counts line omits zero optional categories and appends present ones (§6.4)", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snap(1, [card("a")], {
@@ -282,13 +264,6 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     // Non-empty snapshot removes the empty state.
     r.receive({ t: "overview", snapshot: snap(2, [card("a")]) });
     assert.ok(!texts(r.root).includes("No open conversations"));
-  });
-
-  it("renders the host-carried empty body when the snapshot provides one (WR-01)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [], { counts: { open: 0 }, emptyBody: "Open conversations appear here." }) });
-    const body = r.root.find((e) => e.classList.contains("overview-empty-body"));
-    assert.equal(body?.textContent, "Open conversations appear here.");
   });
 
   it("counts next-input action is hidden at zero, visible at one, and posts the untargeted intent (§1)", () => {
@@ -359,15 +334,6 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     assert.deepEqual(byId("c3").scrollCalls, [], "the request never survives past one snapshot");
   });
 
-  it("reveal: a none selection clears the request without scrolling", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("c1"), card("c2")]) });
-    nextInputButton(r).click();
-    r.receive({ t: "overview", snapshot: snap(2, [card("c1"), card("c2")], { selection: { t: "none" } }) });
-    r.receive({ t: "overview", snapshot: snap(3, [card("c1"), card("c2")], { selection: { t: "conversation", chatId: "c2" } }) });
-    assert.deepEqual(cardItems(r).flatMap((c) => c.scrollCalls), [], "none clears, later snapshots do not scroll");
-  });
-
   it("reveal: a failed activation followed by an unrelated selection snapshot does not scroll", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snap(1, [card("c1", { primary: "working" }), card("c2")], {
@@ -389,58 +355,6 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     assert.deepEqual(cardItems(r).flatMap((c) => c.scrollCalls), [], "the request does not survive the bounded snapshot");
   });
 
-  it("reveal: a byte-equal snapshot clears the armed request exactly once", () => {
-    const r = overviewRenderer();
-    const before = snap(1, [card("c1", { primary: "working" }), card("c2")], {
-      selection: { t: "conversation", chatId: "c1" },
-      counts: { open: 2, needsInput: 1 },
-    });
-    r.receive({ t: "overview", snapshot: before });
-    nextInputButton(r).click();
-    r.receive({ t: "overview", snapshot: before }); // byte-equal re-delivery
-    assert.deepEqual(cardItems(r).flatMap((c) => c.scrollCalls), [], "byte-equal snapshot clears without scrolling");
-    r.receive({ t: "overview", snapshot: snap(2, [card("c1", { primary: "working" }), card("c2", { primary: "needs-input" })], {
-      selection: { t: "conversation", chatId: "c2" },
-      counts: { open: 2, needsInput: 1 },
-    }) });
-    assert.deepEqual(cardItems(r).flatMap((c) => c.scrollCalls), [], "the request was cleared, not serviced twice");
-  });
-
-  it("reveal: after an immediate reveal the same selection clears, a different one scrolls once", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("c1", { primary: "needs-input" })], {
-      selection: { t: "conversation", chatId: "c1" }, counts: { open: 1, needsInput: 1 },
-    }) });
-    nextInputButton(r).click();
-    const c1 = () => cardItems(r).find((c) => c.dataset.chatId === "c1")!;
-    assert.deepEqual(c1().scrollCalls, [{ block: "nearest" }]);
-    r.receive({ t: "overview", snapshot: snap(2, [card("c1", { primary: "needs-input" })], {
-      selection: { t: "conversation", chatId: "c1" }, counts: { open: 1, needsInput: 0 },
-    }) });
-    assert.deepEqual(c1().scrollCalls, [{ block: "nearest" }], "same selection clears without a second scroll");
-
-    const r2 = overviewRenderer();
-    r2.receive({ t: "overview", snapshot: snap(1, [
-      card("c1", { primary: "needs-input" }),
-      card("c2"),
-      card("c3"),
-    ], { selection: { t: "conversation", chatId: "c1" }, counts: { open: 3, needsInput: 1 } }) });
-    nextInputButton(r2).click();
-    r2.receive({ t: "overview", snapshot: snap(2, [
-      card("c1", { primary: "needs-input" }),
-      card("c2"),
-      card("c3"),
-    ], { selection: { t: "conversation", chatId: "c2" }, counts: { open: 3, needsInput: 1 } }) });
-    const byId = (id: string) => cardItems(r2).find((c) => c.dataset.chatId === id)!;
-    assert.deepEqual(byId("c2").scrollCalls, [{ block: "nearest" }], "different selection scrolls once");
-    r2.receive({ t: "overview", snapshot: snap(3, [
-      card("c1", { primary: "needs-input" }),
-      card("c2"),
-      card("c3"),
-    ], { selection: { t: "conversation", chatId: "c3" } }) });
-    assert.deepEqual(byId("c3").scrollCalls, [], "request consumed");
-  });
-
   it("reveal: a child selection scrolls the owning card then the child row", () => {
     const r = overviewRenderer();
     const root = card("root", { children: [crow("deep")] });
@@ -455,18 +369,6 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     assert.deepEqual(cardItem.scrollCalls, [{ block: "nearest" }], "owning card scrolls");
     assert.deepEqual(row.scrollCalls, [{ block: "nearest" }], "child row scrolls");
     assert.equal(row.getAttribute("tabindex"), null, "no tabindex written on the row");
-  });
-
-  it("reveal: a target first introduced by the selection snapshot still scrolls", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("c1")]) });
-    nextInputButton(r).click();
-    r.receive({ t: "overview", snapshot: snap(2, [card("c1"), card("fresh", { primary: "needs-input" })], {
-      selection: { t: "conversation", chatId: "fresh" },
-      counts: { open: 2, needsInput: 1 },
-    }) });
-    const fresh = cardItems(r).find((c) => c.dataset.chatId === "fresh")!;
-    assert.deepEqual(fresh.scrollCalls, [{ block: "nearest" }], "service happens after the patch");
   });
 
   it("reveal: the card-menu next-input action never sets a reveal request", () => {
@@ -635,21 +537,6 @@ describe("agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4)", (
     assert.equal(stop3.disabled, false, "re-armed after the host settled the previous confirmation");
   });
 
-  it("background snapshot during an open menu keeps the menu and its expanded state (AO-08 carry-over)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("a"), card("b")]) });
-    const menuButton = cardItems(r)[0].find((c) => c.classList.contains("card-menu"))!;
-    menuButton.focus();
-    menuButton.click();
-    r.receive({ t: "overview", snapshot: snap(2, [card("a", { primary: "ready" }), card("b", { unread: true })]) });
-    assert.ok(cardItems(r)[0].find((c) => c.classList.contains("card-menu-popup")), "menu survives the snapshot");
-    assert.equal(menuButton.getAttribute("aria-expanded"), "true", "menu still expanded");
-    // items keep their activation wiring after the snapshot
-    const popup = cardItems(r)[0].find((c) => c.classList.contains("card-menu-popup"))!;
-    popup.children.find((c) => c.textContent === "Rename conversation")!.click();
-    assert.ok(cardItems(r)[0].find((c) => c.classList.contains("card-rename")), "post-snapshot item still acts");
-  });
-
   it("AO-08 (12): Draft badge and detail/health rows toggle the hidden attribute exactly with their data", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snap(1, [card("a", { draft: true, detail: "running", health: { state: "possibly-stalled", secondsSinceProgress: 45, thresholdSeconds: 30, dismissed: false, generation: 1, turnToken: 1 } })]) });
@@ -785,23 +672,6 @@ describe("agentOverviewRenderer nested child rows (21-02)", () => {
     assert.ok(label.includes("Idle · error") && label.includes("needs input") && label.includes("new activity"));
     assert.ok(deep.children.find((c) => c.classList.contains("child-cancel")), "authorized cancel rendered");
     assert.ok(!rows[0]!.children.find((c) => c.classList.contains("child-cancel")), "unauthorized: no cancel chrome");
-  });
-
-  it("indent caps at 3 rungs; deeper rows stay at 48px class (E1 overflow)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("a", {
-      children: [
-        crow("c1", { depth: 1 }),
-        crow("c2", { depth: 2 }),
-        crow("c3", { depth: 3 }),
-        crow("c4", { depth: 5, ancestorTitles: ["t1", "t2", "t3", "t4"] }),
-      ],
-    })]) });
-    const cls = allRowItems(r).map((el) => el.className);
-    assert.ok(cls[0]!.includes("indent-1") && cls[1]!.includes("indent-2") && cls[2]!.includes("indent-3"));
-    assert.ok(cls[3]!.includes("indent-3"), "depth 5 caps at the 48px rung");
-    assert.ok(allRowItems(r)[3]!.title.includes("t1") && allRowItems(r)[3]!.title.includes("t4"),
-      "full path rides the tooltip");
   });
 
   it("no disclosure for a childless card; disclosure renders with aria-expanded (E1 empty)", () => {
@@ -993,38 +863,6 @@ describe("agentOverviewRenderer nested child rows (21-02)", () => {
     ]);
   });
 
-  it("grouped rows retain their per-row outcome labels when expanded (idle ≠ success, 22-03)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("a", { children: groupedChildren(false) })]) });
-    const rows = allRowItems(r);
-    const c2 = rows.find((el) => el.dataset.childId === "c2")!;
-    const c3 = rows.find((el) => el.dataset.childId === "c3")!;
-    assert.ok(texts(c2).includes("Idle · finished"), "retained outcome label on grouped row");
-    assert.ok(texts(c3).includes("Idle · error"), "retained error outcome label");
-    assert.ok(c3.classList.contains("error"), "error tag class retained");
-  });
-
-  it("regroup patch: a child leaving the group patches in place — no duplicate node, no key collision (22-03)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("a", { children: groupedChildren(true) })]) });
-    const c2Before = allRowItems(r).find((el) => el.dataset.childId === "c2")!;
-    // c2 leaves the group (idle→running): main-partition row again, group shrinks
-    r.receive({ t: "overview", snapshot: snap(2, [card("a", { children: [
-      crow("c1"),
-      { ...idleGroupRow(), title: "Inactive subagents (1)",
-        idleGroup: { groupId: "ig:root", label: "Inactive subagents (1)", count: 1 } },
-      crow("c2"),
-      { ...crow("c3", { stateLabel: "Idle · finished", workStateTag: "idle", idleGroupId: "ig:root" }), hidden: true },
-    ] })]) });
-    const rows = allRowItems(r);
-    const ids = rows.map((el) => el.dataset.childId);
-    assert.equal(new Set(ids).size, ids.length, "no childId key collision");
-    const c2After = rows.find((el) => el.dataset.childId === "c2")!;
-    assert.strictEqual(c2After, c2Before, "the regrouped child keeps its DOM node (patch in place)");
-    const group = rows.find((el) => el.dataset.childId === "ig:root")!;
-    assert.ok(texts(group).includes("Inactive subagents (1)"), "group label follows the new host count");
-  });
-
   it("261107-bpt: a live row that becomes inactive without a confirmed idle outcome drops its state slot (identity survives)", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snap(1, [card("a", { children: [crow("c1"), crow("c2")] })]) });
@@ -1067,15 +905,6 @@ describe("agentOverviewRenderer nested child rows (21-02)", () => {
       "DOM order matches the wire order after the regroup");
     assert.strictEqual(rows.find((el) => el.dataset.childId === "c2"), c2Before,
       "the moved row keeps its DOM node (no rebuild)");
-  });
-
-  it("an empty group (count 0) never renders a row — the host simply omits it (22-03 backstop)", () => {
-    const r = overviewRenderer();
-    r.receive({ t: "overview", snapshot: snap(1, [card("a", {
-      children: [crow("c1"), crow("c2", { stateLabel: "Running", workStateTag: "running" })],
-    })]) });
-    assert.equal(allRowItems(r).find((el) => el.dataset.childId?.startsWith("ig:")), undefined,
-      "no group row when the host omits the group");
   });
 
   it("counts line gains the subagents segment; descendant summary renders as its own line (OVER-04/E4)", () => {

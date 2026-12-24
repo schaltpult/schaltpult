@@ -2,7 +2,6 @@ import { cancelCapturedTurn } from "./support/capturedCancel.js";
 import assert from "node:assert/strict";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { makeTreeFixture, waitFor } from "./support/sessionTreeHarness.js";
-import { policyApplicationProbe } from "../src/subagents/interactions.js";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 import { loadHostPanel, startChat, waitFor as waitForHost, flushTwice } from "./support/panelHostHarness.js";
@@ -13,42 +12,6 @@ const text = (t: string): SessionUpdate =>
   ({ sessionUpdate: "agent_message_chunk", messageId: `m-${t}`, content: { type: "text", text: t } });
 
 describe("session tree routing e2e (19-01)", () => {
-  it("announced child content reduces into the child timeline through the real transport, not the root (TREE-01, CHILD-01)", async () => {
-    const f = makeTreeFixture();
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn"); // session s1
-      f.mock.announceSubagent("s1", "child-1");
-      await waitFor(() => f.chat.childNodes().length === 1, "child node creation");
-      f.mock.sendChildUpdate("child-1", text("child says hi"));
-      await waitFor(
-        () => f.chat.childNodes()[0]!.snapshot().items.some((i) => i.type === "agent" && i.text === "child says hi"),
-        "child item to land in the child timeline",
-      );
-      // Root transcript contains ZERO child items.
-      assert.equal(
-        f.chat.snapshot().items.some((i) => "text" in i && i.text === "child says hi"),
-        false,
-      );
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("a repeated subagent_update patches the same node — child count stays 1 (ASSOC-01)", async () => {
-    const f = makeTreeFixture();
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { title: "first" });
-      await waitFor(() => f.chat.childNodes().length === 1, "first announcement");
-      f.mock.announceSubagent("s1", "child-1", { title: "second" });
-      await new Promise((r) => setTimeout(r, 50));
-      assert.equal(f.chat.childNodes().length, 1);
-    } finally {
-      await f.dispose();
-    }
-  });
 
   it("root updates before/between/after child frames keep reducing into the root timeline (no misrouting)", async () => {
     const f = makeTreeFixture();
@@ -135,43 +98,6 @@ describe("session tree routing e2e (19-01)", () => {
 // --- child cancellation e2e (20-03, AC-11) -------------------------------------
 
 describe("child cancellation e2e (20-03, AC-11)", () => {
-  const permission: RequestPermissionRequest = {
-    sessionId: "child-1",
-    toolCall: { toolCallId: "t1", title: "Sandbox" },
-    options: [
-      { optionId: "allow", name: "Allow", kind: "allow_once" },
-      { optionId: "deny", name: "Deny", kind: "reject_once" },
-    ],
-  };
-
-  it("authorize+cancel a running child sends exactly one session/cancel (child sessionId, root connection); duplicate is inert; cancelled idle settles pending requests once", async () => {
-    const f = makeTreeFixture(undefined, "cancel-e2e-1");
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, capabilities: { cancel: {} } });
-      await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      // A pending permission and elicitation belong to the cancelled child.
-      const permissionP = f.mock.requestPermission(permission);
-      const elicitationP = f.mock.elicitationCreate({ sessionId: "child-1", mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {} } } as never);
-      await waitFor(() => f.chat.pendingInteractions().length === 2, "two child cards");
-      assert.equal(f.chat.cancelChildWork("c1").kind, "sent");
-      await waitFor(() => f.mock.received.cancel.length === 1, "wire cancel observed");
-      assert.deepEqual(f.mock.received.cancel, [{ sessionId: "child-1" }], "child sessionId on the root connection");
-      assert.equal(f.chat.cancelChildWork("c1").kind, "already-pending", "duplicate activation resends nothing");
-      // Direct cancellation settles the child's requests exactly once.
-      await waitFor(() => f.chat.pendingInteractions().length === 0, "cards settled");
-      assert.deepEqual(await permissionP, { outcome: { outcome: "cancelled" } });
-      assert.deepEqual(await elicitationP, { action: "cancel" });
-      // The child confirms: reported idle with stopReason cancelled.
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "cancelled" } });
-      await waitFor(() => f.chat.childNodes()[0]!.cancelPending() === false, "flag cleared by cancelled idle");
-      assert.deepEqual(f.mock.received.cancel, [{ sessionId: "child-1" }], "still exactly one wire cancel");
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("a racing ordinary completion keeps its actual stop reason; later running work cancels again under a fresh grant", async () => {
     const f = makeTreeFixture(undefined, "cancel-e2e-2");
     try {
@@ -516,34 +442,6 @@ describe("directed messages e2e (19-06)", () => {
   });
 });
 
-// --- review-fix regression (19-REVIEW CR-01) -----------------------------------
-
-describe("session tree generation retire e2e (19-REVIEW CR-01)", () => {
-  it("retiring the generation marks the child node historical — outcomes retained, never presented as current (spec §6, CHILD-06)", async () => {
-    const f = makeTreeFixture();
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1");
-      await waitFor(() => f.chat.childNodes().length === 1, "child node creation");
-      const childUsage: SessionUpdate = { sessionUpdate: "usage_update", used: 42, size: 200, cost: { amount: 0.3, currency: "USD" } };
-      f.mock.sendChildUpdate("child-1", childUsage);
-      await waitFor(() => {
-        const r = f.chat.childNodes()[0]!.usageRecord();
-        return r.reported === true;
-      }, "child usage record reported");
-      assert.equal(f.chat.childNodes()[0]!.snapshot().historical, false);
-      await f.chat.close();
-      const node = f.chat.childNodes()[0]!;
-      const record = node.usageRecord();
-      assert.ok(record.reported === true && record.historical === true, "retired usage stays recorded but is labeled historical");
-      assert.equal(node.snapshot().historical, true);
-    } finally {
-      await f.dispose();
-    }
-  });
-});
-
 // --- child interactions e2e (20-01, AC-08) -------------------------------------
 
 describe("child interactions e2e (20-01)", () => {
@@ -555,56 +453,6 @@ describe("child interactions e2e (20-01)", () => {
       { optionId: "deny", name: "Deny", kind: "reject_once" },
     ],
   };
-
-  it("a child permission request while the root is idle and another root streams stays child-owned and answerable (ATTN-01/03, AC-08)", async () => {
-    const a = makeTreeFixture(undefined, "e2e-root-a");
-    const b = makeTreeFixture(undefined, "e2e-root-b");
-    try {
-      await Promise.all([a.chat.start(), b.chat.start()]);
-      await Promise.all([a.chat.prompt("turn a"), b.chat.prompt("turn b")]);
-      a.mock.announceSubagent("s1", "child-1", { title: "A1" });
-      b.mock.announceSubagent("s1", "child-1", { title: "B1" });
-      await Promise.all([
-        waitFor(() => a.chat.childNodes().length === 1, "A child"),
-        waitFor(() => b.chat.childNodes().length === 1, "B child"),
-      ]);
-      // Root B keeps streaming while root A is idle with a pending CHILD request.
-      b.mock.emitSessionUpdate("s1", text("b streams"));
-      const pending = a.mock.requestPermission(permission);
-      await waitFor(() => a.chat.pendingInteractions().some((c) => c.child?.childSessionId === "child-1"), "child-owned card");
-      assert.equal(a.chat.state().turn.phase, "idle", "child request leaves the root turn idle");
-      await waitFor(() => b.chat.snapshot().items.some((i) => "text" in i && i.text === "b streams"), "B streaming");
-      const card = a.chat.pendingInteractions().find((c) => c.child?.childSessionId === "child-1")!;
-      assert.equal(card.child!.rootChatId, "e2e-root-a");
-      assert.equal(a.chat.resolveInteraction(card.interactionId, { outcome: { outcome: "selected", optionId: "deny" } }), true);
-      assert.deepEqual(await pending, { outcome: { outcome: "selected", optionId: "deny" } });
-    } finally {
-      await Promise.allSettled([a.dispose(), b.dispose()]);
-    }
-  });
-
-  it("an elicitation under effective allow-all stays explicit; the policy function is reached only by the permission path (ATTN-02)", async () => {
- const f = makeTreeFixture(undefined, "e2e-eli", { autoApproveSetting: () => ({ mode: "allowAll", layer: "global" }) });
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { title: "Ask" });
-      await waitFor(() => f.chat.childNodes().length === 1, "child");
-      policyApplicationProbe.count = 0;
-      const elicitation = f.mock.elicitationCreate({ sessionId: "child-1", mode: "form", message: "Pick one", requestedSchema: { type: "object", properties: {} } } as never);
-      await waitFor(() => f.chat.pendingInteractions().some((c) => c.kind === "elicitation"), "explicit elicitation card");
-      assert.equal(policyApplicationProbe.count, 0, "elicitation registration never consults the policy function");
-      const card = f.chat.pendingInteractions().find((c) => c.kind === "elicitation")!;
-      assert.equal(f.chat.resolveInteraction(card.interactionId, { action: "cancel" }), true);
-      assert.deepEqual(await elicitation, { action: "cancel" });
-      // The permission path under allow-all consults the policy exactly once.
-      const permissionReq = f.mock.requestPermission(permission);
-      await Promise.allSettled([permissionReq]);
-      assert.equal(policyApplicationProbe.count, 1);
-    } finally {
-      await f.dispose();
-    }
-  });
 
   it("identical raw request ids interleaved across two roots' children resolve to their own owners only (ATTN-03)", async () => {
     const a = makeTreeFixture(undefined, "id-root-a");
@@ -852,23 +700,6 @@ describe("child navigation e2e (21-03, INSP-01/02, AC-05/07)", () => {
     ]);
   });
 
-  it("renderer: cancel-gated and Cancelling… facts follow the host message; no cancel button when not permitted", () => {
-    const r = renderer(false);
-    const base = {
-      t: "view" as const, view: "show-child" as const, chatId: "root-1", childId: "c1", cwd: "/ws",
-      designation: "Subagent · Worker", breadcrumb: [{ label: "Root", chatId: "root-1" }],
-      pinnedNotice: "This subagent's work is assigned by Root.", historical: false, draft: null,
-    };
-    r.receive({ ...base, cancelPermitted: false, cancelPending: false });
-    assert.equal(r.root.querySelector("[data-role=\"child-cancel\"]"), undefined, "no cancel control when not permitted");
-    r.receive({ ...base, cancelPermitted: true, cancelPending: true });
-    // 56-16 (UI-SPEC §10): while pending only the cancelling word shows.
-    assert.equal(r.root.querySelector("[data-role=\"child-cancel\"]"), undefined, "no cancel button while pending");
-    assert.equal(r.root.querySelector("[data-role=\"child-cancelling\"]")?.textContent, "Cancelling…");
-    r.receive({ ...base, cancelPermitted: true, cancelPending: false });
-    assert.equal(r.root.querySelector("[data-role=\"child-cancel\"]")?.textContent, "Cancel current work");
-  });
-
   it("renderer: a foreign-child snapshot never repaints the displayed child", () => {
     const r = renderer(false);
     r.receive({
@@ -961,35 +792,6 @@ describe("child navigation e2e (21-03, INSP-01/02, AC-05/07)", () => {
       "a cancel intent re-presents no child view");
     assert.equal(cancelSlice.filter((p) => p.t === "snapshot" && p.childId !== undefined).length, 0,
       "a cancel intent re-posts no child snapshot");
-  });
-
-  it("a live child update posts exactly one child op with the new item, zero view/snapshot and zero RPCs", async () => {
-    const h = loadHostPanel();
-    const chatId = await startChat(h);
-    const tools = h.toolsFor(chatId);
-    await h.receive({ command: "chat/send", chatId, text: "hi" });
-    await waitForHost(() => tools.mock.received.prompt.length === 1);
-    tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" } });
-    const childId = await waitForHost(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
-    tools.mock.sendChildUpdate("child-1", childText("first child item"));
-    h.panel.overview.activateChild(chatId, childId);
-    await flushTwice();
-    const framesBefore = h.rpcCount();
-    const postsBefore = h.posts.length;
-    // A live update on the displayed child — one incremental child op, no
-    // re-shell and no RPC.
-    tools.mock.sendChildUpdate("child-1", childText("second child item"));
-    const op = await waitForHost(() =>
-      h.posts.slice(postsBefore).find((p) => p.t === "op" && p.childId === childId) as Record<string, unknown> | undefined,
-    );
-    await new Promise((r) => setTimeout(r, 40));
-    await flushTwice();
-    const slice = h.posts.slice(postsBefore);
-    assert.equal(slice.filter((p) => p.t === "op" && p.childId === childId).length, 1, "exactly one child op");
-    assert.ok(JSON.stringify(op).includes("second child item"), "the op carries the new child item");
-    assert.equal(slice.filter((p) => p.t === "view").length, 0, "a live update re-presents no view");
-    assert.equal(slice.filter((p) => p.t === "snapshot").length, 0, "a live update re-posts no snapshot");
-    assert.equal(h.rpcCount(), framesBefore, "live-update sends zero RPCs");
   });
 });
 

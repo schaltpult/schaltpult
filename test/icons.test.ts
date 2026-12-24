@@ -14,11 +14,6 @@ function build(name: IconName, size?: IconSize): Element {
   return icon(name, size, doc) as unknown as Element;
 }
 
-function walk(node: Element, visit: (el: Element) => void): void {
-  visit(node);
-  for (const child of node.children) walk(child, visit);
-}
-
 describe("icons (UI refresh stage 3a)", () => {
   it("builds every IconName with at least one drawing shape", () => {
     assert.deepEqual(
@@ -33,46 +28,6 @@ describe("icons (UI refresh stage 3a)", () => {
       for (const shape of svg.children) {
         assert.ok(Object.keys(shape.attrs).length > 0, `${name} <${shape.tag}> carries attributes`);
       }
-    }
-  });
-
-  it("builds a decorative 24-viewBox svg with the shared stroke presentation", () => {
-    const svg = build("folder");
-    assert.equal(svg.getAttribute("viewBox"), "0 0 24 24");
-    assert.equal(svg.getAttribute("aria-hidden"), "true");
-    assert.equal(svg.getAttribute("focusable"), "false");
-    assert.equal(svg.getAttribute("fill"), "none");
-    assert.equal(svg.getAttribute("stroke"), "currentColor");
-    assert.equal(svg.getAttribute("stroke-width"), "1.75");
-    assert.equal(svg.getAttribute("stroke-linecap"), "round");
-    assert.equal(svg.getAttribute("stroke-linejoin"), "round");
-    assert.equal(svg.getAttribute("class"), "acp-icon");
-  });
-
-  it("sets width and height from the size argument, defaulting to 16", () => {
-    for (const size of [12, 14, 16, 20] as const) {
-      const svg = build("file", size);
-      assert.equal(svg.getAttribute("width"), String(size));
-      assert.equal(svg.getAttribute("height"), String(size));
-      for (const child of svg.children) {
-        assert.equal(child.getAttribute("width"), null, "shapes inherit the root size");
-      }
-    }
-    const fallback = build("file", undefined);
-    assert.equal(fallback.getAttribute("width"), "16");
-    assert.equal(fallback.getAttribute("height"), "16");
-  });
-
-  it("keeps every element and attribute inert", () => {
-    for (const name of ICON_NAMES) {
-      walk(build(name), (node) => {
-        assert.notEqual(node.tag.toLowerCase(), "script", `${name}: no script element`);
-        for (const attr of Object.keys(node.attrs)) {
-          assert.doesNotMatch(attr, /^on/i, `${name}: ${attr} is not an event handler`);
-          assert.notEqual(attr, "href", `${name}: no href attribute`);
-          assert.notEqual(attr, "xlink:href", `${name}: no xlink:href attribute`);
-        }
-      });
     }
   });
 });

@@ -219,9 +219,12 @@ export const STATE_DIR_RESET_FILES: readonly string[] = [
   "session-options.json",
   "session-commands.json",
   "prompt-history.json",
+  "unsent.json",
   "consent.json",
   "model-favorites.json",
   "message-dismissals.json",
+  "saved-prompts.json",
+  "permission-rules.json",
 ];
 
 /** State-dir files reset-all keeps: the project catalog (the counterpart of VS Code's

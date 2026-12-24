@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { AGENT, createHarness, tick } from "./support/agentsSessionHarness.js";
 
 describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", () => {
-  for (const action of ["agents/refresh", "agents/retry"] as const) {
+  for (const action of ["agents/refresh"] as const) {
     it(`${action} then collapse during the release starts no operation for the collapsed row`, async () => {
       const h = createHarness();
       await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);

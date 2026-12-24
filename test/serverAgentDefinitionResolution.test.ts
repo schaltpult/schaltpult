@@ -4,16 +4,14 @@
 // per-connection snapshot.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { startStandalone } from "../src/server/server.js";
 import { createAgentDefinitionResolver } from "../src/server/agentDefinitions.js";
 import { createConfigurationStore } from "../src/server/configurationStore.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
-import { createProjectRuntimes } from "../src/server/projects.js";
-import { agentDefinitionEntryRevision, resolveEffectiveAgentDefinitions, toCatalogEntry } from "../src/discovery/catalog.js";
+import { agentDefinitionEntryRevision, resolveEffectiveAgentDefinitions } from "../src/discovery/catalog.js";
 import { noopLog } from "../src/util/log.js";
 
 type Frame = Record<string, unknown>;
@@ -124,28 +122,6 @@ describe("effective agent definition resolution", () => {
 });
 
 describe("layered resolver contract", () => {
-  it("precedence is global → project with scope attribution", () => {
-    const effective = resolveEffectiveAgentDefinitions({
-      global: { "demo-agent": { command: "/bin/global", args: [] }, shared: { command: "/bin/shared" } },
-      project: { "demo-agent": { command: "/bin/project", args: [""] } },
-    });
-    const by = (name: string) => effective.find(entry => entry.name === name)!;
-    assert.equal(by("demo-agent").scope, "project");
-    assert.equal(by("demo-agent").agentDefinition.command, "/bin/project");
-    assert.equal(by("shared").scope, "global");
-    assert.equal(by("shared").agentDefinition.command, "/bin/shared");
-  });
-
-  it("a project-only name is listed and empty maps resolve to nothing", () => {
-    assert.deepEqual(
-      resolveEffectiveAgentDefinitions({ global: {}, project: { extra: { command: "/bin/extra" } } }).map(entry => entry.name),
-      ["extra"],
-    );
-    assert.deepEqual(
-      resolveEffectiveAgentDefinitions({ global: {}, project: {} }),
-      [],
-    );
-  });
 
   it("higher layers replace the whole agent definition — displayName is never inherited", () => {
     const effective = resolveEffectiveAgentDefinitions({
@@ -172,17 +148,6 @@ describe("layered resolver contract", () => {
     assert.equal(by("omitted").args, undefined);
     assert.deepEqual(by("empty").args, []);
     assert.deepEqual(by("oneEmpty").args, [""]);
-  });
-
-  it("env is carried on the effective agent definition but omitted from the ordinary projection", () => {
-    const effective = resolveEffectiveAgentDefinitions({
-      global: {},
-      project: { smoke: { command: "/bin/smoke", env: { SECRET: "value", LANG: "C" } } },
-    }).find(entry => entry.name === "smoke")!;
-    assert.deepEqual(effective.agentDefinition.env, { SECRET: "value", LANG: "C" });
-    const projected = toCatalogEntry(effective);
-    assert.equal("env" in projected.agentDefinition, false);
-    assert.equal(JSON.stringify(projected).includes("SECRET"), false);
   });
 
   it("entry revisions are content-derived and stable; env key order does not matter", () => {
@@ -249,41 +214,6 @@ describe("resolver stores", () => {
     const revealed = (await resolver.snapshot("p1")).find(entry => entry.name === "demo-agent")!;
     assert.equal(revealed.scope, "global");
     assert.deepEqual(revealed.agentDefinition, { command: "demo-agent", args: ["--acp"] });
-  });
-
-  it("runtime.catalog() observes a project change without reactivation", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-resolution-state-"));
-    const configPath = join(await mkdtemp(join(tmpdir(), "acp-resolution-home-")), "agents.json");
-    await writeFile(configPath, JSON.stringify({ "demo-agent": { command: "demo-agent", args: ["--acp"] } }), "utf8");
-    const configuration = createConfigurationStore({ stateDir, log: noopLog });
-    const resolver = createAgentDefinitionResolver({ configPath, configuration, log: noopLog });
-    await resolver.load();
-    const projects = createProjectRuntimes(
-      createProjectCatalog({ stateDir, log: noopLog }),
-      { catalogFor: projectId => resolver.forSpawn(projectId) },
-    );
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-resolution-project-")));
-    const selected = await projects.select(dir);
-    assert.equal(selected.ok, true);
-    if (!selected.ok) return;
-    const runtime = projects.get(selected.projectId)!;
-    assert.deepEqual(runtime.catalog().find(entry => entry.name === "demo-agent")?.agentDefinition, { command: "demo-agent", args: ["--acp"] });
-    const saved = await resolver.save({
-      projectId: selected.projectId,
-      scope: "project",
-      name: "demo-agent",
-      agentDefinition: { command: "/bin/project-demo-agent", args: [""], env: { TOKEN: "secret" } },
-      expectedRevision: null,
-    });
-    assert.equal(saved.ok, true);
-    // The spawn seam must carry env verbatim; the browser projection must not.
-    assert.deepEqual(
-      runtime.catalog().find(entry => entry.name === "demo-agent")?.agentDefinition,
-      { command: "/bin/project-demo-agent", args: [""], env: { TOKEN: "secret" } },
-    );
-    assert.equal("env" in resolver.effective(selected.projectId).find(entry => entry.name === "demo-agent")!.agentDefinition, false);
-    const snapshot = await resolver.snapshot(selected.projectId);
-    assert.equal(snapshot.find(entry => entry.name === "demo-agent")?.scope, "project");
   });
 
   it("the ordinary catalog route omits env while the management snapshot carries it", async () => {

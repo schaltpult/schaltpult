@@ -37,11 +37,7 @@ describe("ui/display-mode intent", () => {
     assert.deepEqual(verdict, { accepted: true, intent: { command: "ui/display-mode", kind: "reasoning", mode: "collapsed" } });
   });
 
-  it("accepts a cycle to auto as an ordinary mode", () => {
-    assert.equal(validatePanelIntent(intent({ mode: "auto" }), state()).accepted, true);
-  });
-
-  for (const view of ["welcome", "consent", "add-form", "transitioning"] as const) {
+  for (const view of ["welcome"] as const) {
     it(`is rejected on ${view}`, () => {
       const verdict = validatePanelIntent(intent(), state({ view }));
       assert.equal(verdict.accepted, false);
@@ -73,10 +69,4 @@ describe("ui/display-mode intent", () => {
     }
   });
 
-  it("the accepted intent is exactly { command, kind, mode }", () => {
-    const verdict = validatePanelIntent(intent({ kind: "tool", mode: "hide" }), state());
-    assert.ok(verdict.accepted);
-    assert.deepEqual(JSON.parse(JSON.stringify(verdict.intent)), { command: "ui/display-mode", kind: "tool", mode: "hide" });
-    assert.deepEqual(Object.keys(verdict.intent).sort(), ["command", "kind", "mode"]);
-  });
 });

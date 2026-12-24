@@ -155,7 +155,9 @@ export interface CatalogParams {
   "agents.removed": { agent: string; scope: string; revealed?: string };
   "option.rejected": { optionName: string; reason: string };
   "favorite.not-saved": { reason: string };
+  "permission-rule.not-saved": { reason: string };
   "chats.none-open": undefined;
+  "chat.message-full": undefined;
   "files.refused": { reason: FilesRefusal; request: FilesRefusalRequest; path?: string };
   "captured.refused": { reason: CapturedRefusalReason };
   "captured.copy-failed": undefined;
@@ -764,9 +766,17 @@ export const CATALOG: Catalog = {
     severity: "warning", lifetime: "sticky", dismissible: true,
     text: ({ reason }) => `Favorite not saved: ${reason}`,
   },
+  "permission-rule.not-saved": {
+    severity: "error", lifetime: "sticky", dismissible: true,
+    text: ({ reason }) => `This request was allowed, but the rule was not saved. ${reason}`,
+  },
   "chats.none-open": {
     severity: "info", lifetime: "transient", dismissible: true,
     text: () => "No open chats.",
+  },
+  "chat.message-full": {
+    severity: "warning", lifetime: "transient", dismissible: true,
+    text: () => "This does not fit into the message any more.",
   },
   // The coordinator's answer to an activation whose target is already closed.
   "chat.already-closed": {

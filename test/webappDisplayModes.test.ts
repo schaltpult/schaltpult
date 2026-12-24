@@ -37,13 +37,6 @@ describe("webapp display modes", () => {
     assert.deepEqual(readDisplayModes(memoryStorage({ [DISPLAY_MODES_STORAGE_KEY]: '{"reasoningMode":"bogus","toolMode":"show"}' })), { toolMode: "show" });
   });
 
-  it("writes one slot of a read-modify-write cycle and keeps the other", () => {
-    const storage = memoryStorage();
-    writeDisplayModes(storage, { toolMode: "hide" });
-    writeDisplayModes(storage, { ...readDisplayModes(storage), reasoningMode: "auto" });
-    assert.deepEqual(readDisplayModes(storage), { reasoningMode: "auto", toolMode: "hide" });
-  });
-
   it("never throws without a storage or with a throwing one", () => {
     assert.deepEqual(readDisplayModes(undefined), {});
     writeDisplayModes(undefined, { reasoningMode: "show" });

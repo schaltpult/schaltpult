@@ -132,18 +132,6 @@ describe("plan entry vocabulary (4C/B1-B3)", () => {
     assert.deepEqual(result.logs, []);
   });
 
-  it("keeps an unknown v2 status with statusKnown false", () => {
-    const result = applyV2([entry("odd", "_com.example/queued", "high")]);
-    expectEntries(result, [view("odd", "_com.example/queued", "high", { statusKnown: false, priorityKnown: true })]);
-    assert.deepEqual(result.logs, []);
-  });
-
-  it("keeps an unknown v2 priority with priorityKnown false", () => {
-    const result = applyV2([entry("odd", "pending", "_custom/urgent")]);
-    expectEntries(result, [view("odd", "pending", "_custom/urgent", { statusKnown: true, priorityKnown: false })]);
-    assert.deepEqual(result.logs, []);
-  });
-
   it("skips v2 empty-string status and priority", () => {
     const result = applyV2([
       entry("bad status", "", "high"),

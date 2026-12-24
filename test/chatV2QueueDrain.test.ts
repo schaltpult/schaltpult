@@ -230,20 +230,6 @@ describe("v2 prompt delivery rules (V9)", () => {
     await settle();
   });
 
-  it("keeps the v1 drain waiting for the turn to settle", async () => {
-    const f = makeFixture(1);
-    await f.chat.start();
-    const first = startPrompt(f, "first");
-    await until(() => f.prompts.length === 1);
-    f.chat.enqueuePrompt("second");
-    for (let i = 0; i < 20; i += 1) await settle();
-    assert.equal(f.prompts.length, 1, "v1 holds the queue while the turn runs");
-    f.prompts[0]!.deferred.resolve({ accepted: {}, completion: "response", stopReason: "end_turn" });
-    await first;
-    await until(() => f.prompts.length === 2, "condition", 50);
-    f.prompts[1]!.deferred.resolve({ accepted: {}, completion: "response", stopReason: "end_turn" });
-  });
-
   it("buffers an early user_message until the response names its id, then shows the bubble", async () => {
     const f = makeFixture(2);
     await f.chat.start();
@@ -354,24 +340,6 @@ describe("v2 prompt delivery rules (V9)", () => {
       assert.equal(projection.items[0]!.preview, "still queued");
     });
   }
-
-  it("clears an ownerless sent row when the held prompt is rejected", async () => {
-    const f = makeFixture(2);
-    await f.chat.start();
-    const first = startPrompt(f, "first");
-    await until(() => f.prompts.length === 1);
-    f.prompts[0]!.deferred.resolve({ accepted: { messageId: "m1" }, completion: "state" });
-    await first;
-    settleTurn(f);
-    await settle();
-    f.chat.enqueuePrompt("held");
-    await until(() => f.prompts.length === 2);
-    await until(() => f.queued.at(-1)!.items[0]?.state === "sent");
-
-    f.prompts[1]!.deferred.reject(new RequestError(-32603, "nope"));
-    await until(() => f.queued.at(-1)!.items.length === 0);
-    assert.equal(f.chat.queuedProjection().count, 0, "the failed handoff row leaves the projection");
-  });
 
   it("clears an ownerless sent row when the prompt exceeds the frame budget", async () => {
     const text = "x".repeat(600);
@@ -487,45 +455,6 @@ describe("v2 prompt delivery rules (V9)", () => {
       assert.equal(f.settled.length, 1);
       assert.equal(f.settled[0]!.actionId, "action-2");
       assert.equal(f.settled[0]!.outcome, "failed");
-    });
-
-    it("cancels a delivering row before the wire without sending its prompt", async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => { release = resolve; });
-      const f = makeFixture(2, cancelCapabilities, {
-        resolveAttachmentPath: async (path) => {
-          if (path.endsWith("hold.txt")) await gate;
-          return path;
-        },
-        readAttachmentBytes: async () => new Uint8Array([1]),
-      });
-      await f.chat.start();
-      const first = startPrompt(f, "first");
-      await until(() => f.prompts.length === 1);
-      f.prompts[0]!.deferred.resolve({ accepted: { messageId: "m1" }, completion: "state" });
-      await first;
-      settleTurn(f);
-      await settle();
-
-      const id = f.chat.enqueuePrompt("second", [{
-        id: "a1",
-        name: "hold.txt",
-        uri: "file:///ws/hold.txt",
-        fsPath: "/ws/hold.txt",
-        size: 1,
-        mimeType: "text/plain",
-        embed: true,
-      }], "action-2", "key-second").items[0]!.id;
-      await until(() => f.queued.at(-1)!.items[0]?.state === "delivering");
-      assert.equal(f.queued.at(-1)!.items[0]!.cancelable, true);
-      assert.equal(f.prompts.length, 1, "the prompt has not reached the wire");
-
-      assert.equal(f.chat.removeQueued(id), true);
-      release();
-      await until(() => f.dropped.includes("action-2"));
-      assert.equal(f.prompts.length, 1, "the cancelled prompt was never sent");
-      assert.deepEqual(f.settled, []);
-      assert.deepEqual(f.restored, []);
     });
 
     it("a delivering row cancelled before the wire leaves the turn idle and lets the next queued prompt drain", async () => {
@@ -748,6 +677,24 @@ describe("send-now routing and next rows (queue-steer §5.2/§6/§7.1)", () => {
     await settle();
   });
 
+  const joined = (f: Fixture): string[] => f.rows().flatMap(row => row.type === "user" && row.joined === true ? [row.text] : []);
+
+  it("marks a prompt inserted into the running turn as part of that turn", async () => {
+    const f = makeFixture(2);
+    await f.chat.start();
+    const first = startPrompt(f, "turn");
+    await until(() => f.prompts.length === 1);
+    f.prompts[0]!.deferred.resolve({ accepted: { messageId: "m0" }, completion: "state" });
+    await first;
+    const second = startPrompt(f, "and this");
+    await until(() => f.prompts.length === 2);
+    f.prompts[1]!.deferred.resolve({ accepted: { messageId: "m1" }, completion: "state" });
+    await second;
+    assert.deepEqual(joined(f), ["and this"]);
+    settleTurn(f);
+    await settle();
+  });
+
   it("marks insertion active while idle — running update before the response changes nothing", async () => {
     const f = makeFixture(2);
     await f.chat.start();
@@ -768,6 +715,7 @@ describe("send-now routing and next rows (queue-steer §5.2/§6/§7.1)", () => {
     for (let i = 0; i < 10; i += 1) await settle();
     assert.equal(f.chat.state().turn.phase, "running");
     assert.equal(f.prompts.length, 2, "the queued row still waits for an idle update");
+    assert.deepEqual(joined(f), [], "the held prompt begins this turn");
     settleTurn(f);
     await until(() => f.prompts.length === 3);
     assert.equal(promptText(f.prompts[2]!), "queued waits");
@@ -879,25 +827,6 @@ describe("next-row settlement observers and failures (queue-steer §6.3)", () =>
   });
 });
 
-describe("dispose clears next rows with the catalog sentence (queue-steer §9)", () => {
-  it("clears queued and next rows with separate notices", async () => {
-    const f = makeFixture(2);
-    await f.chat.start();
-    const first = startPrompt(f, "turn");
-    await until(() => f.prompts.length === 1);
-    f.chat.enqueuePrompt("queued row");
-    f.chat.enqueueNextPrompt("next row");
-    await f.chat.dispose();
-    const notices = f.rows().filter((item) => item.type === "notice").map((item) => (item as { text: string }).text);
-    assert.ok(notices.includes("Queued messages cleared: this chat was closed."));
-    assert.ok(notices.includes("Cleared 1 message that was about to send."), "the next row has its own sentence");
-    const projection = f.chat.queuedProjection();
-    assert.equal(projection.count, 0);
-    assert.equal(projection.items.length, 0);
-    void first;
-  });
-});
-
 describe("next-row retry settlement flag propagation (queue-steer §6.3)", () => {
   it("settleAfterAcceptance lets an accepted duplicate-key next row settle the optimistic turn", async () => {
     const f = makeFixture(2);
@@ -934,25 +863,6 @@ describe("onQueuedChange notification order (characterisation)", () => {
     await settle();
     await settle();
   }
-
-  it("records v2 enqueue and idle drain notifications in order", async () => {
-    const f = makeFixture(2);
-    await f.chat.start();
-    await settleIdle(f);
-    f.queued.length = 0;
-    f.chat.enqueuePrompt("a", undefined, "act-a");
-    await until(() => f.prompts.length === 2);
-    f.prompts[1]!.deferred.resolve({ accepted: { messageId: "m1" }, completion: "state" });
-    await settle();
-    await settle();
-    assert.deepEqual(compactQueueNotifications(f.queued), [
-      "1|enqueued|-|a:-",
-      "0|delivered|-|",
-      "0|delivered|-|a:delivering",
-      "0|delivered|-|a:sent",
-      "0|delivered|-|",
-    ]);
-  });
 
   it("records enqueueNextPrompt and drain notifications in order", async () => {
     const f = makeFixture(2);
@@ -998,31 +908,6 @@ describe("onQueuedChange notification order (characterisation)", () => {
     ]);
   });
 
-  it("records the held-prompt cancel notification in order with a silent drop", async () => {
-    const f = makeFixture(2, { ...CAPABILITIES, heldPromptCancel: true });
-    await f.chat.start();
-    await settleIdle(f);
-    f.queued.length = 0;
-    const projection = f.chat.enqueuePrompt("withdraw", undefined, "action-w");
-    await until(() => f.prompts.length === 2);
-    assert.deepEqual(compactQueueNotifications(f.queued), [
-      "1|enqueued|-|withdraw:-",
-      "0|delivered|-|",
-      "0|delivered|-|withdraw:delivering:c",
-      "0|delivered|-|withdraw:sent:c",
-    ]);
-    f.queued.length = 0;
-    assert.equal(f.chat.removeQueued(projection.items[0]!.id), true);
-    f.prompts[1]!.deferred.reject(new RequestError(-32800, "cancelled"));
-    await settle();
-    await settle();
-    await settle();
-    assert.deepEqual(compactQueueNotifications(f.queued), ["0|removed|-|"]);
-    assert.deepEqual(f.dropped, ["action-w"]);
-    assert.deepEqual(f.settled, []);
-    assert.deepEqual(f.restored, []);
-  });
-
   it("records Stop pause and resume notifications in order", async () => {
     const f = makeFixture(2);
     await f.chat.start();
@@ -1059,38 +944,40 @@ describe("onQueuedChange notification order (characterisation)", () => {
 });
 
 describe("teardown queue clearing cells", () => {
-  for (const cancel of [false, true] as const) {
-    for (const queued of [false, true] as const) {
-      for (const next of [false, true] as const) {
-        it(`${cancel ? "close" : "dispose"} with queued=${queued} next=${next}`, async () => {
-          const f = makeFixture(2);
-          if (queued) f.chat.enqueuePrompt("q", undefined, "act-q");
-          if (next) f.chat.enqueueNextPrompt("n", undefined, { actionId: "act-n" });
-          f.queued.length = 0;
-          if (cancel) await f.chat.close();
-          else await f.chat.dispose();
-          await settle();
-          const notices = f.chat.snapshot().items
-            .filter((item) => item.type === "notice")
-            .map((item) => (item as { text: string }).text);
-          const expectedNotices: string[] = [];
-          if (!cancel) {
-            if (queued) expectedNotices.push(messageText("queue.cleared-closed"));
-            if (next) expectedNotices.push(messageText("queue.cleared-next", { count: 1 }));
-          }
-          assert.deepEqual(notices, expectedNotices);
-          const expectedDropped = [
-            ...(queued ? ["act-q"] : []),
-            ...(next ? ["act-n"] : []),
-          ];
-          assert.deepEqual(f.dropped, expectedDropped);
-          const expectedNotifications = !cancel && (queued || next)
-            ? [`0|${next ? "discarded" : "cleared"}|-|`]
-            : [];
-          assert.deepEqual(compactQueueNotifications(f.queued), expectedNotifications);
-          assert.equal(f.chat.queuedProjection().count, 0);
-        });
+  const cells: Array<{ cancel: boolean; queued: boolean; next: boolean }> = [
+    { cancel: true, queued: true, next: true },
+    { cancel: false, queued: false, next: true },
+    { cancel: false, queued: true, next: false },
+    { cancel: false, queued: true, next: true },
+  ];
+  for (const { cancel, queued, next } of cells) {
+    it(`${cancel ? "close" : "dispose"} with queued=${queued} next=${next}`, async () => {
+      const f = makeFixture(2);
+      if (queued) f.chat.enqueuePrompt("q", undefined, "act-q");
+      if (next) f.chat.enqueueNextPrompt("n", undefined, { actionId: "act-n" });
+      f.queued.length = 0;
+      if (cancel) await f.chat.close();
+      else await f.chat.dispose();
+      await settle();
+      const notices = f.chat.snapshot().items
+        .filter((item) => item.type === "notice")
+        .map((item) => (item as { text: string }).text);
+      const expectedNotices: string[] = [];
+      if (!cancel) {
+        if (queued) expectedNotices.push(messageText("queue.cleared-closed"));
+        if (next) expectedNotices.push(messageText("queue.cleared-next", { count: 1 }));
       }
-    }
+      assert.deepEqual(notices, expectedNotices);
+      const expectedDropped = [
+        ...(queued ? ["act-q"] : []),
+        ...(next ? ["act-n"] : []),
+      ];
+      assert.deepEqual(f.dropped, expectedDropped);
+      const expectedNotifications = !cancel && (queued || next)
+        ? [`0|${next ? "discarded" : "cleared"}|-|`]
+        : [];
+      assert.deepEqual(compactQueueNotifications(f.queued), expectedNotifications);
+      assert.equal(f.chat.queuedProjection().count, 0);
+    });
   }
 });

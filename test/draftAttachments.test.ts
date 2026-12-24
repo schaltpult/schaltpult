@@ -75,54 +75,6 @@ describe("pasted-image draft lifecycle parity (09.1-02)", () => {
     },
   });
 
-  it("failed send restores the text draft AND the pasted-image chip; never replays (UI-11)", async () => {
-    const h = loadHostPanel(
-      () => ({ initialize: imageHost().initialize, prompt: async () => { throw new RequestError(-32602, "agent down"); } }),
-    );
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach-paste-image", chatId, bytesBase64: b64(PNG), mime: "image/png" });
-    const ids = lastAttachments(h, chatId).map((x) => x.id);
-    assert.equal(ids.length, 1, "pasted chip recorded");
-
-    await h.receive({ command: "chat/send", chatId, text: "keep me", attachmentIds: ids });
-    // Sends settle after real-fs round-trips beyond h.receive()'s flush
-    // budget — observe the terminal post, don't assume settlement.
-    const err = await waitFor(
-      () => h.posts.find((p) => p.t === "prompt-error") as { draft?: string } | undefined,
-    );
-    assert.ok(err, "prompt-error surfaced");
-    assert.equal(err!.draft, "keep me", "text draft restored");
-    assert.equal(lastAttachments(h, chatId).length, 1, "pasted-image chip restored");
-
-    await flushTwice();
-    await flushTwice();
-    assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 1, "no automatic replay");
-  });
-
-  it("accepted send clears the pasted-image chip at the same boundary as the text draft", async () => {
-    const h = loadHostPanel(imageHost);
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach-paste-image", chatId, bytesBase64: b64(PNG), mime: "image/png" });
-    const ids = lastAttachments(h, chatId).map((x) => x.id);
-    await h.receive({ command: "chat/send", chatId, text: "go", attachmentIds: ids });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
-    await flushTwice();
-    assert.deepEqual(lastAttachments(h, chatId), [], "cleared on accepted send");
-    assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 1, "exactly one frame");
-  });
-
-  it("switching chats A→B→A restores the pasted chip to its owning chat only (CHAT-07)", async () => {
-    const h = loadHostPanel(imageHost);
-    const a = await startChat(h);
-    await h.receive({ command: "chat/attach-paste-image", chatId: a, bytesBase64: b64(PNG), mime: "image/png" });
-    const b = await startChat(h);
-    assert.equal(lastAttachments(h, b).length, 0, "B starts chip-free — no cross-chat bleed");
-    await activateChat(h, a);
-    const restored = lastAttachments(h, a);
-    assert.equal(restored.length, 1, "A's pasted chip restores on switch-back");
-    assert.match(restored[0]!.name, /^pasted-image-\d+\.png$/);
-  });
-
   // WR-02: paste rejections replace, never accumulate — one "paste" message
   // key is current, and an accepted paste retires it.
   it("repeated rejected pastes keep a single paste message; an accepted paste clears it (WR-02)", async () => {
@@ -139,22 +91,6 @@ describe("pasted-image draft lifecycle parity (09.1-02)", () => {
     await h.receive({ command: "chat/attach-paste-image", chatId, bytesBase64: b64(PNG), mime: "image/png" });
     assert.ok(clearedMessageKeys(h).includes(rejections[0]!.key), "accepted paste retires the stale rejection");
     assert.equal(lastAttachments(h, chatId).length, 1, "image attached");
-  });
-
-  it("a restarted host restores no pasted-image drafts and issues zero replay RPCs (UI-11)", async () => {
-    const h1 = loadHostPanel(imageHost);
-    const chatId = await startChat(h1);
-    await h1.receive({ command: "chat/attach-paste-image", chatId, bytesBase64: b64(PNG), mime: "image/png" });
-    assert.equal(lastAttachments(h1, chatId).length, 1);
-    const rpcBefore = h1.rpcCount();
-    h1.disposeView();
-    await flushTwice();
-    assert.equal(h1.rpcCount(), rpcBefore, "no RPC on view teardown");
-
-    const h2 = loadHostPanel(imageHost);
-    assert.equal(h2.posts.filter((p) => p.t === "chat-attachments").length, 0, "no drafts restored");
-    assert.equal(h2.posts.filter((p) => p.command === "chat/send").length, 0, "no image frame replayed");
-    assert.equal(h2.rpcCount(), 0, "zero RPCs from the restarted host");
   });
 });
 

@@ -81,6 +81,8 @@ export type TabContextStoreOptions = {
   maxRetainedChars?: number;
   externalChars?: (token: string) => number;
   onEvict?: (context: TabContext) => void;
+  /** A tab changed its draft for a chat. */
+  onDraft?: (token: string, chatId: string, text: string) => void;
   maxEvictedTokens?: number;
 };
 
@@ -165,13 +167,14 @@ export function createTabContextStore(options: TabContextStoreOptions): TabConte
     projectId: options.projectId,
     mint(owner?: TabOwner) {
       const createdSeq = ++seq;
+      const token = mintToken();
       const context: TabContext = {
-        token: mintToken(),
+        token,
         projectId: options.projectId,
         createdSeq,
         lastAttachSeq: 0,
         lastDetachSeq: createdSeq,
-        viewContext: createViewContext(),
+        viewContext: createViewContext((chatId, text) => options.onDraft?.(token, chatId, text)),
         readStates: createReadStates(),
         seenChats: new Set<string>(),
         retainedStop: new Map<string, string>(),

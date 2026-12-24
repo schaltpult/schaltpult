@@ -82,7 +82,7 @@ export type ChatLifecycleCtx = {
   >;
   readonly promptDelivery: Pick<
     PromptDelivery,
-    "waitingCount" | "discardForClose" | "notifyQueuedChange" | "settleDroppedQueued" | "settleInFlightDelivery" | "scheduleQueueDrain"
+    "waitingCount" | "queuePaused" | "discardForClose" | "notifyQueuedChange" | "settleDroppedQueued" | "settleInFlightDelivery" | "scheduleQueueDrain"
   >;
   readonly sessionOptionsCache: Pick<
     SessionOptionsCache,
@@ -230,7 +230,8 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   const initialOptionsGate: InitialOptionsGate = {
     phase: () => lifecycle.phase,
     mayCreate: () => mayCreateSession(binding),
-    waiting: () => promptDelivery.waitingCount(),
+    // A paused queue creates no session by itself.
+    waiting: () => promptDelivery.queuePaused() ? 0 : promptDelivery.waitingCount(),
   };
   const retirementCtl = createRetirement({ deps, reducer, watchdog, subagents, health: ctx.health });
   const { retire, retirePendingAttempt } = retirementCtl;

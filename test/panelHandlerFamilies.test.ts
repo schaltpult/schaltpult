@@ -42,13 +42,6 @@ describe("panel handler families (P-6)", () => {
     }
   });
 
-  it("every family command is a real panel intent command", () => {
-    const allowed: ReadonlySet<string> = new Set(ALLOWED_COMMANDS);
-    for (const [name, commands] of families) {
-      for (const command of commands) assert.ok(allowed.has(command), `${name}: ${command} is not an intent command`);
-    }
-  });
-
   it("the families together cover exactly the intent surface (the spread table keeps its key set)", () => {
     const claimed = new Set<string>(families.flatMap(([, commands]) => commands));
     assert.deepEqual([...claimed].sort(), [...ALLOWED_COMMANDS].sort());

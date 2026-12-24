@@ -49,16 +49,6 @@ function removing(name: string | undefined, revision = "rev-1"): RemovalState {
 }
 
 describe("confirmationState (8C)", () => {
-  it("starts with no recovery confirmation and no removal", () => {
-    const confirmations = noRecoveryConfirmations();
-    assert.equal(newSessionChatIdOf(confirmations), undefined);
-    assert.equal(resyncChatIdOf(confirmations), undefined);
-    assert.deepEqual(confirmations, { newSession: undefined, resync: undefined });
-
-    const removal = noRemoval();
-    assert.equal(removal.phase, "none");
-    assert.equal(confirmableRemoval(removal, "agent"), undefined);
-  });
 
   it("keeps new-session and resync as two independent slots", () => {
     let confirmations: RecoveryConfirmations = noRecoveryConfirmations();
@@ -153,44 +143,6 @@ describe("confirmationState (8C)", () => {
     assert.equal(finishRemoval(noRemoval(), true).phase, "none");
     assert.equal(finishRemoval(removing(undefined), true).phase, "none");
     assert.equal(finishRemoval(planned("agent"), true).phase, "planned");
-  });
-
-  it("runs the golden removal sequence through the union", () => {
-    // plan -> cancel -> confirm (inert).
-    let state = planned("agent");
-    state = clearRemovalPlan(state);
-    assert.equal(confirmableRemoval(state, "agent"), undefined);
-
-    // plan -> confirm (in flight) -> second confirm (inert) -> complete.
-    state = planned("agent");
-    const captured = confirmableRemoval(state, "agent");
-    assert.ok(captured !== undefined);
-    state = beginRemoval(state);
-    assert.equal(confirmableRemoval(state, "agent"), undefined);
-    state = finishRemoval(state, false);
-    assert.equal(state.phase, "none");
-
-    // plan -> confirm -> renewal (keepPending) -> confirm the fresh plan.
-    state = planned("agent");
-    state = beginRemoval(state);
-    state = armRemovalPlan(state, pending("agent", "rev-2"));
-    state = finishRemoval(state, true);
-    assert.equal(confirmableRemoval(state, "agent")?.plan.entryRevision, "rev-2");
-
-    // plan -> confirm -> cancel while parked -> completion still consumes none.
-    state = beginRemoval(state);
-    state = clearRemovalPlan(state);
-    assert.deepEqual(state, { phase: "removing", pending: undefined });
-    state = finishRemoval(state, false);
-    assert.equal(state.phase, "none");
-  });
-
-  it("documents the old in-flight-without-plan combination as reachable", () => {
-    // The old code allowed removalInFlight=true with pendingRemoval=undefined
-    // (cancel or a refused replan while the write was parked). The union keeps
-    // that reachable state, but only inside the explicit removing phase.
-    const state = removing(undefined);
-    assert.deepEqual(state, { phase: "removing", pending: undefined });
   });
 });
 

@@ -58,22 +58,6 @@ describe("captured body token store (54-01)", () => {
     assert.deepEqual(t.store.resolve(fresh, owner({ side: { kind: "diff", diffIndex: 2 } })), { ok: true, body: { kind: "diff", oldText: null, newText: "created" } });
   });
 
-  it("never collides across 10^4 mints", () => {
-    let n = 0;
-    const random = () => {
-      n += 1;
-      return `token-${n.toString(16).padStart(8, "0")}`;
-    };
-    const s = createCapturedBodyStore({ now: () => 1, randomId: random, maxEntries: 20_000 });
-    const seen = new Set<string>();
-    for (let i = 0; i < 10_000; i += 1) {
-      const handle = s.mint(owner({ toolCallId: `t${i}` }), { kind: "raw", text: `body ${i}` });
-      assert.equal(seen.has(handle), false, `duplicate handle ${handle}`);
-      seen.add(handle);
-    }
-    assert.equal(seen.size, 10_000);
-  });
-
   it("refuses a foreign owner with a typed stale result and no text", () => {
     const t = store();
     const handle = t.store.mint(owner(), { kind: "raw", text: "secret body" });

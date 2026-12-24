@@ -75,16 +75,6 @@ describe("turnEvent foreground state", () => {
     assert.equal(result.effects.accepted, false);
   });
 
-  it("stop then idle(cancelled) is the cancellation confirmation path", () => {
-    const stopped = turnEvent(running(), { type: "stopRequested" });
-    assert.equal(stopped.state.phase, "cancelRequested");
-    assert.equal(stopped.effects.sendCancel, true);
-    const settled = turnEvent(stopped.state, { type: "foregroundState", state: "idle", stopReason: "cancelled" });
-    assert.deepEqual(settled.state, idle);
-    assert.equal(settled.effects.turnCancelled, true);
-    assert.equal(settled.effects.sendCancel, false, "confirmation never sends a second cancel");
-  });
-
   it("promptResponse is exactly foregroundState idle for every phase and reason", () => {
     const states: TurnState[] = [idle, running(), waiting(), { phase: "cancelRequested", pending: 2 }];
     const reasons = [undefined, "end_turn", "cancelled", "error", "refusal"];

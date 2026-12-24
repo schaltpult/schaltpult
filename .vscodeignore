@@ -3,6 +3,7 @@ src/**
 test/**
 reference/**
 docs/**
+!docs/CHANGELOG.md
 .planning/**
 .phase5-verification/**
 .gsd/**

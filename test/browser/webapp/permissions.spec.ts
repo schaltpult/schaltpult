@@ -6,6 +6,7 @@ import { expect } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat as openChatShared, openProject } from "./support/openChat";
+import { clickHeaderMenu } from "./support/headerMenu";
 import { test } from "./support/serverHarness";
 import { expectStatusNot } from "../support/messageBar";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
@@ -216,6 +217,62 @@ test("a message queued while the turn waits on a permission never shows Sendingâ
     await expect(page.locator("#app .row.md", { hasText: "Permission: selected" })).toHaveCount(1);
     await expect(item).toHaveCount(0, { timeout: 10_000 });
     await expect(page.locator("#app .row.user", { hasText: "queued while waiting" })).toHaveCount(1, { timeout: 10_000 });
+    expect(errors).toEqual([]);
+  } finally { await ctx.dispose(); }
+});
+
+test("an always-allow rule is shown in full, saved, applied and removed in the settings", async ({ page }) => {
+  const ctx = await smokeServer();
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const ask = async (command: string): Promise<void> => {
+    await composer(page).fill(`rule-request ${JSON.stringify({ kind: "execute", rawInput: { command, env: { CI: "<b>1</b>" } } })}`);
+    await composer(page).press("Enter");
+  };
+  const pending = page.locator("#app .permission-card:not(.frozen)");
+  const answers = async (): Promise<string[]> => (await ctx.markerLines()).filter(line => line.startsWith("rule-answer:"));
+  try {
+    await page.setViewportSize({ width: 600, height: 800 });
+    await openChat(page, ctx);
+    await expect(composer(page)).toBeEnabled();
+    await ask("npm test");
+    const offer = pending.getByRole("button", { name: "Always allowâ€¦" });
+    await offer.click();
+    const confirm = pending.getByRole("group", { name: /Always allow this/ });
+    await expect(confirm).toContainText("Command: npm test");
+    await expect(confirm).toContainText('With env: {"CI":"<b>1</b>"}');
+    await expect(confirm).toContainText("Agent: smoke");
+    await expect(confirm).toContainText("Runs in: ");
+    // The button that saves is not the one that has the focus.
+    await expect(confirm.getByRole("button", { name: "Back" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(confirm).toHaveCount(0);
+    await expect(offer).toBeFocused();
+    expect(await answers()).toEqual([]);
+    await page.keyboard.press("Enter");
+    const box = await confirm.boundingBox();
+    expect(box!.x + box!.width).toBeLessThanOrEqual(600);
+    await confirm.getByRole("button", { name: "Save rule and allow" }).click();
+    await expect.poll(answers).toEqual(["rule-answer:allow"]);
+
+    await ask("npm test");
+    await expect.poll(answers).toHaveLength(2);
+    await expect(page.locator(".auto-approval-source", { hasText: "Allowed by your rule: This exact command, command: npm test" })).toHaveCount(1);
+    await ask("npm test && rm -rf x");
+    await expect(pending).toBeVisible();
+    await pending.getByRole("button", { name: "Reject", exact: true }).click();
+    await expect.poll(answers).toEqual(["rule-answer:allow", "rule-answer:allow", "rule-answer:reject"]);
+
+    await clickHeaderMenu(page, "Settings");
+    const rules = page.locator("#settings-permission-rules");
+    await expect(rules.locator("[data-role='permission-rule']")).toHaveCount(1);
+    await expect(rules).toContainText("Command: npm test");
+    await rules.getByRole("button", { name: /^Remove/ }).click();
+    await expect(rules).toContainText("No rules in this project.");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#settings-permission-rules")).toBeHidden();
+    await ask("npm test");
+    await expect(pending).toBeVisible();
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

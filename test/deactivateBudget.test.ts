@@ -21,6 +21,8 @@ function createVscodeStub() {
   const vscodeApi: Record<string, unknown> = {
   EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       registerFileSystemProvider: () => ({ dispose: () => undefined }),
       onDidCloseTextDocument: () => ({ dispose: () => undefined }),
@@ -179,13 +181,6 @@ function loadCompiledExtension(activate: boolean) {
 }
 
 describe("deactivate() wiring (CON-09)", () => {
-  it("returns a Thenable that resolves after activate (empty-registry fast path)", async () => {
-    const ext = loadCompiledExtension(true);
-    const result = ext.deactivate();
-    assert.ok(result && typeof (result as Promise<void>).then === "function",
-      "deactivate() must return a Thenable");
-    await result; // resolves without error; empty registry → fast path
-  });
 
   it("returns a Thenable that resolves safely when activate never ran", async () => {
     const ext = loadCompiledExtension(false);

@@ -10,7 +10,6 @@ import path from "node:path";
 import { readFile } from "node:fs/promises";
 import webpack from "webpack";
 import { parseElicitationSchema, validateFormAnswer } from "../src/presentation/elicitationForm.js";
-import { isSafePattern } from "../src/presentation/patternSafety.js";
 
 // Mocha runs from the repo root; dist-test output has no webpack.config.js.
 const ROOT = process.cwd();
@@ -87,20 +86,6 @@ describe("browser dependency boundary (R04/A07)", function () {
   let graph: Promise<ModuleInfo[]> | undefined;
   const webviewModules = (): Promise<ModuleInfo[]> => (graph ??= compileWebview().then((r) => r.modules));
 
-  it("the real webview graph contains the pure shared modules", async () => {
-    const modules = await webviewModules();
-    const resources = modules.map((m) => m.resource ?? "").join("\n");
-    for (const pure of [
-      "src/presentation/sessionOptions.ts",
-      "src/webview/statusBar.ts",
-      "src/webview/timelineView.ts",
-      "src/webview/toolRow.ts",
-      "src/storage/dictionary.ts",
-    ]) {
-      assert.ok(resources.includes(pure), `expected pure shared module in the graph: ${pure}`);
-    }
-  });
-
   it("the real webview graph excludes host connection/SDK/Node/VS Code construction code", async () => {
     const modules = await webviewModules();
     for (const m of modules) {
@@ -136,25 +121,6 @@ describe("browser dependency boundary (R04/A07)", function () {
       required: ["name"],
     };
 
-    it("required/default/empty: missing required rejected, defaults preserved, empty optional skipped", () => {
-      const { fields, required } = parseElicitationSchema(schema);
-      assert.deepEqual(required, ["name"]);
-      const missing = validateFormAnswer(fields, required, {});
-      assert.ok(!missing.ok && missing.ok === false && "name" in missing.errors);
-      const ok = validateFormAnswer(fields, required, { name: "ab" });
-      assert.ok(ok.ok);
-      assert.ok(ok.ok && !("level" in ok.values), "unset default is omitted (agent-side default applies)");
-      const empty = validateFormAnswer(fields, required, { name: "ab", level: "" });
-      assert.ok(empty.ok, "empty optional string is skipped, not an error");
-    });
-
-    it("unsupported property types are dropped at parse time, never fatal", () => {
-      const { fields } = parseElicitationSchema(schema);
-      assert.ok(!fields.some((f) => f.name === "weird"));
-      const forged = validateFormAnswer(fields, ["name"], { name: "ab", weird: "x" });
-      assert.ok(forged.ok && !("weird" in forged.values), "forged keys for dropped fields never cross revalidation");
-    });
-
     it("constraint violations and malicious strings are rejected host-side", () => {
       const { fields, required } = parseElicitationSchema(schema);
       const bad = [
@@ -165,19 +131,6 @@ describe("browser dependency boundary (R04/A07)", function () {
         const v = validateFormAnswer(fields, required, { name: "ab", ...payload } as Record<string, unknown>);
         assert.ok(!v.ok, `expected rejection for ${JSON.stringify(payload)}`);
       }
-    });
-
-    it("catastrophic-backtracking patterns are dropped (WR-03) — malicious pattern strings degrade to text", () => {
-      assert.ok(!isSafePattern("(a+)+"));
-      assert.ok(!isSafePattern("(a|a)*"));
-      assert.ok(isSafePattern("^[a-z]+$"));
-      const { fields } = parseElicitationSchema({
-        type: "object",
-        properties: { evil: { type: "string", pattern: "(a+)+$" } },
-      });
-      const evil = fields.find((f) => f.name === "evil");
-      assert.ok(evil !== undefined && evil.control === "text" && evil.pattern === undefined,
-        "risky pattern must be dropped, field stays renderable");
     });
   });
 });

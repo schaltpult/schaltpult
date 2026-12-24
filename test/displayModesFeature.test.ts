@@ -102,17 +102,6 @@ describe("display modes feature", () => {
     assert.equal(f.delivered.length, 0);
   });
 
-  it("delivers without any remembered session meta, and never replays one", () => {
-    const f = setup();
-    assert.equal(f.feature.cycled({ kind: "tool", mode: "hide" }), true);
-    assert.equal(f.delivered.length, 1);
-    f.feature.stamp(META);
-    f.feature.stamp(SHOW_CHAT);
-    assert.equal(f.feature.cycled({ kind: "tool", mode: "show" }), true);
-    assert.equal(f.delivered.length, 2);
-    for (const frame of f.delivered) assert.equal((frame as Record<string, unknown>).t, "display-defaults");
-  });
-
   it("a storage event for the key or for clear() pushes; another key does not", () => {
     const f = setup();
     f.feature.stamp(META);

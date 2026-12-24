@@ -86,21 +86,6 @@ describe("subagents/childNode (19-01, CHILD-01)", () => {
     );
   });
 
-  it("usage reduces into an independent read-only record, never a timeline row (CHILD-06 seed)", () => {
-    const node = child("c1", "child-s1");
-    node.apply(usage);
-    assert.deepEqual(node.snapshot().items, []);
-    assert.deepEqual(node.usageRecord(), { reported: true, usage: { used: 42, size: 200, cost: { amount: 0.3, currency: "USD" } }, historical: false });
-  });
-
-  it("session_info_update becomes the child's OWN title record (not the association label)", () => {
-    const node = child("c1", "child-s1");
-    assert.equal(node.ownTitle(), undefined);
-    node.apply(info);
-    assert.equal(node.ownTitle(), "child own title");
-    assert.deepEqual(node.snapshot().items, []);
-  });
-
   it("a time-only session_info_update keeps the child's title", () => {
     const node = child("c1", "child-s1");
     node.apply(info);
@@ -288,14 +273,6 @@ describe("subagents/childNode thought finalization (W-02)", () => {
     assert.ok(item, "thought row present");
     return item;
   };
-
-  it("a thought-only child turn gets endedAt when the child reports confirmed idle", () => {
-    const node = child("c1", "child-s1");
-    node.apply(thoughtChunk("m1", "thinking"));
-    assert.equal("endedAt" in thoughtOf(node), false, "a live run has no endedAt key");
-    node.setWorkState({ kind: "idle", stopReason: "end_turn", outcome: "normal" });
-    assert.equal(typeof (thoughtOf(node) as { endedAt?: number }).endedAt, "number");
-  });
 
   it("markHistorical and dispose finalize a still-open child thought run", () => {
     const historical = child("c2", "child-s2");

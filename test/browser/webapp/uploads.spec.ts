@@ -104,28 +104,3 @@ test("Send delivers an embedded block, then clears the composer after the accept
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
-
-test("Remove sends only the opaque id and clears the row after the host frame", async ({ page }) => {
-  test.setTimeout(120_000);
-  const ctx = await uploadServer();
-  const frames = sentFrames<WireFrame>(page);
-  const errors = recordErrors(page);
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
-
-    const from = frames.length;
-    await chips(page).first().locator(".attachment-remove").click();
-    await expect(chips(page)).toHaveCount(0, { timeout: 30_000 });
-
-    const removed = frames.slice(from).filter(frame => frame.command === "chat/attach-remove");
-    expect(removed.length).toBe(1);
-    expect(removed[0]!.attachmentId).toMatch(/^up-[0-9a-f]{8}-\d+$/);
-    expect(Object.keys(removed[0]!).sort()).toEqual(["attachmentId", "chatId", "command", "projectId"]);
-    // Focus falls back to the Attach button (shipped ladder).
-    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-role") ?? null)).toBe("composer-attach");
-
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});

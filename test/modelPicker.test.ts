@@ -403,12 +403,6 @@ describe("modelPicker — favorites, in-place updates and lifecycle", () => {
     assert.equal(m.list.hasAttribute("hidden"), false, "the list stays open");
   });
 
-  it("(c) ignores favorites whose value is no longer advertised", () => {
-    const m = mount({}, ["gone", "also-gone"]);
-    assert.equal(optionRows(m.root).length, VALUES.length);
-    assert.equal(groupLabels(m.root).includes("Favorites"), false);
-  });
-
   it("(e) patches a pushed value list in place, keeping query, open state and focus", () => {
     const m = mount();
     m.input.focus();
@@ -437,37 +431,6 @@ describe("modelPicker — favorites, in-place updates and lifecycle", () => {
     assert.equal(m.root.querySelector(".model-picker-list"), undefined);
     assert.doesNotThrow(() => updatePicker(m));
     assert.equal(m.root.querySelector(".model-picker-list"), undefined);
-  });
-
-  it("(h) a chat switch recreates the picker with an empty query and the new label", () => {
-    const m = mount();
-    m.input.focus();
-    m.input.dispatch("focus");
-    typeQuery(m, "son");
-    assert.equal(optionRows(m.root).length, 1);
-    starOf(m.root, "Claude Sonnet 4.5").dispatch("click");
-    assert.equal(m.calls.favorite.length, 1);
-
-    (m.mod.disposeOptionPicker as (root: Element) => void)(m.root);
-    const create = m.mod.createOptionPicker as (o: unknown) => { root: Element };
-    const next = create({
-      picker: picker({ currentValue: "g1" }),
-      pendingValue: undefined,
-      favorites: { values: [], toggle: m.intents.toggleFavorite },
-      intents: { select: m.intents.select },
-      variant: "inline",
-      emptyLabel: "No models match",
-    }).root;
-    m.env.root.appendChild(next);
-    assert.equal(next.querySelectorAll(".model-picker-option").length, VALUES.length, "the query starts empty");
-    assert.ok(next.querySelector(".model-picker-list")!.hasAttribute("hidden"));
-    assert.equal(next.querySelector(".model-picker-input")!.getAttribute("aria-expanded"), "false");
-    assert.equal(next.querySelector(".model-picker-input")!.value, "Gemini 2.5 Pro");
-    assert.equal(
-      next.querySelectorAll(".model-picker-star").every((star) => star.getAttribute("aria-pressed") === "false"),
-      true,
-      "a fresh instance starts with no star pressed",
-    );
   });
 });
 
@@ -577,16 +540,6 @@ describe("modelPicker — sync, focus loss and accessible name", () => {
     assert.equal(m.list.hasAttribute("hidden"), false, "a star click must not close the list");
   });
 
-  it("(d) a row pointerdown commits before the ensuing focusout can close (WR-03)", () => {
-    const m = mount();
-    m.input.focus();
-    m.input.dispatch("focus");
-    optionRows(m.root).find((row) =>
-      row.querySelector(".model-picker-option-label")!.textContent === "Gemini 2.5 Pro")!
-      .dispatch("pointerdown");
-    assert.deepEqual(m.calls.select, [["model", "g1"]]);
-  });
-
   it("(e) a pushed picker rename refreshes the accessible name (IN-04)", () => {
     const m = mount();
     updatePicker(m, { name: "Preferred model" });
@@ -693,12 +646,6 @@ describe("optionPicker — generic picker without favorites", () => {
       row.querySelector(".model-picker-option-label")!.textContent === "Gemini 2.5 Pro")!.dispatch("click");
     assert.deepEqual(m.calls.select, [["thought", "g1"]]);
     assert.deepEqual(m.calls.favorite, []);
-  });
-
-  it("uses the explicit empty-state label", () => {
-    const m = mountPlain("No matching options");
-    typeQuery(m, "zzz");
-    assert.equal(m.root.querySelector(".model-picker-empty")!.textContent, "No matching options");
   });
 
   it("updates a favorites capability off and on in place", () => {

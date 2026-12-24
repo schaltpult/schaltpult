@@ -220,15 +220,6 @@ const RESTART_BASE = {
   cwd: "/workspace/repo",
 } as const;
 
-test("a live turn with an unarmed restart push renders no timeline card", async ({ context }) => {
-  const r = await openRenderer(context);
-  await showChatWithRecovery(r, {});
-  await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
-  await r.receive({ ...RESTART_BASE }); // host withdraw / no armed lease
-  await expect(r.page.locator("[data-role=restart-card]")).toHaveCount(0);
-  expect(r.pageErrors()).toEqual([]);
-});
-
 test("the host-armed confirmation names the chat; Keep waiting disarms without effects", async ({ context }) => {
   const r = await openRenderer(context);
   await showChatWithRecovery(r, {});

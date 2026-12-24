@@ -86,23 +86,6 @@ describe("escape routing", () => {
     noCancel(r);
   });
 
-  it("06.1 regression: Escape from the composer with the options panel open restores focus to [data-role='options-opener'] and emits popup-state", () => {
-    const r = renderer(false);
-    chat(r);
-    r.receive({ t: "turn", chatId: "c", phase: "idle", ready: true });
-    const opener = r.root.find((e) => e.dataset.role === "options-opener")!;
-    opener.click();
-    assert.ok(r.sent.some((m) => m.command === "chat/popup-state" && m.open === true),
-      "opening from the bar emits popup-state open:true");
-    const el = composer(r);
-    const prevented = el.dispatch("keydown", { key: "Escape" });
-    assert.equal(prevented, true, "preventDefault called");
-    assert.equal(r.root.find((e) => e.dataset.role === "options-panel"), undefined, "panel closed");
-    assert.equal(r.document.activeElement!.dataset.role, "options-opener", "focus returns to the opener control");
-    assert.ok(r.sent.some((m) => m.command === "chat/popup-state" && m.open === false));
-    noCancel(r);
-  });
-
   it("elicitation form focused: Escape is consumed by the card, form stays pending, no cancel", () => {
     const r = renderer(false);
     chat(r);

@@ -2,6 +2,7 @@
 // token renders one row and not the whole transcript.
 
 import { Markdown, truncateToWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import type { TurnReceipt } from "../../presentation/turnReceipt.js";
 import type { PlanItem, TimelineItem, ToolItem } from "../../timeline/types.js";
 import { cleanLine, cleanText } from "../sanitize.js";
 import type { Theme } from "../theme.js";
@@ -17,8 +18,8 @@ const TOOL_STATUS: Readonly<Record<ToolItem["status"], readonly [symbol: string,
 };
 
 const UNREAD_LINES = 2;
-function unreadLine(width: number): string {
-  const text = "── New since you left ";
+function unreadLine(width: number, about: string): string {
+  const text = `── New since you left${about === "" ? "" : `: ${about}`} `;
   return truncateToWidth(text + "─".repeat(Math.max(0, width - text.length)), width);
 }
 
@@ -37,8 +38,11 @@ export class ChatRow implements Component {
   private body: Body | undefined;
   private width = -1;
   private lines: readonly string[] = [];
+  private markLines = 0;
   private notes: readonly string[] = [];
-  private unread = false;
+  private receipt: TurnReceipt | undefined;
+  /** What came since the user left; undefined: nothing begins here. */
+  private unread: string | undefined;
 
   /** The user opened or closed this row; it wins over the display mode. */
   private choice: boolean | undefined;
@@ -53,6 +57,8 @@ export class ChatRow implements Component {
 
   /** Lines at the last draw. */
   get height(): number { return this.lines.length; }
+  /** How many of them are the mark of unseen text, above the row itself. */
+  get markHeight(): number { return this.markLines; }
   get fromUser(): boolean { return this.item.type === "user"; }
 
   /** Lines below the row, already cleaned: the answers given after it. */
@@ -62,8 +68,14 @@ export class ChatRow implements Component {
     this.width = -1;
   }
 
+  setReceipt(receipt: TurnReceipt | undefined): void {
+    if (receipt?.text === this.receipt?.text) return;
+    this.receipt = receipt;
+    this.width = -1;
+  }
+
   /** Text the user has not seen begins with this row. */
-  setUnread(unread: boolean): void {
+  setUnread(unread: string | undefined): void {
     if (unread === this.unread) return;
     this.unread = unread;
     this.width = -1;
@@ -95,7 +107,7 @@ export class ChatRow implements Component {
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type !== "click" || event.button !== "left") return undefined;
-    const y = event.y - (this.unread ? UNREAD_LINES : 0);
+    const y = event.y - (this.unread !== undefined ? UNREAD_LINES : 0);
     const target = this.copies.find(({ line, from }) => line === y && event.x >= from && event.x < from + COPY_WORD.length);
     if (target !== undefined) {
       this.context.copy(target.text);
@@ -122,9 +134,11 @@ export class ChatRow implements Component {
     if (width !== this.width) {
       this.copies = [];
       const lines = [...(this.hidden ? [] : this.content(width)), ...this.notes.flatMap(note => wrapTextWithAnsi(note, width))];
+      if (this.receipt !== undefined) lines.push(this.theme.dim(truncateToWidth(this.receipt.text, width)));
       // One blank line before every row separates speakers without a frame.
       const row = lines.length === 0 ? [] : ["", ...lines];
-      this.lines = this.unread ? ["", this.theme.accent(unreadLine(width)), ...row] : row;
+      this.lines = this.unread !== undefined ? ["", this.theme.accent(unreadLine(width, this.unread)), ...row] : row;
+      this.markLines = this.unread !== undefined ? UNREAD_LINES : 0;
       this.width = width;
     }
     return this.lines;

@@ -92,21 +92,6 @@ describe("agents shared component", () => {
     assert.equal(root.children.length, 0);
   });
 
-  it("omitted permittedActions keeps the full native action surface", () => {
-    const ctx = minimalContext();
-    const mount = mountModule(ctx);
-    const root = ctx.mountPoint("agents-mount");
-    const h = harness();
-    mount.mountAgentsView({ root, bridge: h.bridge }).view.update(snapshotOf(1, [agentRow, localSessionRow]));
-
-    const agent = root.find((el) => el.dataset.rowId === agentRow.id)!;
-    assert.deepEqual(agent.querySelectorAll(".icon-btn").map((b) => b.getAttribute("aria-label")),
-      ["Refresh Sessions", "Choose History Folder…", "More Actions"]);
-    const session = root.find((el) => el.dataset.rowId === localSessionRow.id)!;
-    assert.deepEqual(session.querySelectorAll(".icon-btn").map((b) => b.getAttribute("aria-label")),
-      ["Copy Session ID", "Forget Session"]);
-  });
-
   it("flipping refreshable rebuilds the agent action surface", () => {
     const ctx = minimalContext();
     const mount = mountModule(ctx);

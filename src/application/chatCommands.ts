@@ -13,7 +13,7 @@
 
 import type { PromptHistory } from "../chat/promptHistory.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
-import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
+import { nextPromptIds, queuedPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
 import { validateFormAnswer } from "../presentation/elicitationForm.js";
 import { messageText } from "../messages/catalog.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
@@ -28,6 +28,7 @@ import type { ChatService, ReconnectConsentOutcome, StartOutcome } from "./chatS
 import type { ChatDisplayStore } from "../wire/panelState.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { AnsweredPermission } from "../wire/interactionTypes.js";
+import type { PermissionRuleDraft } from "../chat/permissionRules.js";
 import { optionFailure, type FieldFailure } from "../messages/optionFailures.js";
 import { optionNameFor } from "../presentation/sessionOptionName.js";
 import { missingAgentDefinitionReason, MISSING_AGENT_DEFINITION_HINT } from "../messages/missingAgentDefinition.js";
@@ -126,6 +127,22 @@ export function resumeQueuedPrompts(chat: Pick<ChatAggregate, "resumeQueue">): Q
   return chat.resumeQueue() ? { acted: true } : { acted: false, reason: "not-paused" };
 }
 
+export type ScheduledEditOutcome = { acted: true } | { acted: false; reason: "unknown-id" };
+
+/** `chat/queue-update`: a new text or time for a scheduled message. */
+export function updateScheduledPrompt(
+  chat: Pick<ChatAggregate, "updateScheduled">,
+  { id, text, sendAt }: { id: string; text?: string; sendAt?: number },
+): ScheduledEditOutcome {
+  const change = { ...(text !== undefined ? { text } : {}), ...(sendAt !== undefined ? { sendAt } : {}) };
+  return chat.updateScheduled(id, change) ? { acted: true } : { acted: false, reason: "unknown-id" };
+}
+
+/** `chat/queue-send`: send a scheduled message now. */
+export function sendScheduledPrompt(chat: Pick<ChatAggregate, "sendScheduled">, id: string): ScheduledEditOutcome {
+  return chat.sendScheduled(id) ? { acted: true } : { acted: false, reason: "unknown-id" };
+}
+
 /** Teardown of a chat (close, stop): queued and next rows die with the chat, visibly.
  * The notice rows are appended BEFORE the clear so they are posted while the view still
  * shows the chat; an empty queue stays silent. Returns the counts it cleared. */
@@ -133,7 +150,7 @@ export function clearQueueForTeardown(
   chat: Pick<ChatAggregate, "appendNotice" | "clearQueued" | "queuedProjection">,
 ): { cleared: number; clearedNext: number } {
   const items = chat.queuedProjection().items;
-  const cleared = queuedPromptIds(items).length;
+  const cleared = waitingPromptIds(items).length; // scheduled rows go with the chat itself
   const clearedNext = nextPromptIds(items).length;
   if (cleared === 0 && clearedNext === 0) return { cleared, clearedNext };
   if (cleared > 0) chat.appendNotice(messageText("queue.cleared-closed"));
@@ -179,29 +196,47 @@ export function cancelToolItem(
 export type InteractionOwnerScope = { childId: string | undefined };
 
 export type PermissionAnswerOutcome =
-  | { settled: true }
+  /** `rule`: the user confirmed it with this answer; the host saves it. */
+  | { settled: true; rule?: PermissionRuleDraft }
   | {
       settled: false;
       /** `no-pending-card`: no pending permission card for this owner.
-       * `not-pending`: the tracker refused (raced or duplicate). */
-      reason: "no-pending-card" | "not-pending";
+       * `not-pending`: the tracker refused (raced or duplicate).
+       * `no-rule`: a rule was asked for that this card does not offer. */
+      reason: "no-pending-card" | "not-pending" | "no-rule";
     };
 
 /** `chat/permission-answer`: the card is looked up filtered by its owner, so a root card and a
  * child card never alias; then it resolves through the owning aggregate's exactly-once tracker. */
 export function answerPermission(
   chat: Pick<ChatAggregate, "pendingInteractions" | "resolveInteraction">,
-  answer: { interactionId: string; optionId: string },
+  answer: { interactionId: string; optionId: string; remember?: true },
   owner: InteractionOwnerScope,
 ): PermissionAnswerOutcome {
   const card = chat.pendingInteractions().find(
     (c) => c.interactionId === answer.interactionId && (c.child?.childId ?? undefined) === owner.childId,
   );
   if (card === undefined || card.kind !== "permission") return { settled: false, reason: "no-pending-card" };
+  // The rule is the host's own, made from the card; a view only confirms it.
+  const { rule } = card;
+  if (answer.remember === true && rule?.offer.optionId !== answer.optionId) {
+    return { settled: false, reason: "no-rule" };
+  }
   const settled = chat.resolveInteraction(answer.interactionId, {
     outcome: { outcome: "selected", optionId: answer.optionId },
   });
-  return settled ? { settled: true } : { settled: false, reason: "not-pending" };
+  if (!settled) return { settled: false, reason: "not-pending" };
+  return answer.remember === true && rule !== undefined ? { settled: true, rule: rule.draft } : { settled: true };
+}
+
+/** Save the rule of an answered card; the notice says why it was not saved. */
+export async function saveAnsweredRule(
+  save: ((rule: PermissionRuleDraft) => Promise<{ problem?: string }>) | undefined,
+  rule: PermissionRuleDraft,
+  chatId: string,
+): Promise<NoticeFrame | undefined> {
+  const { problem } = save === undefined ? { problem: "This server keeps no rules." } : await save(rule);
+  return problem === undefined ? undefined : noticeFrame("permission-rule.not-saved", { reason: problem }, { chatId, tone: "error" });
 }
 
 export type ElicitationAnswer = {

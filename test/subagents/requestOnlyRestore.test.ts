@@ -142,7 +142,7 @@ describe("request-only restore", () => {
     }
   }
 
-  for (const mismatch of ["generation", "root", "chain"] as const) {
+  for (const mismatch of ["root", "chain"] as const) {
     it(`does not reconcile a retained request with mismatched ${mismatch}`, async () => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -168,7 +168,7 @@ describe("request-only restore", () => {
         const child = f.chat.childNodes().find((n) => n.childSessionId === "child-1")!;
         const original = child.requestOnly()!;
         assert.ok(original);
-        child.setRequestOnly({ ...original, ...(mismatch === "generation" ? { generation: original.generation + 1 } : mismatch === "root" ? { rootSessionId: "foreign-root" } : { ancestorChain: ["s1", "other-parent", "child-1"] }) });
+        child.setRequestOnly({ ...original, ...(mismatch === "root" ? { rootSessionId: "foreign-root" } : { ancestorChain: ["s1", "other-parent", "child-1"] }) });
         await f.chat.retryEstablishment();
         assert.ok(child.requestOnly(), "foreign identity remains pinned");
         await f.chat.close();

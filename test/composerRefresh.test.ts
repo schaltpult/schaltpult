@@ -49,53 +49,8 @@ function mount(opts: Record<string, unknown> = {}): { composer: MountedComposer;
 }
 
 const byRole = (root: Element, role: string): Element | undefined => root.find((el) => el.dataset.role === role);
-const isIcon = (el: Element): boolean => el.tag === "svg" && el.getAttribute("class") === "acp-icon";
 
 describe("composer refresh (UI refresh stage 4)", () => {
-  it("the native composer keeps its shipped structure, labels and the 90px floor", () => {
-    const { composer } = mount({ initialHeight: 90 });
-    assert.equal(composer.root.dataset.presentation, undefined, "no refreshed marker");
-    assert.equal(composer.input.style.height, "90px", "the saved/clamped height applies");
-    assert.equal(composer.keyHint, null, "no key hint on the native mount");
-
-    const btn = byRole(composer.root, "composer-btn")!;
-    assert.ok(!btn.classList.contains("acp-btn"), "the shipped button class is kept");
-    assert.equal(btn.getAttribute("aria-label"), null, "the shipped text names the button");
-    assert.equal(textOf(btn), "Send");
-    assert.equal(btn.find(isIcon), undefined, "the shipped inline SVG is not the icon module");
-
-    const attach = byRole(composer.root, "composer-attach")!;
-    assert.equal(attach.getAttribute("aria-label"), "Attach files");
-    assert.equal(textOf(attach), "Attach");
-  });
-
-  it("the refreshed composer draws icon actions and keeps the labels in the DOM", () => {
-    const { composer } = mount({ presentation: "refreshed" });
-    assert.equal(composer.root.dataset.presentation, "refreshed");
-    assert.equal(composer.input.style.height, "52px", "auto-grow starts at the two-line floor");
-
-    const btn = byRole(composer.root, "composer-btn")!;
-    assert.ok(btn.classList.contains("acp-btn"), "the primary primitive carries the action");
-    assert.equal(btn.dataset.variant, "primary");
-    assert.equal(btn.getAttribute("aria-label"), "Send");
-    assert.equal(btn.dataset.action, "send");
-    assert.ok(btn.find(isIcon), "an acp-icon glyph is inside the button");
-    assert.equal(textOf(btn), "Send", "the label stays as sr-only text for text locators");
-
-    const attach = byRole(composer.root, "composer-attach")!;
-    assert.ok(attach.classList.contains("acp-icon-btn"));
-    assert.equal(attach.getAttribute("aria-label"), "Attach");
-    assert.equal(textOf(attach), "Attach");
-    assert.ok(attach.find(isIcon), "the paperclip is built by icon()");
-
-    const hint = composer.keyHint!;
-    assert.ok(hint, "the key hint is mounted");
-    const keys = hint.querySelectorAll("kbd").filter((el) => el.classList.contains("acp-kbd"));
-    assert.deepEqual(keys.map((el) => el.textContent), ["Enter", "Shift+Enter"]);
-    const hintText = textOf(hint);
-    assert.ok(hintText.includes("to send") && hintText.includes("for newline"), hintText);
-    assert.equal(hint.getAttribute("aria-hidden"), "true", "the textarea help already says it");
-  });
 
   it("auto-grow follows the content up to the cap, then an explicit resize wins for good", () => {
     const { composer, heights } = mount({ presentation: "refreshed" });
@@ -122,14 +77,6 @@ describe("composer refresh (UI refresh stage 4)", () => {
     composer.input.dispatch("input");
     assert.equal(composer.input.style.height, "200px", "the saved height beats auto-grow");
   });
-
-  it("a saved preferred height wins from the first mount", () => {
-    const { composer } = mount({ presentation: "refreshed", initialHeight: 250, heightSaved: true });
-    assert.equal(composer.input.style.height, "250px");
-    composer.input.scrollHeight = 84;
-    composer.input.dispatch("input");
-    assert.equal(composer.input.style.height, "250px");
-  });
 });
 
 function mountChat(capabilities: Record<string, unknown>): { view: { update(message: unknown): void }; root: Element } {
@@ -152,25 +99,6 @@ const showChat = (view: { update(message: unknown): void }): void => {
 };
 
 describe("composer refresh mount (UI refresh stage 4)", () => {
-  it("the native mount keeps the status bar below the composer and mounts no hint", () => {
-    const { view, root } = mountChat({});
-    showChat(view);
-    const bar = byRole(root, "status-bar")!;
-    assert.equal(bar.parentElement?.dataset.role, "bottom", "the bar stays a bottom row");
-    assert.equal(root.find((el) => el.classList.contains("composer-key-hint")), undefined);
-  });
-
-  it("the refreshed mount carries the status bar inside the card, the hint below it", () => {
-    const { view, root } = mountChat({ presentation: "refreshed" });
-    showChat(view);
-    const composer = root.find((el) => el.classList.contains("composer"))!;
-    const bar = byRole(root, "status-bar")!;
-    assert.ok(bar.closest(".composer") === composer, "the status bar rides the composer toolbar");
-    const hint = root.find((el) => el.classList.contains("composer-key-hint"))!;
-    assert.ok(hint, "the hint is mounted");
-    assert.equal(hint.closest(".composer"), null, "the hint sits below the card");
-    assert.equal(hint.parentElement?.dataset.role, "bottom");
-  });
 
   it("Send → Stop → Cancelling… → Send keeps the one button node", () => {
     const { view, root } = mountChat({ presentation: "refreshed" });

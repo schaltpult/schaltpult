@@ -12,6 +12,7 @@ import {
 } from "../presentation/failedWorkCopy.js";
 import { messageText } from "../messages/catalog.js";
 import { initialFormValues, isTwoStepForm, validateFormAnswer } from "../presentation/elicitationForm.js";
+import { PERMISSION_RULE_COPY } from "../presentation/permissionRulesView.js";
 import type { PromptChoice } from "../presentation/promptChoice.js";
 import {
   recoveryChoices, recoveryConsequences, recoveryCopy, RESTART_DETAIL, restartCopy,
@@ -242,7 +243,28 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
   const fromChild = (card: { childId?: string }): PromptRow[] =>
     card.childId === undefined ? [] : [text(theme.dim("Asked by a subagent."))];
 
+  /** The card whose rule is shown in full now. */
+  let showingRule: string | undefined;
+
   function permission(card: PendingPermissionCard): PromptModel {
+    const { rule } = card;
+    // Another key: the panel guards the new question against a quick Enter.
+    if (rule !== undefined && showingRule === card.interactionId) {
+      return {
+        key: `permission:${card.interactionId}:rule`, title: PERMISSION_RULE_COPY.ask,
+        rows: [
+          heading(literalText(rule.title)),
+          ...rule.lines.map(line => text(literalText(line))),
+          text(theme.dim(`${PERMISSION_RULE_COPY.help} ${PERMISSION_RULE_COPY.trust}`)),
+          choice(PERMISSION_RULE_COPY.back, () => { showingRule = undefined; }),
+          choice(PERMISSION_RULE_COPY.save, () => {
+            showingRule = undefined;
+            answered.add(card.interactionId);
+            client.command("chat/permission-answer", { interactionId: card.interactionId, optionId: rule.optionId, remember: true });
+          }),
+        ],
+      };
+    }
     return {
       key: `permission:${card.interactionId}`,
       title: "The agent asks for permission",
@@ -257,6 +279,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
           answered.add(card.interactionId);
           client.command("chat/permission-answer", { interactionId: card.interactionId, optionId: option.optionId });
         })),
+        ...(rule === undefined ? [] : [choice(PERMISSION_RULE_COPY.offer, () => { showingRule = card.interactionId; })]),
       ],
     };
   }

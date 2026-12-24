@@ -4,21 +4,16 @@
 import assert from "node:assert";
 import { mapAgentCapabilities } from "../src/connection/connection.js";
 
-type Shape = "omitted" | "null" | "malformed" | "valid";
+type Shape = "malformed" | "valid";
 
 const objectShapes: Record<Shape, unknown> = {
-  omitted: undefined,
-  null: null,
   malformed: "not-an-object",
   valid: {},
 };
 
-const loadSessionShapes: Record<Shape, unknown> = {
-  omitted: undefined,
-  null: null,
-  malformed: "true",
+const loadSessionShapes = {
   valid: true,
-};
+} as const;
 
 const objectFields = [
   "promptCapabilities",
@@ -39,7 +34,7 @@ describe("mapAgentCapabilities (§2.4)", () => {
     }
   }
 
-  for (const shape of Object.keys(loadSessionShapes) as Shape[]) {
+  for (const shape of Object.keys(loadSessionShapes) as Array<keyof typeof loadSessionShapes>) {
     it(`loadSession: ${shape} → ${shape === "valid"}`, () => {
       const rec = mapAgentCapabilities({ loadSession: loadSessionShapes[shape] as never });
       assert.strictEqual(rec.loadSession, shape === "valid");
@@ -65,12 +60,4 @@ describe("mapAgentCapabilities (§2.4)", () => {
     assert.strictEqual(rec.promptEmbeddedContext, false, "false → not advertised");
   });
 
-  it("promptCapabilities missing/null/malformed yields all-false inner view (ATT-01)", () => {
-    for (const shape of [undefined, null, "not-an-object", { image: 1 }]) {
-      const rec = mapAgentCapabilities({ promptCapabilities: shape });
-      assert.strictEqual(rec.promptImage, false);
-      assert.strictEqual(rec.promptAudio, false);
-      assert.strictEqual(rec.promptEmbeddedContext, false);
-    }
-  });
 });

@@ -2,11 +2,14 @@
 
 import { Container } from "@earendil-works/pi-tui";
 import type { Transcript, TranscriptChange } from "../../client/transcript.js";
+import type { TurnReceipt } from "../../presentation/turnReceipt.js";
 import type { TimelineItem } from "../../timeline/types.js";
 import type { VisibilityMode } from "../../wire/visibilityMode.js";
 import { ChatRow, type RowContext } from "./chatRow.js";
 
-/** A place in the transcript that survives another width and new rows. */
+/** A place in the transcript that survives another width and new rows. The
+ * offset counts from the row's own first line: the mark of unseen text above it
+ * comes and goes while the user is in another chat. */
 export type TranscriptAnchor = { readonly id: string; readonly offset: number };
 
 export class TranscriptView extends Container {
@@ -15,7 +18,9 @@ export class TranscriptView extends Container {
   private forced: boolean | undefined;
   private readonly context: RowContext;
   private notes: ReadonlyMap<string, readonly string[]> = new Map();
+  private receipts: ReadonlyMap<string, TurnReceipt> = new Map();
   private unread: string | undefined;
+  private unreadAbout = "";
 
   constructor(private readonly transcript: Transcript, context: RowContext) {
     super();
@@ -46,7 +51,8 @@ export class TranscriptView extends Container {
   private create(item: TimelineItem): ChatRow {
     const row = new ChatRow(item, this.context);
     row.setNotes(this.notes.get(item.id) ?? []);
-    row.setUnread(item.id === this.unread);
+    row.setReceipt(this.receipts.get(item.id));
+    row.setUnread(item.id === this.unread ? this.unreadAbout : undefined);
     return row;
   }
 
@@ -72,7 +78,7 @@ export class TranscriptView extends Container {
   anchorAt(line: number): TranscriptAnchor | undefined {
     let top = 0;
     for (const [id, row] of this.rows) {
-      if (line < top + row.height) return { id, offset: line - top };
+      if (line < top + row.height) return { id, offset: line - top - row.markHeight };
       top += row.height;
     }
     return undefined;
@@ -82,18 +88,19 @@ export class TranscriptView extends Container {
   lineOf(anchor: TranscriptAnchor): number | undefined {
     let top = 0;
     for (const [id, row] of this.rows) {
-      if (id === anchor.id) return top + Math.min(anchor.offset, Math.max(0, row.height - 1));
+      if (id === anchor.id) return top + Math.max(0, Math.min(row.markHeight + anchor.offset, row.height - 1));
       top += row.height;
     }
     return undefined;
   }
 
-  /** Mark the row where unseen text begins. */
-  setUnread(id: string | undefined): void {
-    if (id === this.unread) return;
-    if (this.unread !== undefined) this.rows.get(this.unread)?.setUnread(false);
+  /** Mark the row where unseen text begins, and say what came since. */
+  setUnread(id: string | undefined, about = ""): void {
+    if (id === this.unread && about === this.unreadAbout) return;
+    if (this.unread !== undefined && id !== this.unread) this.rows.get(this.unread)?.setUnread(undefined);
     this.unread = id;
-    if (id !== undefined) this.rows.get(id)?.setUnread(true);
+    this.unreadAbout = about;
+    if (id !== undefined) this.rows.get(id)?.setUnread(about);
   }
 
   /** The next line up or down from `line` with a message of the user, or with
@@ -118,6 +125,13 @@ export class TranscriptView extends Container {
     if (notes.size === 0 && this.notes.size === 0) return;
     this.notes = notes;
     for (const [id, row] of this.rows) row.setNotes(notes.get(id) ?? []);
+  }
+
+  /** The line that closes a turn, below its last row. */
+  setReceipts(receipts: readonly TurnReceipt[]): void {
+    if (receipts.length === 0 && this.receipts.size === 0) return;
+    this.receipts = new Map(receipts.map(receipt => [receipt.rowId, receipt]));
+    for (const [id, row] of this.rows) row.setReceipt(this.receipts.get(id));
   }
 
   /** A replay keeps the rows it repeats, with their wrapped lines. */

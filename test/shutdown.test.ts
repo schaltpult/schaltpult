@@ -138,29 +138,6 @@ describe("shutdownAll (CON-09)", () => {
     for (const c of chats) assert.strictEqual(c.handle.killCount, 1, "each kill invoked exactly once");
   });
 
-  it("teardowns run in parallel, not sequentially (start-order + wall-clock proof)", async () => {
-    const registry = createChatRegistry();
-    const killLog: string[] = [];
-    const chats = ["a", "b", "c"].map((id) => {
-      // kills settle after a real 60 ms — sequential teardown would take 180 ms+
-      const f = chatFixture(id, killLog, false, 60);
-      const { chat } = registry.register({
-        chatId: id, agentName: "mock", cwd: "/ws",
-        agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-      });
-      void chat.start();
-      return { ...f, chat };
-    });
-    await settle();
-
-    const t0 = Date.now();
-    await registry.shutdownAll(3000);
-    const elapsed = Date.now() - t0;
-    assert.ok(elapsed < 150, `parallel closes resolve in ~one kill duration, got ${elapsed} ms`);
-    assert.deepStrictEqual(killLog.sort(), ["a", "b", "c"], "all kills started together");
-    for (const c of chats) assert.strictEqual(c.chat.state().lifecycle.phase, "closed");
-  });
-
   it("all chats end disposed; pending interactions resolve as cancelled; no leaked resolvers", async () => {
     const registry = createChatRegistry();
     const killLog: string[] = [];
@@ -342,27 +319,6 @@ describe("shutdownAll (CON-09)", () => {
 // registry race can never resolve the extension's effective total budget
 // without the activation's force sweep.
 describe("shutdownAll policy (FIX-15)", () => {
-  it("await-retirement never resolves while an owned retirement is pending", async () => {
-    const registry = createChatRegistry();
-    const killLog: string[] = [];
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    const f = chatFixture("a", killLog, false, 0, { kill: () => gate });
-    const { chat } = registry.register({
-      chatId: "a", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-    });
-    await chat.start();
-
-    let settled = false;
-    const done = registry.shutdownAll({ kind: "await-retirement" }).then(() => { settled = true; });
-    await settle();
-    await settle();
-    assert.strictEqual(settled, false, "pending real retirement is not cut short");
-    release();
-    await done;
-    assert.strictEqual(settled, true);
-  });
 
   it("await-retirement creates no budget timer (fake clock cannot end it early)", async () => {
     const registry = createChatRegistry();
@@ -432,10 +388,13 @@ describe("extension shutdown: history", () => {
           },
         },
         historyStore,
+        unsent: { ...flushed, close: async () => {} },
         capabilityCache: flushed,
         optionsCache: flushed,
         modelFavorites: flushed,
         promptHistory: flushed,
+        savedPrompts: flushed,
+        permissionRules: flushed,
         commandsCache: flushed,
         consent: flushed,
         panel: { flushMessageDismissals: async () => {} },

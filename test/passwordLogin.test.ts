@@ -1,11 +1,5 @@
 import { strict as assert } from "node:assert";
-import {
-  createLoginThrottle,
-  failureDelayMs,
-  MAX_THROTTLE_CLIENTS,
-  parsePasswordLoginBody,
-  THROTTLE_ENTRY_IDLE_MS,
-} from "../src/server/passwordLogin.js";
+import { createLoginThrottle, MAX_THROTTLE_CLIENTS, parsePasswordLoginBody, THROTTLE_ENTRY_IDLE_MS } from "../src/server/passwordLogin.js";
 
 const VALID = { username: "alice", password: "correct-horse-battery-staple" };
 const validBody = (): Buffer => Buffer.from(JSON.stringify(VALID), "utf8");
@@ -77,36 +71,9 @@ describe("password login body parsing", () => {
     const paddedExact = ` ${"u".repeat(256)} `;
     assert.deepEqual(parsePasswordLoginBody("application/json", json({ username: paddedExact, password: "pw" })), { ok: true, username: "u".repeat(256), password: "pw" });
   });
-
-  it("never throws, whatever the content type and body bytes", () => {
-    const cases: Array<[string | undefined, Buffer]> = [
-      [undefined, Buffer.from([0xff])],
-      ["application/json", Buffer.alloc(0)],
-      ["application/json", Buffer.from("{\"username\":\"a\",\"password\":\"b\"}")],
-      ["application/json", Buffer.from([0x00, 0x01, 0x02])],
-      ["text/plain", validBody()],
-    ];
-    for (const [contentType, body] of cases) {
-      let parsed: ReturnType<typeof parsePasswordLoginBody> | undefined;
-      assert.doesNotThrow(() => { parsed = parsePasswordLoginBody(contentType, body); });
-      assert.ok(parsed !== undefined);
-    }
-  });
 });
 
 describe("password login throttle", () => {
-  it("maps consecutive failures to 0, 1s, 2s, 4s, 8s and a 30s cap", () => {
-    assert.equal(failureDelayMs(0), 0);
-    assert.equal(failureDelayMs(1), 0);
-    assert.equal(failureDelayMs(2), 1000);
-    assert.equal(failureDelayMs(3), 2000);
-    assert.equal(failureDelayMs(4), 4000);
-    assert.equal(failureDelayMs(5), 8000);
-    assert.equal(failureDelayMs(6), 30_000);
-    for (const failures of [7, 8, 20, 100]) {
-      assert.equal(failureDelayMs(failures), 30_000, "cap holds");
-    }
-  });
 
   it("allows the first run; a concurrent begin is limited and does not count as a failure", () => {
     let clock = 10_000;

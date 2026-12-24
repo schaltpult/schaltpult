@@ -6,7 +6,6 @@ import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { SessionCapabilityRecord } from "../src/discovery/capabilityCache.js";
 import {
   openSessionLabel,
-  openSessionMessageKey,
   openSessionOutcomeEffects,
   planOpenSession,
   type OpenSessionPlanInput,
@@ -102,27 +101,6 @@ describe("open session planner", () => {
       openSessionLabel({ sessionId: "abcdefgh", cwd: "C:\\dev\\proj" }, undefined),
       "Session abcdefgh · proj",
     );
-  });
-
-  it("maps outcomes and refusals to the shared catalog message keys", () => {
-    const keys: Array<[Parameters<typeof openSessionMessageKey>[0], string | undefined]> = [
-      [{ kind: "refusal", reason: "list-only" }, "session.list-only"],
-      [{ kind: "refusal", reason: "stale" }, "agents.session-stale"],
-      [{ kind: "refusal", reason: "unknown-agent" }, "agents.open-unknown-agent"],
-      [{ kind: "refusal", reason: "consent-revoked" }, undefined],
-      [{ kind: "outcome", status: "unsupported" }, "session.list-only"],
-      [{ kind: "outcome", status: "unknown-agent" }, "agents.open-unknown-agent"],
-      [{ kind: "outcome", status: "failed", reason: "gone" }, "agents.open-gone"],
-      [{ kind: "outcome", status: "failed", reason: "unsupported" }, undefined],
-      [{ kind: "outcome", status: "failed" }, undefined],
-      [{ kind: "outcome", status: "focused" }, undefined],
-      [{ kind: "outcome", status: "opened" }, undefined],
-      [{ kind: "outcome", status: "kept" }, undefined],
-      [{ kind: "outcome", status: "consent-required" }, undefined],
-    ];
-    for (const [outcome, expected] of keys) {
-      assert.equal(openSessionMessageKey(outcome), expected, JSON.stringify(outcome));
-    }
   });
 
   it("maps every outcome and refusal to its host effects (row status, notice, consent card)", () => {

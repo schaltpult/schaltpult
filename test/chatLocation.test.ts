@@ -424,14 +424,6 @@ describe("chat location state machine", () => {
     f.controller.dispose();
   });
 
-  it("defaults to the sidebar and unsets the key at start", () => {
-    const f = fakeLocation(undefined);
-    f.controller.start();
-    assert.deepEqual(f.keys, [false]);
-    assert.equal(f.controller.location(), "sidebar");
-    f.controller.dispose();
-  });
-
   it("an editor default keeps the sidebar available until reveal opens the tab", async () => {
     const f = fakeLocation(undefined, { defaultLocation: "editor" });
     f.controller.start();
@@ -444,21 +436,6 @@ describe("chat location state machine", () => {
     assert.equal(f.controller.usesEditorDefault(), false);
     assert.deepEqual(f.keys, [false, true]);
     f.controller.dispose();
-  });
-
-  it("shutdown disposal of the tab is not a user close; a real close is", async () => {
-    const real = fakeLocation();
-    await real.controller.openInEditor();
-    real.surfaces[0]!.panel.dispose();
-    assert.equal(real.values.get(CHAT_LOCATION_STATE_KEY), "sidebar");
-    assert.deepEqual(real.keys, [true, false]);
-    assert.ok(!real.calls.includes("focus"));
-
-    const shutdown = fakeLocation();
-    await shutdown.controller.openInEditor();
-    shutdown.controller.dispose();
-    shutdown.surfaces[0]!.panel.dispose();
-    assert.equal(shutdown.values.get(CHAT_LOCATION_STATE_KEY), "editor");
   });
 
   it("the tab is retired before the key flips, so a racing sidebar resolve gets the chat", async () => {

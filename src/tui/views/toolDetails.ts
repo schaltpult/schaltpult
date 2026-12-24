@@ -14,8 +14,9 @@ export type CopyTarget = { readonly line: number; readonly from: number; readonl
 export const COPY_WORD = "copy";
 export type ToolDetails = { readonly lines: string[]; readonly copies: readonly CopyTarget[] };
 
-/** One captured diff; every line starts with the indent. */
-export function diffLines(block: Record<string, unknown>, theme: Theme, width: number): string[] {
+/** One captured diff; every line starts with the indent. `onLine` learns which
+ * of the returned lines, `to` excluded, show a line of the file. */
+export function diffLines(block: Record<string, unknown>, theme: Theme, width: number, onLine?: (line: DiffLine, from: number, to: number) => void): string[] {
   const inner = Math.max(1, width - INDENT.length);
   const lines: string[] = [];
   const add = (...added: readonly string[]): void => { lines.push(...added.map(line => INDENT + line)); };
@@ -27,8 +28,10 @@ export function diffLines(block: Record<string, unknown>, theme: Theme, width: n
     const number = String(line.newNo ?? line.oldNo ?? "").padStart(5);
     const style = line.op === "+" ? theme.success : line.op === "-" ? theme.error : (text: string) => text;
     // A cut line would hide a change, so long lines wrap below their number.
+    const from = lines.length;
     const [first = "", ...rest] = wrapTextWithAnsi(cleanText(line.text) || " ", Math.max(1, inner - 8));
     add(`${theme.dim(number)} ${style(`${line.op} ${first}`)}`, ...rest.map(part => `${" ".repeat(5)} ${style(`  ${part}`)}`));
+    onLine?.(line, from, lines.length);
   }
 
   function hunks(list: readonly { lines: readonly DiffLine[] }[]): void {

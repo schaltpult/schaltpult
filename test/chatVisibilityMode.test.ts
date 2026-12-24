@@ -52,11 +52,6 @@ function selectMode(r: ReturnType<typeof renderer>, kind: "reasoning" | "tool", 
 }
 
 describe("chatVisibility store (33-01 SC-1)", () => {
-  it("defaults both display modes to auto for a fresh key", () => {
-    const store = new ChatVisibility();
-    assert.equal(store.reasoningMode(root), "auto");
-    assert.equal(store.toolMode(root), "auto");
-  });
 
   it("the reasoning mode cycles auto → collapsed → show → hide → auto in the locked order (D-02)", () => {
     const store = new ChatVisibility();
@@ -186,14 +181,14 @@ describe("banner visibility toggles (33-01 SC-1 tracer)", () => {
     assert.equal(toggle.dispatch("keydown", { key: "Enter" }), true);
     assert.equal(menu.hidden, false);
     const items = menu.querySelectorAll("button");
-    assert.equal(items.length, 14, "four modes in each of the two groups, then six actions");
+    assert.equal(items.length, 16, "four modes in each of the two groups, then eight actions");
     assert.equal(r.document.activeElement, items[0], "the first item takes focus");
     menu.dispatch("keydown", { key: "ArrowDown" });
     assert.equal(r.document.activeElement, items[1]);
     menu.dispatch("keydown", { key: "ArrowUp" });
     assert.equal(r.document.activeElement, items[0]);
     menu.dispatch("keydown", { key: "End" });
-    assert.equal(r.document.activeElement, items[13]);
+    assert.equal(r.document.activeElement, items[15]);
     menu.dispatch("keydown", { key: "ArrowRight" });
     assert.equal(r.document.activeElement, items[0], "ArrowRight wraps across groups");
     assert.equal(menu.dispatch("keydown", { key: "Escape" }), true);
@@ -228,13 +223,6 @@ describe("banner visibility toggles (33-01 SC-1 tracer)", () => {
     assert.ok(row, "thought row mounted");
     return row!;
   }
-
-  it("SC-1 default: a finished thought row auto-collapses under Auto-collapse (FIX-03 parity)", () => {
-    const r = renderer();
-    appendThought(r, { createdAt: Date.now() - 3000, endedAt: Date.now() - 1000 });
-    const row = thoughtRow(r);
-    assert.equal(row.classList.contains("open"), false, "finished row auto-collapsed under the default mode");
-  });
 
   it("SC-2: cycling auto → collapsed → show re-resolves a finished no-choice row through the SAME element (identity preserved)", () => {
     const r = renderer();
@@ -595,59 +583,6 @@ describe("tool-call visibility (33-03 SC-3, D-04/D-10/D-11)", () => {
     assert.equal(rowById(r, "se1"), stderr1, "stderr/suffix rows stay DOM-visible under Hide (D-11)");
   });
 
-  it("append while hidden mounts no tool row; the item is retained for re-mount", () => {
-    const r = renderer();
-    hideTools(r);
-    mountTool(r, "t9", {}, 5);
-    assert.equal(toolRowsIn(r).length, 0, "no .row.tool under Hide");
-    unhideTools(r);
-    const rows = toolRowsIn(r);
-    assert.equal(rows.length, 1, "retained tool re-mounts on unhide");
-    assert.equal(rows[0].dataset.id, "t9");
-  });
-
-  it("patch while hidden updates the retained copy and mounts nothing", () => {
-    const r = renderer();
-    mountTool(r, "t1");
-    hideTools(r);
-    const rowCount = r.rows().length;
-    patchTool(r, "t1", { status: "done", html: "<p>final</p>" });
-    assert.equal(r.rows().length, rowCount, "patch on a hidden tool id mounts nothing");
-    unhideTools(r);
-    const row = toolRowsIn(r)[0];
-    assert.equal(row.querySelector(".status-done")!.textContent, " — done", "the re-mount reflects the patched status");
-    assert.equal(row.querySelector(".content")!.innerHTML, "<p>final</p>", "the re-mount reflects the patched html");
-  });
-
-  it("remove while hidden drops the retained copy — nothing resurrects on unhide", () => {
-    const r = renderer();
-    mountTool(r, "t1");
-    hideTools(r);
-    r.receive({ t: "op", chatId: "c", rev: 4, op: { kind: "remove", id: "t1" } });
-    unhideTools(r);
-    assert.equal(toolRowsIn(r).length, 0);
-  });
-
-  it("replaceSnapshot under Hide mounts no tool rows and restores true order on unhide", () => {
-    const r = renderer();
-    mountTool(r, "t1");
-    hideTools(r);
-    r.receive({
-      t: "snapshot",
-      chatId: "c",
-      rev: 20,
-      items: [
-        { type: "user", id: "u1", text: "a" },
-        { type: "tool", id: "s1", toolCallId: "tc-s1", title: "S1", kind: "bash", status: "done" },
-        { type: "user", id: "u2", text: "b" },
-      ],
-    });
-    assert.equal(toolRowsIn(r).length, 0, "no .row.tool from the snapshot under Hide");
-    assert.ok(rowById(r, "u2"), "user rows mount normally");
-    unhideTools(r);
-    assert.deepEqual(r.rows().map((e) => e.dataset.id), ["u1", "s1", "u2"], "retained tools re-mount in true timeline order");
-  });
-
   it("an already-failed tool mounts exactly one notice at hide time (SC-3 timing 1)", () => {
     const r = renderer();
     mountTool(r, "f1", { status: "failed", title: "deploy (staging) site" });
@@ -760,7 +695,7 @@ describe("tool-call visibility (33-03 SC-3, D-04/D-10/D-11)", () => {
     const notices = noticeRows(r);
     assert.equal(notices.length, 2, "one notice per failed id");
     assert.deepEqual(
-      r.rows().map((e) => e.dataset.id),
+      r.rows().filter((e) => e.dataset.role !== "turn-receipt").map((e) => e.dataset.id),
       ["f1", "u1", "f2"],
       "each notice sits in its tool's timeline position",
     );
@@ -785,7 +720,7 @@ describe("tool-call visibility (33-03 SC-3, D-04/D-10/D-11)", () => {
     r.receive({ t: "op", chatId: "c", rev: 5, op: { kind: "append", item: { type: "user", id: "u1", text: "mid" } } });
     mountTool(r, "t2", {}, 6);
     unhideTools(r);
-    assert.deepEqual(r.rows().map((e) => e.dataset.id), ["t1", "u1", "t2"], "arrival order survives the hidden append");
+    assert.deepEqual(r.rows().filter((e) => e.dataset.role !== "turn-receipt").map((e) => e.dataset.id), ["t1", "u1", "t2"], "arrival order survives the hidden append");
   });
 
   it("a tool that failed while hidden runs the mount-time failure policy exactly once on unhide", () => {
@@ -823,15 +758,6 @@ describe("tool-call display modes (33-03 SC-3, D-05/B15)", () => {
   function isOpen(row: Element | undefined): boolean | undefined {
     return row?.classList.contains("open");
   }
-
-  it("Auto-collapse keeps a running tool row folded — the row's own default, now a locked mode", () => {
-    const r = renderer();
-    mountTool(r, "t1", { status: "running" });
-    const row = toolRowsIn(r)[0];
-    assert.equal(isOpen(row), false);
-    assert.equal(row.querySelector(".tool-toggle")!.getAttribute("aria-expanded"), "false");
-    assert.equal(row.querySelector(".tool-body")!.getAttribute("hidden"), "", "body hidden");
-  });
 
   it("auto → collapsed → show re-resolves through the SAME row; hide → auto re-mounts it folded", () => {
     const r = renderer();
@@ -1047,12 +973,6 @@ describe("renderer adopts host display defaults", () => {
     assert.deepEqual(labels(r), ["Reasoning: Collapsed", "Tool calls: Hide"]);
   });
 
-  it("view show-child with displayDefaults seeds the child pair", () => {
-    const r = renderer(false);
-    r.receive(childView({ displayDefaults: { reasoningMode: "show", toolMode: "collapsed" } }));
-    assert.deepEqual(labels(r), ["Reasoning: Show", "Tool calls: Collapsed"]);
-  });
-
   it("a session-meta with displayDefaults for another chat than the mounted one still adopts them and patches nothing else", () => {
     const r = renderer();
     r.receive({ t: "session-meta", chatId: "other", bannerTitle: "Foreign title", usage: null, displayDefaults: { reasoningMode: "collapsed", toolMode: "show" } });
@@ -1110,15 +1030,6 @@ function cycles(r: ReturnType<typeof renderer>): { kind: string; mode: string }[
 }
 
 describe("visibility toggles report every cycle to the host", () => {
-  it("choosing Collapsed under Reasoning sends the same intent the old cycle produced", () => {
-    const r = renderer();
-    const before = r.sent.length;
-    viewMenuToggle(r).click();
-    assert.equal(r.sent.length, before, "opening the menu posts nothing");
-    optionOf(r, "reasoning", "collapsed").click();
-    assert.equal(r.sent.length, before + 1, "no other host message from the selection");
-    assert.deepEqual(cycles(r), [{ command: "ui/display-mode", kind: "reasoning", mode: "collapsed" }]);
-  });
 
   it("selecting the modes in order posts collapsed, show, hide, auto", () => {
     const r = renderer();

@@ -95,8 +95,4 @@ describe("child facts: historical and staging states", () => {
     assert.equal(build({ bindingState: "restoration-required" }).facts.staging, true);
     assert.equal(build({ bindingState: "opening-existing" }).facts.staging, true);
   });
-
-  it("carries the node's pending-cancel flag verbatim", () => {
-    assert.equal(build({ node: node({ cancelPending: () => true }) }).facts.cancelPending, true);
-  });
 });

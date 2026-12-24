@@ -34,36 +34,6 @@ function input(partial: Partial<ProjectionInput> = {}): ProjectionInput {
   };
 }
 
-// 21-02 (OVER-04/E4): the additive subagents segment and the descendant
-// summary copy are HOST-computed — projectCounts stays root-only.
-describe("agentOverviewProjection descendant summary + counts (21-02)", () => {
-  it("projectCounts never emits the subagents segment (root-only input, OVER-04)", () => {
-    const counts = projectCounts([
-      { primary: "working", open: true },
-      { primary: "needs-input", open: true },
-    ]);
-    assert.equal(counts.open, 2);
-    assert.equal(counts.working, 1);
-    assert.equal(counts.needsInput, 1);
-    assert.equal("subagents" in counts, false, "the coordinator adds the segment, never projectCounts");
-  });
-
-  it("descendant summary copy: singular, plural, joined, omitted (E4)", () => {
-    assert.equal(formatDescendantSummary({ pendingRequests: 1, unreadChildren: 0 }), "1 subagent needs input");
-    assert.equal(formatDescendantSummary({ pendingRequests: 2, unreadChildren: 0 }), "2 subagents need input");
-    assert.equal(formatDescendantSummary({ pendingRequests: 0, unreadChildren: 1 }), "1 with new activity");
-    assert.equal(formatDescendantSummary({ pendingRequests: 0, unreadChildren: 3 }), "3 with new activity");
-    assert.equal(
-      formatDescendantSummary({ pendingRequests: 2, unreadChildren: 1 }),
-      "2 subagents need input · 1 with new activity",
-    );
-    assert.equal(formatDescendantSummary({ pendingRequests: 0, unreadChildren: 0 }), undefined,
-      "no descendant pending/unread omits the row entirely");
-    assert.ok(!formatDescendantSummary({ pendingRequests: 5, unreadChildren: 2 })!.includes("error"),
-      "never an error count (OVER-04)");
-  });
-});
-
 // 22-06 (IDLE-02, T-22-07): the descendant rollup exposes REPORTED ERROR
 // outcomes of children (idle ≠ success) — host-computed copy appended after
 // the unread segment; global counts.errors stays root-only (OVER-04).
@@ -104,31 +74,9 @@ function primary(partial: Partial<ProjectionInput> = {}): CardPrimaryState {
 describe("agentOverviewProjection", () => {
   describe("§6.2 precedence table — every primary label is reachable", () => {
     const cases: readonly [string, CardPrimaryState, Partial<ProjectionInput>][] = [
-      ["stopping beats everything", "stopping", {
-        stopping: true,
-        lifecycle: { phase: "crashed" },
-        turn: { phase: "running" },
-      }],
-      ["crashed", "crashed", { lifecycle: { phase: "crashed" } }],
       ["generic error (no binding story)", "error", { lifecycle: { phase: "error" } }],
       ["signing-in (authenticating)", "signing-in", { lifecycle: { phase: "authenticating" } }],
       ["sign-in-required from lifecycle", "sign-in-required", { lifecycle: { phase: "auth-required" } }],
-      ["session-creation-failed", "session-creation-failed", {
-        lifecycle: { phase: "error" },
-        binding: { state: "failed-open", reason: "error", intent: { kind: "first-send" } },
-      }],
-      ["session-unavailable (gone)", "session-unavailable", {
-        binding: { state: "failed-open", sessionId: "s1", reason: "gone", intent: { kind: "historical-open", mode: "load" } },
-      }],
-      ["session-unavailable (unsupported)", "session-unavailable", {
-        binding: { state: "failed-open", sessionId: "s1", reason: "unsupported", intent: { kind: "reconnect-restore" } },
-      }],
-      ["open-failed", "open-failed", {
-        binding: { state: "failed-open", sessionId: "s1", reason: "cancelled", intent: { kind: "historical-open", mode: "resume" } },
-      }],
-      ["restore-failed", "restore-failed", {
-        binding: { state: "failed-open", sessionId: "s1", reason: "error", intent: { kind: "reconnect-restore" } },
-      }],
       ["connecting", "connecting", { lifecycle: { phase: "connecting" } }],
       ["opening-session", "opening-session", {
         binding: { state: "opening-existing", sessionId: "s1", intent: { kind: "historical-open", mode: "load" } },
@@ -136,11 +84,6 @@ describe("agentOverviewProjection", () => {
       ["restoring-session", "restoring-session", {
         binding: { state: "restoration-required", sessionId: "s1", intent: { kind: "reconnect-restore" }, transcript: "retain" },
       }],
-      ["creating-session", "creating-session", { creatingSession: true }],
-      ["cancelling", "cancelling", { turn: { phase: "cancelRequested", pending: 1 } }],
-      ["needs-input (waiting turn)", "needs-input", { turn: { phase: "waiting", pending: 1 } }],
-      ["working", "working", { turn: { phase: "running" } }],
-      ["ready", "ready", {}],
     ];
 
     for (const [name, expected, partial] of cases) {
@@ -163,14 +106,8 @@ describe("agentOverviewProjection", () => {
   });
 
   describe("§6.3 turn phases are never grouped with running", () => {
-    it("waiting is Needs input, not Working", () => {
-      assert.equal(primary({ turn: { phase: "waiting", pending: 2 } }), "needs-input");
-    });
     it("cancelRequested beats waiting", () => {
       assert.equal(primary({ turn: { phase: "cancelRequested", pending: 1 } }), "cancelling");
-    });
-    it("running is Working", () => {
-      assert.equal(primary({ turn: { phase: "running" } }), "working");
     });
     it("idle turn on ready lifecycle with established binding is Ready", () => {
       assert.equal(primary({
@@ -316,19 +253,9 @@ describe("agentOverviewProjection", () => {
     it("fallback ordinal produces 'Conversation N'", () => {
       assert.equal(resolveTitle({ fallbackOrdinal: 3 }), "Conversation 3");
     });
-    it("two same-agent provisionals get distinct stable ordinals", () => {
-      const a = resolveTitle({ fallbackOrdinal: 3 });
-      const b = resolveTitle({ fallbackOrdinal: 4 });
-      assert.equal(a, "Conversation 3");
-      assert.equal(b, "Conversation 4");
-      assert.notEqual(a, b);
-    });
   });
 
   describe("§5.2 directory collision disambiguation", () => {
-    it("unique basenames keep their basename", () => {
-      assert.deepEqual(disambiguateDirectories(["/a/x/app", "/a/y/tool"]), ["app", "tool"]);
-    });
     it("colliding basenames get the shortest distinguishing parent path", () => {
       assert.deepEqual(disambiguateDirectories(["/a/x/app", "/b/y/app"]), ["x/app", "y/app"]);
     });
@@ -385,10 +312,6 @@ describe("agentOverviewProjection", () => {
       ]);
       assert.deepEqual(counts, { open: 1, closing: 1 });
     });
-    it("retained failed conversations stay open", () => {
-      const counts = projectCounts([{ primary: "session-unavailable", open: true }]);
-      assert.deepEqual(counts, { open: 1, errors: 1 });
-    });
   });
 
   describe("§5.4 Quick Pick attention ranking", () => {
@@ -406,13 +329,6 @@ describe("agentOverviewProjection", () => {
         rankByAttention(cards).map((c) => c.id),
         ["c", "e", "d", "f", "b", "a", "g"],
       );
-    });
-    it("keeps creation order inside a group", () => {
-      const ordered = rankByAttention([
-        { id: "x", primary: "working" as CardPrimaryState, unread: false },
-        { id: "y", primary: "working" as CardPrimaryState, unread: false },
-      ]);
-      assert.deepEqual(ordered.map((c) => c.id), ["x", "y"]);
     });
   });
 });

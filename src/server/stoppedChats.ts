@@ -8,7 +8,7 @@ import type { ChatRetirement, StopOutcome, StopRequest, StoppedChatsContract } f
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { StoppedWorkRecord, RetainedDraft, createStoppedWorkStore } from "../application/stoppedWork.js";
 import { captureChatStop, createStopGuard, type StopCapture } from "../application/stopGuard.js";
-import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
+import { nextPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
 import type { ByteOwnership } from "../application/byteOwnership.js";
 import type { TabContextStore } from "./tabContext.js";
 
@@ -111,7 +111,7 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
       // Only rows that never left the queue; the delivering
       // and v2 sent rows were shifted out, so they are never counted or cleared.
       const items = entry.chat.queuedProjection().items;
-      const clearedQueued = queuedPromptIds(items).length;
+      const clearedQueued = waitingPromptIds(items).length;
       const clearedNext = nextPromptIds(items).length;
       stopCleared.set(request.chatId, clearedQueued);
       stopClearedNext.set(request.chatId, clearedNext);

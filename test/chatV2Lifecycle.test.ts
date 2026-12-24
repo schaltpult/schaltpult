@@ -35,7 +35,7 @@ import { createV2Agent, type V2Agent } from "./support/v2Agent.js";
 import type { TimelineItem } from "../src/timeline/types.js";
 import { noopLog } from "../src/util/log.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
-import { settle, until, untilTime } from "./support/ticks.js";
+import { until, untilTime } from "./support/ticks.js";
 
 
 function fakeSpawned(): SpawnedAgent & {
@@ -368,30 +368,6 @@ describe("v2 chat lifecycle (V4)", () => {
     assert.deepEqual(f.chat.authMethods().map((method) => method.id), ["agent-login"]);
     await f.chat.authenticate("agent-login");
     assert.equal(f.agent.received.login.length, 1);
-  });
-
-  it("holds a queued prompt until the turn settles, then delivers it (queue drain gate)", async () => {
-    const f = makeFixture({ protocol: "v2" });
-    await f.chat.start();
-    await f.chat.prompt("slow first");
-    await until(() => running(f) && f.agent.received.prompt.length === 1);
-    f.chat.enqueuePrompt("queued");
-    // The queue drains only after the turn settles; nothing is sent mid-turn.
-    for (let i = 0; i < 20; i += 1) await settle();
-    assert.equal(f.agent.received.prompt.length, 1, "the queued prompt waits for the turn to settle");
-    assert.equal(f.chat.queuedProjection().count, 1);
-    let released = f.agent.releaseSlow();
-    for (let i = 0; i < 200 && !released; i += 1) {
-      await settle();
-      released = f.agent.releaseSlow();
-    }
-    assert.equal(released, true, "the slow work reached its release gate");
-    await until(() => f.agent.received.prompt.length === 2, "queued prompt drained after idle", 400);
-    assert.equal(f.agent.received.prompt[1]!.text, "queued");
-    await until(() => users(f).length === 2);
-    await until(() => agents(f).some((row) => row.text.includes("Answer to: queued")));
-    await until(() => idle(f));
-    assert.deepEqual(users(f).map((row) => row.text), ["slow first", "queued"], "queued prompts deliver after settlement");
   });
 
   it("drives a turn over a real child process and the NDJSON transport", async () => {

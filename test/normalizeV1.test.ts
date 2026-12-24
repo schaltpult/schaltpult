@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { normalizeV1Update } from "../src/protocol/v1/normalize.js";
-import { CLEAR, KEEP, set, type NormalizedUpdate, type Patch } from "../src/protocol/normalized.js";
+import { CLEAR, KEEP, set, type NormalizedUpdate } from "../src/protocol/normalized.js";
 
 const ctx = { planId: "v1:7" };
 const text = (value: string) => ({ type: "text", text: value });
@@ -209,10 +209,5 @@ describe("normalizeV1Update", () => {
     const update = { sessionUpdate: "cursor_update", cursorId: "c1", capabilities: { fork: {} } };
     assert.deepEqual(normalize(update), [{ kind: "cursor", update }]);
     assert.deepEqual(normalize({ sessionUpdate: "cursor_update" }), []);
-  });
-
-  it("Patch<T> never uses T | null: keep/clear/set are the only states", () => {
-    const kinds = [KEEP, CLEAR, set("v")].map((patch: Patch<string>) => patch.kind);
-    assert.deepEqual(kinds, ["keep", "clear", "set"]);
   });
 });

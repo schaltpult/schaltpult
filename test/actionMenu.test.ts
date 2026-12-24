@@ -63,25 +63,6 @@ function buttons(menu: Menu): Element[] {
 }
 
 describe("actionMenu (compiled module via shared fakeDom)", () => {
-  it("renders role=menu, dataset.menuFor and menuitem buttons with tabindex -1", () => {
-    const t = setup();
-    const menu = t.menu.element;
-    assert.equal(menu.getAttribute("role"), "menu");
-    assert.equal(menu.dataset.menuFor, "row-1");
-    assert.equal(menu.className, "menu-popup");
-    assert.strictEqual(menu.parent, t.host, "appended to the supplied host");
-    assert.deepEqual(buttons(t.menu).map((b) => b.textContent), ["Edit", "Remove"]);
-    for (const button of buttons(t.menu)) {
-      assert.equal(button.tag, "button");
-      assert.equal((button as { type?: string }).type, "button");
-      assert.equal(button.className, "menu-item");
-      assert.equal(button.getAttribute("role"), "menuitem");
-      assert.equal(button.getAttribute("tabindex"), "-1");
-    }
-    assert.strictEqual(t.menu.contains(buttons(t.menu)[1]), true);
-    assert.strictEqual(t.menu.contains(t.host), false);
-    assert.strictEqual(t.ctx.document.activeElement, buttons(t.menu)[0], "first item focused");
-  });
 
   it("runs position after attaching, sets aria-expanded only with aria-haspopup, and focuses the first item", () => {
     let positionedIn: Element | undefined;

@@ -14,6 +14,7 @@ import { createActionMenu, type ActionMenu, type ActionMenuItem } from "../webvi
 import { icon } from "../webview/icons.js";
 import { createViewMenu } from "../webview/viewMenu.js";
 import { isBadStateWord, isWarnStateWord } from "../webview/stateWord.js";
+import { SHORTCUTS_COPY } from "./shortcutsDialog.js";
 import { focusableIn } from "./focusable.js";
 import type { MessageBarHandle } from "../webview/messageView.js";
 import type { UserMessage } from "../messages/model.js";
@@ -66,6 +67,7 @@ export type ShellHandlers = {
   onViewMenu?(open: boolean): void;
   /** The composition root performs the open (side effects + Escape stack). */
   onOpenDrawer?(which: DrawerKey): void;
+  onOpenShortcuts?(): void;
   /** The drawer's own Close button and scrim ask the composition root to close.
    * A widen crossing asks the same, but the region stays open in the
    * shell column, so the reason distinguishes it from a user close. */
@@ -735,11 +737,14 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     run: () => args.on.onOpenDrawer?.(key),
   });
 
+  const shortcutsMenuItem: ActionMenuItem = { label: SHORTCUTS_COPY.title, icon: () => icon("info", 14), run: () => args.on.onOpenShortcuts?.() };
+
   const headerMenuItems: readonly ActionMenuItem[] = [
     drawerMenuItem("Projects", "folder-open", "projects"),
     drawerMenuItem("Settings", "settings", "settings"),
     drawerMenuItem("Agent management", "bot", "agent-management"),
     drawerMenuItem("Diagnostics", "activity", "diagnostics"),
+    shortcutsMenuItem,
   ];
   bindMenu("header", headerMore, headerActions, headerMenuItems, {
     className: "header-more-menu", menuId: "header-more-menu", menuFor: "header-more",
@@ -751,6 +756,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     drawerMenuItem("Settings", "settings", "settings"),
     drawerMenuItem("Agent management", "bot", "agent-management"),
     drawerMenuItem("Diagnostics", "activity", "diagnostics"),
+    shortcutsMenuItem,
   ];
   bindMenu("strip", stripMore, stripNav, stripMenuItems, {
     className: "header-more-menu strip-more-menu",

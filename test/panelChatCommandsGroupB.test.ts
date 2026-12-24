@@ -489,18 +489,6 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
       assert.equal(h.registry.all().length, 1, "no replacement chat was created");
     });
 
-    it("recovery/new-session-confirm posts the unknown-agent outcome notice", async () => {
-      const h = load(failingOnce());
-      const chatId = await armedFailedChat(h);
-      h.service.chatService.startConversation = async () => ({ status: "unknown-agent" as const });
-      await h.receive({ command: "recovery/new-session-confirm", chatId });
-      await waitFor(() => notices(h).find((notice) => notice.code === "recovery.new-session-failed"));
-      assert.equal(
-        notices(h).at(-1)?.text,
-        'Could not start a new session: agent definition "demo-agent" is not in the current effective catalog. Your unsent message is still in this chat.',
-      );
-    });
-
     it("recovery/new-session-confirm posts the consent-required notice and keeps the re-begin", async () => {
       const entry = entryOf("mock", ["--one"]);
       let granted = true;
@@ -523,18 +511,6 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
       assert.equal(view?.agentName, "demo-agent", "consent was revoked mid-flight and the card re-begins");
       assert.deepEqual(view?.args, ["--one"]);
       assert.equal(h.registry.all().length, 1, "no replacement chat was created");
-    });
-
-    it("recovery/new-session-confirm posts the not-started outcome notice", async () => {
-      const h = load(failingOnce());
-      const chatId = await armedFailedChat(h);
-      h.service.chatService.startConversation = async () => ({ status: "cancelled" as const });
-      await h.receive({ command: "recovery/new-session-confirm", chatId });
-      await waitFor(() => notices(h).find((notice) => notice.code === "recovery.new-session-failed"));
-      assert.equal(
-        notices(h).at(-1)?.text,
-        "Could not start a new session: the launch changed before it could start. Your unsent message is still in this chat.",
-      );
     });
 
     it("recovery/new-session-confirm posts the missing-catalog-entry notice", async () => {

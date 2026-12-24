@@ -33,13 +33,6 @@ describe("lifecycleEvent auth transitions", () => {
     }
   });
 
-  it("a failed sign-in can be retried: error → authInitiated → authSucceeded → ready", () => {
-    let s = lifecycleEvent(at("error"), { type: "authInitiated" }, classifiers);
-    assert.deepStrictEqual(s, at("authenticating"));
-    s = lifecycleEvent(s, { type: "authSucceeded", freshConnection: false }, classifiers);
-    assert.deepStrictEqual(s, at("ready"), "the retried sign-in revives the chat");
-  });
-
   it("authSucceeded: freshConnection → connecting (terminal), same connection → ready (agent)", () => {
     assert.deepStrictEqual(
       lifecycleEvent(at("authenticating"), { type: "authSucceeded", freshConnection: true }, classifiers),

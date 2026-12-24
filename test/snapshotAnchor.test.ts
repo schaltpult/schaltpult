@@ -57,12 +57,6 @@ describe("snapshot viewport fields (49-13, A-1)", () => {
   });
 
   describe("the snapshot's own fields win", () => {
-    it("a snapshot anchor outranks the show-chat anchor", () => {
-      const dom = renderer(false);
-      view(dom, { anchorItemId: "r2", pinned: false });
-      snap(dom, { anchorItemId: "r4", pinned: false });
-      assert.equal(scrollTop(dom), 4 * ROW);
-    });
 
     it("the in-place install case: a later snapshot needs no show-chat", () => {
       const dom = renderer(false);

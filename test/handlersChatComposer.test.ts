@@ -111,7 +111,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     runSafely: (_label, work) => { pending.push(work); },
     authorizedRuntime: runtimeOf,
     publishRoots: () => { publishes += 1; },
-    state: { viewContext, context: tabContext, lease: "active", focusedChatId: "chat-1" },
+    state: { rootsPresentation: undefined as never, viewContext, context: tabContext, lease: "active", focusedChatId: "chat-1" },
     favoritesFor: () => ({}),
     centerOf: () => center,
     tabId: "tab-composer",

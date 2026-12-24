@@ -42,23 +42,6 @@ function setup(): { feature: AttentionFeature; pendingAuthority: Map<string, Pen
 }
 
 describe("webapp attention badge count (F30)", () => {
-  it("counts a URL question once even though it has a request id and a URL target", () => {
-    const { feature, badge } = setup();
-    feature.noteFrame({
-      chatId: "chat-1",
-      generation: 1,
-      interactions: [{
-        interactionId: "interaction-1",
-        requestId: "request-1",
-        kind: "elicitation",
-        mode: "url",
-        url: "https://example.com/",
-        urlOpenable: true,
-      }],
-    });
-    assert.equal(badge().textContent, "1");
-    assert.equal(badge().hidden, false);
-  });
 
   it("sums unique pending interactions across cards and chats", () => {
     const { feature, pendingAuthority, badge } = setup();

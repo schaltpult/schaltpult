@@ -110,6 +110,7 @@ test("the bell badge counts pending requests across conversations", async ({ pag
     const firstCard = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
     await expect(firstCard).toBeVisible({ timeout: 15_000 });
     await expect(attentionBadge(page)).toHaveText("1");
+    await expect(page).toHaveTitle("(1) Schaltpult"); // all a tab in the background shows
     // R2-1 (F2): the count badge sits fully inside the 44px header band.
     const badgeBox = await attentionBadge(page).boundingBox();
     const headerBox = await page.locator("#shell-header").boundingBox();

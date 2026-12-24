@@ -28,5 +28,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const next = process.argv.includes("--release") ? pkg.version : nextBuildVersion(pkg.version, last);
   writeFileSync(counterFile, `${next}\n`);
   mkdirSync(resolve(process.cwd(), "artifacts"), { recursive: true });
-  execSync(`npx vsce package ${next} --no-dependencies --no-update-package-json --readme-path MARKETPLACE.md --out artifacts/schaltpult-${next}.vsix`, { stdio: "inherit" });
+  execSync(`npx vsce package ${next} --no-dependencies --no-update-package-json --readme-path MARKETPLACE.md --changelog-path docs/CHANGELOG.md --out artifacts/schaltpult-${next}.vsix`, { stdio: "inherit" });
 }

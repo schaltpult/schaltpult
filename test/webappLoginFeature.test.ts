@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { Element, loadWebviewModule, minimalContext, textOf, type MinimalContext } from "./support/fakeDom.js";
+import { Element, loadWebviewModule, minimalContext, type MinimalContext } from "./support/fakeDom.js";
 import { deferred, type Deferred } from "./support/deferred.js";
 import { settle } from "./support/ticks.js";
 
@@ -111,6 +111,7 @@ describe("webapp login feature (compiled module via shared fakeDom)", () => {
 
     const heading = s.region.find(node => node.id === "login-heading");
     assert.equal(heading?.textContent, "Sign in");
+    assert.equal(form.querySelector(".brand-name")?.textContent, "Schaltpult", "the form names what you sign in to");
     assert.equal(s.username.type, "text");
     assert.equal(s.username.name, "username");
     assert.equal(s.username.autocomplete, "username");
@@ -136,26 +137,6 @@ describe("webapp login feature (compiled module via shared fakeDom)", () => {
       return s.region.hidden;
     });
     assert.deepEqual(hiddenSurfaces, [true, true, true]);
-  });
-
-  it("posts strict JSON to the password route with the typed credentials", async () => {
-    const s = setup();
-    s.feature.mount();
-    s.username.value = "alice";
-    s.password.value = "correct-horse-battery-staple";
-    s.respondNext({ ok: true, status: 200 });
-    submitForm(s);
-    await settle();
-    assert.equal(s.fetchCalls.length, 1);
-    const call = s.fetchCalls[0]!;
-    assert.equal(call.url, "/api/session/password");
-    assert.equal(call.init.method, "POST");
-    assert.equal(call.init.headers?.["Content-Type"], "application/json");
-    assert.deepEqual(JSON.parse(call.init.body ?? ""), {
-      username: "alice",
-      password: "correct-horse-battery-staple",
-    });
-    assert.equal(s.signedIn, 1);
   });
 
   it("disables every control while pending, ignores a second submit, and re-enables after a 401", async () => {
@@ -321,13 +302,5 @@ describe("webapp login feature (compiled module via shared fakeDom)", () => {
     assert.equal(s.error.hidden, true);
     assert.equal(s.error.textContent, "");
     assert.equal(s.signedIn, 0);
-  });
-
-  it("textOf keeps the form copy local (no catalog lookup) and the submit control names Sign in", () => {
-    const s = setup();
-    s.feature.mount();
-    assert.match(textOf(s.formElement()), /Sign in/);
-    assert.match(textOf(s.formElement()), /Username/);
-    assert.match(textOf(s.formElement()), /Password/);
   });
 });

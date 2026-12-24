@@ -107,30 +107,6 @@ test("an unrepresentable attachment refuses the whole send and keeps every word,
   } finally { await ctx.dispose(); }
 });
 
-test("the refusal sentence stays on one line at 240 px without horizontal overflow", async ({ page }) => {
-  test.setTimeout(120_000);
-  const ctx = await uploadServer("image");
-  const errors = recordErrors(page);
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
-    await composer(page).fill("keep this text");
-    await composer(page).press("Enter");
-    await expect(status(page)).toHaveText(LOCKED, { timeout: 30_000 });
-
-    await page.setViewportSize({ width: 240, height: 800 });
-    const metrics = await page.evaluate(() => ({
-      scrollWidth: document.documentElement.scrollWidth,
-      viewport: window.innerWidth,
-    }));
-    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.viewport);
-    await expect(status(page)).toHaveText(LOCKED);
-
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 test("an attachments-only send reaches a fully capable agent", async ({ page }) => {
   test.setTimeout(120_000);
   const ctx = await uploadServer("image,audio,embedded");

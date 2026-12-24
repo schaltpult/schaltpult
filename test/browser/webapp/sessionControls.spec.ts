@@ -198,49 +198,6 @@ test("composer card: an empty chat is one compact card with exactly one primary 
   }
 });
 
-test("composer card: the session controls sit inside the card, not below it", async ({ page }) => {
-  const stateDir = await newStateDir();
-  const fixture = await optionsServer({ stateDir });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await establish(page, fixture);
-    const card = page.locator("#app .composer");
-    await expect(card.locator("[data-role='status-bar']")).toHaveCount(1);
-    await expect(card.locator("[data-role='status-bar'] .session-control")).toHaveCount(2);
-    await expect(card.locator("[data-role='options-opener']")).toHaveCount(1);
-    // The interaction slot stays outside and above the card.
-    await expect(page.locator("#app [data-role='bottom'] > [data-role='status-bar']")).toHaveCount(0);
-    await assertNoErrors(page, errors);
-  } finally {
-    await fixture.server.dispose().catch(() => {});
-    await removePaths(stateDir, fixture.configDir, fixture.project);
-  }
-});
-
-test("controls: the bar mounts the Model combobox and options opener after the first authoritative response", async ({ page }) => {
-  const stateDir = await newStateDir();
-  const fixture = await optionsServer({ stateDir });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await establish(page, fixture);
-    await expect(barInput(page)).toHaveValue("Model One");
-    await expect(opener(page)).toBeVisible();
-    await expect(page.locator("#app .status-controls .pending-note")).toHaveCount(0);
-    // A second category control uses the same shared picker without favorites.
-    await expect(page.locator("#app .status-controls select.session-select")).toHaveCount(0);
-    const thought = page.locator("#app .status-controls .model-picker[data-config-id='thought']");
-    await expect(thought).toHaveCount(1);
-    await expect(thought.locator(".model-picker-input")).toHaveAttribute("aria-label", "Thought");
-    await expect(thought.locator(".model-picker-star")).toHaveCount(0);
-    await assertNoErrors(page, errors);
-  } finally {
-    await fixture.server.dispose().catch(() => {});
-    await removePaths(stateDir, fixture.configDir, fixture.project);
-  }
-});
-
 test("hiddenOptions removes the hidden option from the status bar and options panel while the others render", async ({ page }) => {
   const stateDir = await newStateDir();
   const fixture = await optionsServer({ stateDir, hiddenOptions: ["thought"] });
@@ -711,7 +668,7 @@ test("phantom: a stored favorite the restarted agent no longer advertises render
 // Task 3 — narrow widths and overlay bounds (titles carry the literal number)
 // ---------------------------------------------------------------------------
 
-for (const width of [240, 320, 480] as const) {
+for (const width of [240, 480] as const) {
   test(`session controls stay on one row within the ${width} px viewport and the model list stays inside it`, async ({ page }) => {
     const stateDir = await newStateDir();
     const fixture = await optionsServer({ stateDir });

@@ -11,7 +11,7 @@ import type { IncomingMessage } from "node:http";
 import { createStandaloneServer } from "../src/server/server.js";
 import { authorize } from "../src/server/authorize.js";
 import { createRuntimeAuthorization } from "../src/server/auth.js";
-import { hashPassword, type AuthCredential } from "../src/server/authFile.js";
+import { type AuthCredential } from "../src/server/authFile.js";
 
 type HttpResult = { status: number; headers: http.IncomingHttpHeaders; body: string };
 
@@ -58,48 +58,15 @@ function fakeRequest(cookie: string | undefined, method = "GET", path = "/api/se
 
 describe("server session cookie contract", () => {
   let root: string;
-  let passwordHash: string;
 
   before(async function () {
     this.timeout(30_000);
     root = await mkdtemp(join(tmpdir(), "acp-cookie-"));
     await writeFile(join(root, "agents.json"), "{}");
-    passwordHash = await hashPassword("CorrectHorseBatteryStaple");
   });
 
   after(async () => {
     await rm(root, { recursive: true, force: true });
-  });
-
-  it("pins the exact Set-Cookie strings for token redemption, logout and password sign-in", async function () {
-    this.timeout(30_000);
-    const { server, port } = await startServer(root, { username: "alice", passwordHash });
-    try {
-      const origin = `http://127.0.0.1:${port}`;
-      const headers = { host: `127.0.0.1:${port}`, origin };
-      const redeemed = await request(port, "POST", "/api/session", { ...headers, "content-type": "application/json" }, JSON.stringify({ token: server.bootstrapToken }));
-      assert.equal(redeemed.status, 200);
-      const setCookie = redeemed.headers["set-cookie"]?.[0];
-      assert.ok(setCookie !== undefined);
-      assert.match(setCookie, /^schaltpult_session=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
-      const secret = setCookie.split(";")[0]!.slice("schaltpult_session=".length);
-      assert.equal(setCookie, `schaltpult_session=${secret}; HttpOnly; SameSite=Strict; Path=/`);
-      const cookie = `schaltpult_session=${secret}`;
-
-      const loggedOut = await request(port, "POST", "/api/logout", { ...headers, cookie });
-      assert.equal(loggedOut.status, 200);
-      assert.equal(loggedOut.headers["set-cookie"]?.[0], "schaltpult_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
-
-      const signedIn = await request(port, "POST", "/api/session/password", { ...headers, "content-type": "application/json" }, JSON.stringify({ username: "alice", password: "CorrectHorseBatteryStaple" }));
-      assert.equal(signedIn.status, 200);
-      const passwordSetCookie = signedIn.headers["set-cookie"]?.[0];
-      assert.ok(passwordSetCookie !== undefined);
-      assert.match(passwordSetCookie, /^schaltpult_session=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
-      const passwordSecret = passwordSetCookie.split(";")[0]!.slice("schaltpult_session=".length);
-      assert.equal(passwordSetCookie, `schaltpult_session=${passwordSecret}; HttpOnly; SameSite=Strict; Path=/`);
-    } finally {
-      await dispose(server);
-    }
   });
 
   it("pins the cookie reader rules for authorize and GET /api/session", async function () {

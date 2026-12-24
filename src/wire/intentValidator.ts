@@ -14,7 +14,7 @@ import { PANEL_COMMANDS } from "../protocol/intentSurface.js";
 import type { DisplayModeKind, VisibilityMode } from "./visibilityMode.js";
 import { welcomeClick, welcomeChangeFolder, welcomeLauncherCancel, welcomeAddAgent, welcomeRemoveChoice } from "./intentRules/welcome.js";
 import { consentAnswer, uiComposerHeight, uiDisplayMode, childCancelWork, childSelect, webviewReady, messageDismiss, messageAction, directedOpen } from "./intentRules/misc.js";
-import { chatSend, chatCancelTurnOrStop, chatDismissHealth, chatQueueEdit, chatCancelLoad, chatReplacementDismiss, chatReconnect, chatFork, chatRewind, chatAccount, chatCloseChoice, chatDraft, chatAttach, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState, chatOpenInactivitySettings } from "./intentRules/chat.js";
+import { chatSend, chatCancelTurnOrStop, chatDismissHealth, chatListFiles, chatQueueEdit, chatQueueUpdate, chatSavedPromptRemove, chatSavedPromptSet, chatCancelLoad, chatReplacementDismiss, chatReconnect, chatFork, chatRewind, chatAccount, chatCloseChoice, chatDraft, chatAttach, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState, chatOpenInactivitySettings } from "./intentRules/chat.js";
 import { toolOpenLocation, toolReviewDiff, toolCopyRaw, toolCancelItem } from "./intentRules/tool.js";
 import { recoveryRetry, recoveryNewSession, recoveryNewSessionChoice, recoveryRestartRequest, recoveryRestartChoice } from "./intentRules/recovery.js";
 import { agentFormSubmitArgv, agentFormOverrideAccept, agentFormBack } from "./intentRules/agentForm.js";
@@ -35,7 +35,7 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   // childId: the child-targeted form of an answer intent (the frozen
   // owner matching consumes it; a childId on a root-owned card still dies
   // at the does-not-own gate).
-  "chat/send": ["chatId", "text", "attachmentIds", "childId", "mode"],
+  "chat/send": ["chatId", "text", "attachmentIds", "childId", "mode", "sendAt"],
   // The captured turn identity rides the action — optional
   // here because the standalone authority strips it before this shared
   // validator; the native panel requires it at dispatch.
@@ -44,8 +44,14 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/queue-remove": ["chatId", "id"],
   "chat/queue-clear": ["chatId", "includeNext"],
   "chat/queue-resume": ["chatId"],
+  "chat/queue-update": ["chatId", "id", "text", "sendAt"],
+  "chat/queue-send": ["chatId", "id"],
   "chat/queue-show": ["chatId", "id"],
   "chat/prompts": ["chatId"],
+  "chat/list-files": ["chatId", "path"],
+  "chat/saved-prompts": ["chatId"],
+  "chat/saved-prompt-set": ["chatId", "name", "text"],
+  "chat/saved-prompt-remove": ["chatId", "name"],
   "chat/cancel-load": ["chatId"],
   "chat/stop": ["chatId"],
   "chat/replacement-dismiss": ["chatId"],
@@ -57,6 +63,7 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/draft": ["chatId", "text"],
   "chat/attach": ["chatId"],
   "chat/save-markdown": ["chatId"],
+  "chat/new-chat": ["chatId"],
   "chat/edit-message": ["chatId", "text"],
   "chat/attach-paste-image": ["chatId", "bytesBase64", "mime", "fileName"],
   "chat/attach-paste-uri": ["chatId", "uri", "fileName"],
@@ -68,7 +75,7 @@ const PANEL_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "chat/auth-return": ["chatId"],
   "chat/auth-sign-in": ["chatId"],
   "chat/auth-sign-out": ["chatId"],
-  "chat/permission-answer": ["chatId", "interactionId", "optionId", "childId"],
+  "chat/permission-answer": ["chatId", "interactionId", "optionId", "childId", "remember"],
   "chat/elicitation-answer": ["chatId", "interactionId", "action", "content", "childId"],
   "chat/auto-approve-toggle": ["chatId", "enabled"],
   "tool/open-location": ["chatId", "toolCallId", "locationIndex", "interactionId", "index"],
@@ -116,8 +123,14 @@ export type IntentCommand =
   | "chat/queue-remove"
   | "chat/queue-clear"
   | "chat/queue-resume"
+  | "chat/queue-update"
+  | "chat/queue-send"
   | "chat/queue-show"
   | "chat/prompts"
+  | "chat/list-files"
+  | "chat/saved-prompts"
+  | "chat/saved-prompt-set"
+  | "chat/saved-prompt-remove"
   | "chat/cancel-load"
   | "chat/stop"
   | "chat/replacement-dismiss"
@@ -129,6 +142,7 @@ export type IntentCommand =
   | "chat/draft"
   | "chat/attach"
   | "chat/save-markdown"
+  | "chat/new-chat"
   | "chat/edit-message"
   | "chat/attach-paste-image"
   | "chat/attach-paste-uri"
@@ -291,14 +305,20 @@ export type PanelViewName = "welcome" | "consent" | "add-form" | "select-agent" 
 export type PanelIntent =
   | { command: "welcome/click"; name: string; cwdDir?: string; startId?: string }
   | { command: "consent/accept" | "consent/decline"; chatId: string }
-  | { command: "chat/send"; chatId: string; text: string; attachmentIds?: string[]; mode?: "queue" | "send-now" }
+  | { command: "chat/send"; chatId: string; text: string; attachmentIds?: string[]; mode?: "queue" | "send-now"; sendAt?: number }
   | { command: "chat/cancel-turn" | "chat/stop" | "chat/replacement-dismiss"; chatId: string; generation?: number; turnToken?: number }
   | { command: "chat/dismiss-health"; chatId: string; generation?: number; turnToken?: number }
   | { command: "chat/queue-remove"; chatId: string; id: string }
   | { command: "chat/queue-clear"; chatId: string; includeNext?: true }
   | { command: "chat/queue-resume"; chatId: string }
+  | { command: "chat/queue-update"; chatId: string; id: string; text?: string; sendAt?: number }
+  | { command: "chat/queue-send"; chatId: string; id: string }
   | { command: "chat/queue-show"; chatId: string; id: string }
   | { command: "chat/prompts"; chatId: string }
+  | { command: "chat/list-files"; chatId: string; path: string }
+  | { command: "chat/saved-prompts"; chatId: string }
+  | { command: "chat/saved-prompt-set"; chatId: string; name: string; text: string }
+  | { command: "chat/saved-prompt-remove"; chatId: string; name: string }
   | { command: "chat/cancel-load"; chatId: string }
   | { command: "chat/reconnect"; chatId: string }
   | { command: "chat/fork"; chatId: string; rowId?: string }
@@ -307,6 +327,7 @@ export type PanelIntent =
   | { command: "chat/draft"; chatId: string; text: string }
   | { command: "chat/attach"; chatId: string }
   | { command: "chat/save-markdown"; chatId: string }
+  | { command: "chat/new-chat"; chatId: string }
   | { command: "chat/edit-message"; chatId: string; text: string }
   | { command: "chat/attach-paste-image"; chatId: string; bytesBase64: string; mime?: string; fileName?: string }
   | { command: "chat/attach-paste-uri"; chatId: string; uri: string; fileName?: string }
@@ -317,7 +338,7 @@ export type PanelIntent =
   | { command: "chat/auth-cancel"; chatId: string }
   | { command: "chat/auth-return"; chatId: string }
   | { command: "chat/auth-sign-in" | "chat/auth-sign-out"; chatId: string }
-  | { command: "chat/permission-answer"; chatId: string; interactionId: string; optionId: string }
+  | { command: "chat/permission-answer"; chatId: string; interactionId: string; optionId: string; /** Also save the rule the card offers. */ remember?: true }
   | {
       command: "chat/elicitation-answer";
       chatId: string;
@@ -378,8 +399,14 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/queue-remove": chatQueueEdit,
   "chat/queue-clear": chatQueueEdit,
   "chat/queue-resume": chatQueueEdit,
+  "chat/queue-update": chatQueueUpdate,
+  "chat/queue-send": chatQueueEdit,
   "chat/queue-show": chatQueueEdit,
   "chat/prompts": chatQueueEdit,
+  "chat/list-files": chatListFiles,
+  "chat/saved-prompts": chatQueueEdit,
+  "chat/saved-prompt-set": chatSavedPromptSet,
+  "chat/saved-prompt-remove": chatSavedPromptRemove,
   "chat/cancel-load": chatCancelLoad,
   "chat/replacement-dismiss": chatReplacementDismiss,
   "chat/reconnect": chatReconnect,
@@ -390,6 +417,7 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/draft": chatDraft,
   "chat/attach": chatAttach,
   "chat/save-markdown": chatAttach,
+  "chat/new-chat": chatAttach,
   "chat/edit-message": chatDraft,
   "chat/attach-paste-image": chatAttachPasteImage,
   "chat/attach-paste-uri": chatAttachPasteUri,

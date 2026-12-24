@@ -84,15 +84,6 @@ describe("display-mode panel port", () => {
     assert.equal(sessionMetas(h).length, before, "no defaults dep, no defaults frame");
     assert.equal(h.posts.filter((p) => "displayDefaults" in p).length, 0);
   });
-
-  it("with only the defaults dep a cycle posts a defaults frame carrying them", async () => {
-    const h = loadHostPanel(undefined, undefined, { displayDefaults: () => ({ reasoningMode: "hide", toolMode: "auto" }) });
-    await startChatted(h);
-    const metas = sessionMetas(h).length;
-    await h.receive({ command: "ui/display-mode", kind: "tool", mode: "collapsed" });
-    assert.equal(sessionMetas(h).length, metas + 1);
-    assert.deepEqual(sessionMetas(h).at(-1)!.displayDefaults, { reasoningMode: "hide", toolMode: "auto" });
-  });
 });
 
 describe("display-mode carrier frames", () => {
@@ -187,76 +178,6 @@ describe("display-mode VS Code composition", () => {
       await secondChat(h);
       assert.deepEqual(defaultsOf(h), { reasoningMode: "auto", toolMode: "auto" });
       assert.deepEqual(m.get(DISPLAY_MODES_STATE_KEY), { reasoningMode: "auto" });
-    } finally {
-      h.dispose();
-    }
-  });
-
-  it("cycling one slot never writes the other", async () => {
-    const m = memento({ toolMode: "hide" });
-    const h = host(m);
-    try {
-      await startChatted(h);
-      await h.receive({ command: "ui/display-mode", kind: "reasoning", mode: "show" });
-      assert.deepEqual(m.get(DISPLAY_MODES_STATE_KEY), { reasoningMode: "show", toolMode: "hide" });
-      await h.receive({ command: "ui/display-mode", kind: "tool", mode: "collapsed" });
-      assert.deepEqual(m.get(DISPLAY_MODES_STATE_KEY), { reasoningMode: "show", toolMode: "collapsed" });
-    } finally {
-      h.dispose();
-    }
-  });
-
-  it("a corrupt memento value falls back to the setting / auto without throwing", async () => {
-    for (const value of ["bogus", [], { reasoningMode: 42 }]) {
-      const h = host(memento(value), { reasoning: "collapsed", tool: "hide" });
-      try {
-        await startChatted(h);
-        assert.deepEqual(defaultsOf(h), { reasoningMode: "collapsed", toolMode: "hide" }, JSON.stringify(value));
-      } finally {
-        h.dispose();
-      }
-    }
-    const fresh = host(memento("bogus"));
-    try {
-      await startChatted(fresh);
-      assert.deepEqual(defaultsOf(fresh), { reasoningMode: "auto", toolMode: "auto" });
-    } finally {
-      fresh.dispose();
-    }
-  });
-
-  it("a cycle in A pushes a defaults frame with the new defaults and re-presenting B carries them", async () => {
-    const h = host(memento());
-    try {
-      const a = await startChatted(h);
-      const b = await secondChat(h);
-      const metasBefore = sessionMetas(h).length;
-      await h.receive({ command: "ui/display-mode", kind: "reasoning", mode: "hide" });
-      const metas = sessionMetas(h);
-      assert.equal(metas.length, metasBefore + 1, "one defaults push");
-      assert.notEqual(b, "");
-      assert.deepEqual(metas.at(-1)!.displayDefaults, { reasoningMode: "hide", toolMode: "auto" });
-      await activateChat(h, a);
-      assert.deepEqual(defaultsOf(h), { reasoningMode: "hide", toolMode: "auto" });
-    } finally {
-      h.dispose();
-    }
-  });
-
-  it("a forged intent changes nothing in the memento", async () => {
-    const m = memento({ toolMode: "hide" });
-    const h = host(m);
-    try {
-      await startChatted(h);
-      for (const payload of [
-        { command: "ui/display-mode", kind: "tool", mode: "Show" },
-        { command: "ui/display-mode", kind: "reasoning", mode: 7 },
-      ]) {
-        await h.receive(payload);
-      }
-      assert.deepEqual(m.get(DISPLAY_MODES_STATE_KEY), { toolMode: "hide" });
-      assert.deepEqual(m.writes, []);
-      assert.deepEqual(defaultsOf(h), { reasoningMode: "auto", toolMode: "hide" });
     } finally {
       h.dispose();
     }

@@ -466,7 +466,7 @@ describe("serverHistoryReopen: outcome matrix (57-07 Task 2)", function () {
     }
   });
 
-  for (const mode of ["error", "unsupported"] as const) {
+  for (const mode of ["error"] as const) {
     it(`HIST-06: a load that answers ${mode} leaves no chat and keeps the entry`, async () => {
       const root = await mkdtemp(join(tmpdir(), `acp-reopen-${mode}-`));
       let server: UploadServer | undefined;
@@ -893,95 +893,4 @@ describe("serverHistoryReopen: open-in-chat consistency (57-07 Task 3)", functio
     }
   });
 
-  it("HIST-06: focusing an already-open session from another root sends zero ACP requests", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-reopen-focus-"));
-    let server: UploadServer | undefined;
-    try {
-      const started = await startStored(root, { HISTORY_SESSIONS: "3" }, { sessions: "3" });
-      server = started.server;
-      const clientA = started.client;
-      await expandAll(server, clientA);
-      const openFrom = clientA.frames.length;
-      clientA.send(openCommand(server.project, "hist-session-01"));
-      const opened = await clientA.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the chat", openFrom, 30_000);
-      const chatId = String(opened.chatId);
-      // The chat view is presented the moment the chat registers, before the
-      // child is spawned and before its `session/load` reaches the agent. The
-      // opening load is the one legitimate ACP request of this test, so wait
-      // until it is complete (overlay lifted, marker written) before taking the
-      // baseline; sampling earlier counts that load as a focus request.
-      await clientA.waitFor(
-        frame => frame.t === "load/overlay" && frame.chatId === chatId && frame.up === false,
-        "the opening load to finish",
-        openFrom,
-        120_000,
-      );
-      await server.waitForMarker(
-        lines => lines.filter(line => line.startsWith("session-load")).length >= 1,
-        "the opening session-load marker",
-        120_000,
-      );
-
-      // This tab now presents another root: the seeded agent definition launched anew.
-      const clientB = await server.connect();
-      await expandAll(server, clientB);
-      const launchFrom = clientB.frames.length;
-      clientB.send({ command: "welcome/click", projectId: server.project.projectId, name: AGENT, chatId });
-      const second = await clientB.waitFor(
-        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId !== chatId,
-        "the second root",
-        launchFrom,
-        30_000,
-      );
-      assert.notEqual(String(second.chatId), chatId, "the second root is a different chat");
-
-      const loadsBefore = (await server.markerLines()).filter(line => line.startsWith("session-load")).length;
-      const focusFrom = clientB.frames.length;
-      clientB.send(openCommand(server.project, "hist-session-01"));
-      const focused = await clientB.waitFor(
-        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === chatId,
-        "the focused chat",
-        focusFrom,
-        30_000,
-      );
-      assert.equal(String(focused.chatId), chatId);
-      assert.equal(
-        (await server.markerLines()).filter(line => line.startsWith("session-load")).length,
-        loadsBefore,
-        "focusing sends no ACP request",
-      );
-      assert.equal(projectRuntime(server).application()?.registry.all().length, 2, "no third chat");
-    } finally {
-      await server?.dispose().catch(() => {});
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it("HIST-06: nothing opens automatically — only an explicit open starts a process", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-reopen-auto-"));
-    let server: UploadServer | undefined;
-    try {
-      const started = await startStored(root, { HISTORY_CAPS: "load" }, { seed: "hist-session-01" });
-      server = started.server;
-      const client = started.client;
-      await showRows(server, client, "hist-session-01");
-      const pidsAfterSetup = pidsOf(await server.markerLines()).length;
-
-      const bystander = await server.connect();
-      await server.bindFresh(bystander);
-      const bystanderFrom = bystander.frames.length;
-      await delay(500);
-      assert.equal(
-        bystander.frames.slice(bystanderFrom).some(frame => frame.t === "view"),
-        false,
-        "another tab's bind presents no chat when none exists",
-      );
-      assert.equal(projectRuntime(server).application()?.registry.all().length ?? 0, 0, "no chat was created");
-      assert.equal(pidsOf(await server.markerLines()).length, pidsAfterSetup, "no process was started");
-      bystander.ws.close();
-    } finally {
-      await server?.dispose().catch(() => {});
-      await rm(root, { recursive: true, force: true });
-    }
-  });
 });

@@ -2,8 +2,14 @@
 // body is the pre-split text; the mount-scope state it reads and writes is the
 // shared `ctx.viewState` record (N-2).
 
-import { chatMenuActions } from "./chatActions.js";
+import { chatMenuActions, openReview } from "./chatActions.js";
 import { createPromptSearchPanel } from "./promptSearchPanel.js";
+import { createOwnPromptsPanel } from "./ownPromptsPanel.js";
+import { createSavedPromptsPanel } from "./savedPromptsPanel.js";
+import { createContextNoticeBar } from "./contextNoticeBar.js";
+import { createQuoteButton } from "./quoteButton.js";
+import { quoted } from "../presentation/messageParts.js";
+import type { ChatMemory } from "../presentation/chatMemory.js";
 import type { ChatHeaderView, UsageView } from "../wire/protocol.js";
 import type { SessionOptionsLite } from "./statusBar.js";
 import { createTimelineView } from "./timelineView.js";
@@ -34,6 +40,7 @@ import { disposeJumpToLatest, mountReviewPanel, tearDownChatView } from "./chatS
 export type ChatShellCtx = {
   viewState: ChatViewState;
   capabilities: InteractionCapabilities;
+  readonly memory: ChatMemory;
   chatVisibility: ChatVisibility;
   viewPrefs: ViewPreferences;
   childStrip: ReturnType<typeof createChildStrip>;
@@ -53,6 +60,7 @@ export type ChatShellCtx = {
   findIdOr(id: string): HTMLElement | undefined;
   composerUpdate(): void;
   chatConnectionLive(): boolean;
+  updateContextNotice(): void;
   persistComposerHeight(px: number): void;
 };
 
@@ -204,6 +212,8 @@ function chatShell(
       noteCrashRow(ctx.viewState);
       ctx.composerUpdate();
     },
+    unseenLinks: { files: () => openReview(ctx.viewState), questions: () => ctx.viewState.compose.handle?.revealQuestion() },
+    receipts: true,
     onToolsChanged: () => ctx.viewState.handles.reviewPanel?.changed(),
     onViewport: (state) => {
       syncScrollbarWidth(app, timeline);
@@ -221,7 +231,31 @@ function chatShell(
       transcript: timeline,
       restoreFocus: () => ctx.viewState.compose.handle?.focus(),
     });
+    ctx.viewState.handles.savedPrompts = createSavedPromptsPanel(middle, {
+      request: () => {
+        if (!ctx.chatConnectionLive()) return false;
+        ctx.emit("chat/saved-prompts", { chatId });
+        return true;
+      },
+      draft: () => ctx.viewState.compose.handle?.input.value ?? "",
+      save: (name, text) => ctx.emit("chat/saved-prompt-set", { chatId, name, text }),
+      remove: name => ctx.emit("chat/saved-prompt-remove", { chatId, name }),
+      choose: text => ctx.viewState.compose.handle?.insertText(text),
+      transcript: timeline,
+      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
+    });
+    ctx.viewState.handles.ownPrompts = createOwnPromptsPanel(middle, {
+      items: () => ctx.viewState.handles.timelineView?.items() ?? [],
+      goTo: id => { ctx.viewState.handles.timelineView?.goTo(id); },
+      transcript: timeline,
+      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
+    });
+    ctx.viewState.handles.quoteButton = createQuoteButton({
+      container: middle, transcript: timeline,
+      quote: text => { ctx.viewState.compose.handle?.append(quoted(text)); },
+    });
     mountReviewPanel(ctx, {
+      comments: { notes: ctx.memory.reviewNotes(chatId), insert: text => ctx.viewState.compose.handle?.append(text) === true },
       middle, timeline, scope: "root", directory: header?.directory ?? cwd,
       restoreFocus: () => ctx.viewState.compose.handle?.focus(),
     });
@@ -265,12 +299,13 @@ function chatShell(
     sharedQueue: ctx.capabilities.sharedQueue === true,
     connectionLive: ctx.chatConnectionLive,
     intents: {
-      send: (text, attachmentIds, mode) =>
+      send: (text, attachmentIds, mode, sendAt) =>
         ctx.emit("chat/send", {
           chatId,
           text,
           ...(attachmentIds !== undefined && attachmentIds.length > 0 ? { attachmentIds } : {}),
           ...(mode === "send-now" ? { mode: "send-now" as const } : {}),
+          ...(sendAt !== undefined ? { sendAt } : {}),
         }),
       draft: (text) => ctx.emit("chat/draft", { chatId, text }),
       attachClientFile: (p) =>
@@ -316,7 +351,14 @@ function chatShell(
       queueRemove: (id) => ctx.emit("chat/queue-remove", { chatId, id }),
       queueClear: (includeNext) => ctx.emit("chat/queue-clear", { chatId, ...(includeNext === true ? { includeNext: true as const } : {}) }),
       queueResume: () => ctx.emit("chat/queue-resume", { chatId }),
+      queueUpdate: (id, change) => ctx.emit("chat/queue-update", { chatId, id, ...change }),
+      queueSend: (id) => ctx.emit("chat/queue-send", { chatId, id }),
       queueShow: (id) => ctx.emit("chat/queue-show", { chatId, id }),
+      listFiles: (path) => {
+        if (!ctx.chatConnectionLive()) return false;
+        ctx.emit("chat/list-files", { chatId, path });
+        return true;
+      },
     },
   });
   ctx.viewState.compose.handle = c;
@@ -336,7 +378,7 @@ function chatShell(
       onFormChange: (interactionId, values) => ctx.emit("chat/partial-form", { chatId, interactionId, values }),
       placeQuestion: (card, id, afterItemId, order) => ctx.viewState.interactions.questionTimeline?.place(card, id, afterItemId, true, order),
       intents: {
-        permissionAnswer: (interactionId, optionId) => ctx.emit("chat/permission-answer", { chatId, interactionId, optionId }),
+        permissionAnswer: (interactionId, optionId, remember) => ctx.emit("chat/permission-answer", { chatId, interactionId, optionId, ...(remember === true ? { remember } : {}) }),
         autoApproveToggle: (enabled) => ctx.emit("chat/auto-approve-toggle", { chatId, enabled }),
         elicitationAnswer: (interactionId, action, content) => ctx.emit("chat/elicitation-answer", {
           chatId,
@@ -378,7 +420,13 @@ function chatShell(
   // visible: the native mount keeps it as the last [data-role='bottom'] row,
   // the refreshed browser card carries it inside the composer toolbar.
   const statusBar = ctx.renderStatusBarDom();
-  bottom.append(slot, c.handle, c.root);
+  const notice = createContextNoticeBar({
+    newChat: () => { if (ctx.capabilities.newChat !== undefined) ctx.capabilities.newChat(chatId); else ctx.emit("chat/new-chat", { chatId }); },
+    compact: command => ctx.viewState.compose.handle?.runCommand(command) === true,
+    dismiss: () => { ctx.memory.contextNotices.dismiss(chatId); ctx.updateContextNotice(); },
+  });
+  ctx.viewState.handles.contextNotice = notice;
+  bottom.append(slot, notice.root, c.handle, c.root);
   // Stage 4: insert before Send so tab order matches the visual toolbar row.
   if (ctx.capabilities.presentation === "refreshed") c.toolbar.insertBefore(statusBar, c.button);
   else bottom.append(statusBar);
@@ -396,6 +444,7 @@ function chatShell(
   if (typeof draft === "string") c.setDraft(draft); // Verbatim restore, before user interaction
   if (carried !== null) c.restore(carried, draft ?? "");
   ctx.composerUpdate();
+  ctx.updateContextNotice();
 }
   return { mount: chatShell };
 }

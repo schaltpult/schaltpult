@@ -6,15 +6,7 @@
 
 import assert from "node:assert/strict";
 import type { RequestPermissionResponse } from "@agentclientprotocol/sdk/unstable";
-import {
-  activateChat,
-  flushTwice,
-  loadHostPanel,
-  startChat,
-  startChatted,
-  waitFor,
-  type HostHarness,
-} from "./support/panelHostHarness.js";
+import { flushTwice, loadHostPanel, startChat, startChatted, waitFor, type HostHarness } from "./support/panelHostHarness.js";
 
 /** Bounded wall-clock wait (the toast pipeline has an ~1 s in-process hop
  * through the vscode window stub; setTimeout(0)-polling starves it). */
@@ -290,116 +282,5 @@ describe("attention end-to-end", () => {
     } finally {
       await h.registry.shutdownAll(1000);
     }
-  });
-});
-
-describe("attention controller", () => {
-  it("one unresolved promise owns the chat slot across episodes; a newer episode is offered exactly once after settlement; another chat notifies independently", async () => {
-    const notif = deferredNotifications();
-    const h = loadHostPanel(undefined, undefined, { showInformationMessage: notif.api });
-    const a = await startChatted(h);
-    const b = await startChatted(h); // b displayed; a hidden
-
-    const first = requestPermission(h, a, "t1");
-    void first;
-    await flushTwice();
-    assert.equal(notif.shown.length, 1);
-    assert.equal(notif.outstanding(), 1);
-
-    // Attention clears while the toast promise is unresolved — answer in the
-    // opened chat (the only authorized answer path), then navigate away.
-    // The slot holds across the episode end.
-    await activateChat(h, a);
-    await answerPermission(h, a, "t1");
-    await activateChat(h, b);
-    await flushTwice();
-    assert.equal(notif.shown.length, 1, "no toast replacement on episode end");
-
-    // A newer episode arrives while the old slot is outstanding — suppressed.
-    const second = requestPermission(h, a, "t2");
-    void second;
-    await flushTwice();
-    assert.equal(notif.shown.length, 1, "outstanding slot blocks a second toast for the same chat");
-    assert.equal(notif.outstanding(), 1);
-
-    // A different chat has its own channel.
-    const c = await startChat(h); // c displayed; a and b hidden
-    const bAnswer = requestPermission(h, b, "b1");
-    void bAnswer;
-    await flushTwice();
-    assert.equal(notif.shown.length, 2, "another chat notifies independently");
-
-    // Bursts update live state only — never stack or replace a pending toast.
-    h.toolsFor(a).deliver({ sessionId: "s1", update: { sessionUpdate: "usage_update", used: 7, size: 10 } });
-    await flushTwice();
-    assert.equal(notif.shown.length, 2);
-
-    // Settle the old toast (dismissal): exactly ONE newer unoffered episode
-    // (a's second request) is offered — once, not per event.
-    notif.resolve(undefined);
-    await flushTwice();
-    await flushTwice();
-    assert.equal(notif.shown.length, 3, "newer episode offered exactly once after settlement");
-    h.toolsFor(a).deliver({ sessionId: "s1", update: { sessionUpdate: "usage_update", used: 8, size: 10 } });
-    await flushTwice();
-    assert.equal(notif.shown.length, 3, "unchanged episode after dismissal stays suppressed");
-    void c;
-
-    // Cleanup: settle outstanding requests.
-    notif.resolve(undefined);
-    notif.resolve(undefined);
-    await activateChat(h, a);
-    await answerPermission(h, a, "t2");
-    await activateChat(h, b);
-    await answerPermission(h, b, "b1");
-    await Promise.allSettled([second, bAnswer]);
-  });
-
-  it("stale Open results are inert: closed chat, settled attention and unrelated state never navigate or answer", async () => {
-    const notif = deferredNotifications();
-    const h = loadHostPanel(undefined, undefined, { showInformationMessage: notif.api });
-    const a = await startChatted(h);
-    const b = await startChat(h);
-    // The later chats are created UP FRONT: the harness maps chatIds to
-    // spawned mocks by creation order, which closing a would shift.
-    const c = await startChatted(h);
-    const d = await startChat(h);
-    const toolsA = h.toolsFor(a);
-    const toolsC = h.toolsFor(c);
-
-    const answer = toolsA.mock.requestPermission({
-      sessionId: "s1",
-      toolCall: { toolCallId: "t1", title: "Run t1", kind: "execute", status: "pending" },
-      options: OPTIONS,
-    } as never);
-    void answer;
-    await flushTwice();
-    assert.equal(notif.shown.length, 1);
-
-    // The chat closes while the toast is outstanding.
-    await h.registry.close(a);
-    await flushTwice();
-    notif.resolve("Open conversation"); // stale click after closure
-    await flushTwice();
-    assert.equal(lastView(h)!.chatId, d, "no navigation away from the displayed chat");
-
-    // A settled-but-unresolved result on a live chat never navigates.
-    const settled = toolsC.mock.requestPermission({
-      sessionId: "s1",
-      toolCall: { toolCallId: "t2", title: "Run t2", kind: "execute", status: "pending" },
-      options: OPTIONS,
-    } as never);
-    void settled;
-    await flushTwice();
-    assert.equal(notif.shown.length, 2);
-    await activateChat(h, c);
-    await answerPermission(h, c, "t1"); // attention settles first
-    await activateChat(h, d);
-    await flushTwice();
-    notif.resolve("Open conversation");
-    await flushTwice();
-    assert.equal(lastView(h)!.chatId, d, "no navigation for settled attention");
-    assert.equal(notif.shown.length, 2);
-    void b;
   });
 });

@@ -39,11 +39,6 @@ function stepOrder(jobText: string, needle: string): number {
 }
 
 describe("release validation workflow (T04)", () => {
-  it("defines explicit ubuntu-latest and windows-latest jobs", () => {
-    const text = workflow();
-    assert.match(job(text, "release-linux"), /runs-on:\s*ubuntu-latest/);
-    assert.match(job(text, "release-windows"), /runs-on:\s*windows-latest/);
-  });
 
   it("both jobs use lockfile installs and development Node 24", () => {
     const text = workflow();

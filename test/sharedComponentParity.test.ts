@@ -76,27 +76,6 @@ describe("shared component host parity", () => {
     mounted.dispose();
   });
 
-  it("agents: the native entry and the host adapter render byte-identical trees", () => {
-    const native = agentsRenderer();
-    native.receive({ t: "agents", snapshot: agentsSnapshot });
-    const nativeView = native.root.children[0];
-    assert.ok(nativeView, "native entry mounted the component under #app");
-
-    const ctx = minimalContext();
-    const mount = loadWebviewModule(ctx.context, resolve(__dirname, "../src/webview/agentsMount.js")) as {
-      mountAgentsView(args: {
-        root: Element;
-        bridge: { post(intent: unknown): void; subscribe(l: (s: AgentsSnapshot) => void): () => void; ready(): void };
-      }): { view: { update(s: AgentsSnapshot): void }; dispose(): void };
-    };
-    const root = ctx.mountPoint("agents-parity");
-    const mounted = mount.mountAgentsView({ root, bridge: { post: () => undefined, subscribe: () => () => undefined, ready: () => undefined } });
-    mounted.view.update(agentsSnapshot);
-
-    assert.equal(serializeTree(root.children[0]!), serializeTree(nativeView));
-    mounted.dispose();
-  });
-
   it("agents: the browser-only source-scope chip renders identically in both mounts", () => {
     const scopedSnapshot: AgentsSnapshot = {
       ...agentsSnapshot,

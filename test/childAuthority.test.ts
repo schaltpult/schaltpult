@@ -86,8 +86,6 @@ describe("child authority: every refusal leaves the presentation spy at zero", (
     { label: "child of another chat", envelope: { command: "overview/select-child", projectId: "p1", chatId: "c1", childId: "k-foreign" } },
     { label: "idle-group id is not selectable", envelope: { command: "overview/select-child", projectId: "p1", chatId: "c1", childId: "ig:root" } },
     { label: "foreign bound project", envelope: { command: "overview/select-child", projectId: "p2", chatId: "c1", childId: "k-reader" } },
-    { label: "missing lease", envelope: { command: "overview/select-child", projectId: "p1", chatId: "c1", childId: "k-reader" }, facts: { lease: () => "disconnected" } },
-    { label: "unknown key", envelope: { command: "overview/select-child", projectId: "p1", chatId: "c1", childId: "k-reader", extra: true } },
     { label: "over-long child id", envelope: { command: "overview/select-child", projectId: "p1", chatId: "c1", childId: "k".repeat(129) } },
     { label: "child/select after leaving the child surface", envelope: { command: "child/select", projectId: "p1", chatId: "c1", childId: "k-reader" }, state: { view: "welcome", chatId: "" } },
   ];

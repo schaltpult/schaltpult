@@ -520,6 +520,9 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const permitted: readonly OverviewPermittedAction[] = card.permittedActions;
     const actions: { label: string; run(): void }[] = [];
     if (permitted.includes("rename")) actions.push({ label: "Rename conversation", run: () => startRename(chatId) });
+    if (permitted.includes("mark-unread") && !card.unread) {
+      actions.push({ label: "Mark as unread", run: () => intents.markUnread(chatId) });
+    }
     if (permitted.includes("pin")) {
       const pinned = card.pinned === true;
       actions.push({ label: pinned ? "Unpin conversation" : "Pin conversation to the top", run: () => intents.pin(chatId, !pinned) });

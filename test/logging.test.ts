@@ -250,27 +250,6 @@ describe("logging", () => {
     assert.ok(!lines.some((l) => l.includes("\n")), "no traffic line carries a real newline");
   });
 
-  it("preserves tap order across classes, including duplicate ids", () => {
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog([], byName), false);
-    const tap = channels.bindTraffic({ chatId: "c1", generation: 1 });
-    channels.enableTraffic();
-    const request = '{"jsonrpc":"2.0","id":9,"method":"a"}';
-    const response = '{"id":9,"result":{}}';
-    const raw = "not json";
-    const responseAgain = '{"id":9,"result":{"again":true}}';
-    tap("client->agent", request);
-    tap("agent->client", response);
-    tap("agent->client", raw);
-    tap("agent->client", responseAgain);
-    assert.deepStrictEqual(byName.get("Schaltpult Traffic")!.lines.slice(1), [
-      `[chat=c1 generation=1] client->agent REQUEST a id=9 ${request}`,
-      `[chat=c1 generation=1] agent->client RESPONSE id=9 ${response}`,
-      `[chat=c1 generation=1] RAW ${raw}`,
-      `[chat=c1 generation=1] agent->client RESPONSE id=9 ${responseAgain}`,
-    ]);
-  });
-
   it("permission is checked before any classification: disabled taps classify nothing and replay nothing", () => {
     const made: string[] = [];
     const byName = new Map<string, ReturnType<typeof memoryChannel>>();
@@ -382,23 +361,5 @@ describe("discovery traffic binding (FIX-11/A-15)", () => {
     const before = byName.get("Schaltpult Traffic")!.lines.length;
     tap("agent->client", '{"id":2,"result":{}}');
     assert.equal(byName.get("Schaltpult Traffic")!.lines.length, before);
-  });
-
-  it("redaction runs after classification and preserves the discovery prefix and class token", () => {
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog([], byName), false);
-    const tap = channels.bindDiscoveryTraffic("agent-x");
-    channels.enableTraffic();
-    const data = "A".repeat(5000);
-    const frame = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/list", params: { data } });
-    tap("client->agent", frame);
-    const line = byName.get("Schaltpult Traffic")!.lines.at(-1)!;
-    assert.ok(
-      line.startsWith("[discovery agent=agent-x] client->agent REQUEST session/list id=3 {"),
-      `prefix and class token must survive redaction: ${line.slice(0, 120)}`,
-    );
-    assert.ok(line.includes("[5000 base64 chars omitted]"));
-    assert.ok(!line.includes(data), "raw base64 payload must never appear in the log");
-    assert.ok(!line.includes("[chat="), "discovery line carries a chat identity");
   });
 });

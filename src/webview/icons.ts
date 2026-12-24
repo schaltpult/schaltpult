@@ -56,7 +56,8 @@ export const ICON_NAMES = [
   "wrap-text",
   "refresh-cw",
   "sliders-horizontal",
-  "external-link"
+  "external-link",
+  "clock"
 ] as const;
 
 export type IconName = (typeof ICON_NAMES)[number];
@@ -286,6 +287,10 @@ export const ICON_SHAPES: Record<IconName, readonly IconShape[]> = {
     ["path", { d: "M15 3h6v6" }],
     ["path", { d: "M10 14 21 3" }],
     ["path", { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" }],
+  ],
+  clock: [
+    ["circle", { cx: "12", cy: "12", r: "10" }],
+    ["path", { d: "M12 6v6l4 2" }],
   ],
 };
 

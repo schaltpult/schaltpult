@@ -122,6 +122,50 @@ describe("terminal client: chats", function () {
     assert.match(done, /still typing/);
   });
 
+  it("shows an always-allow rule in full before it saves, applies it, and removes it in the menu", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    const request = `rule-request ${JSON.stringify({ type: "command", command: "npm test", cwd: "/", toolCallId: "t" })}`;
+    say(terminal, request);
+    await terminal.waitForText("Always allow…");
+    await pastGuard();
+    await terminal.waitForText("Always allow…");
+    await terminal.click("Always allow…");
+    await terminal.waitForText("Always allow this?");
+    const shown = await terminal.waitForText("Save rule and allow");
+    assert.match(shown, /Command: npm test/);
+    assert.match(shown, /Runs in: \/\s/);
+    // The first choice is not the one that saves, and a quick Enter answers nothing.
+    assert.match(shown, /> Back/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Always allow this?");
+    await pastGuard();
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Always allow…");
+    await pastGuard();
+    await terminal.click("Always allow…");
+    await terminal.waitForText("Save rule and allow");
+    await pastGuard();
+    await terminal.click("Save rule and allow");
+    await terminal.waitForText("Rule answer: selected");
+    terminal.press(KEYS.escape);
+    say(terminal, request);
+    await terminal.waitForText(/Allowed by your rule: This exact command, command: npm/);
+    terminal.press(KEYS.f5);
+    await terminal.waitForText("Letters: filter");
+    terminal.type("Always allowed");
+    await terminal.waitForText("Filter: Always allowed");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Remove: This exact command");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Keep it");
+    await pastGuard();
+    await terminal.click("  Remove ");
+    await terminal.waitForText("The rule is removed.");
+    say(terminal, request);
+    await terminal.waitForText("The agent asks for permission");
+  });
+
   it("opens and closes the details of tools", async () => {
     const terminal = await open();
     await start(terminal, "Scripted");

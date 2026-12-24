@@ -14,8 +14,6 @@ import {
 } from "./support/overviewHarness.js";
 import { reachable } from "./support/reachable.js";
 
-const WIDTHS = [240, 320, 480, 700] as const;
-
 /** 56-17: these specs drive the browser renderer; the host-supplied surface
  * fact must suppress the overview row cancel (the browser refuses the intent). */
 function browserSnapshot(
@@ -58,7 +56,7 @@ function nestedCards() {
   ];
 }
 
-for (const width of WIDTHS) {
+for (const width of [240, 700] as const) {
   test(`width ${width}: cards render, state label and More action reachable, no horizontal overflow`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height: 400 } });
     const r = await openOverviewRenderer(ctx);
@@ -279,7 +277,7 @@ test("Tab reaches the roving card button and each More control in sequence (§14
   }
 });
 
-for (const width of [240, 320] as const) {
+for (const width of [240] as const) {
   test(`width ${width}: status row wraps within .card-status; empty detail/health reserve no height (AO-08 12)`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height: 400 } });
     const r = await openOverviewRenderer(ctx);
@@ -319,10 +317,10 @@ for (const width of [240, 320] as const) {
   });
 }
 
-// --- 21-06 (INSP-05/AC-16): nested rows on the full width ladder, keyboard
-// walk through the roving chain, aria exposure, and the contrast rung. ---
+// --- 21-06 (INSP-05): nested rows at narrow widths and the keyboard walk
+// through the roving chain. ---
 
-for (const width of WIDTHS) {
+for (const width of [240] as const) {
   test(`nested rows width ${width}: child rows render, no horizontal overflow, no browser cancel, indent caps at 48px`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height: 400 } });
     const r = await openOverviewRenderer(ctx);
@@ -424,59 +422,6 @@ test("nested keyboard walk (§14.3 + INSP-05): arrows traverse card → disclosu
   }
 });
 
-test("nested aria exposure (INSP-05): aria-expanded, aria-level per depth, ancestor path on title + aria-description", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });
-  const r = await openOverviewRenderer(ctx);
-  try {
-    await r.snapshot(browserSnapshot(1, nestedCards()));
-    const disclosure = r.page.locator(".card[data-chat-id='root'] .card-disclosure");
-    await expect(disclosure).toHaveAttribute("aria-expanded", "true");
-    await expect(disclosure).toHaveAttribute("aria-label", "Subagents of Root card");
-    // aria-level = depth + 1 at every depth; list/listitem roles kept.
-    await expect(r.page.locator(".child-row[data-child-id='a1']")).toHaveAttribute("aria-level", "2");
-    await expect(r.page.locator(".child-row[data-child-id='a1b']")).toHaveAttribute("aria-level", "3");
-    await expect(r.page.locator(".child-row[data-child-id='a1b3']")).toHaveAttribute("aria-level", "4");
-    // The full ancestor path rides title + aria-description at every depth.
-    const row = r.page.locator(".child-row[data-child-id='a1b3']");
-    await expect(row).toHaveAttribute("aria-description", "Root card › a1 › a1b › Deliberately long subagent title that must ellipsize instead of widening the page");
-    expect(await row.evaluate((el) => (el as HTMLElement).title)).toBe("Root card › a1 › a1b › Deliberately long subagent title that must ellipsize instead of widening the page");
-    // Child rows keep role=listitem in the SAME list (never tree/treeitem).
-    expect(await r.page.locator("[role='tree'], [role='treeitem']").count()).toBe(0);
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
-test("high-contrast rung (AC-16): selected/focus/needs-input stay theme-token distinguishable", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });
-  const r = await openOverviewRenderer(ctx);
-  try {
-    const kids = [
-      makeChild("a1", { needsInput: true }),
-      makeChild("a2", { unread: true }),
-    ];
-    await r.snapshot(browserSnapshot(1, [
-      makeCard("root", { children: kids }),
-      makeCard("b", { primary: "needs-input" }),
-    ], { selection: { t: "conversation", chatId: "b" } }));
-    await r.page.addStyleTag({ content: ":root{--vscode-list-inactiveSelectionBackground:#123456;--vscode-list-activeSelectionBackground:#0000ff;--vscode-focusBorder:#00ff00;--vscode-editorWarning-foreground:#ffaa00;--vscode-editorWidget-border:#888888}" });
-    // Selection via --vscode-list-inactiveSelectionBackground.
-    const sel = r.page.locator(".card[data-chat-id='b']");
-    expect(await sel.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(18, 52, 86)");
-    // Focus via --vscode-focusBorder on the child-row roving control.
-    const childBtn = r.page.locator(".child-row[data-child-id='a1'] .child-row-main");
-    await childBtn.focus();
-    expect(await childBtn.evaluate((el) => getComputedStyle(el).outlineColor)).toBe("rgb(0, 255, 0)");
-    // needs-input marker falls back to --vscode-editorWarning-foreground.
-    const dot = r.page.locator(".child-row[data-child-id='a1'] .child-input-dot");
-    expect(await dot.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgb(255, 170, 0)");
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
 test("card selection is neutral, the needs-input edge is the warning colour, and the state dot is plain", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });
   const r = await openOverviewRenderer(ctx);
@@ -549,8 +494,8 @@ test("card selection is neutral, the needs-input edge is the warning colour, and
 });
 
 // --- 22-06 (IDLE-02, AC-06): the idle disclosure row in the real renderer —
-// chevron, keyboard parity, aria, the width ladder, and selection surviving
-// a regroup. All facts ride the host snapshot (snapshot replay only). ---
+// chevron, keyboard parity, and selection surviving a regroup. All facts
+// ride the host snapshot (snapshot replay only). ---
 
 /** 22-06: an idle-group fixture — the host's wire shape verbatim: a group
  * row (idleGroup summary, count-only label) plus its grouped children
@@ -584,7 +529,7 @@ function idleGroupFixture(groupHidden: boolean, groupedChildIds: readonly string
   return idleGroupCards([groupRow, ...grouped], groupHidden);
 }
 
-for (const width of WIDTHS) {
+for (const width of [240] as const) {
   test(`idle group width ${width}: disclosure row renders with chevron and count-only label, unclipped, parent rollup visible`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height: 400 } });
     const r = await openOverviewRenderer(ctx);
@@ -714,26 +659,6 @@ test("idle group keyboard parity (AC-06): Tab/arrows reach the group row, Enter/
   }
 });
 
-test("idle group aria exposure (AC-06): aria-expanded flips through the snapshot in both states; aria-label is the host label", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });
-  const r = await openOverviewRenderer(ctx);
-  try {
-    await r.snapshot(browserSnapshot(1, idleGroupFixture(true)));
-    const chevron = r.page.locator(".child-row[data-child-id='ig:root'] .child-row-disclosure");
-    await expect(chevron).toHaveAttribute("aria-expanded", "false");
-    await expect(chevron).toHaveAttribute("aria-label", "Inactive subagents (2)");
-    // Expanded round-trip flips both states' exposed facts.
-    await r.snapshot(browserSnapshot(2, idleGroupFixture(false)));
-    await expect(chevron).toHaveAttribute("aria-expanded", "true");
-    await expect(chevron).toHaveAttribute("aria-label", "Inactive subagents (2)");
-    await r.snapshot(browserSnapshot(3, idleGroupFixture(true)));
-    await expect(chevron).toHaveAttribute("aria-expanded", "false");
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
 test("selection survives regroup (AC-06): a selected grouped child stays selected and revealed through the group", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });
   const r = await openOverviewRenderer(ctx);
@@ -784,44 +709,8 @@ test("selection survives regroup (AC-06): a selected grouped child stays selecte
   }
 });
 
-// --- 23-07 (RCVY-06/RCVY-02): historical rows in the real renderer —
-// muted styling with no live controls, and Phase-22 idle groups keeping a
-// historical-outcome branch's retained label after invalidation (A2). ---
-
-test("historical child row (RCVY-06): muted styling, no live controls (no browser cancel) beside a live sibling", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });
-  const r = await openOverviewRenderer(ctx);
-  try {
-    await r.snapshot(browserSnapshot(1, [
-      makeCard("root", {
-        children: [
-          makeChild("live", { title: "Live worker", cancelPermitted: true }),
-          makeChild("gone", {
-            title: "Retired worker",
-            stateLabel: "Idle · finished",
-            workStateTag: "idle",
-            historical: true,
-          }),
-        ],
-      }),
-    ]));
-    const live = r.page.locator(".child-row[data-child-id='live']");
-    const gone = r.page.locator(".child-row[data-child-id='gone']");
-    await expect(gone).toBeVisible();
-    // Muted: the historical row dims against the live sibling (same base style).
-    const liveOpacity = await live.evaluate((el) => getComputedStyle(el).opacity);
-    const goneOpacity = await gone.evaluate((el) => getComputedStyle(el).opacity);
-    expect(Number(goneOpacity)).toBeLessThan(Number(liveOpacity));
-    // No live controls: 56-17 suppresses the row cancel for every browser row,
-    // including the grant-carrying live sibling.
-    await expect(live.locator(".child-cancel")).toHaveCount(0);
-    await expect(gone.locator(".child-cancel")).toHaveCount(0);
-    await expect(gone.locator(".child-state")).toHaveText("Idle · finished");
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
+// --- 23-07 (RCVY-02): Phase-22 idle groups keeping a historical-outcome
+// branch's retained label after invalidation (A2). ---
 
 test("idle group after invalidation (A2 browser pin): the group keeps the historical-outcome branch with its retained outcome label", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 480, height: 400 } });

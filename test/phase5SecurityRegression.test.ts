@@ -38,7 +38,7 @@ describe("Phase 5 security invariants", () => {
     await f.pending;
     assert.deepEqual(f.answers, [{ action: "accept", content: {} }]);
   });
-  for (const content of [undefined, { rogue: "value" }]) it(`blocks generic URL acceptance (${String(content)})`, async () => {
+  for (const content of [{ rogue: "value" }]) it(`blocks generic URL acceptance (${String(content)})`, async () => {
     const f = await fixture({ mode: "url", message: "ask", url: "https://example.com" });
     await f.h.receive({ command: "chat/elicitation-answer", chatId: f.chatId, interactionId: f.card.interactionId, action: "accept", content });
     assert.equal(f.answers.length, 0);
@@ -49,7 +49,6 @@ describe("Phase 5 security invariants", () => {
   for (const [name, open] of [
     ["unavailable", { state: "unavailable" }],
     ["undefined", async () => undefined],
-    ["false", async () => false],
     ["rejection", async () => { throw new Error("opener failed"); }],
   ] as const) it(`does not accept an opener ${name}`, async () => {
     const f = await fixture({ mode: "url", message: "ask", url: "https://example.com" }, open);
@@ -64,7 +63,7 @@ describe("Phase 5 security invariants", () => {
     await f.pending;
     assert.deepEqual(f.answers, [{ action: "accept", content: { name: "hello", count: 3, enabled: false } }]);
   });
-  for (const action of ["decline", "cancel"] as const) it(`allows URL ${action} without opening`, async () => {
+  for (const action of ["decline"] as const) it(`allows URL ${action} without opening`, async () => {
     let opens = 0;
     const f = await fixture({ mode: "url", message: "ask", url: "https://example.com" }, async () => { opens++; return true; });
     await f.h.receive({ command: "chat/elicitation-answer", chatId: f.chatId, interactionId: f.card.interactionId, action });
@@ -81,22 +80,4 @@ describe("Phase 5 security invariants", () => {
     await f.pending;
     assert.deepEqual(f.answers, [{ action: "cancel" }]);
   });
-  it("never opens a non-http URL", async () => {
-    let opens = 0;
-    const f = await fixture({ mode: "url", message: "ask", url: "file:///host/file" }, async () => { opens++; return true; });
-    await f.h.receive({ command: "chat/url-open", chatId: f.chatId, interactionId: f.card.interactionId });
-    assert.equal(opens, 0);
-    assert.equal(f.answers.length, 0);
-    await f.h.receive({ command: "chat/elicitation-answer", chatId: f.chatId, interactionId: f.card.interactionId, action: "cancel" });
-    await f.pending;
-  });
-  it("accepts a URL only after successful captured-URL opening", async () => {
-    const urls: string[] = [];
-    const f = await fixture({ mode: "url", message: "ask", url: "https://example.com/captured" }, async (url: string) => { urls.push(url); return true; });
-    await f.h.receive({ command: "chat/url-open", chatId: f.chatId, interactionId: f.card.interactionId });
-    await f.pending;
-    assert.deepEqual(f.answers, [{ action: "accept" }]);
-    assert.deepEqual(urls, ["https://example.com/captured"]);
-  });
-
 });

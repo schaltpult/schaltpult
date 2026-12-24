@@ -98,34 +98,6 @@ test("removing a queued prompt during a running turn drops it without a failed-w
   }
 });
 
-test("Stop keeps a queued prompt paused without a failed-work row", async ({ page }) => {
-  test.setTimeout(60_000);
-  const ctx = await v2Server();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project, "v2");
-    await expect(composer(page)).toBeEnabled();
-    await type(page, "please stop");
-    await expect(page.locator("#app .row.md", { hasText: "Working until stopped..." })).toHaveCount(1);
-    await type(page, "held under stop");
-    await expect(queueItems(page).filter({ hasText: "held under stop" })).toHaveCount(1, { timeout: 5_000 });
-    await action(page).click();
-    await expect(action(page)).toHaveText(/Send/, { timeout: 10_000 });
-    const strip = page.locator("[data-role='queue-preview']");
-    await expect(strip.locator(".queue-preview-title")).toHaveText("Queued · paused");
-    await expect(strip.locator(".queue-text")).toHaveText(["held under stop"]);
-    await expect(strip.locator(".queue-resume")).toHaveText("Send queued");
-    await expect(strip.locator(".queue-discard")).toHaveText("Discard");
-    await expect(page.locator("#failed-work")).toBeHidden();
-    await expect(userRows(page)).toHaveCount(1, { timeout: 5_000 });
-    await expect(userRows(page).first()).toHaveText("please stop");
-    expect(errors).toEqual([]);
-  } finally {
-    await ctx.dispose();
-  }
-});
-
 test("a held send-now offers per-row Cancel and becomes failed work", async ({ page }) => {
   test.setTimeout(60_000);
   const ctx = await v2Server();

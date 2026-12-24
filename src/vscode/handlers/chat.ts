@@ -12,8 +12,10 @@ import type { MessageCenter } from "../../messages/messageCenter.js";
 import type { PanelDeps } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
-import { answerElicitation, answerPermission, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
+import { answerElicitation, answerPermission, saveAnsweredRule, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, sendScheduledPrompt, updateScheduledPrompt, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
 import { clearFavoriteFailure, clearFieldFailures, clearOptionFailure, favoriteFailure } from "../../messages/optionFailures.js";
+import { savedPromptsAnswer, type SavedPromptsRequest } from "../../chat/savedPrompts.js";
+import { chatFilesFrame } from "../../files/chatFiles.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 
 export type ChatHandlerCtx = {
@@ -40,7 +42,18 @@ export type ChatHandlerCtx = {
 };
 
 export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof CHAT_COMMANDS> {
+  async function answerSavedPrompts(intent: SavedPromptsRequest & { chatId: string }): Promise<void> {
+    const store = ctx.deps.savedPrompts;
+    if (store !== undefined) ctx.post({ t: "saved-prompts", chatId: intent.chatId, ...await savedPromptsAnswer(store, intent) });
+  }
   return {
+      "chat/list-files": async (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry !== undefined) ctx.post(await chatFilesFrame(intent.chatId, entry.cwd, intent.path));
+      },
+      "chat/saved-prompts": answerSavedPrompts,
+      "chat/saved-prompt-set": answerSavedPrompts,
+      "chat/saved-prompt-remove": answerSavedPrompts,
       "chat/cancel-turn": async (intent) => {
         // Only a captured identity may cancel — the renderer
         // captured it at action construction; no unguarded path remains.
@@ -114,6 +127,14 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
         resumeQueuedPrompts(entry.chat); // clears a Stop pause; idle head drains immediately
         return;
       },
+      "chat/queue-update": (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry && !updateScheduledPrompt(entry.chat, intent).acted) ctx.deps.log.warn("panel: chat/queue-update for an unknown scheduled message");
+      },
+      "chat/queue-send": (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry && !sendScheduledPrompt(entry.chat, intent.id).acted) ctx.deps.log.warn("panel: chat/queue-send for an unknown scheduled message");
+      },
       "chat/queue-show": (intent) => {
         // Strict registry resolve; the answer is connection-scoped and
         // always sent (present/absent) so the renderer never waits forever.
@@ -181,13 +202,17 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
         ctx.deps.revealPanel?.();
         return;
       },
-      "chat/permission-answer": (intent) => {
+      "chat/permission-answer": async (intent) => {
         // Resolve strictly by the validated chatId; the tracker is
         // exactly-once, so a raced/duplicate intent settles at most once.
         const live = ctx.deps.registry.get(intent.chatId)?.chat;
         if (!live) return;
         const answered = answerPermission(live, intent, ctx.answerOwner());
-        if (!answered.settled) ctx.deps.log.warn(`panel: permission answer ignored — interaction ${intent.interactionId} is not pending`);
+        if (!answered.settled) ctx.deps.log.warn(`panel: permission answer ignored — interaction ${intent.interactionId} (${answered.reason})`);
+        else if (answered.rule !== undefined) {
+          const notice = await saveAnsweredRule(ctx.deps.savePermissionRule, answered.rule, intent.chatId);
+          if (notice !== undefined) ctx.post(notice);
+        }
         return;
       },
       "chat/elicitation-answer": (intent) => {

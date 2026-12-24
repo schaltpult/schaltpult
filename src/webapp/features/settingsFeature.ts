@@ -11,6 +11,7 @@ import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { SETTINGS_KEYS, isSettingsKey, settingAllowsScope, type SettingsKey } from "../../domain/settingsCatalog.js";
 import { DEFAULT_LOG_LEVEL, LOG_LEVELS, type LogLevel } from "../../util/log.js";
 import { MAX_INACTIVITY_WARNING_SECONDS } from "../../host/turnWatchdog.js";
+import { createPermissionRulesList } from "./permissionRulesList.js";
 import { icon } from "../../webview/icons.js";
 
 /** How long the inline "Saved · Undo" status stays at a row's end. */
@@ -86,6 +87,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     busySendMode: "Whether a message sent while the agent works is queued or sent immediately.",
     inactivityWarningSeconds: "Seconds without agent activity before a warning; 0 disables the warning.",
     promptHistory: "Whether sent messages are saved on the server for “Search earlier messages”. Off also removes the saved ones.",
+    keepUnsent: "Whether drafts and queued messages are saved on the server, so that they are still there after a restart. Off also removes the saved ones.",
     logLevel: "Least severe level written to the server log — not the diagnostics drawer.",
   };
 
@@ -260,7 +262,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     "Logging",
   );
 
-  settingsList.append(settingsPermissions, settingsConversation, settingsLogging);
+  const permissionRules = createPermissionRulesList(ctx.postToHost);
+  const readPermissionRules = (): void => {
+    const { selection } = ctx.session;
+    permissionRules.read(selection.kind === "present" ? selection.projectId : undefined);
+  };
+  settingsList.append(settingsPermissions, permissionRules.element, settingsConversation, settingsLogging);
 
   // The destructive item sits at the bottom, visually separated; it only opens the dialog.
   const settingsReset = document.createElement("div");
@@ -334,6 +341,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     if (key === "busySendMode") return "Send while busy";
     if (key === "inactivityWarningSeconds") return "Inactivity warning";
     if (key === "promptHistory") return "Saved messages";
+    if (key === "keepUnsent") return "Unsent messages";
     return "Log level";
   }
 
@@ -344,7 +352,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   function formatSettingsValue(key: SettingsKey, value: SettingsValue): string {
     if (key === "autoApprovePermissions") return value === "allowAll" ? "Allow all" : "Ask";
     if (key === "busySendMode") return value === "sendNow" ? "Send now" : "Queue";
-    if (key === "promptHistory") return value === "off" ? "Off" : "Save";
+    if (key === "promptHistory" || key === "keepUnsent") return value === "off" ? "Off" : "Save";
     if (key === "logLevel") return isLogLevel(value) ? LOG_LEVEL_LABELS[value] : String(value);
     if (value === 0) return "0 seconds (disabled)";
     return typeof value === "number" ? `${value} seconds` : "300 seconds";
@@ -371,7 +379,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   function shippedDefaultLayer(key: SettingsKey): SettingsLayerFacts {
     return {
-      value: key === "autoApprovePermissions" ? "ask" : key === "busySendMode" ? "queue" : key === "inactivityWarningSeconds" ? 300 : key === "promptHistory" ? "save" : DEFAULT_LOG_LEVEL,
+      value: key === "autoApprovePermissions" ? "ask" : key === "busySendMode" ? "queue" : key === "inactivityWarningSeconds" ? 300 : key === "promptHistory" || key === "keepUnsent" ? "save" : DEFAULT_LOG_LEVEL,
       revision: "",
     };
   }
@@ -542,7 +550,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       valueInput = makeSelect([["ask", "Ask"], ["allowAll", "Allow all"]], draft?.value === "allowAll" ? "allowAll" : "ask");
     } else if (key === "busySendMode") {
       valueInput = makeSelect([["queue", "Queue"], ["sendNow", "Send now"]], draft?.value === "sendNow" ? "sendNow" : "queue");
-    } else if (key === "promptHistory") {
+    } else if (key === "promptHistory" || key === "keepUnsent") {
       valueInput = makeSelect([["save", "Save"], ["off", "Off"]], draft?.value === "off" ? "off" : "save");
     } else if (key === "logLevel") {
       valueInput = makeSelect(
@@ -727,6 +735,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     settingsPermissionsList.append(buildSettingsRow("autoApprovePermissions", facts));
     settingsConversationList.append(buildSettingsRow("busySendMode", facts), buildSettingsRow("inactivityWarningSeconds", facts));
     if (facts.settings.promptHistory !== undefined) settingsConversationList.append(buildSettingsRow("promptHistory", facts));
+    if (facts.settings.keepUnsent !== undefined) settingsConversationList.append(buildSettingsRow("keepUnsent", facts));
     if (logLevelFacts !== undefined) settingsLoggingList.append(buildSettingsRow("logLevel", facts));
     restoreSettingsFocus(focus);
   }
@@ -783,7 +792,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   function parseSettingDraft(key: SettingsKey, raw: string): { ok: true; value: SettingsValue } | { ok: false; message: string } {
     if (key === "inactivityWarningSeconds") return parseInactivityDraft(raw);
     if (key === "logLevel") return parseLogLevelDraft(raw);
-    if (key === "promptHistory") return { ok: true, value: raw === "off" ? "off" : "save" };
+    if (key === "promptHistory" || key === "keepUnsent") return { ok: true, value: raw === "off" ? "off" : "save" };
     if (key === "busySendMode") return { ok: true, value: raw === "sendNow" ? "sendNow" : "queue" };
     return { ok: true, value: raw === "allowAll" ? "allowAll" : "ask" };
   }
@@ -1008,6 +1017,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       if (dirtyChanged.length > 0) showSettingsChangedNotice(dirtyChanged);
       return;
     }],
+    ["permission-rules", (message) => permissionRules.receive(message)],
     ["settings/saved", (message) => {
       const key = typeof message.key === "string" && isSettingsKey(message.key) ? message.key : undefined;
       setSettingsStatus(key === undefined ? "Saved." : `Saved ${settingsKeyLabel(key)}.`, "saved");
@@ -1119,6 +1129,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     if (facts !== undefined) syncSettingsDrafts(facts);
     renderSettings();
     ctx.postToHost({ command: "settings/read" });
+    readPermissionRules();
   }
 
   /** The old closeShellDrawer settings branch. */
@@ -1132,6 +1143,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   function requestRead(): void {
     ctx.postToHost({ command: "settings/read" });
+    if (isOpen()) readPermissionRules();
   }
 
   function setAuthorized(authorized: boolean): void {
@@ -1179,7 +1191,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
     "early",
     handleSettingsMessage,
-    ["settings/management", "settings/effective", "settings/saved", "settings/removed", "settings/rejected"],
+    ["settings/management", "settings/effective", "settings/saved", "settings/removed", "settings/rejected", "permission-rules"],
   );
 
   return {

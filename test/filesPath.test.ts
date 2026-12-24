@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { isContained, validateRelPath } from "../src/server/filesPath.js";
+import { isContained, validateRelPath } from "../src/files/filesPath.js";
 
 describe("filesPath.validateRelPath", () => {
   it("accepts the project root and normal relative segments", () => {

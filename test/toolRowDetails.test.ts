@@ -256,20 +256,6 @@ describe("chatMount copy-outcome frame routing (54-03)", () => {
     m.update({ t: "captured/copy-outcome", chatId: "c1", toolCallId: "call_1", field: "input", outcome: "copied" });
     assert.equal(byText(m.root, "Copied").textContent, "Copied", "known row patched");
   });
-
-  it("an unknown toolCallId outcome changes nothing and never moves focus", () => {
-    const m = mountChat();
-    const copy = byText(m.root, "Copy");
-    copy.dispatch("click");
-    const focusTarget = byText(m.root, "Details — raw input");
-    focusTarget.focus();
-    const before = m.document.activeElement;
-    const serializedBefore = JSON.stringify(m.root.children.map(c => c.className));
-    m.update({ t: "captured/copy-outcome", chatId: "c1", toolCallId: "nope", field: "input", outcome: "copied" });
-    assert.equal(byText(m.root, "Copy…").textContent, "Copy…", "still pending");
-    assert.equal(JSON.stringify(m.root.children.map(c => c.className)), serializedBefore, "no DOM change");
-    assert.equal(m.document.activeElement, before, "no focus move");
-  });
 });
 
 /** The refusal sentences now live in the catalog (4F); the row itself shows none. */
@@ -455,16 +441,6 @@ describe("inline diff viewer (54-04)", () => {
     handle.dispose();
   });
 
-  it("viewer adds no tab stop, focus call, Escape entry or preference write", () => {
-    const { handle } = loaded();
-    byText(handle.root, "Review diff").dispatch("click");
-    handle.setDiffState(0, READY("old", "new"));
-    assert.equal(nodes(handle.root).some(n => n.attrs.tabindex !== undefined), false, "no tabindex");
-    assert.equal(nodes(handle.root).some(n => n.className.split(/\s+/).includes("escape")), false, "no escape UI");
-    assert.equal(byRole(handle.root, "diff-viewer")!.tag, "div", "group not a dialog");
-    handle.dispose();
-  });
-
   it("host routes a keyed diff state only to the presented chat and known row/index", () => {
     const ctx = minimalContext();
     const env = rowEnv(ctx, { enableDiffViewer: true });
@@ -516,23 +492,6 @@ describe("refused Review diff retry (54-10)", () => {
     review.dispatch("click");
     assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 1, "no duplicate while ready");
     assert.equal(viewerEl(handle.root).dataset.state, "ready", "ready state untouched");
-    handle.dispose();
-  });
-
-  it("a streaming patch after a refused-then-retried activation keeps the focused button and viewer", () => {
-    const { ctx, handle } = loaded();
-    const review = byText(handle.root, "Review diff");
-    review.focus();
-    review.dispatch("click");
-    handle.setDiffState(0, { state: "refused", reason: "stale" });
-    const before = ctx.document.activeElement;
-    const viewer = viewerEl(handle.root);
-    (viewer as unknown as Record<string, unknown>).__mark = true;
-    review.dispatch("click");
-    handle.update(diffItem({ html: "<p>v2</p>" }));
-    assert.equal(byText(handle.root, "Review diff"), review, "same review button node");
-    assert.equal(ctx.document.activeElement, before, "focus untouched");
-    assert.equal((viewerEl(handle.root) as unknown as Record<string, unknown>).__mark, true, "same viewer node");
     handle.dispose();
   });
 

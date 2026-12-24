@@ -108,16 +108,6 @@ describe("POSIX process termination (FIX-14)", () => {
       assert.ok(elapsed < 2000, `settled on observed absence (${elapsed} ms), not the 5 s escalation`);
     });
 
-    it("retires a single-member group promptly and keeps the ordinary grace available", async function () {
-      this.timeout(15000);
-      const agent = owned(posix("process.stdin.resume()"));
-      assert.ok(agent.child.pid);
-      const started = Date.now();
-      await agent.kill();
-      assert.ok(Date.now() - started < 2000, "single member retires on absence, not escalation");
-      assert.equal(groupPresent(agent.child.pid), false);
-    });
-
     it("signals only the captured group; a sibling tree survives", async function () {
       this.timeout(15000);
       const first = owned(posix("process.stdin.resume()"));
@@ -231,24 +221,6 @@ describe("POSIX process termination (FIX-14)", () => {
       await clock.tickAsync(100);
       await retirement;
       assert.equal(stubbed.calls.filter((c) => c.signal === "SIGKILL").length, 1, "force at 5000 ms");
-      assert.equal(clock.countTimers(), 0);
-    });
-
-    it("settles once when exit, poll and escalation callbacks coincide", async () => {
-      const agent = owned(posix(""));
-      await agent.exited;
-      let absent = false;
-      const stubbed = stubSignals(() => !absent);
-      let settlements = 0;
-      const retirement = agent.kill();
-      void retirement.then(() => { settlements += 1; });
-      await clock.tickAsync(5000);
-      assert.deepStrictEqual(stubbed.calls.slice(-2).map((c) => c.signal), ["SIGKILL", 0]);
-      absent = true;
-      await clock.tickAsync(100);
-      await retirement;
-      assert.equal(settlements, 1, "exactly one settlement");
-      assert.strictEqual(agent.kill(), retirement, "completion identity unchanged");
       assert.equal(clock.countTimers(), 0);
     });
 

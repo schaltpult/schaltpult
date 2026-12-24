@@ -9,11 +9,15 @@ import { type toSettingsProjection } from "../settings.js";
 import type { SettingsMutationResult } from "../settingsStore.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 
+import type { PermissionRules } from "../../chat/permissionRules.js";
+import type { PermissionRulesAnswer } from "../../wire/protocol.js";
 import type { Log } from "../../util/log.js";
 export const SETTINGS_COMMANDS = [
   "settings/read",
   "settings/save",
   "settings/remove",
+  "settings/permission-rules",
+  "settings/permission-rule-remove",
 ] as const;
 
 export type SettingsCommand = (typeof SETTINGS_COMMANDS)[number];
@@ -23,6 +27,7 @@ type SettingsAuthorized = Extract<AuthorizedCommand, { command: SettingsCommand 
  * variables are functions, so the call site reads the live value. */
 export type SettingsHandlersCtx = {
   readonly deps: {
+    readonly permissionRules?: PermissionRules;
     readonly settings?: {
       save(request: {
         projectId: string;
@@ -104,6 +109,16 @@ export function createSettingsHandlers(ctx: SettingsHandlersCtx): SettingsHandle
           revision: projection.revision,
           settings: projection.settings,
         });
+        return;
+      }
+      case "settings/permission-rules":
+      case "settings/permission-rule-remove": {
+        const { projectId } = authorized.target;
+        const rules = ctx.deps.permissionRules;
+        if (rules === undefined || projectId === null) { ctx.log.warn(`channel: ${authorized.command} — no permission rules here`); return; }
+        const answer = (rulesAnswer: PermissionRulesAnswer): void => ctx.send({ t: "permission-rules", projectId, ...rulesAnswer });
+        if (authorized.command === "settings/permission-rules") answer(rules.list(projectId));
+        else ctx.runSafely(authorized.command, rules.remove(projectId, authorized.payload.id).then(answer));
         return;
       }
       case "settings/save": {

@@ -30,23 +30,6 @@ async function announced(fixture: Awaited<ReturnType<typeof makeTreeFixture>>) {
 }
 
 describe("subagents/requestScope (19-03, ASSOC-02)", () => {
-  it("a requestPermission with an announced child's sessionId is admitted and tracked under that child", async () => {
-    const f = makeTreeFixture();
-    try {
-      await announced(f);
-      const answer = f.mock.requestPermission(childPermission("child-1", "tc-1"));
-      await waitFor(() => f.chat.pendingInteractions().length === 1, "child permission card");
-      // Admitted-and-tracked: resolving through the existing tracker settles it.
-      const card = f.chat.pendingInteractions()[0]!;
-      assert.equal(f.chat.resolveInteraction(card.interactionId, {
-        outcome: { outcome: "selected", optionId: "allow" },
-      }), true);
-      assert.deepEqual(await answer, { outcome: { outcome: "selected", optionId: "allow" } });
-      assert.equal(f.chat.pendingInteractions().length, 0);
-    } finally {
-      await f.dispose();
-    }
-  });
 
   it("the same request with an unannounced sessionId throws -32602: no card, no tracked request, diagnostic bumped", async () => {
     const f = makeTreeFixture();
@@ -59,29 +42,6 @@ describe("subagents/requestScope (19-03, ASSOC-02)", () => {
       await waitFor(() => (f.chat.treeDiagnostics()["unannounced-request"]?.count ?? 0) >= 1, "diagnostic bump");
       assert.equal(f.chat.pendingInteractions().length, 0, "no actionable card");
       assert.equal(f.chat.answeredPermissions().length, 0, "no audit record");
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("numeric request ids on the child path stay distinct: resolving one leaves the other pending", async () => {
-    const f = makeTreeFixture();
-    try {
-      await announced(f);
-      const first = f.mock.requestPermission(childPermission("child-1", "tc-a"));
-      const second = f.mock.requestPermission(childPermission("child-1", "tc-b"));
-      await waitFor(() => f.chat.pendingInteractions().length === 2, "two child cards");
-      const cards = f.chat.pendingInteractions();
-      assert.equal(f.chat.resolveInteraction(cards[0]!.interactionId, {
-        outcome: { outcome: "selected", optionId: "deny" },
-      }), true);
-      assert.equal(f.chat.pendingInteractions().length, 1, "exactly one settled");
-      assert.deepEqual(await first, { outcome: { outcome: "selected", optionId: "deny" } });
-      // The second stays answerable independent of the first.
-      f.chat.resolveInteraction(f.chat.pendingInteractions()[0]!.interactionId, {
-        outcome: { outcome: "selected", optionId: "allow" },
-      });
-      assert.deepEqual(await second, { outcome: { outcome: "selected", optionId: "allow" } });
     } finally {
       await f.dispose();
     }

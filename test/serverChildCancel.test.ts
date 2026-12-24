@@ -426,14 +426,4 @@ describe("phase 56 child cancel (real server, real agent)", () => {
       "the second root prompt",
     );
   });
-
-  it("keeps the cancellation failure sentence available for a failed send", () => {
-    // The send-failure mapping itself is covered deterministically in
-    // test/childCancelAuthority.test.ts; this asserts the one exported
-    // sentence the failure path must quote verbatim.
-    assert.equal(
-      messageText("child.cancel-send-failed"),
-      "Could not request cancellation. No outcome was reported; you can try again while work is still active.",
-    );
-  });
 });

@@ -4,7 +4,8 @@ import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import type { SubmissionMode } from "../wire/protocol.js";
 
-export type SubmissionRoute = "queue" | "send" | "next";
+/** `later`: the message has a time of its own. */
+export type SubmissionRoute = "queue" | "send" | "next" | "later";
 
 export type SubmissionRouteInput = {
   /** Host truth: an active turn, in-flight request, or waiting/next rows. */

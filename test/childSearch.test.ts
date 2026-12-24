@@ -43,11 +43,6 @@ describe("search: searchOverview root hits", () => {
     assert.deepEqual(searchOverview(cards, ""), []);
     assert.deepEqual(searchOverview(cards, "   "), []);
   });
-
-  it("returns no hits when nothing matches", () => {
-    const cards = [card({ chatId: "root-1", children: [childRow({ childId: "k1", title: "Reader" })] })];
-    assert.deepEqual(searchOverview(cards, "zzz"), []);
-  });
 });
 
 describe("search: searchOverview child hits", () => {

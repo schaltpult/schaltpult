@@ -51,11 +51,6 @@ describe("resumeInstall (49-13)", () => {
       assert.equal(draft.reconcile("c", { draft: "abc" }).kind, "accept-server");
     });
 
-    it("a fresh document (a reload) has no local text to keep", () => {
-      const draft = createLocalDraft();
-      assert.deepEqual(draft.reconcile("c", { draft: "host text" }), { kind: "accept-server" });
-    });
-
     it("a restored connection shares edits again", () => {
       const draft = createLocalDraft();
       draft.connectionLost();

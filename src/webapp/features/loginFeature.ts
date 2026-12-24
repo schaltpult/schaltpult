@@ -2,6 +2,7 @@
 // VS Code has no equivalent. Copy stays local to this feature (not a catalog entry).
 
 import type { ClientHttp } from "../../client/ports.js";
+import { brandLockup } from "../brand.js";
 import type { ShellController } from "../shell.js";
 
 const ERROR_INVALID = "Invalid username or password.";
@@ -29,6 +30,8 @@ export function createLoginFeature(ctx: LoginFeatureCtx): LoginFeature {
   form.dataset.role = "login-form";
   form.setAttribute("novalidate", "");
   form.setAttribute("autocomplete", "on");
+
+  const brand = brandLockup(48);
 
   const heading = document.createElement("h2");
   heading.id = "login-heading";
@@ -67,7 +70,7 @@ export function createLoginFeature(ctx: LoginFeatureCtx): LoginFeature {
   submit.dataset.role = "login-submit";
   submit.textContent = "Sign in";
 
-  form.append(heading, error, usernameLabel, username, passwordLabel, password, submit);
+  form.append(brand, heading, error, usernameLabel, username, passwordLabel, password, submit);
 
   /** Bumped on submit/open/close; a response from an older generation is
    * dropped instead of touching the form or entering the authorized boot. */

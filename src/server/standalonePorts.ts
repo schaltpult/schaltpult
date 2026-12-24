@@ -10,6 +10,8 @@ import { client } from "@agentclientprotocol/sdk/unstable";
 import { registerAgentRequestHandlers, type ClientProfile } from "../connection/connection.js";
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
 import { createV1Peer } from "../protocol/v1/peer.js";
+import type { PermissionRules } from "../chat/permissionRules.js";
+import { observePermissionRequests } from "../connection/rawPermissionRequests.js";
 import { connectV2Agent } from "../protocol/v2/connect.js";
 import { v2ClientProfile, type V2ClientProfile } from "../protocol/v2/initialize.js";
 import { protocolOf } from "../protocol/peer.js";
@@ -182,6 +184,8 @@ export function createStandalonePorts(deps: {
   /** The resolver-backed durable settings seam. Absent
    * only in hand-built ports that never construct chats with live policy. */
   settings?: { effective(projectId: string): EffectiveSettings };
+  /** The user's "always allow" rules; absent = always ask. */
+  permissionRules?: PermissionRules;
   /** Injected watchdog clock/timer (tests); production uses Date/setTimeout. */
   watchdogPorts?: () => WatchdogPorts;
   /** Durable session-fact sink (capabilities/options documents). */
@@ -298,13 +302,13 @@ export function createStandalonePorts(deps: {
               log: deps.log,
             });
           }
-          const stream = connectTransport(child, traffic.tapFor(projectId, {
+          const requests = observePermissionRequests(connectTransport(child, traffic.tapFor(projectId, {
             kind: "chat",
             chatId: identity.chatId,
             generation: identity.generation,
-          }));
-          const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: BROWSER_CLIENT_NAME }), hooks), hooks);
-          const conn = app.connect(stream);
+          })));
+          const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: BROWSER_CLIENT_NAME }), hooks), hooks, {}, requests.take);
+          const conn = app.connect(requests.stream);
           return {
             peer: createV1Peer(conn, profile, { clientVersion: deps.clientVersion }),
             close: error => conn.close(error),
@@ -354,6 +358,7 @@ export function createStandalonePorts(deps: {
         // Read at request time so a settings flip or a
         // chat toggle applies to the next request only; the layer rides along.
         autoApproveSetting: () => approvalSetting(projectId),
+        ...(deps.permissionRules === undefined ? {} : { permissionRules: deps.permissionRules.forChat(projectId, agentName) }),
         // The per-project, observe-only inactivity wiring.
         createWatchdog: inputs => inactivityFor(projectId).create(inputs),
         // Every session create/load/resume capture refreshes the cache.

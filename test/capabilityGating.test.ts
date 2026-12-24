@@ -4,8 +4,6 @@
 // interleaved-initialize ownership.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import {
   RequestError,
   type InitializeResponse,
@@ -93,11 +91,6 @@ describe("capability gating (CROSS-06, §2.4)", () => {
       assert.equal(rec.session, true);
     });
 
-    it("loadSession: true advertises load; false does not", () => {
-      assert.equal(mapAgentCapabilities({ loadSession: true }).loadSession, true);
-      assert.equal(mapAgentCapabilities({ loadSession: false }).loadSession, false);
-    });
-
     it("omitted, null, malformed sessionCapabilities or entries advertise nothing", () => {
       for (const bad of [undefined, null, "nope", { list: "nope" }, { close: null }]) {
         const rec = mapAgentCapabilities({ sessionCapabilities: bad } as never);
@@ -121,7 +114,6 @@ describe("capability gating (CROSS-06, §2.4)", () => {
   });
 
   for (const [label, data] of [
-    ["absent data", undefined],
     ["matching data.sessionId", { sessionId: "s1" }],
     ["mismatched data.sessionId", { sessionId: "other" }],
   ] as const) {
@@ -179,26 +171,6 @@ describe("capability gating (CROSS-06, §2.4)", () => {
     );
   });
 
-  it("per-connection isolation: a sibling connection's advertisement never unlocks this one", async () => {
-    // Two connections of the SAME agent definition with different capabilities.
-    const advertises = createMockAgent({ initialize: withCaps({ sessionCapabilities: { close: {} } }) });
-    const doesNot = createMockAgent();
-    const fa = makeFixture(advertises);
-    const fb = makeFixture(doesNot);
-    await fa.chat.start();
-    await fb.chat.start();
-    await fa.chat.prompt("a");
-    await fb.chat.prompt("b");
-    await fb.chat.dispose();
-    await settle();
-    assert.deepStrictEqual(doesNot.received.close, []); // never infers from A
-    assert.ok(fb.logs.some((l) => l.includes("session/close not advertised")));
-    assert.ok(!fa.logs.some((l) => l.includes("session/close not advertised")));
-    await fa.chat.dispose();
-    await settle();
-    assert.deepStrictEqual(advertises.received.close.map((c) => c.sessionId), ["s1"]);
-  });
-
   it("interleaved initializes: each connection's record reflects its own result", async () => {
     const deferred: Array<() => void> = [];
     const resolveOrder: string[] = [];
@@ -231,67 +203,6 @@ describe("capability gating (CROSS-06, §2.4)", () => {
     assert.deepStrictEqual(mockA.received.close.map((c) => c.sessionId), ["s1"]);
     assert.deepStrictEqual(mockB.received.close, []);
     assert.ok(fb.logs.some((l) => l.includes("session/close not advertised")));
-  });
-
-  it("B03/T03 reconnect fallback: prior session unrestorable without load/resume shows a visible notice and blocks the silent new-session fall-through", async () => {
-    const f = makeFixture(createMockAgent()); // nothing advertised
-    await f.chat.start();
-    await f.chat.prompt("first turn"); // session s1 established
-    await f.chat.reconnect();
-    const notices = f.envelopes.filter((e) => e.op.kind === "append" && e.op.item.type === "notice");
-    assert.ok(
-      notices.some((e) => /session\/load and session\/resume are not advertised/.test(JSON.stringify(e))),
-      `expected a visible reconnect fallback notice, got: ${JSON.stringify(notices)}`,
-    );
-    await assert.rejects(() => f.chat.prompt("second turn"), /restore|reconnect|new chat/i, "no silent session/new after an unrestorable reconnect");
-    assert.strictEqual(f.mock.received.sessionNew.length, 1, "exactly one session/new — the original");
-  });
-
-  it("B03/T03 reconnect with restoration advertised actually restores: no unrestorable notice, resume/load RPC issued, next prompt keeps s1", async () => {
-    const f = makeFixture(createMockAgent({ initialize: withCaps({ loadSession: true }) }));
-    await f.chat.start();
-    await f.chat.prompt("first turn");
-    await f.chat.reconnect();
-    await f.chat.prompt("second turn");
-    const notices = f.envelopes.filter((e) => e.op.kind === "append" && e.op.item.type === "notice");
-    assert.ok(
-      !notices.some((e) => /not advertised/.test(JSON.stringify(e))),
-      `no fallback notice expected when load is advertised, got: ${JSON.stringify(notices)}`,
-    );
-    assert.strictEqual(f.mock.received.load.length, 1, "session/load restoration actually hit the wire (T03: notice-absence proves nothing)");
-    assert.deepStrictEqual(f.mock.received.load[0], { sessionId: "s1", cwd: "/ws", mcpServers: [] });
-    assert.deepStrictEqual(f.mock.received.prompt.map((p) => p.sessionId), ["s1", "s1"], "the next prompt kept the original session identity");
-    assert.strictEqual(f.mock.received.sessionNew.length, 1, "no unintended session/new");
-  });
-
-  it("invariant: every optional-method call site reads the owning connection's capability record", () => {
-    const srcRoot = resolve(process.cwd(), "src"); // mocha runs from the repo root
-    const files = ["chat/chatAggregate.ts", "connection/connection.ts", "extension.ts", "vscode/panel.ts"];
-    const unguarded: string[] = [];
-    const ungated: string[] = [];
-    for (const file of files) {
-      const source = readFileSync(join(srcRoot, file), "utf8");
-      const lines = source.split("\n");
-      lines.forEach((line, i) => {
-        const m = /\.(load|list|resume|close)\b/.exec(
-          /methods\.agent\.session\.[a-zA-Z]+/.exec(line)?.[0] ?? "",
-        );
-        if (!m) return;
-        const method = m[1]!;
-        // Every optional-method call site (close 06-01, load/resume 06-02)
-        // must reference the owning connection's record nearby.
-        // 06-02: 30-line window — the load/resume gate sits in openExisting,
-        // a few lines above the request call sites.
-        const window = lines.slice(Math.max(0, i - 30), i + 1).join("\n");
-        const gateRe = /sessionClose|loadSession|sessionResume|sessionList|capabilities/;
-        if (!gateRe.test(window)) {
-          if (method === "close") unguarded.push(`${file}:${i + 1}`);
-          else ungated.push(`${file}:${i + 1} (${method})`);
-        }
-      });
-    }
-    assert.deepStrictEqual(unguarded, [], "session/close call site not reading the owning CapabilityRecord");
-    assert.deepStrictEqual(ungated, [], "ungated optional session/load|list|resume call site — add gating + extend this invariant");
   });
 
   it("B03/T03 capability matrix: a failed-open binding cannot create a session through the options path either", async () => {

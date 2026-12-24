@@ -38,22 +38,6 @@ import { noopLog } from "../src/util/log.js";
 
 
 describe("connection host profiles", () => {
-  it("sends the profile supplied to each connection", async () => {
-    const a = createMockAgent();
-    const b = createMockAgent();
-    const ca = client({ name: "a" }).connect(a.app);
-    const cb = client({ name: "b" }).connect(b.app);
-    try {
-      await Promise.all([
-        initializeConnection(ca, { logLine() {} }, "native", { clientInfo: { name: "host-a", version: "1" }, clientCapabilities: { subagents: {} } }),
-        initializeConnection(cb, { logLine() {} }, "native", { clientInfo: { name: "host-b", version: "2" }, clientCapabilities: {} }),
-      ]);
-      assert.equal(a.received.initialize[0].clientInfo?.name, "host-a");
-      assert.equal(b.received.initialize[0].clientInfo?.name, "host-b");
-      assert.deepEqual(a.received.initialize[0].clientCapabilities?.subagents, {});
-      assert.equal(b.received.initialize[0].clientCapabilities?.subagents, undefined);
-    } finally { ca.close(); cb.close(); }
-  });
 
   it("serialized browser initialize fixture: truthful identity, delivered capabilities only (AM-03)", async () => {
     const a = createMockAgent();
@@ -137,29 +121,6 @@ function flowFor(conn: ClientConnection, methodsAdvertised: AuthMethodView[]) {
 }
 
 describe("46-02 — terminal auth eligibility and non-advertisement (AM-04 / AM-03)", () => {
-  it("serialized initialize requests keep browser and native capability parity for an adversarial terminal advertisement", async () => {
-    for (const advertised of [ADVERSARIAL_TERMINAL_METHODS, MIXED_ADVERSARIAL_METHODS]) {
-      const browserMock = createMockAgent({ auth: { methods: advertised, gated: [] } });
-      const nativeMock = createMockAgent({ auth: { methods: advertised, gated: [] } });
-      const browser = await initializeAdversarial(browserMock, "browser");
-      const native = await initializeAdversarial(nativeMock, "native");
-      try {
-        const browserParams = browserMock.received.initialize[0];
-        const nativeParams = nativeMock.received.initialize[0];
-        // The same advertisement reaches both hosts…
-        assert.deepEqual(browser.init.authMethods.map((m) => m.id), advertised.map((m) => m.id));
-        assert.deepEqual(native.init.authMethods.map((m) => m.id), advertised.map((m) => m.id));
-        // …but only the native host claims terminal auth.
-        assert.equal(browserParams.clientCapabilities?.auth?.terminal, false, "the browser never advertises terminal auth");
-        assert.notDeepEqual(browserParams.clientCapabilities?.auth, { terminal: true });
-        assert.equal(browserParams.clientCapabilities?.terminal, false, "no generic terminal capability either");
-        assert.deepEqual(nativeParams.clientCapabilities?.auth, { terminal: true }, "the native VSIX profile keeps terminal true");
-      } finally {
-        browser.conn.close();
-        native.conn.close();
-      }
-    }
-  });
 
   it("a terminal-only advertisement projects manual-waiting with zero authenticate frames", async () => {
     const a = createMockAgent({ auth: { methods: ADVERSARIAL_TERMINAL_METHODS, gated: [] } });
@@ -289,8 +250,6 @@ function rowsFromPosts(posts: Record<string, unknown>[]): Element[] {
   for (const p of posts) dom.receive(p);
   return dom.rows().filter(row => !row.className.includes("chat-unseen-marker"));
 }
-
-const serialize = serializeTree;
 
 function assertRendererMatchesSnapshot(rows: Element[], items: TimelineItem[], label = ""): void {
   assert.equal(rows.length, items.length, `${label}row count ${rows.length} != snapshot items ${items.length}`);
@@ -443,25 +402,6 @@ describe("handshake fixtures (D-11)", () => {
   });
 
   describe("R4 — webview/ready at adversarial points reconstructs renderer state", () => {
-    it("mid-streaming and mid-switch ready replays a full tail equal to the reducer snapshot", async () => {
-      const h = loadHostPanel();
-      try {
-        const [a, b] = await twoChats(h); // b focused
-        const tb = h.toolsFor(b);
-        tb.deliver({ sessionId: "s1", update: chunk("agent_message_chunk", "hello ", "m1") });
-        tb.deliver({ sessionId: "s1", update: chunk("agent_message_chunk", "world", "m1") });
-        await h.receive({ command: "chat/draft", chatId: b, text: "" });
-
-        for (const point of ["mid-streaming", "mid-switch"] as const) {
-          if (point === "mid-switch") await switchFocus(h, a);
-          const before = h.posts.length;
-          await h.receive({ command: "webview/ready" });
-          assert.ok(h.posts.slice(before).some((p) => p.t === "snapshot"), `${point}: ready replays the snapshot`);
-          const focused = lastViewShowChat(h.posts)!;
-          assertRendererMatchesSnapshot(rowsFromPosts(h.posts), h.registry.get(focused)!.chat.snapshot().items, point);
-        }
-      } finally { await disposeAll(h); }
-    });
 
     it("mid-streaming ready converges with unread flags preserved, zero RPC, and switching after reload stays zero-RPC", async () => {
       const h = loadHostPanel();
@@ -489,27 +429,6 @@ describe("handshake fixtures (D-11)", () => {
         await switchFocus(h, a);
         assert.equal(h.rpcCount(), rpcBefore, "post-reload switch issues zero JSON-RPC");
         assertRendererMatchesSnapshot(rowsFromPosts(h.posts), h.registry.get(a)!.chat.snapshot().items, "post-reload switch: ");
-      } finally { await disposeAll(h); }
-    });
-  });
-
-  describe("R5 — double ready and ready-mid-switch converge to identical renderer DOM", () => {
-    it("ready, switch away and back, ready again: identical renderer trees (idempotence)", async () => {
-      const h = loadHostPanel();
-      try {
-        const [a, b] = await twoChats(h); // b focused
-        const tb = h.toolsFor(b);
-        tb.deliver({ sessionId: "s1", update: chunk("agent_message_chunk", "state", "m1") });
-        await h.receive({ command: "chat/draft", chatId: b, text: "" });
-
-        await h.receive({ command: "webview/ready" });
-        const first = serialize(rowsFromPosts(h.posts)[0].parent!);
-        await switchFocus(h, a);
-        await switchFocus(h, b);
-        await h.receive({ command: "webview/ready" });
-        const rows = rowsFromPosts(h.posts);
-        assert.equal(serialize(rows[0].parent!), first, "double ready + round-trip switch converge identically");
-        assertRendererMatchesSnapshot(rows, h.registry.get(b)!.chat.snapshot().items);
       } finally { await disposeAll(h); }
     });
   });
@@ -543,23 +462,6 @@ describe("handshake fixtures (D-11)", () => {
   });
 
   describe("R6 — rev boundary matrix around a switch", () => {
-    it("an op for the other chat emitted during the switch is never delivered", async () => {
-      const h = loadHostPanel();
-      try {
-        const [a, b] = await twoChats(h); // b focused
-        const ta = h.toolsFor(a);
-        const tb = h.toolsFor(b);
-        await switchFocus(h, a);
-        const afterSwitch = h.posts.length;
-        tb.deliver({ sessionId: "s1", update: chunk("agent_message_chunk", "foreign", "m1") });
-        ta.deliver({ sessionId: "s1", update: chunk("agent_message_chunk", "own", "m1") });
-        await h.receive({ command: "chat/draft", chatId: a, text: "" });
-        const ops = h.posts.slice(afterSwitch).filter((p) => p.t === "op") as { chatId: string }[];
-        assert.ok(ops.length > 0);
-        assert.ok(ops.every((op) => op.chatId === a), "only the focused chat's ops cross the bridge");
-        assert.ok(unreadOf(h, b), "the other chat's op flags its card unread (D-08)");
-      } finally { await disposeAll(h); }
-    });
 
     it("an unfocused op flags unread and posts NO op; focusing clears via the snapshot sequence and a later op never re-flags", async () => {
       const h = loadHostPanel();

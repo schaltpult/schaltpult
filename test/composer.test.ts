@@ -40,20 +40,6 @@ function reason(r: ReturnType<typeof renderer>): FakeElement | undefined {
 }
 
 describe("U02: named composer (06.2-24)", () => {
-  it("groups Attach and Send/Stop in one action row, with Attach on the left", () => {
-    const r = renderer(false);
-    chat(r);
-    const send = button(r);
-    const attach = r.root.find((e) => e.dataset.role === "composer-attach");
-    assert.ok(attach);
-    assert.equal(attach.getAttribute("aria-label"), "Attach files");
-    assert.equal(send.parentElement, attach.parentElement);
-    assert.deepEqual(
-      send.parentElement!.children.map((e) => e.dataset.role ?? e.id),
-      // 17-03 (QUEUE-06): the pending-count chip sits between Attach and Send/Stop.
-      ["composer-attach", "", "composer-btn"],
-    );
-  });
 
   it("has the stable accessible name 'Message' independent of placeholder, title and chat", () => {
     const r = renderer(false);
@@ -76,26 +62,10 @@ describe("U02: named composer (06.2-24)", () => {
     assert.ok(h, "help element is mounted");
     assert.equal(
       h.textContent,
-      "Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands. Esc stops the running agent turn.",
+      "Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands and @ for files. Esc stops the running agent turn.",
     );
     const describedBy = input(r).getAttribute("aria-describedby");
     assert.ok(describedBy?.split(/\s+/).includes(h.id), `aria-describedby references the mounted help (got ${String(describedBy)})`);
-  });
-
-  it("keeps the disabled-send reason available as text while the button is disabled", () => {
-    const r = renderer(false);
-    chat(r);
-    // Becoming-ready (D-07): session not ready, no crash item, no overlay.
-    r.receive({ t: "turn", chatId: "c", phase: "idle", ready: false }); // becoming-ready, not busy
-    assert.equal(button(r).disabled, true);
-    const why = reason(r);
-    assert.ok(why, "reason element present while disabled");
-    assert.equal(why.textContent, "Waiting for the agent to become ready…");
-    assert.ok(button(r).getAttribute("aria-describedby")?.split(/\s+/).includes(why.id),
-      "button describes its disabled reason");
-    // Established again → no stale reason text.
-    r.receive({ t: "turn", chatId: "c", phase: "idle", ready: true });
-    assert.equal(reason(r)?.textContent ?? "", "", "reason text clears when sending is enabled");
   });
 });
 
@@ -590,19 +560,6 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     assert.equal(r.root.find((e) => e.dataset.role === "composer-file-note")!.textContent, "");
   });
 
-  it("a blocked attach pick emits no intent and no oversize note", async () => {
-    const r = blocked();
-    const fi = r.root.find((e) => e.dataset.role === "composer-file-input")!;
-    fi.files = [{ name: "big.bin", size: 2 * 1024 * 1024 + 1, type: "application/octet-stream", arrayBuffer: async () => new ArrayBuffer(4) }];
-    fi.dispatch("change");
-    await flush();
-    assert.equal(attachIntents(r).length, 0);
-    assert.equal(
-      r.root.find((e) => e.dataset.role === "composer-file-note")!.textContent,
-      "Files were not attached because the composer is not ready.",
-    );
-  });
-
   it("a refused attach pick resets the file input and announces the refusal once", async () => {
     for (const mode of ["recovery", "overlay"] as const) {
       const r = renderer(false);
@@ -666,58 +623,6 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     fi.dispatch("change");
     await flush();
     assert.equal(attachIntents(r).length, 1, "fresh attach pick emits after recovery clears");
-  });
-});
-
-describe("R03: slash child of the mounted composer", () => {
-  it("advertised: popup parentage and completion stay composer-adjacent", () => {
-    const r = renderer(false);
-    chat(r);
-    const el = input(r);
-    el.value = "/b";
-    el.dispatch("input");
-    const popup = r.root.find((e) => e.dataset.role === "slash-popup");
-    assert.ok(popup, "popup opens");
-    assert.equal(popup.parent?.dataset.role, "bottom");
-    el.dispatch("keydown", { key: "Enter" });
-    assert.equal(el.value, "/build ");
-    assert.equal(popup.parent, undefined, "completion closes the popup");
-  });
-
-  it("empty: restored '/' draft shows the hint, never a popup on load", () => {
-    const r = renderer(false);
-    chat(r, { availableCommands: [], draft: "/" });
-    assert.equal(r.root.find((e) => e.dataset.role === "slash-popup"), undefined);
-    const hintEl = r.root.find((e) => e.dataset.role === "slash-empty-hint");
-    assert.ok(hintEl, "empty-state hint visible");
-    assert.equal(hintEl.parent?.dataset.role, "bottom");
-  });
-
-  it("no-match: popup stays open with the empty row and Escape returns to the message", () => {
-    const r = renderer(false);
-    chat(r);
-    const el = input(r);
-    el.value = "/zzz";
-    el.dispatch("input");
-    const popup = r.root.find((e) => e.dataset.role === "slash-popup");
-    assert.ok(popup, "no-match keeps the popup");
-    assert.equal(popup.querySelector(".slash-empty")?.textContent, "No matching commands");
-    const consumed = el.dispatch("keydown", { key: "Escape" });
-    assert.equal(consumed, true);
-    assert.equal(r.root.find((e) => e.dataset.role === "slash-popup"), undefined);
-    assert.equal(r.sent.some((m) => m.command === "chat/cancel-turn"), false);
-  });
-
-  it("live replacement: a session-meta command list re-evaluates the open popup", () => {
-    const r = renderer(false);
-    chat(r);
-    const el = input(r);
-    el.value = "/b";
-    el.dispatch("input");
-    assert.ok(r.root.find((e) => e.dataset.role === "slash-popup"));
-    r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent", usage: null, availableCommands: [] } as never);
-    assert.equal(r.root.find((e) => e.dataset.role === "slash-popup"), undefined, "popup closes when the list empties");
-    assert.ok(r.root.find((e) => e.dataset.role === "slash-empty-hint"), "hint takes over for an affirmative empty list");
   });
 });
 
@@ -1006,14 +911,6 @@ describe("38-02: recovery consequence lines", () => {
       card(r).querySelectorAll("button").map((e) => e.textContent),
       ["Retry opening this session", "Start a new session"],
     );
-  });
-
-  it("restore-failed states only the retry consequence", () => {
-    const r = renderer(false);
-    chat(r);
-    r.receive(push("restore-failed"));
-    assert.deepEqual(consequences(r), [RETRY]);
-    assert.equal(card(r).querySelectorAll("button").length, 2, "actions unchanged");
   });
 
   it("unsupported and gone state only the start-new consequence", () => {

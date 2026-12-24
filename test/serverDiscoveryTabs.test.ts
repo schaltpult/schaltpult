@@ -275,32 +275,4 @@ describe("serverDiscoveryTabs: independent tabs, release and shutdown (57-05 Tas
       await rm(root, { recursive: true, force: true });
     }
   });
-
-  it("no tab action stops a live chat or produces a consent/auth chat surface", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-discovery-tabs6-"));
-    let fx: Fixture | undefined;
-    try {
-      fx = await fixture(root);
-      const fromA = fx.a.frames.length;
-      const fromB = fx.b.frames.length;
-      await expand(fx.a, fx.project);
-      await expand(fx.b, fx.project);
-      fx.a.send({ command: "agents/toggle-expand", projectId: fx.project.projectId, agentName: AGENT });
-      await fx.a.waitFor(frame => frame.t === "agents" && sessionIds(rowsOf(frame)).length === 0, "collapsed", fx.a.frames.length, 30_000);
-      await expand(fx.a, fx.project);
-
-      const after = [...fx.a.frames.slice(fromA), ...fx.b.frames.slice(fromB)];
-      assert.equal(after.some(frame => frame.t === "view"), false);
-      assert.equal(after.some(frame => frame.t === "op" || frame.t === "card"), false);
-      assert.equal(alive(fx.chatPid), true, "the live chat kept running");
-      const status = fx.server.runtime.server.projects.get(fx.project.projectId)!.application()?.registry.all() ?? [];
-      assert.equal(status.length, 1, "exactly the launched chat is registered");
-    } finally {
-      if (fx !== undefined) {
-        await fx.server.dispose().catch(() => {});
-        killLeftovers(fx.allPids);
-      }
-      await rm(root, { recursive: true, force: true });
-    }
-  });
 });

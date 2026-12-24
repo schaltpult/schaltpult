@@ -7,6 +7,7 @@
 //   "permission"         tool_call permission subject around requires_action
 //   "permission-command" command permission subject
 //   "permission-none"    no permission subject
+//   "rule-request {..}"  a permission whose subject is the given JSON
 //   "tools"              tool upsert + content chunks
 //   "toolchunks"         tool content chunks that accumulate
 //   "plans"              two item plans, one replaced, one removed, markdown
@@ -139,6 +140,8 @@ const textOf = (blocks: readonly ContentBlock[]): string =>
 const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 function scenarioOf(text: string): string {
+  // First, and as written: it carries paths.
+  if (text.includes("rule-request ")) return text.slice(text.indexOf("rule-request "));
   const value = text.toLowerCase();
   if (value.includes("drop-response")) return "drop-response";
   if (value.includes("bad-response")) return "bad-response";
@@ -468,6 +471,21 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       await childState(client, child.childSessionId, "running");
       await childState(client, child.childSessionId, "idle", "error", { code: -32603, message: "child exploded" });
       await stateUpdate(client, sessionId, "idle", "end_turn");
+      endWork(sessionId, entry);
+      return;
+    }
+    if (scenario.startsWith("rule-request ")) {
+      // The whole subject is the test's: what an "always allow" rule compares.
+      await stateUpdate(client, sessionId, "requires_action");
+      const answer = await client.request(methods.client.session.requestPermission, {
+        sessionId, title: "Rule request", subject: JSON.parse(scenario.slice("rule-request ".length)) as RequestPermissionSubject,
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }],
+      });
+      if (entry.cancelled) return;
+      await stateUpdate(client, sessionId, "running");
+      const { outcome } = answer as { outcome?: { outcome?: string } };
+      await agentChunk(client, sessionId, `agent-${messageSeq}`, `Rule answer: ${outcome?.outcome}`);
+      await stateUpdate(client, sessionId, "idle");
       endWork(sessionId, entry);
       return;
     }

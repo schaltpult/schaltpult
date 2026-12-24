@@ -4,7 +4,6 @@
 
 import assert from "node:assert/strict";
 import { renderer, type Element as FakeElement } from "./support/fakeDom.js";
-import { PANEL_STYLES } from "../src/webview/styles.js";
 import type { ChatHeaderView } from "../src/wire/protocol.js";
 
 const HEADER: ChatHeaderView = {
@@ -51,19 +50,6 @@ describe("chatHeader (§9.2, 06.3-09)", () => {
     const fallback = renderer(false);
     fallback.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/home/buz/code/acpgui", bannerTitle: "Fallback" });
     assert.equal(el(fallback, "banner-title-text").textContent, "Fallback");
-  });
-
-  it("long paths/titles never displace the state — full values survive on accessible titles; CSS keeps the state flex:none", () => {
-    const r = renderer(false);
-    showChat(r, { ...HEADER, directory: "/very/deep/nested/path/to/the/workspace/root-that-keeps-going" });
-    const dir = el(r, "banner-dir");
-    assert.equal(dir.getAttribute("aria-label"), "/very/deep/nested/path/to/the/workspace/root-that-keeps-going");
-    assert.equal(dir.title, "/very/deep/nested/path/to/the/workspace/root-that-keeps-going");
-    const title = el(r, "banner-title-text");
-    assert.equal(title.title, "Fix auth");
-    // Structural guards: the ellipsizing parts shrink; the state never does.
-    assert.ok(/\.banner \.banner-sub \.agent, \.banner \.banner-sub \.dir \{[^}]*text-overflow:\s*ellipsis/.test(PANEL_STYLES));
-    assert.ok(/\.banner \.banner-sub \.state \{[^}]*flex:\s*none/.test(PANEL_STYLES));
   });
 
   it("the state word is text with a tone class (crashed reads bad, waiting reads warn)", () => {

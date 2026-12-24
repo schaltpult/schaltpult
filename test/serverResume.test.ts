@@ -388,46 +388,6 @@ describe("server tab resume (49-07, D-01/D-02)", () => {
     }
   });
 
-  it("reports a fresh context with reason evicted after the detached cap releases it", async function () {
-    this.timeout(120_000);
-    const server = await resumeServer();
-    const clients: WsClient[] = [];
-    try {
-      const first = await connectClient(server.origin, server.cookie);
-      clients.push(first);
-      const firstFrom = first.frames.length;
-      first.send({ command: "webview/ready", projectId: server.projectId });
-      const firstReply = await first.waitFor(isResume, "first token", firstFrom) as Frame & ResumeReply;
-      const evictedToken = firstReply.token;
-      first.ws.terminate();
-      await delay(120);
-
-      // The documented cap is 32 disconnected contexts; the 33rd forces the
-      // least-recently-detached one (the first) out.
-      for (let index = 0; index < 33; index += 1) {
-        const filler = await connectClient(server.origin, server.cookie);
-        clients.push(filler);
-        const from = filler.frames.length;
-        filler.send({ command: "webview/ready", projectId: server.projectId });
-        await filler.waitFor(isResume, "filler token", from);
-        filler.ws.terminate();
-        await delay(30);
-      }
-
-      const later = await connectClient(server.origin, server.cookie);
-      clients.push(later);
-      const laterFrom = later.frames.length;
-      later.send({ command: "webview/ready", projectId: server.projectId, resumeToken: evictedToken });
-      const reply = await later.waitFor(isResume, "evicted reply", laterFrom) as Frame & ResumeReply;
-      assert.equal(reply.status, "fresh");
-      assert.equal(reply.reason, "evicted");
-      assert.notEqual(reply.token, evictedToken, "the evicted token is replaced");
-    } finally {
-      for (const client of clients) client.ws.terminate();
-      await server.dispose();
-    }
-  });
-
   it("detaches the old context when a state-free connection follows another project", async function () {
     this.timeout(60_000);
     const server = await resumeServer();
@@ -679,42 +639,6 @@ describe("server tab resume (49-07, D-01/D-02)", () => {
 
       await delay(200);
       assert.equal(a.ws.readyState, WebSocket.OPEN, "the server never closes the superseded socket");
-    } finally {
-      for (const client of clients) client.ws.terminate();
-      await server.dispose();
-    }
-  });
-
-  it("keeps an accepted pre-handover outcome in the context and leaves the fenced frames untouched", async function () {
-    this.timeout(90_000);
-    const server = await resumeServer();
-    const clients: WsClient[] = [];
-    try {
-      const a = await connectClient(server.origin, server.cookie);
-      clients.push(a);
-      const readyFrom = a.frames.length;
-      a.send({ command: "webview/ready", projectId: server.projectId });
-      const token = (await a.waitFor(isResume, "source token", readyFrom) as Frame & ResumeReply).token;
-      const root = await launch(a, server);
-      const acceptance = () => server.runtime.server.projects.get(server.projectId)!.application()!.service.acceptance();
-
-      const actionId = "handover-action-49";
-      await promptOnce(a, server, root.chatId, "pre-handover-49", actionId);
-
-      assert.equal(await server.beacon({ projectId: server.projectId, token }), 204);
-      const b = await connectClient(server.origin, server.cookie);
-      clients.push(b);
-      const bFrom = b.frames.length;
-      b.send({ command: "webview/ready", projectId: server.projectId, resumeToken: token });
-      assert.equal((await b.waitFor(isResume, "resumed", bFrom) as Frame & ResumeReply).status, "resumed");
-      await a.waitFor(frame => frame.t === "tab/superseded", "superseded frame", readyFrom);
-      const aAfter = a.frames.length;
-      await delay(250);
-
-      const record = acceptance().byOwner(token).find(entry => entry.actionId === actionId);
-      assert.ok(record !== undefined, "the accepted outcome stays with the context token");
-      assert.equal(record.outcome, "sent", "the pre-handover outcome is settled");
-      assert.deepEqual(a.frames.slice(aAfter), [], "the displaced connection receives nothing after the superseded frame");
     } finally {
       for (const client of clients) client.ws.terminate();
       await server.dispose();

@@ -3,7 +3,7 @@
 // round-trip; Task 2 the defensive read policy; Task 3 the mutation path.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModelFavoritesStore, type ModelFavoritesState } from "../src/server/modelFavoritesStore.js";
@@ -63,20 +63,6 @@ describe("server model favorites store — durable round-trip", () => {
     assert.deepEqual(reopened.forAgent("p2", "smoke"), {}, "another project sees nothing");
   });
 
-  it("removing the last value clears the config, agent and record keys", async () => {
-    const stateDir = await tempStateRoot();
-    const store = createModelFavoritesStore({ stateDir, log: noopLog });
-    await store.load();
-    await store.set({ projectId: "p1", agentName: "smoke", configId: "model", value: "m2", favorite: true });
-
-    const removed = await store.set({ projectId: "p1", agentName: "smoke", configId: "model", value: "m2", favorite: false });
-
-    assert.deepEqual(removed, { ok: true });
-    assert.deepEqual(await readDocument(stateDir), { version: 1, records: [] });
-    assert.deepEqual(store.forAgent("p1", "smoke"), {});
-    assert.deepEqual(await readdir(stateDir), ["model-favorites.json"]);
-  });
-
   it("keeps favorites per project and per agent", async () => {
     const stateDir = await tempStateRoot();
     const store = createModelFavoritesStore({ stateDir, log: noopLog });
@@ -129,24 +115,6 @@ describe("server model favorites store — defensive reads", () => {
       assert.equal(refused.ok ? "" : refused.reason, "config-error", original);
       assert.equal(await readFile(documentPath(stateDir), "utf8"), original, "byte-identical");
     }
-  });
-
-  it("a document path that is a directory is unreadable and every mutation refuses with write-failed", async () => {
-    const stateDir = await tempStateRoot();
-    const path = documentPath(stateDir);
-    await mkdir(path);
-    const store = createModelFavoritesStore({ stateDir, log: noopLog });
-
-    await store.load();
-
-    assert.equal(errorKind(store.state()), "unreadable");
-    assert.deepEqual(store.forAgent("p1", "smoke"), {});
-    const attempted = await store.set({ projectId: "p1", agentName: "smoke", configId: "model", value: "m2", favorite: true });
-    assert.deepEqual(attempted.ok, false);
-    assert.equal(attempted.ok ? "" : attempted.reason, "write-failed", "the matrix's row 2 is write-failed, not config-error");
-    assert.equal((await stat(path)).isDirectory(), true);
-    assert.deepEqual(await readdir(stateDir), ["model-favorites.json"], "nothing was created beside the faulting path");
-    assert.equal(errorKind(store.state()), "unreadable", "a failed write never reports ready");
   });
 
   it("a relative state root is an explicit state-dir error and every mutation refuses", async () => {

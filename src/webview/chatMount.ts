@@ -1,5 +1,6 @@
+import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import type { HostMessage } from "../wire/protocol.js";
-import { handleChatKey } from "./chatActions.js";
+import { openSavedPrompts, handleChatKey } from "./chatActions.js";
 import {
   applyAttachments,
   applyAttachmentsUnavailable,
@@ -98,6 +99,8 @@ export const CHAT_MOUNT_TAGS = [
   "queued-prompts",
   "queued-prompt-text",
   "chat-prompts",
+  "saved-prompts",
+  "chat-files",
   "submission-state",
   "attachments-unavailable",
   DRAFT_RECOVERED,
@@ -138,6 +141,7 @@ export const IGNORED_HOST_TAGS = [
   "files/refused",
   "overview",
   "projects/feed",
+  "permission-rules",
   "receipt",
   "receipt-absent",
   "receipt-restored",
@@ -174,7 +178,7 @@ void everyHostTagClassified;
 void noUnknownTag;
 void noOverlap;
 
-export function mountChatView({ root, bridge, capabilities = {}, pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
+export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
   let disposed = false;
   let connectionLive = true;
   const viewState = createChatViewState();
@@ -237,6 +241,12 @@ function composerSnapshot(): ComposerState {
     sendNowDefault: viewState.session.sendNowDefault,
     queued: viewState.compose.queuedPrompts,
   };
+}
+
+/** Usage or the agent's commands changed, or the user dismissed it. */
+function updateContextNotice(): void {
+  const { currentChatId, currentUsage, availableCommands } = viewState.session;
+  viewState.handles.contextNotice?.update(memory.contextNotices.of(currentChatId, currentUsage, availableCommands));
 }
 
 /** The shell's `#app[data-connection]` fact. A mount with
@@ -385,6 +395,9 @@ function formsUpdate(): void {
   const waiting = viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length > 0;
   viewState.handles.reviewPanel?.setWaiting(waiting);
   viewState.handles.promptSearch?.setWaiting(waiting);
+  viewState.handles.savedPrompts?.setWaiting(waiting);
+  viewState.handles.ownPrompts?.setWaiting(waiting);
+  viewState.handles.timelineView?.setQuestionsWaiting(viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length);
   viewState.interactions.forms?.update({ permissionPending: viewState.interactions.permissionPending, pendingElicitations: viewState.interactions.pendingElicitations, urlOpenFailures: viewState.interactions.urlOpenFailures, autoApprove: viewState.interactions.autoApprove, partialForms: viewState.interactions.partialForms });
 }
 
@@ -561,6 +574,7 @@ const UPDATE_HANDLERS = {
       // leave the footer stale for every real push.
       if (change.optionsChanged) refreshStatusBar();
       refreshStatusBarStats();
+      updateContextNotice();
       if (viewState.session.optionsPanelOpen) updateOptionsView();
       return;
     },
@@ -644,6 +658,7 @@ const UPDATE_HANDLERS = {
     "turn": (msg) => {
       const change = applyTurn(viewState, msg);
       if (change === undefined) return;
+      viewState.handles.timelineView?.setTurnRunning(viewState.session.turnPhase !== "idle");
       if (typeof msg.stateWord === "string") {
         const stateEl = byId("banner-state");
         if (stateEl) {
@@ -707,6 +722,14 @@ const UPDATE_HANDLERS = {
     },
     "chat-prompts": (msg) => {
       if (msg.chatId === viewState.session.currentChatId) viewState.handles.promptSearch?.show(msg);
+      return;
+    },
+    "saved-prompts": (msg) => {
+      if (msg.chatId === viewState.session.currentChatId) viewState.handles.savedPrompts?.show(msg);
+      return;
+    },
+    "chat-files": (msg) => {
+      if (msg.chatId === viewState.session.currentChatId) viewState.compose.handle?.files.listing(msg.path, msg.entries);
       return;
     },
     "submission-state": (msg) => {
@@ -981,6 +1004,7 @@ const childShell = createChildShell({
   renderSettledCards,
 });
 const chatShell = createChatShell({
+  memory,
   viewState,
   capabilities,
   chatVisibility,
@@ -1001,6 +1025,7 @@ const chatShell = createChatShell({
   findIdOr,
   composerUpdate,
   chatConnectionLive,
+  updateContextNotice,
   persistComposerHeight: (px) => { vscode.setState?.({ composerHeight: px }); },
 });
 const setupViews = createSetupViews({
@@ -1036,12 +1061,15 @@ bridge.ready();
 return { update,
   /** The shell's bar changed: re-place the picker markers in this view (web app). */
   refreshMarkers(): void { refreshFieldMarkers(); },
+  /** The displayed chat's "Saved prompts" (the web app's command palette). */
+  openSavedPrompts(): void { openSavedPrompts(viewState); },
   /** The browser shell's connection changed; the VS Code webview has none. */
   setConnectionLive(live: boolean): void {
     connectionLive = live;
     if (disposed) return;
     viewState.handles.promptSearch?.setConnectionLive(live);
-    if (live) return;
+    viewState.handles.savedPrompts?.setConnectionLive(live);
+    if (live) return viewState.compose.handle?.files.connected();
     clearPendingPicks(viewState);
     refreshStatusBar();
     if (viewState.session.optionsPanelOpen) updateOptionsView();

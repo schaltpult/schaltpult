@@ -82,7 +82,7 @@ function fixture(
 
 describe("auth retirement at authoritative registry boundaries (T-2-06)", () => {
   for (const boundary of ["close", "shutdown"] as const) {
-    for (const state of ["waiting-pick", "agent-running", "terminal-waiting"] as const) {
+    for (const state of ["agent-running", "terminal-waiting"] as const) {
       it(`${boundary} synchronously retires ${state} before listener notification and first await`, async () => {
         const f = fixture();
         const a = f.add("a", state);

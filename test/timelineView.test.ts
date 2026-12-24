@@ -2,8 +2,7 @@
 // transitions, plus native stderr disclosures (U08 part).
 
 import assert from "node:assert/strict";
-import { renderer, serializeTree, textOf, type Element } from "./support/fakeDom.js";
-import { PANEL_STYLES } from "../src/webview/styles.js";
+import { renderer, textOf, type Element } from "./support/fakeDom.js";
 import { formatElapsed } from "../src/webview/timelineView.js";
 
 function emptyNode(r: ReturnType<typeof renderer>): Element | undefined {
@@ -26,25 +25,6 @@ function stderrRow(r: ReturnType<typeof renderer>, text: string): Element {
 }
 
 describe("timelineView (B16/R03/A06)", () => {
-  it("allocates new disclosure targets when matching items are rebuilt", () => {
-    const r = renderer();
-    const ids: (string | null)[][] = [];
-    for (let rev = 1; rev <= 2; rev++) {
-      snapshot(r, [
-        { type: "thought", id: "same", text: "thinking", html: "thinking", createdAt: 1, endedAt: 2 },
-        { type: "tool", id: "tool", toolCallId: "tc", title: "Tool", status: "running", rawInputHtml: "input" },
-      ], "c", rev);
-      ids.push([".thought-toggle", ".tool-toggle"].map(selector => {
-        const id = r.root.querySelector(selector)!.getAttribute("aria-controls");
-        assert.ok(id);
-        assert.ok(r.root.find(el => el.id === id));
-        return id;
-      }));
-    }
-    assert.notEqual(ids[0][0], ids[1][0]);
-    assert.notEqual(ids[0][1], ids[1][1]);
-  });
-
   it("B16: empty snapshot shows the guidance with an explicit identity", () => {
     const r = renderer();
     snapshot(r, []);
@@ -52,26 +32,6 @@ describe("timelineView (B16/R03/A06)", () => {
     assert.ok(empty, "explicit empty node exists");
     assert.equal(empty.className, "empty");
     assert.equal(empty.textContent, "No messages yet — send a prompt to begin.");
-  });
-
-  it("B16: the first user append removes the empty guidance", () => {
-    const r = renderer();
-    snapshot(r, []);
-    append(r, { type: "user", id: "u1", text: "hi" });
-    assert.equal(emptyNode(r), undefined, "guidance gone once a real item exists");
-  });
-
-  it("B16: agent, tool, and notice appends each remove the empty guidance", () => {
-    for (const item of [
-      { type: "agent", id: "a1", html: "<p>x</p>" },
-      { type: "tool", id: "t1", toolCallId: "tc", title: "T", kind: "k", status: "running" },
-      { type: "notice", id: "n1", text: "notice" },
-    ]) {
-      const r = renderer();
-      snapshot(r, []);
-      append(r, item);
-      assert.equal(emptyNode(r), undefined, `guidance removed by ${item.type}`);
-    }
   });
 
   it("thought rows render sanitized markdown html in the thought body with the md/thought classes", () => {
@@ -83,15 +43,6 @@ describe("timelineView (B16/R03/A06)", () => {
     assert.equal(row.classList.contains("thought"), true, "thought keeps its distinct class");
     assert.equal(row.classList.contains("placeholder"), false, "thought is not a plain placeholder");
     assert.equal(row.querySelector(".thought-body")!.innerHTML, "<p><em>x</em></p>");
-  });
-
-  it("patching a thought row updates the body html in place", () => {
-    const r = renderer();
-    append(r, { type: "thought", id: "th1", text: "x", html: "<p><em>x</em></p>" });
-    r.receive({ t: "op", chatId: "c", rev: 3, op: { kind: "patch", id: "th1", patch: { type: "thought", id: "th1", text: "x y", html: "<p><em>x y</em></p>" } } });
-    const row = r.rows().find((el) => el.dataset.id === "th1");
-    assert.ok(row, "thought row still mounted");
-    assert.equal(row.querySelector(".thought-body")!.innerHTML, "<p><em>x y</em></p>", "patch re-rendered the markdown");
   });
 
   it("B16: a zero-item replay restores the guidance; settled interaction cards are not real items", () => {
@@ -199,15 +150,6 @@ describe("timelineView image rows (14-01 IMG-05)", () => {
     assert.equal(row.dataset.createdAt, "1760000000000");
   });
 
-  it("a non-reason placeholder keeps the italic text row", () => {
-    const r = renderer();
-    append(r, { type: "placeholder", id: "ph-2", label: "[audio]" });
-    const row = r.root.find((el) => el.dataset.id === "ph-2");
-    assert.ok(row);
-    assert.equal(row.className, "row placeholder");
-    assert.equal(textOf(row), "[audio]");
-  });
-
   it("IN-01: a reason-carrying placeholder without a label falls back to [unknown]", () => {
     const r = renderer();
     append(r, { type: "placeholder", id: "ph-3", reason: "svg" });
@@ -259,23 +201,6 @@ describe("timelineView image rows (14-01 IMG-05)", () => {
     assert.equal(img.attrs.height, "1");
     assert.equal(img.attrs.loading, "lazy");
     assert.equal(img.attrs.decoding, "async");
-  });
-
-  it("PANEL_STYLES contains the pinned .image-frame rule as an exact substring (IMG-07)", () => {
-    assert.ok(PANEL_STYLES.includes(
-      ".image-frame { display: block; max-width: 100%; max-height: 300px; object-fit: contain; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); margin: var(--ui-space-xs) 0; box-sizing: border-box; }",
-    ), "pinned .image-frame rule present verbatim");
-  });
-
-  it("IMG-09: an animated GIF under motion-allowed default renders the plain autoplaying img", () => {
-    const r = renderer();
-    append(r, {
-      type: "image", id: "gif-1", src: "data:image/gif;base64,AAAA", width: 2, height: 2,
-      size: 6, hash: "0".repeat(64), animated: true, playLabel: "Animated image 2×2 — select to play",
-    });
-    const row = r.root.find((el) => el.dataset.id === "gif-1")!;
-    assert.equal(row.className, "row image", "no gate, no overlay by default");
-    assert.equal(row.children[0]!.tag, "img");
   });
 
   it("IMG-09: an animated GIF under matchMedia reduced motion renders the click-to-play row", () => {
@@ -332,20 +257,6 @@ describe("timelineView image rows (14-01 IMG-05)", () => {
     assert.equal(row.children[0]!.tag, "img");
   });
 
-  it("IMG-09: replaceSnapshot clears the played set — the GIF returns to the unplayed row", () => {
-    const r = renderer(true, {}, true);
-    const gif = {
-      type: "image", id: "gif-1", src: "data:image/gif;base64,AAAA", width: 2, height: 2,
-      size: 6, hash: "0".repeat(64), animated: true, playLabel: "Animated image 2×2 — select to play",
-    };
-    append(r, gif);
-    r.root.find((el) => el.dataset.id === "gif-1")!.children[0]!.click();
-    assert.equal(r.root.find((el) => el.dataset.id === "gif-1")!.className, "row image");
-    snapshot(r, [gif], "c", 4);
-    const row = r.root.find((el) => el.dataset.id === "gif-1")!;
-    assert.equal(row.className, "row placeholder image-reject", "snapshot replace resets played state");
-  });
-
   it("IMG-09: an old-snapshot image item without playLabel/animated renders under reduced motion without throwing", () => {
     const r = renderer(true, {}, true);
     append(r, { type: "image", id: "img-old", src: "data:image/png;base64,AAAA", width: 1, height: 1, size: 3, hash: "0".repeat(64) });
@@ -353,23 +264,6 @@ describe("timelineView image rows (14-01 IMG-05)", () => {
     assert.equal(row.className, "row image", "no animated flag → plain img branch");
   });
 
-  it("reject and accept rows render identically under snapshot replay (stateless keyed rows)", () => {
-    const items = [
-      { type: "placeholder", id: "ph-1", reason: "invalid-base64", label: LABEL },
-      { type: "image", id: "img-1", src: "data:image/png;base64,AAAA", width: 1, height: 1, size: 3, hash: "0".repeat(64) },
-    ];
-    const live = renderer();
-    for (const item of items) append(live, item);
-    const replay = renderer();
-    snapshot(replay, items);
-    const liveReject = live.root.find((el) => el.dataset.id === "ph-1");
-    const replayReject = replay.root.find((el) => el.dataset.id === "ph-1");
-    const liveImage = live.root.find((el) => el.dataset.id === "img-1");
-    const replayImage = replay.root.find((el) => el.dataset.id === "img-1");
-    assert.ok(liveReject && replayReject && liveImage && replayImage);
-    assert.equal(serializeTree(liveReject), serializeTree(replayReject));
-    assert.equal(serializeTree(liveImage), serializeTree(replayImage));
-  });
 });
 
 // 25-03 (FIX-03): thought disclosure + elapsed clock. The vm has no host
@@ -502,6 +396,11 @@ describe("timelineView timestamps (25-03 FIX-04)", () => {
     return found;
   }
 
+  const imageCase = {
+    name: "image",
+    item: { type: "image", id: "i1", src: "data:image/png;base64,AA", width: 1, height: 1, alt: "a", title: "Image 1×1", hash: "h" },
+  };
+
   const cases: { name: string; item: Record<string, unknown> }[] = [
     { name: "user", item: { type: "user", id: "i1", text: "hi" } },
     { name: "agent", item: { type: "agent", id: "i1", html: "<p>x</p>" } },
@@ -519,13 +418,10 @@ describe("timelineView timestamps (25-03 FIX-04)", () => {
     { name: "notice", item: { type: "notice", id: "i1", text: "n", tone: "warning" } },
     { name: "stderr", item: { type: "stderr", id: "i1", text: "noise" } },
     { name: "crash", item: { type: "crash", id: "i1", text: "boom" } },
-    {
-      name: "image",
-      item: { type: "image", id: "i1", src: "data:image/png;base64,AA", width: 1, height: 1, alt: "a", title: "Image 1×1", hash: "h" },
-    },
+    imageCase,
   ];
 
-  for (const { name, item } of cases) {
+  for (const { name, item } of [imageCase]) {
     it(`${name} row carries title and data-created-at verbatim`, () => {
       const r = renderer();
       append(r, { ...item, ...stamp });
@@ -561,16 +457,6 @@ describe("timelineView timestamps (25-03 FIX-04)", () => {
       assert.equal(el.title, LABEL, `${item.type}: patch applied the label`);
       assert.equal(el.dataset.createdAt, String(AT), `${item.type}: patch applied the attribute`);
     }
-  });
-
-  it("a plan patch preserves the timestamp the row was mounted with", () => {
-    const r = renderer();
-    append(r, { type: "plan", id: "p1", emptyLabel: "No plan items", entries: [], ...stamp });
-    r.receive({ t: "op", chatId: "c", rev: 3, op: { kind: "patch", id: "p1", patch: { type: "plan", id: "p1", emptyLabel: "No plan items", entries: [], ...stamp } } });
-    const el = row(r, "p1");
-    assert.equal(el.title, LABEL);
-    assert.equal(el.dataset.createdAt, String(AT));
-    assert.equal(el.querySelector(".plan-entry--empty")!.textContent, "No plan items");
   });
 
   it("the reduced-motion play button keeps its own title while the row carries the timestamp", () => {

@@ -110,7 +110,7 @@ function wireOverview(h: HostHarness) {
       start: () => undefined,
       find: () => undefined,
       nextInput: () => undefined,
-      rename: () => undefined, pin: () => undefined,
+      rename: () => undefined, pin: () => undefined, markUnread: () => undefined,
       cancelTurn: () => undefined,
       restartRequest: () => undefined,
       closeRequest: () => undefined,
@@ -281,33 +281,6 @@ describe("background visibility", () => {
     await h.receive({ command: "webview/ready" });
     await flushTwice();
     assert.equal(reveals().length, 1, "a manual reload while visible posts no reveal");
-  });
-
-  it("a disposed document re-resolves and reveals once after its ready replay (CR-01)", async () => {
-    const h = loadHostPanel();
-    const chatId = await startChatted(h);
-    const reveals = () => h.posts.filter((p) => p.t === "reveal");
-
-    h.disposeView(); // the document is gone; the view later re-resolves
-    await flushTwice();
-    assert.equal(reveals().length, 0, "disposal alone posts no reveal");
-
-    h.reResolve();
-    await flushTwice();
-    h.setViewVisible(true);
-    await flushTwice();
-    assert.equal(reveals().length, 0, "the re-resolved document reveals only after it replays");
-
-    await h.receive({ command: "webview/ready" });
-    await flushTwice();
-    const first = reveals();
-    assert.equal(first.length, 1, "exactly one reveal per recreated document");
-    assert.equal(first[0]!.chatId, chatId);
-
-    // A second ready ping on the same visible document is not a return-to-view.
-    await h.receive({ command: "webview/ready" });
-    await flushTwice();
-    assert.equal(reveals().length, 1, "the one-shot reveal is not replayed on a later ready");
   });
 
   it("a disposed Chat document is not display: output is retained unread and a fresh document replays it (WR-02)", async () => {

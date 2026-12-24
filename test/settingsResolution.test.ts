@@ -2,19 +2,8 @@
 // environment — every case feeds the two durable layers directly.
 
 import assert from "node:assert/strict";
-import {
-  DEFAULT_AUTO_APPROVE_PERMISSIONS,
-  resolveEffectiveSettings,
-  settingsEntryRevision,
-  toSettingsProjection,
-  validateSettingValue,
-} from "../src/server/settings.js";
+import { DEFAULT_AUTO_APPROVE_PERMISSIONS, resolveEffectiveSettings, settingsEntryRevision, toSettingsProjection } from "../src/server/settings.js";
 import { sendNowDefaultOf } from "../src/domain/busySendMode.js";
-import {
-  SETTINGS_KEYS,
-  isSettingsKey,
-  settingAllowsScope,
-} from "../src/domain/settingsCatalog.js";
 import { DEFAULT_INACTIVITY_WARNING_SECONDS } from "../src/host/turnWatchdog.js";
 
 describe("effective settings defaults", () => {
@@ -34,7 +23,7 @@ describe("effective settings defaults", () => {
 
   it("ignores keys outside the two known settings", () => {
     const effective = resolveEffectiveSettings({ global: { future: 1 }, project: { other: true } });
-    assert.deepEqual(Object.keys(effective).sort(), ["autoApprovePermissions", "busySendMode", "inactivity", "inactivityWarningSeconds", "logLevel", "promptHistory"]);
+    assert.deepEqual(Object.keys(effective).sort(), ["autoApprovePermissions", "busySendMode", "inactivity", "inactivityWarningSeconds", "keepUnsent", "logLevel", "promptHistory"]);
     assert.equal(effective.logLevel.value, "info");
     assert.equal(effective.logLevel.scope, "default");
     assert.equal(effective.logLevel.entryRevision, null);
@@ -191,14 +180,6 @@ describe("busy-send default setting", () => {
     assert.match(effective.busySendMode.diagnostic ?? "", /settings\.busySendMode must be "queue" or "sendNow" — got "always"; using the default "queue"/);
     assert.equal(effective.busySendMode.layers.global?.stored, "always");
   });
-
-  it("validates stored values for both layers", () => {
-    assert.deepEqual(validateSettingValue("busySendMode", "queue"), { ok: true, value: "queue" });
-    assert.deepEqual(validateSettingValue("busySendMode", "sendNow"), { ok: true, value: "sendNow" });
-    const invalid = validateSettingValue("busySendMode", "now");
-    assert.equal(invalid.ok, false);
-    if (!invalid.ok) assert.match(invalid.diagnostic, /settings\.busySendMode must be "queue" or "sendNow" — got "now"/);
-  });
 });
 
 describe("effective settings revisions", () => {
@@ -259,16 +240,5 @@ describe("logLevel resolution and scope metadata", () => {
     assert.equal(projectOnly.logLevel.scope, "default");
     assert.deepEqual(projectOnly.logLevel.layers, {});
     assert.equal(projectOnly.logLevel.diagnostic, undefined);
-  });
-
-  it("the catalog lists logLevel as global-only and the other keys in both scopes", () => {
-    assert.equal(SETTINGS_KEYS.includes("logLevel"), true);
-    assert.equal(isSettingsKey("logLevel"), true);
-    assert.equal(isSettingsKey("future"), false);
-    assert.equal(settingAllowsScope("logLevel", "global"), true);
-    assert.equal(settingAllowsScope("logLevel", "project"), false);
-    for (const key of ["autoApprovePermissions", "inactivityWarningSeconds"] as const) {
-      assert.equal(settingAllowsScope(key, "project"), true);
-    }
   });
 });

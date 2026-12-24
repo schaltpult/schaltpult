@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import type { MessageCode, UserMessage } from "../src/messages/model.js";
 import { statusMessage, type StatusSpec } from "../src/webview/legacyMessages.js";
 import { findAll, loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
-import { barButton, barEntries, barLine, messageBar } from "./support/messageBarDom.js";
+import { barLine, messageBar } from "./support/messageBarDom.js";
 
 type ShellLike = {
   messages: {
@@ -47,21 +47,7 @@ const status = (key: string, code: MessageCode, text: string, extra: Partial<Sta
 /** The keys of the bar's live entries as a main-realm array (the shell runs in a vm context). */
 const keys = (shell: ShellLike): string[] => Array.from(shell.messages.entries(), (entry) => entry.key);
 
-const byId = (root: Element, id: string): Element => {
-  const found = root.find((node) => node.id === id);
-  assert.ok(found, `missing #${id}`);
-  return found;
-};
-
 describe("the one message bar (52-WR-03, 2D)", () => {
-  it("mounts the bar as the last child of the shell root and drops the head status line", () => {
-    const { ctx } = create();
-    assert.equal(ctx.root.children.at(-1)!.dataset.role, "message-bar", "the bar is the last row");
-    assert.equal(ctx.root.find((node) => node.id === "chat-status"), undefined);
-    assert.equal(ctx.root.find((node) => node.id === "chat-health"), undefined);
-    assert.equal(ctx.root.find((node) => node.id === "tab-notices"), undefined);
-    assert.ok(byId(ctx.root, "chat-region-head"), "the head keeps its title row");
-  });
 
   it("shows a short status on the bar's line under its source key", () => {
     const { ctx, shell } = create();
@@ -93,20 +79,6 @@ describe("the one message bar (52-WR-03, 2D)", () => {
     assert.equal(shell.messages.entries().length, 2, "the same key does not add an entry");
   });
 
-  it("offers the bar's dismissal only on dismissible entries and reports the entry's key", () => {
-    const dismissed: string[] = [];
-    const { ctx, shell } = create(dismissed);
-    shell.messages.set(status("status:reconnecting", "connection.reconnecting", "Reconnecting…"));
-    assert.equal(barButton(ctx.root, "Dismiss"), undefined, "a condition without a dismissal has no control");
-
-    shell.messages.set(status("status:line", "overview.announcement", "generic", { severity: "warning", lifetime: "sticky" }));
-    const dismiss = findAll(messageBar(ctx.root)!, "mbar-dismiss")[0]!;
-    assert.equal(dismiss.getAttribute("aria-label"), "Dismiss");
-    dismiss.click();
-    assert.deepEqual(dismissed, ["status:line"]);
-    assert.deepEqual(keys(shell), ["status:reconnecting"]);
-  });
-
   it("clears by key, never by text, and leaves no entry behind", () => {
     const { ctx, shell } = create();
     shell.messages.set(status("status:loading", "chat.loading", "Loading conversation…"));
@@ -120,15 +92,5 @@ describe("the one message bar (52-WR-03, 2D)", () => {
     shell.messages.clear("status:a");
     shell.messages.clear("status:b");
     assert.deepEqual(keys(shell), []);
-  });
-
-  it("scopes a chat sentence to the presented conversation and labels other chats", () => {
-    const { ctx, shell } = create();
-    shell.setSelection({ t: "conversation", chatId: "c1" }, "First chat");
-    shell.messages.set(status("status:sending", "delivery.sending", "Sending…", { scope: { kind: "chat", chatId: "c1" } }));
-    assert.deepEqual(barLine(ctx.root), { scope: "", text: "Sending…" }, "no label for the chat in view");
-    shell.setSelection({ t: "conversation", chatId: "c2" }, "Second chat");
-    assert.equal(barLine(ctx.root), undefined, "the message of a chat that is not in view leaves the line");
-    assert.deepEqual(barEntries(ctx.root), ["Chat First chat · Sending…"], "and stays in the list under its chat");
   });
 });

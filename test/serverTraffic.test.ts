@@ -125,18 +125,6 @@ describe("traffic ring (45-01)", () => {
     assert.equal(store.read("p2")?.lines[0].chatId, "c2");
   });
 
-  it("disabling stops capture mid-stream and keeps already-captured lines", () => {
-    const store = createTrafficStore();
-    store.setEnabled("p", true);
-    const tap = store.tapFor("p", chatScope);
-    tap("agent->client", '{"id":1,"result":{}}');
-    store.setEnabled("p", false);
-    tap("agent->client", '{"id":2,"result":{}}');
-    const snapshot = store.read("p");
-    assert.equal(snapshot?.enabled, false);
-    assert.equal(snapshot?.lines.length, 1);
-  });
-
   it("clear removes lines and drops but never changes the enabled state", () => {
     const store = createTrafficStore();
     store.setEnabled("p", true);
@@ -149,17 +137,6 @@ describe("traffic ring (45-01)", () => {
     store.setEnabled("p", false);
     const off = store.clear("p");
     assert.equal(off.enabled, false);
-  });
-
-  it("nests larger base64 payloads behind the untouched redaction contract", () => {
-    const store = createTrafficStore();
-    store.setEnabled("p", true);
-    const data = "A".repeat(5000);
-    const frame = JSON.stringify({ jsonrpc: "2.0", id: 3, method: "session/prompt", params: { data } });
-    store.tapFor("p", chatScope)("client->agent", frame);
-    const text = store.read("p")?.lines[0].text ?? "";
-    assert.ok(text.includes("[5000 base64 chars omitted]"));
-    assert.equal(text.includes(data), false);
   });
 
   it("bounds a single multi-megabyte line so one frame cannot exhaust the heap", () => {

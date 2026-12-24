@@ -25,6 +25,7 @@ import type {
   FilesListPayload,
   FilesReadPayload,
   PartialFormPayload,
+  PermissionRuleRemovePayload,
   SettingsRemovePayload,
   SettingsSavePayload,
   UrlOpenResultPayload,
@@ -53,6 +54,7 @@ export const MAX_URL_RESULT_REASON = 200;
 export const SETTINGS_READ_KEYS: readonly string[] = ["command", "projectId", "tabId"];
 export const SETTINGS_SAVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "scope", "key", "value", "expectedRevision"];
 export const SETTINGS_REMOVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "scope", "key", "expectedRevision"];
+export const PERMISSION_RULE_REMOVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "id"];
 export const CHAT_AUTO_APPROVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "enabled"];
 export const MESSAGE_DISMISS_KEYS: readonly string[] = ["command", "projectId", "tabId", "key", "episode"];
 export const MESSAGE_ACTION_KEYS: readonly string[] = ["command", "projectId", "tabId", "key", "actionId"];
@@ -343,6 +345,16 @@ export function validateSettingsSavePayload(
   const revisionError = checkExpectedRevision(envelope.expectedRevision, command);
   if (revisionError !== undefined) return { ok: false, reason: revisionError };
   return { ok: true, payload: { scope, key: key.key, value: envelope.value, expectedRevision: envelope.expectedRevision as string | null } };
+}
+
+/** A rule is named by the digest the host listed it under. */
+export function validatePermissionRuleRemovePayload(
+  envelope: Record<string, unknown>, command: string,
+): { ok: true; payload: PermissionRuleRemovePayload } | { ok: false; reason: string } {
+  const keys = checkKeys(envelope, PERMISSION_RULE_REMOVE_KEYS, command);
+  if (keys !== undefined) return { ok: false, reason: keys };
+  const { id } = envelope;
+  return typeof id === "string" && /^[0-9a-f]{64}$/.test(id) ? { ok: true, payload: { id } } : { ok: false, reason: `${command} without a rule id` };
 }
 
 /** Strict settings-remove payload (unknown keys refused). */

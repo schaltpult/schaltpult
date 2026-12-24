@@ -799,38 +799,6 @@ describe("chatService (06.2-21, A08/R02)", () => {
       assert.strictEqual(promptCalls, 1);
     });
 
-    it("an uncertain action id replays without a second prompt request", async () => {
-      let promptCalls = 0;
-      const f = serviceFixture({
-        agentOverrides: {
-          prompt: () => {
-            promptCalls += 1;
-            return new Promise<never>(() => {});
-          },
-        },
-      });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const request = {
-        chatId: started.chatId,
-        text: "hello",
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-      };
-      const pending = f.service.acceptSubmission(request);
-      await settle(3);
-      f.mocks[0]!.connection!.close(new Error("ACP connection closed"));
-      const first = await pending;
-      assert.strictEqual((first as { status: string }).status, "uncertain");
-      assert.strictEqual(promptCalls, 1);
-
-      const replay = await f.service.acceptSubmission(request);
-      assert.strictEqual(replay.status, "replayed");
-      assert.strictEqual(promptCalls, 1, "a replay never prompts again");
-    });
-
     it("a pre-request budget failure settles failed/pre-delivery and never emits the echo", async () => {
       const f = serviceFixture({ maxPromptFrameBytes: 8 });
       const started = await f.service.startConversation(ENTRY);

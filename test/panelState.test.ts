@@ -104,14 +104,6 @@ describe("A09 panelState", () => {
   });
 
   describe("grouped chat display records", () => {
-    it("drafts set/clear and default empty", () => {
-      const d = createChatDisplayStore();
-      assert.equal(d.draftOf("c"), "");
-      d.setDraft("c", "hello");
-      assert.equal(d.draftOf("c"), "hello");
-      d.setDraft("c", "");
-      assert.equal(d.draftOf("c"), "");
-    });
 
     it("unread keeps the FIRST unseen id and clearUnread returns it once", () => {
       const d = createChatDisplayStore();

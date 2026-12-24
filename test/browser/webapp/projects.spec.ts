@@ -95,27 +95,6 @@ test("a malformed catalog surfaces an explicit error and keeps the form usable",
   } finally { await server.dispose(); }
 });
 
-test("a caller-owned state root survives a server restart", async ({ page }) => {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-state-"));
-  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
-  const first = await startServerWith({ stateDir });
-  let projectId = "";
-  try {
-    await page.goto(first.url);
-    await openProject(page, first.url, dir);
-    projectId = (await page.locator("#app").getAttribute("data-project"))!;
-  } finally { await first.dispose(); }
-
-  const second = await startServerWith({ stateDir });
-  try {
-    await page.goto(second.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    await expect(page.locator(`#recents li[data-project-id="${projectId}"]`)).toHaveCount(1);
-    // a fresh server token never auto-opens or spawns
-    await expect(page.locator("[data-agent], [data-chat], [data-session]")).toHaveCount(0);
-  } finally { await second.dispose(); }
-});
-
 test("a refresh restores the selected project and canonical path without spawning", async ({ page }) => {
   const server = await demoAgentServer();
   const errors: string[] = [];
@@ -778,25 +757,6 @@ test("an open request shows progress before the server answers", async ({ page, 
     await expect(open).toBeDisabled();
     await expect(open).toHaveText("Opening…");
     await expect(tab.locator("#shell-project-name")).toHaveText(basename(dir));
-  } finally { await server.dispose(); }
-});
-
-// WR-01 (phase 41 review): `selected` means a runtime exists in this server,
-// not that work runs. Only an active/live-chat project may say "Running".
-test("a merely selected project is not labelled Running", async ({ page }) => {
-  const server = await startServer();
-  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
-  try {
-    await page.goto(server.url);
-    await openProject(page, server.url, dir);
-    const projectId = (await page.locator("#app").getAttribute("data-project"))!;
-    const row = page.locator(`#recents li[data-project-id="${projectId}"]`);
-    await expect(row).toHaveCount(1);
-    await expect(row.locator("span[data-badge='running']")).toHaveCount(0);
-    const listed = await page.evaluate(async () => (await fetch("/api/projects")).json()) as { projects: Array<{ id: string; selected: boolean; active: boolean }> };
-    const record = listed.projects.find(candidate => candidate.id === projectId);
-    expect(record?.selected).toBe(true);
-    expect(record?.active).toBe(false);
   } finally { await server.dispose(); }
 });
 

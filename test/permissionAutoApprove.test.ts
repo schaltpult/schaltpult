@@ -4,6 +4,11 @@
 // being answered when the toggle is enabled is never auto-answered.
 
 import assert from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createPermissionRules, type PermissionRules } from "../src/chat/permissionRules.js";
+import { noopLog } from "../src/util/log.js";
 import type { PermissionOption } from "@agentclientprotocol/sdk/unstable";
 import {
   flushTwice,
@@ -24,7 +29,7 @@ type Card = {
     chosenOptionId: string;
     autoPicked: boolean;
     outcome?: "answered" | "cancelled";
-    autoApprovalSource?: "setting-global" | "setting-project" | "chat";
+    autoApprovalSource?: "setting-global" | "setting-project" | "chat" | "rule";
   }[];
 };
 
@@ -84,6 +89,48 @@ describe("auto-approve", () => {
       } finally {
         await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
       }
+    }
+  });
+
+  it("saves the rule the card offers and applies it to the next request, unless a problem stops it", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "panel-rule-"));
+    let document: unknown;
+    let full = true;
+    const stored = createPermissionRules({ load: () => document, save: async next => { if (full) throw new Error("disk full"); document = next; } }, noopLog);
+    // The fixture's workspace directory does not exist, and a rule needs a real one.
+    const rules: PermissionRules = { ...stored, forChat: (project, agent) => {
+      const chat = stored.forChat(project, agent);
+      return { ...chat, draft: (definition, request) => chat.draft(definition, { ...request, directory: cwd }) };
+    } };
+    const raw = () => ({ toolCall: { kind: "execute", rawInput: { command: "make", cwd } } });
+    const script = permitOnPrompt(MIXED);
+    const h = loadHostPanel((getMock) => script.overrides(getMock), undefined, { permissionRules: { rules, raw } });
+    try {
+      const chatId = await startChat(h);
+      const answer = async (n: number): Promise<void> => {
+        await h.receive({ command: "chat/send", chatId, text: "hi" });
+        await waitFor(() => pending(h).length === 1, "the card");
+        const [card] = pending(h) as { interactionId: string; rule?: { optionId: string; lines: string[] } }[];
+        assert.equal(card!.rule?.optionId, "allow");
+        assert.ok(card!.rule!.lines.includes("Command: make"));
+        // The rule goes with its own answer only.
+        await h.receive({ command: "chat/permission-answer", chatId, interactionId: card!.interactionId, optionId: "always", remember: true });
+        assert.equal(script.answers.length, n - 1);
+        await h.receive({ command: "chat/permission-answer", chatId, interactionId: card!.interactionId, optionId: "allow", remember: true });
+        await waitFor(() => script.answers.length === n && pending(h).length === 0, "the answer");
+        await flushTwice();
+      };
+      await answer(1);
+      assert.ok(JSON.stringify(h.posts).includes("the rule was not saved. The permission rules could not be saved: disk full"));
+      full = false;
+      await answer(2);
+      await h.receive({ command: "chat/send", chatId, text: "hi" });
+      await waitFor(() => script.answers.length === 3, "the rule's answer");
+      assert.deepStrictEqual(script.answers[2], { outcome: { outcome: "selected", optionId: "allow" } });
+      assert.equal(lastInteractions(h).settled?.at(-1)?.autoApprovalSource, "rule");
+    } finally {
+      await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
+      rmSync(cwd, { recursive: true, force: true });
     }
   });
 

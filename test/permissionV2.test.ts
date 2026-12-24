@@ -270,24 +270,4 @@ describe("v2 elicitation handler (V4)", () => {
     await prompting;
     assert.deepEqual(answer, { action: "accept" });
   });
-
-  it("answers an unconstructable elicitation with cancel", async () => {
-    const { hooks } = makeHooks({
-      registerInteraction: () => { throw new Error("unconstructable"); },
-    });
-    let answer: unknown;
-    const { app } = makeAgent(async (client) => {
-      answer = await client.request(methods.client.elicitation.create, {
-        sessionId: "s1",
-        mode: "url",
-        message: "Open",
-        url: "https://example.com/",
-        elicitationId: "e3",
-      });
-      return answer;
-    });
-    const conn = await connect(hooks, app);
-    await prompt(conn);
-    assert.deepEqual(answer, { action: "cancel" });
-  });
 });

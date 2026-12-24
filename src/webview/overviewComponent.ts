@@ -25,6 +25,7 @@ import { h, setText, toggleHidden } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import { isNavigationKey, stepIndex } from "./keyNav.js";
 import { reconcileKeyed } from "./reconcile.js";
+import { pressed } from "./shortcuts.js";
 import { cardAgentLineText, createOverviewCards, type CardEls, type OverviewUiState } from "./overviewCards.js";
 
 export interface OverviewIntents {
@@ -40,6 +41,7 @@ export interface OverviewIntents {
   nextInput(chatId?: string): void;
   rename(chatId: string, title: string): void;
   pin(chatId: string, pinned: boolean): void;
+  markUnread(chatId: string): void;
   cancelTurn(chatId: string): void;
   /** Request the host-owned Restart confirmation for the named chat. */
   restartRequest(chatId: string): void;
@@ -292,7 +294,7 @@ export function createOverview(opts: {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       intents.activate(chatId);
-    } else if (e.key === "F2") {
+    } else if (pressed("renameChat", e)) {
       e.preventDefault();
       startRename(chatId);
     } else if (e.key === "Delete" || e.key === "Backspace") {

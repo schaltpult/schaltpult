@@ -1,0 +1,147 @@
+// What other places put into the message box of the web app, with a real
+// agent: files after an `@`, a quote, comments on changes, saved prompts; and
+// a chat marked as unread, the count in the title and the sound.
+import { expect, type Page } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { agentServer } from "./support/agentServer";
+import { composer, send } from "./support/composer";
+import { clickHeaderMenu } from "./support/headerMenu";
+import { openChat } from "./support/openChat";
+import { test } from "./support/serverHarness";
+
+const agent = (key: string, file: string, env: Record<string, string>) =>
+  ({ key, displayName: key, args: ["--no-warnings", join(process.cwd(), "test/support", file)], protocol: "v2" as const, env });
+
+async function viewMenu(page: Page, role: string): Promise<void> {
+  await page.locator("[aria-controls='chat-view-menu']").first().click();
+  await page.locator(`[data-role=${role}]`).click();
+}
+
+test("completes files, quotes a selection and keeps prompts", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await agentServer({
+    configPrefix: "acp-message-config-", projectPrefix: "acp-message-project-", cleanup: true,
+    agents: [agent("echo", "echoAgent.ts", { ECHO_AGENT_DELAY_MS: "1" })],
+  });
+  try {
+    await mkdir(join(ctx.project, "src"));
+    await writeFile(join(ctx.project, "src", "main.ts"), "x\n");
+    await openChat(page, ctx.server.url, ctx.project, "echo");
+
+    // Just after opening, the box is disabled for a moment and takes no focus.
+    await expect(composer(page)).toBeEnabled();
+    await composer(page).pressSequentially("look at @sr");
+    const files = page.locator("[data-role=file-popup]");
+    await expect(files.locator("[role=option]")).toHaveText(["src/"]);
+    if (process.env.FILES_SHOT) await page.screenshot({ path: process.env.FILES_SHOT });
+    await page.keyboard.press("Enter");
+    await expect(files.locator("[role=option]")).toHaveText(["main.ts"]);
+    await page.keyboard.press("Tab");
+    await expect(composer(page)).toHaveValue("look at @src/main.ts ");
+    await expect(files).toHaveCount(0);
+
+    await viewMenu(page, "saved-prompts");
+    const prompts = page.locator("[data-role=saved-prompts][role=region]");
+    await expect(prompts).toContainText("No prompt is saved yet");
+    if (process.env.PROMPTS_SHOT) await page.screenshot({ path: process.env.PROMPTS_SHOT });
+    await prompts.locator("[data-role=saved-prompt-name]").fill("Look");
+    await prompts.getByRole("button", { name: "Save the message as a prompt" }).click();
+    await expect(prompts.locator("[role=option]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(prompts).toHaveCount(0);
+
+    await send(page, "a quotable thing");
+    const answer = page.locator("#app .row.md").last();
+    await expect(answer).toContainText("a quotable thing");
+    await expect(page.locator("[data-role=composer-btn][data-action=send]")).toBeVisible();
+    await answer.getByText("a quotable thing").selectText();
+    const quote = page.locator("[data-role=quote-selection]");
+    await expect(quote).toBeVisible();
+    if (process.env.QUOTE_SHOT) await page.screenshot({ path: process.env.QUOTE_SHOT });
+    await quote.click();
+    await expect(composer(page)).toHaveValue("> a quotable thing\n\n");
+    await expect(quote).toBeHidden();
+
+    await viewMenu(page, "saved-prompts");
+    await prompts.locator("[role=option]").click();
+    await expect(composer(page)).toHaveValue("> a quotable thing\n\nlook at @src/main.ts ");
+  } finally { await ctx.dispose(); }
+});
+
+test("comments on lines of the changes go into one message", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await agentServer({
+    configPrefix: "acp-comment-config-", projectPrefix: "acp-comment-project-", cleanup: true,
+    agents: [agent("v2", "v2Agent.ts", { ACP_V2_AGENT_CHILD: "1" })],
+  });
+  try {
+    await openChat(page, ctx.server.url, ctx.project, "v2");
+    await send(page, "please show diffs");
+    await expect(page.locator("#app .row.tool", { hasText: "+1" }).first()).toBeVisible();
+    await viewMenu(page, "review-changes");
+    const panel = page.locator("[data-role=review-panel]");
+    const line = panel.locator(".diff-line[data-op='+']").first();
+    await line.click();
+    const form = panel.locator("[data-role=review-comment-form]");
+    await expect(form.locator("textarea")).toBeFocused();
+    await page.keyboard.type("rename this");
+    if (process.env.COMMENT_SHOT) await page.screenshot({ path: process.env.COMMENT_SHOT });
+    await form.getByRole("button", { name: "Add comment" }).click();
+    await expect(panel.locator("[data-role=review-comment]")).toContainText("rename this");
+
+    // Closing the panel keeps the comment.
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await viewMenu(page, "review-changes");
+    await expect(panel.locator("[data-role=review-comment]")).toHaveCount(1);
+    await panel.locator("[data-role=review-insert]").click();
+    await expect(composer(page)).toHaveValue(/^@\S+ line \d+\n```diff\n\+[\s\S]*\n```\nrename this\n$/);
+  } finally { await ctx.dispose(); }
+});
+
+test("a chat stays unread until it is opened, and the sound follows the switch", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await agentServer({
+    configPrefix: "acp-unread-config-", projectPrefix: "acp-unread-project-", cleanup: true,
+    agents: [agent("echo", "echoAgent.ts", { ECHO_AGENT_DELAY_MS: "1" })],
+  });
+  try {
+    await page.addInitScript(() => {
+      const played: number[] = [];
+      const start = OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start = function (this: OscillatorNode, when?: number) { played.push(this.frequency.value); start.call(this, when); };
+      Object.assign(window, { playedTones: played });
+    });
+    const tones = (): Promise<number> => page.evaluate(() => (window as unknown as { playedTones: number[] }).playedTones.length);
+    await openChat(page, ctx.server.url, ctx.project, "echo");
+    await send(page, "hello");
+    await expect(page.locator("[data-role=composer-btn][data-action=send]")).toBeVisible();
+    const card = page.locator("#running-region .card").first();
+    // The rail shows it as a bold title.
+    const unread = card.locator(".card-status > .unread-dot:not([hidden])");
+    await card.hover();
+    await card.locator("button[aria-haspopup='true']").first().click();
+    await page.getByRole("menuitem", { name: "Mark as unread" }).click();
+    await expect(unread).toHaveCount(1);
+    await composer(page).fill("typing is no opening");
+    await expect(unread).toHaveCount(1);
+    await card.click();
+    await expect(unread).toHaveCount(0);
+
+    await clickHeaderMenu(page, "Settings");
+    const sound = page.locator("#notifications-sound");
+    await expect(sound).not.toBeChecked();
+    await sound.check();
+    await expect.poll(tones).toBe(2);
+    await sound.scrollIntoViewIfNeeded();
+    if (process.env.SOUND_SHOT) await page.screenshot({ path: process.env.SOUND_SHOT });
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { document.hasFocus = () => false; });
+    await send(page, "again");
+    await expect.poll(tones).toBe(4);
+    await clickHeaderMenu(page, "Settings");
+    await sound.uncheck();
+    expect(await page.evaluate(() => localStorage.getItem("schaltpult.notificationSound"))).toBeNull();
+  } finally { await ctx.dispose(); }
+});

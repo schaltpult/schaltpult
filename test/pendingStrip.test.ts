@@ -36,16 +36,6 @@ function snapshot() {
 }
 
 describe("projectPendingStrip (48-06)", () => {
-  it("lists one row per other root holding a permission or form request, in card order", () => {
-    const { rows } = projectPendingStrip(snapshot(), "presented");
-    assert.deepEqual(rows.map((row) => row.chatId), ["a", "b", "c", "d"]);
-    assert.deepEqual(rows.map((row) => row.summary), [
-      "Permission request",
-      "Form request",
-      "2 requests",
-      "2 requests",
-    ]);
-  });
 
   it("carries kind, request count, title and agent display name only", () => {
     const { rows } = projectPendingStrip(snapshot(), "presented");

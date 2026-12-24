@@ -45,6 +45,8 @@ export function projectPendingInteractions(
           rawInput: card.rawInput,
           locations: card.locations,
           options: card.options,
+          // The rule in words; the rule itself stays with the host.
+          ...(card.rule !== undefined ? { rule: card.rule.offer } : {}),
           // The typed wire owner id rides the DTO so the standalone
           // view can echo it verbatim through the answer authority.
           ...(card.wireRequestId !== undefined ? { requestId: card.wireRequestId } : {}),

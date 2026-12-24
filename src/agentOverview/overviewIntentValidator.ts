@@ -85,6 +85,7 @@ export function validateOverviewIntent(raw: unknown, state: OverviewHostState): 
       };
     }
     case "overview/activate":
+    case "overview/mark-unread":
     case "overview/cancel-turn":
     case "overview/close-request":
     case "overview/close-confirm":

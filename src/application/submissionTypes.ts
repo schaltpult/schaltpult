@@ -62,6 +62,8 @@ export type AcceptSubmitRequest = {
   attachmentDrafts?: readonly AttachmentDraft[];
   /** Explicit submission mode; queue is the default. */
   mode?: SubmissionMode;
+  /** Send later: the instant (epoch ms). The mode does not matter then. */
+  sendAt?: number;
   /** The acceptance verdict lands synchronously, before any
    * delivery await — the caller may report `accepted` from here. */
   onAccepted?: (record: SubmissionAcceptanceRecord, route: SubmissionRoute) => void;
@@ -80,6 +82,8 @@ export type AcceptSubmitOutcome =
   | { status: "queued"; chatId: string; acceptance: SubmissionAcceptanceRecord }
   // A send-now waiting for the in-flight request (v2 next row).
   | { status: "next"; chatId: string; acceptance: SubmissionAcceptanceRecord }
+  // The message waits for its own time.
+  | { status: "scheduled"; chatId: string; acceptance: SubmissionAcceptanceRecord }
   // The prompt RPC was issued, then the transport failed —
   // execution is uncertain and the action is never replayed.
   | { status: "uncertain"; chatId: string; acceptance: SubmissionAcceptanceRecord; error: unknown }
@@ -97,7 +101,7 @@ export type SubmitPrompt = (
 export type AcceptSubmission = (request: AcceptSubmitRequest) => Promise<AcceptSubmitOutcome>;
 
 export type SubmissionFlowDeps = {
-  registry: Pick<ChatRegistry, "get" | "register" | "close" | "findBySession" | "reserveBySession">;
+  registry: Pick<ChatRegistry, "get" | "register" | "close" | "findBySession" | "reserveBySession" | "onChatsChange">;
   log: Log;
   history?: HistoryRecorder;
   /** The failed-work owner. Supplying it is what enables
@@ -115,4 +119,7 @@ export type SubmissionFlowDeps = {
    * delivery — release the bytes only that submission owned. No receipt and
    * no failed-work row is produced (approved one-notice contract). */
   onSubmissionDropped?(chatId: string, actionId: string): void;
+  /** Names restored rows' acceptance records; without it (or without the
+   * failed-work owner) they come back without one. */
+  hostIdentity?: { readonly runtimeId: string; readonly projectId: string };
 };

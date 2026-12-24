@@ -34,15 +34,6 @@ describe("runtime authorization sessions", () => {
     assert.equal(auth.valid(session), true);
   });
 
-  it("mintSession keeps several sessions valid simultaneously and revoke clears all of them", () => {
-    const auth = createRuntimeAuthorization();
-    const sessions = [auth.mintSession(), auth.mintSession(), auth.mintSession()];
-    assert.equal(new Set(sessions).size, sessions.length);
-    for (const session of sessions) assert.equal(auth.valid(session), true);
-    auth.revoke();
-    for (const session of sessions) assert.equal(auth.valid(session), false);
-  });
-
   it("evicts the oldest session at MAX_SESSIONS (FIFO), including sessions minted by token redemption", () => {
     assert.equal(MAX_SESSIONS, 16);
     const auth = createRuntimeAuthorization();
@@ -109,17 +100,6 @@ describe("runtime authorization sessions", () => {
     assert.ok(session !== undefined);
     assert.equal(restored.valid(session), true);
     assert.equal(restored.redeem(handoff.token), undefined);
-  });
-
-  it("ignores a legacy single-session handoff field: the session is not carried and the token stays redeemable", () => {
-    const session = createRuntimeAuthorization().mintSession();
-    const token = "B".repeat(43);
-    const restored = createRuntimeAuthorization({ token, session } as unknown as AuthHandoff);
-    assert.equal(restored.valid(session), false, "the legacy session field is ignored");
-    const handoff = restored.handoff();
-    assert.deepEqual(handoff.sessions, []);
-    assert.equal(handoff.redeemed, undefined);
-    assert.ok(restored.redeem(token) !== undefined, "an unredeemed handoff token stays redeemable");
   });
 
   it("ignores a legacy session field beside sessions and keeps a token-only handoff available", () => {

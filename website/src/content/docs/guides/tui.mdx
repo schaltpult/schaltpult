@@ -45,8 +45,10 @@ The first line names the project, its git branch and its directory. Below it, th
 - The transcript follows new text until you scroll up. <Kbd>End</Kbd> follows again. When you come back to a chat, it is where you left it.
 - Tool calls, diffs and thoughts take one line each. <Kbd>F6</Kbd> or a click shows their details. **Display of reasoning** and **Display of tool calls** in the menu choose what is open or hidden from the start.
 - Click `copy` beside a speaker to copy the text. **Copy from this chat…** in the menu also lists code blocks and tool output.
-- **Review changes…** in the menu lists every file the agent's tools changed; <Kbd>Enter</Kbd> shows its diffs, `n` and `p` go to the next and previous file.
-- **New since you left** marks where text begins that arrived while you were away.
+- **Review changes…** in the menu lists every file the agent's tools changed; <Kbd>Enter</Kbd> shows its diffs, `n` and `p` go to the next and previous file. <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd> comment on a line; the list of files then puts all comments into the message.
+- **New since you left** marks where text begins that arrived while you were away, and counts the answers, changed files, failed tools and waiting questions in it.
+- **Mark this chat as unread** in the menu keeps a chat marked until you open it again.
+- A line above the message box says when the context window is nearly full. The menu then offers a new chat, and the agent's own command to shorten the conversation where it has one.
 - **Pin this chat to the top** in the menu keeps a chat first in the list, in the web app and VS Code too.
 - In every menu, type letters to filter the entries. Click `☆` beside a model to make it a favourite.
 
@@ -80,6 +82,7 @@ You work in one project at a time, but the chat list covers every project with a
 | <Kbd>Alt+Enter</Kbd>, <Kbd>Ctrl+J</Kbd> | New line |
 | <Kbd>Alt+S</Kbd> | While the agent works: send now instead of queue |
 | <Kbd>Shift+Up</Kbd>, <Kbd>Shift+Down</Kbd> | Go to your message before or after |
+| <Kbd>Alt+J</Kbd> | List your messages in this chat and go to one |
 | <Kbd>Ctrl+R</Kbd> | Search what you sent before, in any chat of the project |
 | <Kbd>Alt+E</Kbd> | Write the message in your editor |
 | <Kbd>/</Kbd>, <Kbd>@</Kbd> | Complete an agent command, a project file |
@@ -107,8 +110,9 @@ Click a chat, a menu entry, an answer, a tool call, a link or a key name in the 
 ## Chats
 
 - **Start.** <Kbd>F4</Kbd> lists the project's agents. The first launch of a definition shows its exact command and arguments and asks for consent.
-- **Send.** Your text leaves the message box only when the server has accepted it. While the agent works, <Kbd>Enter</Kbd> queues the message; the menu lists and removes queued messages.
-- **Earlier messages.** <Kbd>Ctrl+R</Kbd> puts something you sent before into the message box without sending it. The server saves sent messages for this, and they can contain secrets; **Saving sent messages…** in the menu turns it off and removes them.
+- **Send.** Your text leaves the message box only when the server has accepted it. While the agent works, <Kbd>Enter</Kbd> queues the message; the menu lists and removes queued messages. **Send later…** in the menu sends the message at a time you choose, while the server runs and the chat stays open.
+- **Earlier messages.** <Kbd>Ctrl+R</Kbd> puts something you sent before into the message box without sending it. The server saves sent messages for this, and they can contain secrets; **Saving messages…** in the menu turns it off and removes them.
+- **Saved prompts…** and **Quote in message…** in the menu add a text you keep under a name, or a part of an answer, to the message.
 - **Your editor.** <Kbd>Alt+E</Kbd> opens the message in `$VISUAL` or `$EDITOR`. Close the editor to put the text back into the box.
 - **Save as Markdown…** writes the conversation to a new file.
 - **Options.** Model, mode and the agent's other options are in the menu, and so is automatic approval for this chat.
@@ -148,6 +152,8 @@ Subagents are listed under their chat. Open one to read its transcript and answe
 ## Status in your terminal
 
 Terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501) are told whether an agent in any project works, a chat needs your answer, or nothing runs. Only counts are sent, never titles or questions.
+
+The title of the terminal begins with the number of chats that wait for you, as in `(2) Schaltpult`.
 
 ## Notifications
 

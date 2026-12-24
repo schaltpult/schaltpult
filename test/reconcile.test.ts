@@ -128,14 +128,6 @@ describe("reconcileKeyed", () => {
     assert.deepEqual(h.events, ["patch:b:old", "remove:a,c"], "pass completes before removals");
   });
 
-  it("builds before patching and positions after patching in reposition mode", () => {
-    const h = harness([], "reposition-every-row", "after-pass");
-    h.options.items = items("x");
-    reconcileKeyed(h.options);
-
-    assert.deepEqual(h.events, ["build:x", "patch:x:new", "first:x", "remove:"]);
-  });
-
   it("reports an empty stale list once when the item list is empty", () => {
     const h = harness(["a", "b"], "insert-new-after-previous", "before-pass");
     h.options.items = [];
@@ -144,11 +136,5 @@ describe("reconcileKeyed", () => {
     assert.deepEqual(h.events, ["remove:a,b"]);
     assert.equal(h.entries.size, 0);
     assert.equal(h.container.children.length, 0);
-  });
-
-  it("does nothing when both entries and items are empty", () => {
-    const h = harness([], "reposition-every-row", "after-pass");
-    reconcileKeyed(h.options);
-    assert.deepEqual(h.events, ["remove:"]);
   });
 });

@@ -30,6 +30,9 @@ import {
 import { connectTransport } from "./connection/transport.js";
 import { registerSessionUpdateListener } from "./protocol/sessionUpdateListener.js";
 import { registerAgentRequestHandlers } from "./connection/connection.js";
+import { observePermissionRequests } from "./connection/rawPermissionRequests.js";
+import { createPermissionRules } from "./chat/permissionRules.js";
+import { createPermissionRulesCommand, PERMISSION_RULES_COMMAND, VSCODE_RULES_PROJECT } from "./vscode/permissionRulesCommand.js";
 import type { InitializeResult } from "./connection/initializeTypes.js";
 import { connectV2Agent } from "./protocol/v2/connect.js";
 import { v2ClientProfile } from "./protocol/v2/initialize.js";
@@ -45,7 +48,10 @@ import { createHistoryStore, createHistoryRecorder } from "./chat/historyStore.j
 import { createCapabilityCache } from "./discovery/capabilityCache.js";
 import { createOptionsCache } from "./chat/optionsCache.js";
 import { createPromptHistory } from "./chat/promptHistory.js";
-import { normalizePromptHistory } from "./domain/promptHistoryMode.js";
+import { createUnsentStore } from "./chat/unsentStore.js";
+import { normalizeKeepUnsent, normalizePromptHistory } from "./domain/promptHistoryMode.js";
+import { ADD_FILES_COMMAND, ADD_PROBLEMS_COMMAND, ADD_SELECTION_COMMAND, createAddToChat, createProblemActions } from "./vscode/addToChat.js";
+import { createSavedPrompts } from "./chat/savedPrompts.js";
 import { createModelFavorites } from "./chat/modelFavorites.js";
 import { createCommandsCache } from "./discovery/commandsCache.js";
 import { createDisplayModeState } from "./vscode/displayModeState.js";
@@ -103,6 +109,8 @@ import type { AuthTerminal, TerminalLaunch } from "./connection/authFlow.js";
 import { messageText } from "./messages/catalog.js";
 import { createOverviewProvider, OVERVIEW_VIEW_ID } from "./agentOverview/provider.js";
 
+const SAVED_PROMPTS_KEY = "schaltpult.savedPrompts";
+const PERMISSION_RULES_KEY = "schaltpult.permissionRules";
 const TURN_CONTEXT_KEY = "schaltpult.turnInProgress";
 // Belt 2 of the Escape ladder — the schaltpult.cancelCurrentTurn
 // keybinding's when clause also requires !schaltpult.popupOpen.
@@ -217,7 +225,7 @@ export function activate(context: vscode.ExtensionContext): void {
     const agents = config().get("agents");
     channels.log.debug(
       `settings: agents=${JSON.stringify(isPlainObject(agents) ? Object.keys(agents) : [])}, defaultWorkingDirectory=${setting("defaultWorkingDirectory")}, `
-      + ["defaultChatLocation", "autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "promptHistory", "notifyWhenFinished", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
+      + ["defaultChatLocation", "autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "promptHistory", "keepUnsent", "notifyWhenFinished", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
         .map((key) => `${key}=${setting(key)}`).join(", "),
     );
   };
@@ -347,6 +355,18 @@ export function activate(context: vscode.ExtensionContext): void {
     enabled: () => normalizePromptHistory(config().get("promptHistory")).value === "save", log: channels.log,
   });
   promptHistory.settingChanged();
+  const unsent = createUnsentStore(context.workspaceState, {
+    enabled: () => normalizeKeepUnsent(config().get("keepUnsent")).value === "save", log: channels.log,
+  });
+  unsent.settingChanged();
+  const savedPrompts = createSavedPrompts({
+    load: () => Promise.resolve(context.globalState.get(SAVED_PROMPTS_KEY)),
+    save: async document => { await context.globalState.update(SAVED_PROMPTS_KEY, document); },
+  });
+  const permissionRules = createPermissionRules({
+    load: () => context.workspaceState.get(PERMISSION_RULES_KEY),
+    save: async document => { await context.workspaceState.update(PERMISSION_RULES_KEY, document); },
+  }, channels.log);
   const modelFavorites = createModelFavorites(context.workspaceState, { log: channels.log });
   // Last-advertised slash commands per agent — seeds '/'
   // completion in fresh chats; refreshed on every live commands op.
@@ -706,7 +726,7 @@ export function activate(context: vscode.ExtensionContext): void {
         }
         // Dynamic tap: the live connection starts logging the moment the
         // schaltpult.logTraffic setting flips — no reload.
-        const stream = connectTransport(child, channels.bindTraffic(identity));
+        const requests = observePermissionRequests(connectTransport(child, channels.bindTraffic(identity)));
         const app = registerAgentRequestHandlers(
           // Session/update registers through the parser-slot
           // seam so draft frames are validated before any handler sees them.
@@ -718,8 +738,9 @@ export function activate(context: vscode.ExtensionContext): void {
               telemetry.event("permission_requested", rid !== undefined ? { requestId: rid } : undefined),
             permissionResponded: (outcome) => telemetry.event("permission_responded", { outcome }),
           },
+          requests.take,
         );
-        const conn = app.connect(stream);
+        const conn = app.connect(requests.stream);
         return {
           peer: createV1Peer(conn, undefined, { clientVersion }),
           close: (error) => conn.close(error),
@@ -743,6 +764,7 @@ export function activate(context: vscode.ExtensionContext): void {
       onCommands: (cmds) => commandsCache.update(agentName, cmds),
       // Read at request time so a settings flip applies to the next request.
       autoApproveSetting: lastAutoApproveSetting,
+      permissionRules: permissionRules.forChat(VSCODE_RULES_PROJECT, agentName),
       sendNowDefault: () => lastSendNowDefault(),
       onGenerationRetire: (identity) => authController.retire(identity.chatId),
       createWatchdog: inactivity.create,
@@ -827,6 +849,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // A session-gone reopen prunes the local entry.
     forget: (agentName: string, cwd: string, sessionId: string) => {
       historyStore.forget(agentName, cwd, sessionId);
+      unsent.forget(agentName, cwd, sessionId);
       refreshSessionTree();
     },
     // Rung 3: read-only persisted-title lookup (no tree refresh).
@@ -859,6 +882,7 @@ export function activate(context: vscode.ExtensionContext): void {
     resolveCwd,
     createHostDeps,
     history,
+    unsent,
     auth: authController,
     log: channels.log,
   });
@@ -1031,6 +1055,8 @@ export function activate(context: vscode.ExtensionContext): void {
     cachedOptions: (agentName) => optionsCache.get(agentName),
     // Per-agent model favorites (host-authoritative store).
     modelFavorites,
+    savedPrompts,
+    savePermissionRule: draft => permissionRules.add(VSCODE_RULES_PROJECT, draft),
     // Fresh chats seed slash completion from the cache.
     cachedCommands: (agentName) => commandsCache.get(agentName),
     // Starting display modes: the last cycle, else the setting, else auto.
@@ -1180,6 +1206,11 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     log: channels.log,
   });
+  const addToChat = createAddToChat({
+    directory: () => panel.chatDirectory(),
+    add: part => { if (panel.addToMessage(part)) void revealPanel(); },
+    noChat: () => panel.notify("chats.none-open"),
+  });
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(OVERVIEW_VIEW_ID, overview.provider, {
       webviewOptions: { retainContextWhenHidden: false },
@@ -1194,6 +1225,10 @@ export function activate(context: vscode.ExtensionContext): void {
       void revealPanel();
       void panel.commands.newConversation();
     }),
+    registerCommand(ADD_SELECTION_COMMAND, () => addToChat.selection()),
+    registerCommand(ADD_FILES_COMMAND, (row: unknown, rows: unknown) => addToChat.files(row, rows)),
+    registerCommand(ADD_PROBLEMS_COMMAND, (uri: vscode.Uri, diagnostics: readonly vscode.Diagnostic[]) => addToChat.problems(uri, diagnostics)),
+    vscode.languages.registerCodeActionsProvider({ scheme: "file" }, createProblemActions(), { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
     registerCommand("schaltpult.switchChat", () => {
       void panel.commands.switchChat();
     }),
@@ -1257,7 +1292,10 @@ export function activate(context: vscode.ExtensionContext): void {
           entriesFor: (agentName, cwd) => historyStore.entriesFor(agentName, cwd),
           labelOf: (entry) => sessionLabel(entry),
           confirm: (text, confirmLabel, options) => confirmPort.confirm(text, confirmLabel, options),
-          forget: (agentName, cwd, sessionId) => historyStore.forget(agentName, cwd, sessionId),
+          forget: (agentName, cwd, sessionId) => {
+            historyStore.forget(agentName, cwd, sessionId);
+            unsent.forget(agentName, cwd, sessionId);
+          },
           applied: () => refreshSessionTree(),
         }), commandSink)),
     // Pagination against the open discovery connection.
@@ -1375,6 +1413,9 @@ export function activate(context: vscode.ExtensionContext): void {
       optionsCache.latch();
       modelFavorites.latch();
       promptHistory.latch();
+      unsent.latch();
+      savedPrompts.latch();
+      permissionRules.latch();
       commandsCache.latch();
       consent.latch();
       panel.latchMessageDismissals();
@@ -1388,6 +1429,9 @@ export function activate(context: vscode.ExtensionContext): void {
         optionsCache.flush(),
         modelFavorites.flush(),
         promptHistory.flush(),
+        unsent.flush(),
+        savedPrompts.flush(),
+        permissionRules.flush(),
         commandsCache.flush(),
         consent.flush(),
         panel.flushMessageDismissals(),
@@ -1408,6 +1452,7 @@ export function activate(context: vscode.ExtensionContext): void {
       channels.reveal();
     }),
     registerCommand("schaltpult.openSettings", () => openSettings()),
+    registerCommand(PERMISSION_RULES_COMMAND, createPermissionRulesCommand(permissionRules)),
     registerCommand("schaltpult.about", async () => {
       const metadata = resolveAboutMetadata(context.extension);
       const license = await readLicenseText(async (fileName) => {
@@ -1491,6 +1536,7 @@ export function activate(context: vscode.ExtensionContext): void {
         panel.onBusySendModeChanged();
       }
       if (e.affectsConfiguration("schaltpult.promptHistory")) promptHistory.settingChanged();
+      if (e.affectsConfiguration("schaltpult.keepUnsent")) unsent.settingChanged();
       if (e.affectsConfiguration("schaltpult.defaultWorkingDirectory")) {
         // A settings edit rides the SAME folder transition as the
         // explicit choice and workspace-folder events.
@@ -1510,7 +1556,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // skipped: an in-flight setup cannot guarantee it, and kill is authoritative.
   // Flush any pending debounced history write before teardown.
   liveDispose = createShutdown({
-    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory,
+    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory, unsent, savedPrompts, permissionRules,
     commandsCache, consent, panel, log: channels.log,
   });
 }

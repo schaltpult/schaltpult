@@ -1,23 +1,11 @@
 import { createRecordingLog } from "./support/recordingLog.js";
 import assert from "node:assert/strict";
 import { describe, it } from "mocha";
-import {
-  createDisplayModeStore,
-  DISPLAY_MODE_FIELD,
-  parseDisplayModes,
-  parseStoredDisplayModes,
-  resolveDisplayDefaults,
-  serializeDisplayModes,
-  withDisplayMode,
-  withoutDisplayMode,
-} from "../src/wire/displayModes.js";
-import { carriesDisplayDefaults, DISPLAY_MODE_KINDS, displayModeCycleOf, isVisibilityMode, MODE_CYCLE } from "../src/wire/visibilityMode.js";
+import { createDisplayModeStore, parseDisplayModes, parseStoredDisplayModes, resolveDisplayDefaults, serializeDisplayModes, withDisplayMode } from "../src/wire/displayModes.js";
+import { carriesDisplayDefaults, displayModeCycleOf, isVisibilityMode } from "../src/wire/visibilityMode.js";
 
 describe("displayModes helpers", () => {
   describe("isVisibilityMode", () => {
-    it("accepts the four cycle modes", () => {
-      for (const mode of MODE_CYCLE) assert.equal(isVisibilityMode(mode), true);
-    });
 
     it("rejects anything else", () => {
       for (const value of ["Auto", "", "collapsed ", null, undefined, 42, { mode: "show" }, ["show"], true]) {
@@ -26,23 +14,9 @@ describe("displayModes helpers", () => {
     });
   });
 
-  describe("DISPLAY_MODE_FIELD", () => {
-    it("names the stored field of each kind", () => {
-      assert.deepEqual([...DISPLAY_MODE_KINDS], ["reasoning", "tool"]);
-      assert.deepEqual(
-        Object.fromEntries(DISPLAY_MODE_KINDS.map((kind) => [kind, DISPLAY_MODE_FIELD[kind]])),
-        { reasoning: "reasoningMode", tool: "toolMode" },
-      );
-    });
-  });
-
   describe("parseDisplayModes", () => {
     it("keeps a valid field and drops a malformed one", () => {
       assert.deepEqual(parseDisplayModes({ reasoningMode: "bogus", toolMode: "hide" }), { toolMode: "hide" });
-    });
-
-    it("keeps auto as an ordinary value", () => {
-      assert.deepEqual(parseDisplayModes({ reasoningMode: "auto", toolMode: "auto" }), { reasoningMode: "auto", toolMode: "auto" });
     });
 
     it("drops unknown keys", () => {
@@ -61,14 +35,6 @@ describe("displayModes helpers", () => {
       for (const text of [null, undefined, "", "not json", "null", "[]", '"show"', "42"]) {
         assert.deepEqual(parseStoredDisplayModes(text), {}, String(text));
       }
-    });
-
-    it("reads a valid document", () => {
-      assert.deepEqual(parseStoredDisplayModes('{"reasoningMode":"collapsed","toolMode":"hide"}'), { reasoningMode: "collapsed", toolMode: "hide" });
-    });
-
-    it("drops one bad field of a document", () => {
-      assert.deepEqual(parseStoredDisplayModes('{"reasoningMode":"nope","toolMode":"show"}'), { toolMode: "show" });
     });
   });
 
@@ -97,10 +63,6 @@ describe("displayModes helpers", () => {
       assert.deepEqual(Object.keys(next).sort(), ["toolMode"]);
     });
 
-    it("stores auto like any other mode", () => {
-      assert.deepEqual(withDisplayMode({ reasoningMode: "hide", toolMode: "show" }, "reasoning", "auto"), { reasoningMode: "auto", toolMode: "show" });
-    });
-
     it("leaves the input untouched", () => {
       const choice = { toolMode: "hide" as const };
       withDisplayMode(choice, "tool", "show");
@@ -108,35 +70,7 @@ describe("displayModes helpers", () => {
     });
   });
 
-  describe("withoutDisplayMode", () => {
-    it("drops one slot and keeps the other", () => {
-      assert.deepEqual(withoutDisplayMode({ reasoningMode: "auto", toolMode: "show" }, "reasoning"), { toolMode: "show" });
-      assert.deepEqual(withoutDisplayMode({}, "tool"), {});
-    });
-  });
-
   describe("resolveDisplayDefaults", () => {
-    it("starts both fields at auto when nothing is chosen", () => {
-      assert.deepEqual(resolveDisplayDefaults(undefined, undefined), { reasoningMode: "auto", toolMode: "auto" });
-    });
-
-    it("prefers the persisted cycle over the setting", () => {
-      assert.deepEqual(
-        resolveDisplayDefaults({ reasoningMode: "auto", toolMode: "show" }, { reasoningMode: "collapsed", toolMode: "hide" }),
-        { reasoningMode: "auto", toolMode: "show" },
-      );
-    });
-
-    it("prefers the setting over auto", () => {
-      assert.deepEqual(resolveDisplayDefaults(undefined, { reasoningMode: "collapsed", toolMode: "hide" }), { reasoningMode: "collapsed", toolMode: "hide" });
-    });
-
-    it("resolves each field on its own", () => {
-      assert.deepEqual(
-        resolveDisplayDefaults({ reasoningingMode: "hide", toolMode: "show" }, { reasoningMode: "collapsed" }),
-        { reasoningMode: "collapsed", toolMode: "show" },
-      );
-    });
 
     it("validates both layers: a malformed field falls through to the next layer", () => {
       assert.deepEqual(

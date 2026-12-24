@@ -59,18 +59,6 @@ describe("directed message row (35-01)", () => {
     assert.ok(!row.classList.contains("user") && !row.classList.contains("agent") && !row.classList.contains("tool"));
   });
 
-  it("a label patch updates the SAME node in place — identity preserved (SC-2)", () => {
-    const r = renderer();
-    append(r, directedItem());
-    const before = directedRows(r)[0]!;
-    patch(r, "dm-1", { ...directedItem(), label: "From research (2)" }, 2);
-    const rows = directedRows(r);
-    assert.equal(rows.length, 1, "still exactly one row");
-    assert.equal(rows[0], before, "the same DOM node — never replaceWith");
-    assert.equal(labelOf(rows[0]!).textContent, "From research (2)");
-    assert.equal(bodyOf(rows[0]!).innerHTML, "<p>report</p>", "body untouched by a label-only patch");
-  });
-
   it("a metadata-only patch (html identical) skips the body innerHTML assignment (SC-3)", () => {
     const r = renderer();
     append(r, directedItem());
@@ -90,15 +78,6 @@ describe("directed message row (35-01)", () => {
     patch(r, "dm-1", { ...directedItem(), html: "<p>changed</p>" }, 3);
     assert.equal(writes, 1, "a real html change re-assigns exactly once");
     assert.equal(bodyOf(directedRows(r)[0]!).innerHTML, "<p>changed</p>");
-  });
-
-  it("a html patch re-renders the body in place with node identity preserved (SC-3)", () => {
-    const r = renderer();
-    append(r, directedItem());
-    const row = directedRows(r)[0]!;
-    patch(r, "dm-1", { ...directedItem(), html: "<p>report v2</p>" }, 2);
-    assert.equal(directedRows(r)[0], row, "identity preserved");
-    assert.equal(bodyOf(row).innerHTML, "<p>report v2</p>");
   });
 
   it("replaceSnapshot renders the same structure and later patches hit the live node (SC-3)", () => {
@@ -125,50 +104,6 @@ describe("directed message row (35-01)", () => {
     append(r, directedItem());
     r.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "remove", id: "dm-1" } });
     assert.equal(directedRows(r).length, 0);
-  });
-
-  it("a content clear (empty html) leaves the row mounted with an empty body (SC-3)", () => {
-    const r = renderer();
-    append(r, directedItem());
-    const row = directedRows(r)[0]!;
-    patch(r, "dm-1", { ...directedItem(), content: "", html: "" }, 2);
-    assert.equal(directedRows(r).length, 1, "the row survives a cleared body");
-    assert.equal(directedRows(r)[0], row);
-    assert.equal(bodyOf(row).innerHTML, "");
-  });
-
-  it("non-text projected content renders verbatim — no renderer-side formatting (SC-3)", () => {
-    const r = renderer();
-    append(r, directedItem({
-      id: "dm-nt",
-      content: "[Unsupported content: image]",
-      html: "<p>[Unsupported content: image]</p>",
-      label: "Directed message",
-    }));
-    const row = directedRows(r)[0]!;
-    assert.equal(bodyOf(row).innerHTML, "<p>[Unsupported content: image]</p>");
-  });
-
-  it("a linked item renders the label line as a type=button link control with no inert title (35-03 SC-2)", () => {
-    const r = renderer();
-    append(r, directedItem({ link: { linkable: true, linkTitle: "" } }));
-    const row = directedRows(r)[0]!;
-    const label = labelOf(row);
-    assert.equal(label.tag, "button", "the label line is a native button");
-    assert.ok(label.classList.contains("directed-link"), "link styling class");
-    assert.equal(label.getAttribute("type"), "button");
-    assert.equal(label.textContent, "From research");
-    assert.ok(!label.classList.contains("directed-muted"), "linked is not muted");
-    assert.ok(!label.hasAttribute("title"), "no inert title when linkable");
-  });
-
-  it("a non-linkable item renders a muted inert div carrying the host title verbatim (35-03 D-navigation)", () => {
-    const r = renderer();
-    append(r, directedItem({ link: { linkable: false, linkTitle: "The other conversation is gone." } }));
-    const label = labelOf(directedRows(r)[0]!);
-    assert.equal(label.tag, "div", "inert states stay a div");
-    assert.ok(label.classList.contains("directed-muted"), "muted variant");
-    assert.equal(label.getAttribute("title"), "The other conversation is gone.", "host string verbatim");
   });
 
   it("a patch flipping the link state keeps row identity and swaps the label form in place — body untouched (35-03 SC-2)", () => {

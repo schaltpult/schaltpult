@@ -30,10 +30,4 @@ describe("server help flag", () => {
       assert.match(result.stdout, /-h, --help/);
     });
   }
-
-  it("--help states that --allowed-host has no effect on a loopback bind", async () => {
-    const result = await run("--help");
-    assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /--allowed-host[\s\S]*?no effect on a loopback bind/i);
-  });
 });

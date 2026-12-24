@@ -22,6 +22,8 @@ import { createWebviewHandlers, type WebviewHandlerCtx } from "./handlers/webvie
 import { createComposerHandlers, type ComposerHandlerCtx } from "./handlers/composer.js";
 import { createRecoveryHandlers, type RecoveryHandlerCtx } from "./handlers/recovery.js";
 import { createPanelPresentation, type ChildPresentationState } from "./panelPresentation.js";
+import { withPart } from "../presentation/messageParts.js";
+import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { createPanelClose } from "./panelClose.js";
 import {
   createWelcomeHandlers,
@@ -206,7 +208,7 @@ export function createPanel(
    * survivor focus. */
   const panelInitiatedClose = new Set<string>();
   /** Delivery rule: focus + snapshot-replay switching. */
-  const viewContext = createViewContext();
+  const viewContext = createViewContext((chatId, text) => deps.chatService.noteDraft(chatId, "panel", text));
   const opRouter = viewContext.router;
   context.subscriptions.push({ dispose: () => viewContext.dispose() });
   /** The child strip diff baseline (see ChildPresentationState), shared by reference with the presentation cluster. */
@@ -838,6 +840,7 @@ export function createPanel(
       }
     },
     rename: (chatId: string, title: string) => renameChat(chatId, title),
+    markUnread: (chatId: string) => { if (deps.registry.get(chatId) !== undefined) display.flagUnread(chatId, null); },
     pin: (chatId: string, pinned: boolean) => { if (deps.chatService.pinChat(chatId, pinned)) coordinator.refresh(); },
     cancelTurn: (chatId: string) => {
       void coordinator.cancelTurn(chatId);
@@ -878,6 +881,7 @@ export function createPanel(
       nextInput: overviewActions.nextInput,
       rename: overviewActions.rename,
       pin: overviewActions.pin,
+      markUnread: overviewActions.markUnread,
       cancelTurn: overviewActions.cancelTurn,
       restartRequest: overviewActions.restartRequest,
       closeRequest: overviewActions.closeRequest,
@@ -906,6 +910,22 @@ export function createPanel(
       if (deps.registry.get(chatId) === undefined) return false;
       display.setDraft(chatId, text);
       if (focusedChatId() === chatId) post({ t: "draft-recovered", chatId, text, source: "recovery" });
+      return true;
+    },
+    chatDirectory: () => focusedEntry()?.cwd,
+    addToMessage: (part: string) => {
+      const entry = focusedEntry();
+      if (entry === undefined) {
+        notices.notify("chats.none-open");
+        return false;
+      }
+      const text = withPart(display.draftOf(entry.chatId) ?? "", part);
+      if (text.length > MESSAGE_CAP) {
+        notices.notify("chat.message-full");
+        return false;
+      }
+      display.setDraft(entry.chatId, text);
+      post({ t: "draft-recovered", chatId: entry.chatId, text, source: "recovery" });
       return true;
     },
     requestConsent: (agentName: string) => {

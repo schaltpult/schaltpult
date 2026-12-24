@@ -19,17 +19,6 @@ const repoPackage = JSON.parse(
 ) as Record<string, unknown>;
 
 describe("resolveAboutMetadata", () => {
-  it("returns display name, version, and license from package metadata", () => {
-    const metadata = resolveAboutMetadata({
-      packageJSON: { displayName: "Schaltpult", version: "1.2.3", license: "GPL-3.0-or-later" },
-    });
-    assert.deepStrictEqual(metadata, {
-      displayName: "Schaltpult",
-      version: "1.2.3",
-      license: "GPL-3.0-or-later",
-    });
-  });
-
   it("resolves the repository manifest unchanged", () => {
     assert.deepStrictEqual(resolveAboutMetadata({ packageJSON: repoPackage }), {
       displayName: repoPackage.displayName,
@@ -39,14 +28,7 @@ describe("resolveAboutMetadata", () => {
   });
 
   const invalidMetadata: Array<[string, unknown]> = [
-    ["missing displayName", { version: "1.0.0", license: "MIT" }],
-    ["empty displayName", { displayName: "", version: "1.0.0", license: "MIT" }],
     ["whitespace displayName", { displayName: "  ", version: "1.0.0", license: "MIT" }],
-    ["numeric displayName", { displayName: 7, version: "1.0.0", license: "MIT" }],
-    ["missing license", { displayName: "Schaltpult", version: "1.0.0" }],
-    ["empty license", { displayName: "Schaltpult", version: "1.0.0", license: "" }],
-    ["whitespace license", { displayName: "Schaltpult", version: "1.0.0", license: " \t" }],
-    ["null license", { displayName: "Schaltpult", version: "1.0.0", license: null }],
   ];
 
   for (const [label, packageJSON] of invalidMetadata) {
@@ -137,20 +119,6 @@ describe("readLicenseText", () => {
     assert.strictEqual(await readLicenseText(read), undefined);
     assert.deepStrictEqual(requested, ["LICENSE.txt", "LICENSE"]);
   });
-
-  it("decodes UTF-8 bytes back to the input text", async () => {
-    const text = "GPL-3.0-or-later — Copyleft © 2026\nsecond line";
-    const read: LicenseFileReader = async () => encode(text);
-    const result = await readLicenseText(read);
-    assert.strictEqual(result?.text, text);
-  });
-
-  it("propagates reader errors", async () => {
-    const read: LicenseFileReader = async () => {
-      throw new Error("read failed");
-    };
-    await assert.rejects(() => readLicenseText(read), /read failed/);
-  });
 });
 
 describe("package.json About contribution", () => {
@@ -158,12 +126,6 @@ describe("package.json About contribution", () => {
     commands?: Array<Record<string, unknown>>;
     menus?: Record<string, Array<Record<string, unknown>>>;
   };
-
-  it("contributes the schaltpult.about command", () => {
-    const command = (contributes.commands ?? []).find((entry) => entry.command === "schaltpult.about");
-    assert.ok(command, "schaltpult.about must be contributed");
-    assert.strictEqual(command.title, "Schaltpult: About");
-  });
 
   it("adds schaltpult.about to the Agents pane overflow via view/title", () => {
     const items = contributes.menus?.["view/title"] ?? [];

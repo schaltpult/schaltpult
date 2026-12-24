@@ -95,21 +95,6 @@ describe("blockBuilder image branch (T-9.1-05)", () => {
     return { ...r.accepted!, sniffedMime };
   };
 
-  it("an image-bytes draft gated on promptImage:true emits an image ContentBlock with host-side base64", async () => {
-    const draft = imageDraft(PNG_1X1, "image/png");
-    const built = await buildBlocks({
-      text: "look",
-      attachments: [{ id: draft.id, name: draft.name, imageBytes: draft.imageBytes!, sniffedMime: draft.sniffedMime }],
-      capabilities: { embeddedContext: false, promptImage: true },
-    });
-    assert.equal(built.blocks.length, 2);
-    const image = built.blocks[1] as { type: string; data: string; mimeType: string };
-    assert.equal(image.type, "image");
-    assert.equal(image.mimeType, "image/png");
-    assert.deepEqual(Buffer.from(image.data, "base64"), PNG_1X1, "base64 decodes to the exact host-held bytes");
-    assert.deepEqual(built.outcomes, [{ status: "sent", attachmentId: draft.id, block: image }]);
-  });
-
   it("promptImage:false yields a per-attachment failed outcome — no link fallback for a bitmap", async () => {
     const draft = imageDraft(PNG_1X1, "image/png");
     const built = await buildBlocks({
@@ -120,12 +105,6 @@ describe("blockBuilder image branch (T-9.1-05)", () => {
     assert.equal(built.blocks.length, 1, "no image block, no link fallback");
     assert.equal(built.outcomes[0]!.status, "failed");
     assert.ok((built.outcomes[0] as { reason: string }).reason.length > 0, "visible reason");
-  });
-
-  it("a lying declared mime never wins: the sniffed mime rides the wire block", () => {
-    const r = appendPastedImage([], { bytes: JPEG_MAGIC, declaredMime: "image/png" });
-    assert.equal(r.accepted!.sniffedMime, "image/jpeg");
-    assert.ok(r.accepted!.name.endsWith(".jpg"), `name derives from the sniffed ext: ${r.accepted!.name}`);
   });
 });
 

@@ -499,6 +499,8 @@ export function createFakeProject(
         retireChat: () => {},
         ...(options.mintActionId !== undefined ? { mintActionId: options.mintActionId } : {}),
       }),
+      noteDraft: () => {},
+      claimDraft: () => {},
       ...(options.reconnect !== undefined ? { reconnect: options.reconnect } : {}),
       renameChat: (chatId: string, title: string, titles: ChatTitles) => titles.setTitle(chatId, title.trim()),
       startConversation: async (entry: CatalogEntry, launchOptions?: { cwdDir?: string }): Promise<StartOutcome> => {

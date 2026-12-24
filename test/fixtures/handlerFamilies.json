@@ -93,6 +93,8 @@
   "recovery/retry": "chatTurnRecoveryHandlers",
   "report/read": "diagnosticsHandlers",
   "roots/ack": "overviewRootsHandlers",
+  "settings/permission-rule-remove": "settingsHandlers",
+  "settings/permission-rules": "settingsHandlers",
   "settings/read": "settingsHandlers",
   "settings/remove": "settingsHandlers",
   "settings/save": "settingsHandlers",

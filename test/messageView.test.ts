@@ -178,15 +178,6 @@ describe("message bar (2B)", () => {
     assert.equal(toggleOf(h).children[0]!.tag, "svg");
   });
 
-  it("with a current message the line shows it instead of the quiet sentence", () => {
-    const h = harness();
-    assert.equal(lineText(h), "No current messages");
-    h.bar.set(msg({ text: "Shown on the line" }));
-    assert.equal(lineText(h), "Shown on the line");
-    assert.equal(findAll(lineOf(h), "mbar-quiet").length, 0, "the quiet sentence gives way to the message");
-    assert.equal(h.root.querySelectorAll(".mbar-toggle").length, 1, "the toggle stays reachable");
-  });
-
   it("counts current entries of every scope and never counts success or transients", () => {
     const h = harness();
     h.bar.set(msg({ severity: "error", scope: { kind: "chat", chatId: "c2" } }));

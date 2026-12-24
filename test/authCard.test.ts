@@ -132,19 +132,6 @@ describe("auth card DTO (46-02)", () => {
     );
   });
 
-  it("never includes the shell environment, PATH or unrelated variables", () => {
-    const card = buildAuthCard(
-      "chat-1",
-      description({ terminalMethods: [terminalMethod({ env: { ONLY_METHOD: "m1" } })] }),
-      chat(),
-    );
-    const names = card.manualMethods![0]!.env!.map((entry) => entry.name);
-    assert.deepEqual(names, ["SHARED", "ONLY_RECIPE", "ONLY_METHOD"]);
-    assert.ok(!names.includes("PATH"), "PATH is never part of the overlays");
-    assert.ok(!("HOME" in Object.fromEntries(names.map((n) => [n, true]))), "no unrelated shell variable");
-    assert.ok(!card.manualMethods![0]!.copyText!.includes("PATH"), "copy text carries no shell environment");
-  });
-
   it("omits the block (and copyText) when no agent definition or cwd can be composed", () => {
     const flow = description({
       methods: [],

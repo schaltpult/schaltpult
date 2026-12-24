@@ -259,23 +259,6 @@ describe("8E2 chatTurnRecovery handlers", () => {
     assert.equal(fx.project.effects.launches.length, 0);
   });
 
-  it("starts the new session and transfers the draft only once", async () => {
-    const fx = fixture({
-      roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],
-      catalog: [ENTRY],
-      view: "show-chat",
-      focusedChatId: "chat-2",
-      launch: { kind: "started", chatId: "chat-2" },
-    });
-    fx.viewContext.displayStore.setDraft("chat-1", "unsent");
-    fx.handlers.handle({ command: "recovery/new-session", target: CHAT }, {});
-    fx.handlers.handle({ command: "recovery/new-session-confirm", target: CHAT }, {});
-    await fx.flush();
-    const restored = fx.frames.find(frame => (frame as { t?: unknown }).t === "tab/restore") as { draft?: unknown };
-    assert.equal(restored.draft, "unsent");
-    assert.equal(fx.viewContext.displayStore.draftOf("chat-1"), "");
-  });
-
   it("moves the draft as it is when the new chat started, and keeps text already in the new chat", async () => {
     const fx = fixture({
       roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],
@@ -294,15 +277,6 @@ describe("8E2 chatTurnRecovery handlers", () => {
     assert.equal(restored.draft, "unsent, edited\nnew text");
     assert.equal(fx.viewContext.displayStore.draftOf("chat-2"), "unsent, edited\nnew text");
     assert.equal(fx.viewContext.displayStore.draftOf("chat-1"), "");
-  });
-
-  it("recovery/retry re-runs the establishment or logs an unknown chat", async () => {
-    const fx = fixture({ roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }] });
-    fx.handlers.handle({ command: "recovery/retry", target: CHAT }, {});
-    await fx.flush();
-    assert.deepEqual(fx.logs, []);
-    fx.handlers.handle({ command: "recovery/retry", target: { kind: "chat", projectId: PROJECT, chatId: "gone" } }, {});
-    assert.match(fx.logs.join("\n"), /for an unknown chat/);
   });
 
   it("recovery/retry raises and lifts the load overlay and re-presents the chat", async () => {

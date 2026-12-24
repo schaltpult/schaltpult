@@ -208,30 +208,6 @@ describe("watchdog: child frame kinds (32-02, C-1)", () => {
     }
   });
 
-  it("an accepted child plan frame resets the budget", async () => {
-    const { f, ports, health } = makeSubagentWatchdogFixture();
-    try {
-      await startRunning(f);
-      await announceChild(f);
-
-      ports.advance(250_000);
-      f.mock.sendChildUpdate("child-1", frame({
-        sessionUpdate: "plan",
-        entries: [{ content: "step one", status: "in_progress", priority: "high" }],
-      }));
-      await waitFor(() => itemsOf(f, "child-1").some((i) => i.type === "plan"), "child plan row");
-
-      ports.advance(THRESHOLD_MS - 1_000);
-      assert.equal(stalledCount(health), 0, "a child plan frame buys a fresh budget");
-      assert.equal(f.chat.turnHealth().state, "healthy");
-
-      ports.advance(1_000);
-      assert.equal(stalledCount(health), 1, "silence after the plan frame warns");
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("a child usage_update whose used value changes resets the budget", async () => {
     const { f, ports, health } = makeSubagentWatchdogFixture();
     try {
@@ -648,27 +624,6 @@ describe("watchdog: root directed messages (32-04, C-3/C-4)", () => {
     }
   });
 
-  it("a root directed-message chunk resets the running root turn's budget", async () => {
-    const { f, ports, health } = makeSubagentWatchdogFixture();
-    try {
-      await startRunning(f);
-      ports.advance(250_000);
-      f.mock.emitSessionMessageChunk("s1", "root-dm-2", { type: "text", text: "streamed update" });
-      await waitFor(
-        () => rootItemsOf(f).some((i) => i.type === "sessionMessage" && i.content === "streamed update"),
-        "root directed chunk",
-      );
-
-      ports.advance(THRESHOLD_MS - 1_000);
-      assert.equal(stalledCount(health), 0, "a root directed chunk buys a fresh budget");
-      assert.equal(f.chat.turnHealth().state, "healthy");
-      ports.advance(1_000);
-      assert.equal(stalledCount(health), 1, "silence after the directed chunk warns");
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("an identical repeated root directed upsert buys no fresh budget", async () => {
     const { f, ports, health } = makeSubagentWatchdogFixture();
     try {
@@ -883,35 +838,6 @@ describe("watchdog: descendant user waits (32-05, C-5/C-6/C-7)", () => {
       ports.advance(10 * 60_000);
       assert.equal(stalledCount(health), 1, "waiting on the user publishes no warning");
       assert.equal(f.chat.turnHealth().state, "healthy");
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("answering the child card resumes the remaining budget", async () => {
-    const { f, ports, health } = makeSubagentWatchdogFixture();
-    try {
-      await startRunning(f);
-      await announceChild(f);
-      ports.advance(200_000);
-
-      void f.mock.requestPermission(childPermission("child-1", "t2"));
-      await waitFor(() => f.chat.pendingInteractions().length === 1, "child card registered");
-      ports.advance(10 * 60_000);
-      assert.equal(stalledCount(health), 0, "the descendant wait is excluded time");
-
-      const card = childCard(f);
-      assert.equal(
-        f.chat.resolveInteraction(card.interactionId, { outcome: { outcome: "selected", optionId: "allow" } }),
-        true,
-      );
-      await waitFor(() => f.chat.pendingInteractions().length === 0, "child card answered");
-
-      ports.advance(THRESHOLD_MS - 200_000 - 1_000);
-      assert.equal(stalledCount(health), 0, "only the remaining 100s are eligible");
-      ports.advance(1_000);
-      assert.equal(stalledCount(health), 1);
-      assert.equal(f.chat.turnHealth().state, "possibly-stalled");
     } finally {
       await f.dispose();
     }

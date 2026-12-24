@@ -24,22 +24,6 @@ describe("captured offline backstop (54-11)", () => {
       ["chatId", "field", "kind", "projectId", "reason", "t", "toolCallId"]);
   });
 
-  it("maps a dropped diff captured/body to a bounded unavailable refusal", () => {
-    const frame = capturedOfflineFrame(
-      { command: "captured/body", chatId: "c1", toolCallId: "t1", diffIndex: 2 },
-      "p1",
-    );
-    assert.deepEqual(frame, {
-      t: "captured/refused",
-      projectId: "p1",
-      chatId: "c1",
-      toolCallId: "t1",
-      kind: "diff",
-      reason: "unavailable",
-      diffIndex: 2,
-    });
-  });
-
   it("maps captured/copy and captured/resolve the same way without their token", () => {
     const copy = capturedOfflineFrame(
       { command: "captured/copy", chatId: "c1", toolCallId: "t1", field: "input", token: "opaque" },

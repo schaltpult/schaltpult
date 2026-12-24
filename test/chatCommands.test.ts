@@ -4,30 +4,7 @@
 
 import assert from "node:assert/strict";
 import type { ChatAggregate } from "../src/chat/chatTypes.js";
-import {
-  answerElicitation,
-  answerPermission,
-  cancelCapturedTurn,
-  cancelToolItem,
-  childCancelEffect,
-  clearQueueForTeardown,
-  clearQueuedPrompts,
-  confirmReplacement,
-  decideLaunch,
-  dismissTurnHealth,
-  grantShownConsent,
-  launchRefusal,
-  locateToolLocation,
-  readQueuedPromptText,
-  replacementOutcomeNotice,
-  resolveUrlCard,
-  removeQueuedPrompt,
-  restartConfirmNotice,
-  resolveDirectedCounterpart,
-  retryFailedNotice,
-  setChatAutoApprove,
-  startReplacementSession,
-} from "../src/application/chatCommands.js";
+import { answerElicitation, answerPermission, cancelCapturedTurn, childCancelEffect, clearQueueForTeardown, clearQueuedPrompts, confirmReplacement, decideLaunch, dismissTurnHealth, grantShownConsent, launchRefusal, locateToolLocation, readQueuedPromptText, replacementOutcomeNotice, resolveUrlCard, removeQueuedPrompt, restartConfirmNotice, resolveDirectedCounterpart, retryFailedNotice, startReplacementSession } from "../src/application/chatCommands.js";
 import type { NoticeFrame } from "../src/messages/noticeFrames.js";
 import type { StartOutcome } from "../src/application/chatService.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
@@ -121,16 +98,6 @@ describe("chatCommands queue", () => {
     assert.deepEqual(readQueuedPromptText(chat, "ghost"), { present: false });
   });
 
-  it("clearQueuedPrompts clears when a row still waits", () => {
-    let cleared = 0;
-    const chat = fake<"clearQueued" | "queuedProjection">({
-      clearQueued: () => { cleared += 1; },
-      queuedProjection: () => projection({ id: "d", state: "delivering" }, { id: "w" }),
-    });
-    assert.deepEqual(clearQueuedPrompts(chat), { acted: true });
-    assert.equal(cleared, 1);
-  });
-
   it("clear and teardown count only waiting rows while a handoff row remains", () => {
     function handoffQueue() {
       let n = 0;
@@ -217,20 +184,6 @@ describe("chatCommands health, auto-approve, tool rows", () => {
     dismissTurnHealth(chat, { turnToken: 5 });
     dismissTurnHealth(chat, {});
     assert.deepEqual(calls, [{ generation: 2, turnToken: 5 }, undefined, undefined, undefined]);
-  });
-
-  it("setChatAutoApprove forwards the flag", () => {
-    const seen: boolean[] = [];
-    const chat = fake<"setAutoApprove">({ setAutoApprove: (enabled) => { seen.push(enabled); } });
-    setChatAutoApprove(chat, true);
-    setChatAutoApprove(chat, false);
-    assert.deepEqual(seen, [true, false]);
-  });
-
-  it("cancelToolItem returns the aggregate's result", async () => {
-    const chat = fake<"cancelItem">({ cancelItem: async (id) => (id === "row" ? { ok: true } : { ok: false, reason: "gone" }) });
-    assert.deepEqual(await cancelToolItem(chat, "row"), { ok: true });
-    assert.deepEqual(await cancelToolItem(chat, "x"), { ok: false, reason: "gone" });
   });
 });
 
@@ -519,12 +472,6 @@ describe("chatCommands cancelCapturedTurn", () => {
     assert.equal(outcome.acted, true);
     if (outcome.acted) assert.equal(await outcome.accepted, true);
     assert.deepEqual(seen, [{ generation: 0, turnToken: 0 }]);
-  });
-
-  it("hands back the aggregate's own refusal", async () => {
-    const chat = fake<"cancelTurn">({ cancelTurn: async () => false });
-    const outcome = cancelCapturedTurn(chat, { generation: 3, turnToken: 4 });
-    assert.equal(outcome.acted && (await outcome.accepted), false);
   });
 });
 

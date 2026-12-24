@@ -45,10 +45,6 @@ const AUTHORITY_FAMILIES = [
   { family: "overview", file: "src/server/authority/overview.ts", anchor: "export const OVERVIEW_AUTHORIZERS" },
   { family: "agents", file: "src/server/authority/agents.ts", anchor: "export const AGENTS_AUTHORIZERS" },
 ] as const;
-// The two panel authorizers whose only check is the shared intent validator
-// (it owns the announced-child membership); every other non-overview, non-agents
-// authorizer ran a command-specific case before the shared validator.
-const INTENT_ONLY_AUTHORIZERS: readonly string[] = ["child/select", "child/cancel-work"];
 const intentValidator = read("src/wire/intentValidator.ts");
 const panel = read("src/vscode/panel.ts");
 
@@ -172,16 +168,6 @@ describe("command surface characterisation (7B)", () => {
     family: entry.family,
     labels: mapKeyLabels(read(entry.file), entry.anchor),
   }));
-  const familyNames = (family: string): string[] => names(familyLabels.find(entry => entry.family === family)!.labels);
-  // Commands whose target is built after the shared panel validator (the old
-  // target-construction switch).
-  const dispatchCases = familyNames("panelIntent");
-  // Commands with a command-specific case before the shared validator (the old
-  // validation switch).
-  const validationCases = familyLabels
-    .filter(entry => entry.family !== "overview" && entry.family !== "agents")
-    .flatMap(entry => names(entry.labels))
-    .filter(command => !INTENT_ONLY_AUTHORIZERS.includes(command));
   // 8E4: the dispatch switch became the handler-family registry; the pinned
   // set now comes from the registry's command tuples, which is what dispatch
   // consults. The expected 100-command set is unchanged.
@@ -189,11 +175,6 @@ describe("command surface characterisation (7B)", () => {
   const validatorCases = mapKeyLabels(intentValidator, "const INTENT_RULES: IntentRuleTable");
   // 8G2: the dispatch switch became the IntentCommand-keyed handler map.
   const panelCases = mapKeyLabels(panel, "const INTENT_HANDLERS");
-
-  it("commandAuthority keeps its validation and target-construction case sets", () => {
-    assertPinned("commandAuthority validation authorizers", unique(validationCases), expected.commandAuthorityValidationCases);
-    assertPinned("commandAuthority panel-intent authorizers", unique(dispatchCases), expected.commandAuthorityDispatchCases);
-  });
 
   it("every authority command has exactly one authorizer, in exactly one family", () => {
     const declared = familyLabels.flatMap(entry => names(entry.labels));

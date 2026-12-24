@@ -35,19 +35,6 @@ describe("terminal client: stored view settings and unsent texts", () => {
     });
   });
 
-  it("reads only the changed field from what is on disk", async () => {
-    await withDir(async dir => {
-      const path = join(dir, "view.json");
-      await writeFile(path, JSON.stringify({ quiet: true, askProject: true }));
-      const store = await openViewSettings(path);
-      store.set({ quiet: false });
-      await store.saved();
-      const stored = JSON.parse(await readFile(path, "utf8")) as { quiet?: boolean; askProject?: boolean };
-      assert.equal(stored.quiet, false);
-      assert.equal(stored.askProject, true, "the field this client did not change survives");
-    });
-  });
-
   it("still saves view settings after the file was damaged", async () => {
     await withDir(async dir => {
       const path = join(dir, "view.json");

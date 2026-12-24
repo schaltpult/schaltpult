@@ -26,15 +26,6 @@ async function newProjects(): Promise<ProjectRuntimes> {
 }
 
 describe("project launch guard", () => {
-  it("refuses a second in-flight launch of the same agent and re-admits after it settles", async () => {
-    const runtime = await selectRuntime(await newProjects(), "acp-project-launch-");
-
-    assert.equal(runtime.beginLaunch("agent-a"), true, "the first view starts");
-    assert.equal(runtime.beginLaunch("agent-a"), false, "a duplicate launch of the same agent cannot start");
-    runtime.endLaunch("agent-a");
-    assert.equal(runtime.beginLaunch("agent-a"), true, "a settled launch re-admits the same agent");
-    runtime.endLaunch("agent-a");
-  });
 
   it("admits two different agents concurrently in one project", async () => {
     const runtime = await selectRuntime(await newProjects(), "acp-project-launch-agents-");

@@ -13,8 +13,8 @@ import type { CapturedBodyOwner, CapturedBodyStore, CapturedBodyText } from "../
 import type { Failure } from "../../messages/failure.js";
 import { filesRefusedFailure } from "../../messages/refusalMessages.js";
 import { capturedDiffRequest, capturedRawRequest, type CapturedRefusalReason } from "../../application/toolBodies.js";
-import type { ProjectFilesIo } from "../projectFiles.js";
-import { listProjectDirectory, readProjectFile } from "../projectFiles.js";
+import type { ProjectFilesIo } from "../../files/projectFiles.js";
+import { listProjectDirectory, readProjectFile } from "../../files/projectFiles.js";
 import type { ProjectRuntimes } from "../projects.js";
 import { liveChat } from "../liveChat.js";
 import type { TimelineItem, ToolItem } from "../../timeline/types.js";

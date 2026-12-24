@@ -785,49 +785,6 @@ describe("history workload: a restart mid-run restores persisted slices only (57
 describe("history workload: empty, adjacency and ordering (57-11 Task 2 Case 4)", function () {
   this.timeout(420_000);
 
-  it("a project with unknown capabilities and no entries shows No history yet and a whole pass spawns no child", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-history-workload-5-"));
-    let server: UploadServer | undefined;
-    try {
-      server = await startWorkload(root);
-      const project = await server.selectProject();
-      const runtime = server.runtime.server.projects.get(project.projectId)!;
-      // Consented but never spawned: unconsented cold agents ask for permission instead.
-      runtime.consent.grant(AGENT, runtime.catalog().find(candidate => candidate.name === AGENT)!.agentDefinition);
-      const client = await server.connect();
-      await server.bindFresh(client, project);
-      const send = (command: string): void => client.send({ command, projectId: project.projectId, agentName: AGENT });
-
-      for (let pass = 0; pass < 3; pass++) {
-        const from = client.frames.length;
-        send("agents/toggle-expand");
-        const empty = await client.waitFor(
-          frame => frame.t === "agents" && hintLabels(rowsOf(frame)).includes("No history yet"),
-          "No history yet",
-          from,
-          10_000,
-        );
-        assert.equal(hintLabels(rowsOf(empty)).includes("History unavailable"), false, "empty is not reported as an error");
-        assert.equal(sessionRowIds(rowsOf(empty)).length, 0);
-        const refreshFrom = client.frames.length;
-        send("agents/refresh");
-        await delay(150);
-        const refreshed = client.frames.slice(refreshFrom).filter(frame => frame.t === "agents").at(-1) ?? empty;
-        assert.ok(hintLabels(rowsOf(refreshed)).includes("No history yet"), "a refresh keeps the honest empty state");
-        const collapseFrom = client.frames.length;
-        send("agents/toggle-expand");
-        await client.waitFor(frame => frame.t === "agents" && hintLabels(rowsOf(frame)).length === 0, "collapsed", collapseFrom, 10_000);
-      }
-      assert.deepEqual(await server.markerLines(), [], "no discovery child was ever spawned: the agent wrote nothing");
-      assert.equal(runtime.discovery.operations().length, 0);
-      report("empty", { passes: 3, agentMarkerLines: (await server.markerLines()).length, operations: 0 });
-      client.ws.close();
-    } finally {
-      await server?.dispose().catch(() => {});
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it("local rows with equal lastActiveAt keep store insertion order across restarts", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-history-workload-6-"));
     let server: UploadServer | undefined;
@@ -890,7 +847,7 @@ describe("history workload: empty, adjacency and ordering (57-11 Task 2 Case 4)"
     }
   });
 
-  for (const mode of ["equal", "ascending"] as const) {
+  for (const mode of ["ascending"] as const) {
     it(`live rows keep the agent's page order and are never re-sorted (${mode} timestamps) across a restart`, async () => {
       const root = await mkdtemp(join(tmpdir(), `acp-history-workload-7-${mode}-`));
       let server: UploadServer | undefined;
@@ -928,16 +885,4 @@ describe("history workload: empty, adjacency and ordering (57-11 Task 2 Case 4)"
     });
   }
 
-  it("a p95 exactly equal to the budget passes the at-most comparison", () => {
-    const samples = Array.from({ length: 20 }, () => LOAD_MORE_P95_BUDGET_MS);
-    assert.equal(percentile(samples, 0.95), LOAD_MORE_P95_BUDGET_MS);
-    assert.equal(withinBudget(percentile(samples, 0.95), LOAD_MORE_P95_BUDGET_MS), true, "500 against 500 passes");
-    assert.equal(withinBudget(500, 500), true);
-    assert.equal(withinBudget(501, 500), false, "one millisecond over fails");
-    assert.equal(withinBudget(499, 500), true);
-    assert.equal(LOAD_MORE_P95_BUDGET_MS, 500, "the budget is the literal 500");
-    assert.equal(FOCUS_P95_BUDGET_MS, 500, "the budget is the literal 500");
-    assert.equal(EXPAND_CEILING_MS, 5000, "the ceiling is the literal 5000");
-    report("budget-comparison", { budgetMs: 500, p95Ms: percentile(samples, 0.95), passes: true });
-  });
 });

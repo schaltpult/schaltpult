@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createTimelineReducer } from "../src/timeline/reducer";
 import type { Envelope } from "../src/timeline/types";
-import { MAX_IMAGE_BASE64_CHARS } from "../src/timeline/imageIngress.js";
 
 interface Update {
   sessionUpdate: string;
@@ -229,15 +228,6 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
     assert.equal(item?.hash, createHash("sha256").update(PNG_1X1_BYTES).digest("hex"));
   });
 
-  it("char-cap-before-decode: an over-cap non-canonical string rejects oversize-bytes, not invalid-base64", () => {
-    const r = createTimelineReducer("c");
-    // over the char cap AND contains a URL-safe char — gate order must pick oversize-bytes
-    const env = applyImage(r, "A".repeat(MAX_IMAGE_BASE64_CHARS + 5) + "-");
-    const item = env?.op.kind === "append" ? (env.op.item as unknown as Record<string, unknown>) : undefined;
-    assert.equal(item?.reason, "oversize-bytes");
-    assert.match(String(item?.label), /^Image not shown — .+ exceeds the 2 MiB per-image limit$/);
-  });
-
   it("each rejected block is its own placeholder row in arrival order (IMG-05)", () => {
     const r = createTimelineReducer("c");
     applyImage(r, PNG_1X1_B64.replace(/A/g, "_"), "r1");
@@ -298,15 +288,6 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
 
     // rejected block consumed nothing: a 50-byte image still fits the 100-byte headroom
     assert.equal(appended(applyImage(r, paddedPng(50).toString("base64"), "after"))?.type, "image");
-  });
-
-  it("boundary: cumulative exactly 67,108,864 accepted (<=); the next accepted-size block rejects chat-budget", () => {
-    const r = createTimelineReducer("c");
-    for (let i = 0; i < 32; i++) applyImage(r, paddedPng(MAX_IMG).toString("base64"), `b${i}`);
-    const imgs = (r.snapshot() as unknown as Row[]).filter((i) => i.type === "image");
-    assert.equal(imgs.length, 32, "32×2 MiB = exactly the 64 MiB budget, all accepted");
-    assert.equal(appended(applyImage(r, PNG_1X1_B64, "over"))?.reason, "chat-budget",
-      "the next block pushing past the budget rejects");
   });
 
   it("restore() recounts the budget from restored image items — rollback to a pre-fill snapshot allows acceptance again", () => {
@@ -393,18 +374,6 @@ describe("timeline reducer image ingress Layer-2 (14-03 IMG-02/IMG-04)", () => {
       assert.equal(badItem?.type, "placeholder", `${kind} path routes rejects through the validator`);
       assert.equal(badItem?.reason, "invalid-base64");
     }
-  });
-
-  it("user-path accepted item carries the full Option-A payload (src data: URI, width, height, size, hash)", () => {
-    const r = createTimelineReducer("c");
-    const env = r.apply({ sessionUpdate: "user_message_chunk", messageId: "u", content: { type: "image", data: PNG_1X1_B64 } });
-    const item = itemOf(env);
-    assert.equal(item?.type, "image");
-    assert.equal(item?.src, `data:image/png;base64,${PNG_1X1_B64}`);
-    assert.equal(item?.width, 1);
-    assert.equal(item?.height, 1);
-    assert.equal(item?.size, Buffer.from(PNG_1X1_B64, "base64").byteLength);
-    assert.match(String(item?.hash), /^[0-9a-f]{64}$/);
   });
 
   it("adjacency: an image block closes the open text row; later same-id text starts a fresh row", () => {

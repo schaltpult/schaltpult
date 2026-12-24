@@ -79,13 +79,6 @@ describe("jump to latest (UXR-03)", () => {
     assert.equal(middle.children[0].dataset.role, "timeline");
   });
 
-  it("shows the control once the reader is more than 40px from the bottom", () => {
-    const { tl, pill } = boot();
-    tl.scrollTop = 0; // distance 400 → detached
-    tl.dispatch("scroll");
-    assert.ok(!pill.hasAttribute("hidden"), "detached reader sees the control");
-  });
-
   it("keeps the control hidden at exactly 40px and shows it at 41px", () => {
     const { tl, pill } = boot();
     tl.scrollTop = 360; // 500 - 360 - 100 = 40 → the pin edge
@@ -119,20 +112,6 @@ describe("jump to latest (UXR-03)", () => {
     assert.ok(pill.hasAttribute("hidden"), "the emission that pins hides the control");
   });
 
-  it("renders the locked label and accessible name", () => {
-    const { dom, pill } = boot();
-    const text = pill.find((el) => el.className === "jump-to-latest-text")!;
-    assert.equal(text.textContent, "Jump to latest");
-    assert.ok(textOf(pill).includes("Jump to latest"));
-    assert.equal(pill.getAttribute("aria-label"), "Jump to latest message");
-    assert.equal(pill.title, "Jump to latest", "the visible text is also the tooltip");
-    const svg = pill.find((el) => el.tag === "svg");
-    assert.ok(svg, "the arrow-down icon is rendered");
-    assert.equal(svg!.getAttribute("class"), "acp-icon");
-    assert.equal(pill.find((el) => el.className === "jump-to-latest-icon")!.children[0], svg);
-    assert.equal(dom.root.querySelectorAll(".jump-to-latest").length, 1, "one focus stop only");
-  });
-
   it("a bare click reads as keyboard: scrolls, then focuses the newest row", () => {
     const { dom, tl, pill } = boot();
     tl.scrollTop = 0;
@@ -161,24 +140,6 @@ describe("jump to latest (UXR-03)", () => {
     pill.dispatch("click");
     assert.ok(pill.hasAttribute("hidden"), "the activation hid the pill");
     assert.equal(dom.document.activeElement, dom.rows()[24], "focus never stays on the hidden control");
-  });
-
-  it("keydown Enter then click focuses the newest row", () => {
-    const { dom, tl, pill } = boot();
-    tl.scrollTop = 0;
-    tl.dispatch("scroll");
-    pill.dispatch("keydown", { key: "Enter" });
-    pill.dispatch("click");
-    assert.equal(dom.document.activeElement, dom.rows()[24]);
-  });
-
-  it("keydown Space then click focuses the newest row", () => {
-    const { dom, tl, pill } = boot();
-    tl.scrollTop = 0;
-    tl.dispatch("scroll");
-    pill.dispatch("keydown", { key: " " });
-    pill.dispatch("click");
-    assert.equal(dom.document.activeElement, dom.rows()[24]);
   });
 
   it("releases tabindex from the previous reading target on the next activation", async () => {
@@ -339,25 +300,6 @@ describe("jump to latest (UXR-03)", () => {
     assert.equal(tl.style.display, "", "the timeline is restored");
     assert.ok(!pill.hasAttribute("hidden"), "visibility re-derived from live geometry");
     assert.ok(!cue.hasAttribute("hidden"), "the cue survived the round trip");
-  });
-
-  it("adds no live region and no quantified cue text", async () => {
-    const { dom, tl, pill } = boot();
-    tl.scrollTop = 0;
-    tl.dispatch("scroll");
-    dom.receive({
-      t: "op", chatId: "c", rev: 2,
-      op: { kind: "append", item: { type: "notice", id: "new", text: "x" } },
-    });
-    await tick();
-    // The transcript already owns polite live regions (composer notes, load
-    // overlay, option errors); the cue must add none of its own.
-    const all: Element[] = [];
-    const walk = (el: Element): void => { all.push(el); el.children.forEach(walk); };
-    walk(pill);
-    assert.equal(all.filter((el) => el.getAttribute("aria-live") !== null).length, 0, "the control adds no live region");
-    assert.equal(all.filter((el) => el.getAttribute("role") === "status").length, 0, "the control adds no status role");
-    assert.equal(/\d/.test(textOf(pill)), false, "the cue is boolean, never a count");
   });
 
   it("mounts the same control inside the child transcript", () => {

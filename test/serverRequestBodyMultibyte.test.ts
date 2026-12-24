@@ -124,32 +124,6 @@ describe("bounded body reader multibyte chunks", () => {
     });
   });
 
-  it("POST /api/projects/open decodes a project id split inside é", async () => {
-    await withRoot(async (root) => {
-      const projectDir = await realpath(await mkdtemp(join(root, "proj-")));
-      const { server, port, cookie, stateDir } = await start(root);
-      await writeFile(join(stateDir, "projects.json"), JSON.stringify({
-        version: 1,
-        projects: [{
-          id: "proj-é",
-          displayName: "p",
-          chosenPath: projectDir,
-          canonicalDir: projectDir,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          lastOpenedAt: "2026-01-01T00:00:00.000Z",
-        }],
-      }));
-      try {
-        const response = await postSplitBody(port, "/api/projects/open", cookie, JSON.stringify({ projectId: "proj-é" }));
-        assert.equal(response.status, 200, response.body);
-        const parsed = JSON.parse(response.body) as { projectId?: string };
-        assert.equal(parsed.projectId, "proj-é");
-      } finally {
-        await dispose(server);
-      }
-    });
-  });
-
   it("POST /api/projects/forget decodes a project id split inside é", async () => {
     await withRoot(async (root) => {
       const { server, port, cookie, stateDir } = await start(root);

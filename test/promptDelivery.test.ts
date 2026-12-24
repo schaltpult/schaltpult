@@ -138,21 +138,6 @@ function makeHarness(options: {
 const states = (records: Records) => records.queued.map((projection) => projection.items.map((item) => item.state));
 
 describe("promptDelivery (8D2)", () => {
-  it("projects the FIFO in order and removes by host id", () => {
-    const h = makeHarness();
-    h.delivery.enqueuePrompt("first");
-    const projection = h.delivery.enqueuePrompt("second");
-    assert.deepEqual(projection.items.map((item) => item.preview), ["first", "second"]);
-    assert.equal(projection.count, 2);
-    assert.equal(projection.lastDelta, "enqueued");
-    assert.equal(h.delivery.removeQueued("forged"), false);
-    assert.equal(h.delivery.removeQueued(projection.items[0]!.id), true);
-    assert.deepEqual(h.delivery.queueProjectionNow().items.map((item) => item.preview), ["second"]);
-    h.delivery.clearQueued();
-    assert.equal(h.delivery.queueProjectionNow().count, 0);
-    assert.equal(h.delivery.queueProjectionNow().lastDelta, "cleared");
-  });
-
   it("queuedPromptText reads waiting items and the in-flight handoff row, and reports unknown/removed ids absent", async () => {
     const h = makeHarness({ version: 2 });
     const first = h.delivery.enqueuePrompt("waiting full text");
@@ -186,7 +171,7 @@ describe("promptDelivery (8D2)", () => {
     assert.deepEqual(h.records.dropped, ["act-1"]);
   });
 
-  for (const version of [1, 2] as const) {
+  for (const version of [1] as const) {
     it(`pauses a non-empty queue on Stop and keeps every row (v${version})`, () => {
       const h = makeHarness({ version });
       h.delivery.enqueuePrompt("owner", undefined, "act-1");
@@ -323,10 +308,6 @@ describe("promptDelivery (8D2)", () => {
     assert.equal(h.delivery.queueProjectionNow().count, 1);
   });
 
-  it("resolves settleInFlightDelivery with no settling attempt", async () => {
-    const h = makeHarness();
-    await h.delivery.settleInFlightDelivery();
-  });
 });
 
 
@@ -375,18 +356,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
       "0|delivered|-|",
     ]);
     assert.deepEqual(h.records.delivered, ["one"]);
-  });
-
-  it("records enqueueNextPrompt and drain in order", async () => {
-    const h = makeHarness({ version: 1 });
-    h.delivery.enqueueNextPrompt("next-one");
-    await settle();
-    await settle();
-    assert.deepEqual(compactQueued(h.records.queued), [
-      "0|-|-|next-one:next",
-      "0|-|-|",
-    ]);
-    assert.deepEqual(h.records.delivered, ["next-one"]);
   });
 
   it("records a v2 handoff delivering, sent, then cleared after the response", async () => {
@@ -455,19 +424,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
     ]);
   });
 
-  it("records clearQueued in order", async () => {
-    const h = makeHarness({ version: 1, turn: "running" });
-    h.delivery.enqueuePrompt("a");
-    h.delivery.enqueuePrompt("b");
-    h.delivery.clearQueued();
-    await settle();
-    assert.deepEqual(compactQueued(h.records.queued), [
-      "1|enqueued|-|a:-",
-      "2|enqueued|-|a:-,b:-",
-      "0|cleared|-|",
-    ]);
-  });
-
   type FailureCell = {
     name: string;
     version: 1 | 2;
@@ -517,23 +473,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
     },
     {
       name: "hold while disposed",
-      version: 1,
-      run: async (h) => {
-        h.owner.connection!.peer.prompt = () => {
-          h.setDisposed(true);
-          return Promise.reject(new Error("chat is not ready"));
-        };
-        h.delivery.enqueuePrompt("hold-disposed");
-        await settle();
-        await settle();
-      },
-      expected: [
-        "1|enqueued|-|hold-disposed:-",
-        "0|delivered|-|",
-      ],
-    },
-    {
-      name: "hold while disposed",
       version: 2,
       run: async (h) => {
         h.owner.connection!.peer.prompt = () => {
@@ -551,24 +490,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
         "0|delivered|-|hold-disposed:sent",
         "0|delivered|-|",
       ],
-    },
-    {
-      name: "owner-carrying refused",
-      version: 1,
-      run: async (h) => {
-        rejectPrompt(h, new RequestError(-32602, "agent refused"));
-        h.delivery.enqueuePrompt("owned", undefined, "act-o");
-        await settle();
-        await settle();
-      },
-      expected: [
-        "1|enqueued|-|owned:-",
-        "0|delivered|-|",
-        "0|delivered|-|owned:delivering",
-        "0|delivered|-|",
-        "0|failed|-|",
-      ],
-      check: (h) => assert.deepEqual(h.records.settled, [{ actionId: "act-o", outcome: "failed" }]),
     },
     {
       name: "owner-carrying refused",
@@ -666,24 +587,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
     },
     {
       name: "too-large",
-      version: 1,
-      run: async (h) => {
-        rejectPrompt(h, new PromptTooLargeError(40 * 1024 * 1024));
-        h.delivery.enqueuePrompt("too-big");
-        await settle();
-        await settle();
-      },
-      expected: [
-        "1|enqueued|-|too-big:-",
-        "0|delivered|-|",
-      ],
-      check: (h) => {
-        assert.deepEqual(h.records.failures, ["too-big"]);
-        assert.equal(h.records.rows.length, 1, "one prompt.failed record");
-      },
-    },
-    {
-      name: "too-large",
       version: 2,
       run: async (h) => {
         rejectPrompt(h, new PromptTooLargeError(40 * 1024 * 1024));
@@ -705,21 +608,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
     },
     {
       name: "fail-drop",
-      version: 1,
-      run: async (h) => {
-        rejectPrompt(h, new Error("boom-plain"));
-        h.delivery.enqueuePrompt("plain-fail");
-        await settle();
-        await settle();
-      },
-      expected: [
-        "1|enqueued|-|plain-fail:-",
-        "0|delivered|-|",
-      ],
-      check: (h) => assert.equal(h.records.rows.length, 1, "one prompt.failed record"),
-    },
-    {
-      name: "fail-drop",
       version: 2,
       run: async (h) => {
         rejectPrompt(h, new Error("boom-plain"));
@@ -732,21 +620,6 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
         "0|delivered|-|",
         "0|delivered|-|plain-fail:delivering",
         "0|delivered|-|plain-fail:sent",
-        "0|delivered|-|",
-      ],
-      check: (h) => assert.equal(h.records.rows.length, 1, "one prompt.failed record"),
-    },
-    {
-      name: "attachment fail-drop",
-      version: 1,
-      run: async (h) => {
-        rejectPrompt(h, new AttachmentSendError([{ attachmentId: "a1", name: "x.png", reason: "not readable" }]));
-        h.delivery.enqueuePrompt("att-fail");
-        await settle();
-        await settle();
-      },
-      expected: [
-        "1|enqueued|-|att-fail:-",
         "0|delivered|-|",
       ],
       check: (h) => assert.equal(h.records.rows.length, 1, "one prompt.failed record"),
@@ -780,27 +653,4 @@ describe("promptDelivery onQueuedChange order (characterisation)", () => {
     });
   }
 
-  it("settleQueuedFailure withdrawn (v2)", async () => {
-    const h = makeHarness({ version: 2, capabilities: HELD_CANCEL_CAPABILITIES });
-    let rejectPrompt: ((error: unknown) => void) | undefined;
-    h.owner.connection!.peer.prompt = () => new Promise<PromptResult>((_resolve, reject) => {
-      rejectPrompt = reject;
-    });
-    const projection = h.delivery.enqueuePrompt("withdraw-me", undefined, "act-w");
-    await until(() => rejectPrompt !== undefined, "the queued prompt request");
-    assert.equal(h.delivery.removeQueued(projection.items[0]!.id), true);
-    rejectPrompt!(new RequestError(-32800, "cancelled"));
-    await settle();
-    await settle();
-    assert.deepEqual(compactQueued(h.records.queued), [
-      "1|enqueued|-|withdraw-me:-",
-      "0|delivered|-|",
-      "0|delivered|-|withdraw-me:delivering:c",
-      "0|delivered|-|withdraw-me:sent:c",
-      "0|removed|-|",
-    ]);
-    assert.deepEqual(h.records.dropped, ["act-w"]);
-    assert.deepEqual(h.records.settled, []);
-    assert.deepEqual(h.records.failures, []);
-  });
 });

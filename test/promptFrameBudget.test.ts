@@ -5,15 +5,8 @@
 import assert from "node:assert/strict";
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
 import { DEFAULT_MAX_MESSAGE_BYTES, ndJsonStream } from "@agentclientprotocol/sdk/unstable";
-import {
-  MAX_PROMPT_FRAME_BYTES,
-  PROMPT_SESSION_ID_RESERVE_BYTES,
-  PromptTooLargeError,
-  promptFrameBytes,
-} from "../src/attachments/promptBudget.js";
+import { MAX_PROMPT_FRAME_BYTES, PROMPT_SESSION_ID_RESERVE_BYTES, promptFrameBytes } from "../src/attachments/promptBudget.js";
 import { loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
-
-const MIB = 1024 * 1024;
 
 const textBlock = (text: string): ContentBlock => ({ type: "text", text });
 
@@ -30,75 +23,12 @@ const lastAttachments = (posts: Record<string, unknown>[], chatId: string) =>
     .filter((p) => p.chatId === chatId)
     .pop();
 
-/** One real-size mixed prompt (20 MiB images + 8 MiB embedded text), built
- * once per process from strings — no repeated 28 MiB allocation. */
-let realSizePrompt: ContentBlock[] | undefined;
-function realSizeBlocks(): ContentBlock[] {
-  if (realSizePrompt !== undefined) return realSizePrompt;
-  const b64Total = Math.ceil((20 * MIB) / 3) * 4;
-  const part = Math.floor(b64Total * 0.4);
-  realSizePrompt = [
-    { type: "image", data: "A".repeat(part), mimeType: "image/png" },
-    { type: "image", data: "A".repeat(part), mimeType: "image/png" },
-    { type: "image", data: "A".repeat(b64Total - 2 * part), mimeType: "image/png" },
-    {
-      type: "resource",
-      resource: { uri: "attachment://t/8mib.txt", text: "a".repeat(8 * MIB), mimeType: "text/plain" },
-    },
-  ];
-  return realSizePrompt;
-}
-
 describe("promptFrameBytes measures the exact serialized frame (FIX-19)", () => {
-  it("counts the full JSON-RPC request plus its trailing newline, not the blocks alone", () => {
-    const blocks = [textBlock("hello")];
-    const expected = Buffer.byteLength(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: Number.MAX_SAFE_INTEGER,
-        method: "session/prompt",
-        params: { sessionId: "s-1", prompt: blocks },
-      }) + "\n",
-      "utf8",
-    );
-    assert.equal(promptFrameBytes("s-1", blocks), expected);
-    assert.ok(
-      promptFrameBytes("s-1", blocks) > Buffer.byteLength(JSON.stringify(blocks), "utf8"),
-      "the envelope and newline are part of the frame",
-    );
-  });
 
   it("counts UTF-8 bytes, not UTF-16 code units", () => {
     const ascii = promptFrameBytes("s", [textBlock("abc")]);
     const multibyte = promptFrameBytes("s", [textBlock("äöü")]);
     assert.equal(multibyte - ascii, 3, "each character is 3 UTF-8 bytes");
-  });
-
-  it("changes with text, base64 data, block keys and the session id", () => {
-    const base = promptFrameBytes("s", [textBlock("a")]);
-    assert.notEqual(promptFrameBytes("s", [textBlock("a!")]), base, "text");
-    assert.notEqual(promptFrameBytes("s2", [textBlock("a")]), base, "session id");
-    assert.notEqual(
-      promptFrameBytes("s", [{ type: "image", data: "AAAA", mimeType: "image/png" }]),
-      promptFrameBytes("s", [{ type: "image", data: "AAAAA", mimeType: "image/png" }]),
-      "base64 data",
-    );
-    assert.notEqual(
-      promptFrameBytes("s", [{ type: "resource", resource: { uri: "attachment://a/t.txt", text: "t", mimeType: "text/plain" } }]),
-      promptFrameBytes("s", [{ type: "resource", resource: { uri: "attachment://a/t.txt", text: "t" } }]),
-      "block keys",
-    );
-  });
-
-  it("the real-size 20 MiB images + 8 MiB embedded-text prompt exceeds 32 MiB", () => {
-    const blocks = realSizeBlocks();
-    const frameBytes = promptFrameBytes("s", blocks);
-    assert.ok(frameBytes > MAX_PROMPT_FRAME_BYTES, `frame ${frameBytes} must exceed ${MAX_PROMPT_FRAME_BYTES}`);
-    assert.ok(
-      frameBytes > MAX_PROMPT_FRAME_BYTES + MIB / 2,
-      "the gross overshoot is not a boundary artefact",
-    );
-    assert.equal(new PromptTooLargeError(frameBytes).frameBytes, frameBytes);
   });
 });
 

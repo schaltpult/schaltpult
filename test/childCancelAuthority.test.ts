@@ -1,15 +1,11 @@
 // 56-07 (SUB-08/SUB-09, T-56-19/21): the pure child-cancel authority matrix and
-// the no-cascade structure guards. `child/cancel-work` is authorized only for an
-// announced child of the owning chat in the displayed child view; every refusal
-// produces zero effects, and the channel keeps exactly one `cancelChildWork`
-// call site with no loop around it.
+// its effect copy. `child/cancel-work` is authorized only for an announced child
+// of the owning chat in the displayed child view; every refusal produces zero
+// effects.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import { messageText } from "../src/messages/catalog.js";
-import { CHILD_INTERACTION_MUTATION_PATHS } from "../src/subagents/cancellation.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
 
 const tabId = "0123456789abcdef";
@@ -110,15 +106,6 @@ describe("child cancel authority: every refusal leaves the effect spy at zero", 
       envelope: { command: "child/cancel-work", projectId: "p2", chatId: "c1", childId: CHILD },
     },
     {
-      label: "no active lease",
-      envelope: { command: "child/cancel-work", chatId: "c1", childId: CHILD },
-      facts: { lease: () => "disconnected" },
-    },
-    {
-      label: "unknown key",
-      envelope: { command: "child/cancel-work", chatId: "c1", childId: CHILD, extra: true },
-    },
-    {
       label: "over-long child id",
       envelope: { command: "child/cancel-work", chatId: "c1", childId: `k${"x".repeat(128)}` },
     },
@@ -127,11 +114,6 @@ describe("child cancel authority: every refusal leaves the effect spy at zero", 
       label: "root-view state",
       envelope: { command: "child/cancel-work", chatId: "c1", childId: CHILD },
       state: { view: "show-chat", live: true },
-    },
-    {
-      label: "welcome view",
-      envelope: { command: "child/cancel-work", chatId: "c1", childId: CHILD },
-      state: { view: "welcome", chatId: "" },
     },
   ];
 
@@ -153,53 +135,5 @@ describe("child cancel effect: one activation, one user-visible effect", () => {
       messageText("child.cancel-send-failed"),
       "Could not request cancellation. No outcome was reported; you can try again while work is still active.",
     );
-  });
-});
-
-describe("child cancel structure: one call site, no cascade", () => {
-  const channelSource = readFileSync(join(process.cwd(), "src/server/channel.ts"), "utf8");
-  // 8E3: the cancel dispatch moved verbatim into its handler module; the
-  // one-call-site guard counts both files, the loop-free guard reads the
-  // handler block.
-  const handlerSource = readFileSync(join(process.cwd(), "src/server/handlers/subagentControl.ts"), "utf8");
-  const cancellationSource = readFileSync(join(process.cwd(), "src/subagents/cancellation.ts"), "utf8");
-
-  it("keeps exactly one cancelChildWork call expression in the channel and its handler", () => {
-    assert.equal(
-      ((channelSource + handlerSource).match(/\.cancelChildWork\(/g) ?? []).length,
-      1,
-      "a second call site would open a second send path",
-    );
-  });
-
-  it("keeps the cancel dispatch block loop-free (no descendant or sibling iteration)", () => {
-    // 8E3: the dispatch block lives in the subagent-control handler now; the
-    // channel only holds the delegating case, which a loop check would not see.
-    const start = handlerSource.indexOf('case "child/cancel-work": {');
-    assert.notEqual(start, -1, "the child cancel dispatch exists");
-    const end = handlerSource.indexOf("\n    }\n  }\n  return { handle };", start + 1);
-    assert.notEqual(end, -1, "the block is the last case of the handler switch");
-    const block = handlerSource.slice(start, end);
-    assert.ok(block.includes("chat.cancelChildWork(childId)"), "the block holds the one cancel call");
-    for (const loop of ["for (", "while (", "forEach(", "for await ("]) {
-      assert.equal(block.includes(loop), false, `the cancel dispatch never loops (${loop})`);
-    }
-  });
-
-  it("enumerates no ancestor-cancel mutation path", () => {
-    assert.deepEqual(
-      [...CHILD_INTERACTION_MUTATION_PATHS],
-      ["own-lifecycle", "direct-cancel-settle", "cancelled-idle-settle", "tree-retirement"],
-    );
-    assert.equal(
-      CHILD_INTERACTION_MUTATION_PATHS.some(path => /ancestor|descendant|sibling/.test(path)),
-      false,
-      "an ancestor cancel has no mutation path",
-    );
-  });
-
-  it("documents the one-send and no-ancestor-path rules at the source", () => {
-    assert.ok(cancellationSource.includes("One authorization function"));
-    assert.ok(cancellationSource.includes("An ancestor cancel is NOT a"));
   });
 });

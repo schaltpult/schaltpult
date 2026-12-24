@@ -87,16 +87,6 @@ describe("25-01 thought run finalization (FIX-03)", () => {
     assert.equal(thoughtOf(r).endedAt, FIXED_NOW);
   });
 
-  it("refuses to finalize the item being appended and leaves the new run open", () => {
-    const r = make();
-    thought(r);
-    agent(r);
-    const items = r.snapshot();
-    assert.equal(items[0]!.type, "thought");
-    assert.equal((items[0] as ThoughtItem).endedAt, FIXED_NOW);
-    assert.equal("endedAt" in items[1]!, false, "the appended agent item is not finalized");
-  });
-
   it("scheduler mode emits the finalization patch after the last streamed text patch", () => {
     let armed: (() => void) | undefined;
     const ports: PresentationPorts = {

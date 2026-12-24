@@ -19,6 +19,8 @@ function activateExtension(opts: { agents: AgentSetting; consented: unknown[] })
     EventEmitter: class { event = () => disposable; fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
     Uri: { joinPath: (base: unknown, ...parts: string[]) => ({ base, parts, toString: () => parts.join("/") }) },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       isTrusted: true,
       workspaceFolders: [{ uri: { fsPath: "/ws/project" }, name: "project", index: 0 }],

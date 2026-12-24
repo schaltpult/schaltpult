@@ -94,6 +94,7 @@ describe("empty surface feature (compiled module via shared fakeDom)", () => {
     ]);
     empty.render();
     assert.equal(chatEmpty.dataset.kind, "no-project");
+    assert.ok(chatEmpty.querySelector(".brand-mark"), "the start page carries the product mark");
     const rows = Array.from(chatEmpty.querySelectorAll("[data-role='chat-empty-recent']"));
     assert.equal(rows.length, 2);
     assert.ok(rows.every(row => row.tag === "button"), "each recent row is one button");

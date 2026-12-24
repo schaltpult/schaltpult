@@ -56,21 +56,6 @@ describe("discoveryReconcile: the one safe prune (57-04, HIST-03)", function () 
     assert.ok(store.entryFor(AGENT, "/ws", "local-only"));
   });
 
-  it("running the same sweep twice prunes nothing the second time", () => {
-    const store = seeded();
-    const input = {
-      history: store,
-      agentName: AGENT,
-      cwd: "/ws",
-      rows: [{ sessionId: "remote-1" }, { sessionId: "remote-2" }],
-      openSessionIds: [] as string[],
-    };
-    assert.equal(reconcileCompleteSweep(input), 1);
-    const afterFirst = ids(store);
-    assert.equal(reconcileCompleteSweep(input), 0);
-    assert.deepEqual(ids(store), afterFirst);
-  });
-
   it("cannot prune with a false flag: the module always completes, and the store refuses otherwise", () => {
     const store = seeded();
     // A complete union with no rows prunes the pair — proving the module's

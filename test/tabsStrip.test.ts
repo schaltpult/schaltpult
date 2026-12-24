@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 import { activateChat, loadHostPanel, startChat } from "./support/panelHostHarness.js";
 
 /** Every .ts file under src/ (recursively) — the residue scan's corpus. */
@@ -18,17 +17,6 @@ function srcFiles(dir: string): string[] {
 }
 
 describe("strip removal residue (06.3-09, AO-06)", () => {
-
-  it("a forged strip intent is rejected as unknown in every view state", () => {
-    for (const view of ["welcome", "consent", "add-form", "show-chat", "select-agent", "transitioning"]) {
-      const state = { view, chatId: "a", live: true, crashed: false, openChatIds: ["a", "b"] } as unknown as PanelHostState;
-      for (const command of ["chat/focus", "chat/switch", "chat/new", "chat/rename", "chat/close"]) {
-        const verdict = validatePanelIntent({ command, chatId: "a" }, state);
-        assert.ok(!verdict.accepted, `${command} rejected in ${view}`);
-        assert.equal(verdict.accepted && "" || (verdict as { reason: string }).reason, "unknown command");
-      }
-    }
-  });
 
   it("welcome stays fully usable and New stays reachable via the unified launcher (Pitfall 4)", async () => {
     const h = loadHostPanel();

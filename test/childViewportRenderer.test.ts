@@ -42,6 +42,8 @@ function mount(options: { viewportReports: boolean; divOffsetWidth?: number }) {
       createTextNode: (text: string) => { const el = new Element("#text"); el.textContent = text; el.ownerDocument = doc; return el; },
       get activeElement() { return doc.activeElement; },
       body: { classList: { contains: () => false } },
+      addEventListener() {},
+      removeEventListener() {},
     },
     window: { matchMedia: () => ({ matches: false }) },
     setTimeout: (fn: () => void) => { const id = ++nextTimer; timers.set(id, fn); return id; },

@@ -16,6 +16,8 @@ type ReadState = {
   unseen: UnseenAppend[];
   /** Newest unseen revision, retained or not, so unread survives overflow. */
   latestUnseenRevision: number;
+  /** The user marked the chat unread; it stays so until they open it. */
+  marked?: true;
 };
 
 /** -1 means "never acked"; revisions are non-negative integers. */
@@ -47,7 +49,7 @@ export function createReadStates(options?: { maxUnseenPerChat?: number }) {
   }
 
   function unreadOf(state: ReadState | undefined): boolean {
-    return state !== undefined && state.latestUnseenRevision > state.ackedRevision;
+    return state !== undefined && (state.marked === true || state.latestUnseenRevision > state.ackedRevision);
   }
 
   function changeSince(state: ReadState, before: { marker: FirstUnseenChange["firstUnseen"]; unread: boolean }): FirstUnseenChange {
@@ -83,6 +85,16 @@ export function createReadStates(options?: { maxUnseenPerChat?: number }) {
         next.unseen = next.unseen.filter((entry) => entry.revision > revision);
       }
       return changeSince(next, before);
+    },
+
+    /** An ack does not undo this: the chat may be on the screen right now. */
+    markUnread(chatId: string): void {
+      ensure(chatId).marked = true;
+    },
+
+    /** The user opened the chat, or wrote in it. */
+    opened(chatId: string): void {
+      delete states.get(chatId)?.marked;
     },
 
     firstUnseen(chatId: string): FirstUnseenChange["firstUnseen"] {

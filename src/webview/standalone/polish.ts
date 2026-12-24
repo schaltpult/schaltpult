@@ -105,6 +105,21 @@ export const REFRESH_POLISH = `
     font-size: var(--acp-text-sm); color: var(--acp-text-2);
   }
   .palette-empty[hidden] { display: none; }
+  /* The list of keys, in the palette's frame. */
+  .shortcuts-dialog { gap: var(--acp-3); }
+  .shortcuts-head { display: flex; align-items: center; justify-content: space-between; gap: var(--acp-3); }
+  .shortcuts-title { margin: 0; font-size: var(--acp-text-md); font-weight: 600; }
+  .shortcuts-list { min-height: 0; overflow-y: auto; border-radius: var(--acp-radius-sm); }
+  .shortcuts-list:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: 1px; }
+  .shortcuts-group { margin: var(--acp-3) 0 var(--acp-1); font-size: var(--acp-text-sm); font-weight: 600; color: var(--acp-text-2); }
+  .shortcuts-group:first-child { margin-top: 0; }
+  .shortcuts-rows { display: grid; grid-template-columns: minmax(7em, max-content) 1fr; gap: var(--acp-1) var(--acp-3); margin: 0; font-size: var(--acp-text-sm); }
+  .shortcuts-rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .shortcuts-key {
+    display: inline-block; padding: 0 var(--acp-2);
+    border: 1px solid var(--acp-border-strong); border-radius: var(--acp-radius-sm);
+    background: var(--acp-surface-2); font-family: var(--acp-font-sans); white-space: nowrap;
+  }
   @keyframes acp-palette-fade { from { opacity: 0; } to { opacity: 1; } }
   @keyframes acp-palette-pop {
     from { opacity: 0; transform: translateY(-8px) scale(.98); }

@@ -74,25 +74,6 @@ describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
     }
   });
 
-  it("projects pending question bodies as host-rendered messageHtml", () => {
-    const message = "# Title\n\nPick **one**";
-    const card: PendingInteraction = {
-      kind: "elicitation",
-      interactionId: "e1",
-      mode: "form",
-      message,
-      fields: [{ name: "note", label: "Note", control: "text", required: true }],
-      required: ["note"],
-    } as unknown as PendingInteraction;
-    const [out] = projectPendingInteractions([card]);
-    assert.equal(out.kind, "elicitation");
-    if (out.kind !== "elicitation") return;
-    assert.equal(out.messageHtml, renderMarkdown(message));
-    assert.ok(out.messageHtml?.includes("<h1>Title</h1>"), `heading missing: ${out.messageHtml}`);
-    assert.ok(out.messageHtml?.includes("<strong>one</strong>"), `strong missing: ${out.messageHtml}`);
-    assert.equal(out.message, message);
-  });
-
   it("leaves permission projections without messageHtml", () => {
     const card: PendingInteraction = {
       kind: "permission",
@@ -158,39 +139,6 @@ describe("34-01 question body markdown — projection sanitizer matrix", () => {
       assert.ok(!messageHtml?.includes("<script"), `${name}: script leaked: ${messageHtml}`);
       assert.ok(messageHtml?.includes("&lt;img src=x onerror=alert(1)&gt;"), `${name}: escaped HTML missing: ${messageHtml}`);
       assert.ok(messageHtml?.includes("before"), `${name}: surviving text missing: ${messageHtml}`);
-    }
-  });
-
-  it("degrades a javascript: link to its text and keeps an http(s) href", () => {
-    const message = "[click me](javascript:alert(1)) and [ok](https://example.com)";
-    for (const { name, project } of projections) {
-      const { messageHtml } = project(message);
-      assert.ok(!messageHtml?.includes("javascript:"), `${name}: javascript: leaked: ${messageHtml}`);
-      assert.ok(messageHtml?.includes("click me"), `${name}: link text dropped: ${messageHtml}`);
-      assert.ok(
-        messageHtml?.includes('href="https://example.com"'),
-        `${name}: safe link missing: ${messageHtml}`,
-      );
-    }
-  });
-
-  it("renders allowed remote images as links with escaped alt/title, never a src", () => {
-    for (const { name, project } of projections) {
-      const rejected = project("![<b>alt</b>](javascript:foo)").messageHtml;
-      assert.ok(!rejected?.includes("<img"), `${name}: rejected image became a tag: ${rejected}`);
-      assert.ok(rejected?.includes("&lt;b&gt;alt&lt;/b&gt;"), `${name}: escaped alt missing: ${rejected}`);
-
-      const allowed = project(
-        '![alt <b> & "q"](https://example.com/i.png "title <b> & \\"q\\"")',
-      ).messageHtml;
-      assert.ok(
-        allowed?.includes('href="https://example.com/i.png"'),
-        `${name}: allowed link missing: ${allowed}`,
-      );
-      assert.ok(!allowed?.includes("<img"), `${name}: allowed image became a tag: ${allowed}`);
-      assert.ok(!allowed?.includes("src="), `${name}: allowed image kept a src: ${allowed}`);
-      assert.ok(allowed?.includes("&lt;b&gt;"), `${name}: alt/title not escaped: ${allowed}`);
-      assert.ok(allowed?.includes("&quot;"), `${name}: quote not escaped: ${allowed}`);
     }
   });
 

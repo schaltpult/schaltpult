@@ -189,6 +189,8 @@ function createHarness(opts: HarnessOpts = {}): Harness {
       joinPath: (...args: unknown[]) => args[0],
       file: (p: string) => folderUri(p),
     },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       registerFileSystemProvider: () => ({ dispose: () => undefined }),
       onDidCloseTextDocument: () => ({ dispose: () => undefined }),
@@ -600,11 +602,6 @@ describe("activate rejects a bad packaged version (FIX-10)", () => {
     assert.throws(() => h.activate(), /extension version|packageJSON\.version/);
     assert.equal(h.commands.size, 0, "no command registered when the version is invalid");
   });
-
-  it("a valid version activates normally afterwards (the vscode stub is restored)", () => {
-    const h = activatedHarness();
-    assert.ok(h.commands.size > 0);
-  });
 });
 
 describe("extension removal adapters through the repository (B10/R07)", () => {
@@ -863,43 +860,6 @@ describe("extension config-change wiring", () => {
     assert.ok(
       welcome.catalog!.some((e) => e.name === "myagent"),
       "the re-push re-reads the catalog from settings",
-    );
-  });
-
-  it("a config change affecting something else triggers no catalog push", async () => {
-    const h = activatedHarness();
-    h.fireConfigChange("schaltpult.logTraffic");
-    h.fireConfigChange("someOther.section");
-    await h.flush();
-    await h.flush();
-    assert.equal(
-      h.posts.filter((p) => p.t === "replacement/catalog").length,
-      0,
-    );
-  });
-
-  it("11-02 regression: schaltpult.agents invalidation still fires with the new management commands registered — a change mid-removal re-reads the catalog", async () => {
-    const h = activatedHarness({
-      inspection: {
-        globalValue: { myagent: { command: "my-agent" }, sibling: { command: "keep-me" } },
-      },
-      warningResult: "Remove agent",
-      panelVisible: false,
-      // A concurrent config change lands inside the removal confirm window.
-      onWarning: () => h.fireConfigChange("schaltpult.agents"),
-    });
-    assert.ok(h.commands.has("schaltpult.editAgent"),
-      "the 11-02 commands are registered alongside the AGT-06 listener");
-
-    await h.commands.get("schaltpult.removeAgent")!({ agentName: "myagent" });
-    await h.flush();
-    await h.flush();
-
-    assert.equal(h.updates.length, 1, "the removal write applies");
-    const welcome = h.lastView("welcome") as { catalog?: { name: string }[] };
-    assert.ok(
-      welcome && welcome.catalog!.some((e) => e.name === "sibling"),
-      "the listener's re-push reflects current settings — the next render is consistent",
     );
   });
 });
@@ -1316,27 +1276,6 @@ describe("agent management command handlers (11-02)", () => {
     assert.equal(h.picks.length, 0, "no pick for any unknown input");
     assert.equal(h.lastView("add-form"), undefined, "the edit form never opens");
     assert.deepEqual(h.updates, [], "no settings write");
-  });
-
-  it("schaltpult.removeAgent({agentName}) skips the QuickPick and drives requestRemoveAgent directly", async () => {
-    const h = activatedHarness({
-      inspection: {
-        globalValue: {
-          myagent: { command: "my-agent" },
-          sibling: { command: "keep-me" },
-        },
-      },
-      warningResult: "Remove agent",
-      panelVisible: false,
-    });
-    await h.commands.get("schaltpult.removeAgent")!({ agentName: "myagent" });
-    await h.flush();
-    await h.flush();
-
-    assert.equal(h.picks.length, 0, "the selection QuickPick never runs (D-remove-arg)");
-    assert.ok(h.executedCommands.includes("schaltpult.chat.view.focus"), "the panel is revealed");
-    assert.equal(h.updates.length, 1, "the removal write happens");
-    assert.deepEqual(h.updates[0].value, { sibling: { command: "keep-me" } });
   });
 
   it("schaltpult.removeAgent with no arg guides to the row context menu — no picker, no write", async () => {

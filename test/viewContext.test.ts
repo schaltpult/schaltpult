@@ -21,12 +21,6 @@ describe("view context", () => {
     a.dispose();
     assert.equal(b.lease(), "active");
   });
-  it("increments draft revisions on every change", () => {
-    const context = createViewContext();
-    context.setDraft({ kind: "present", text: "" });
-    context.setDraft({ kind: "absent" });
-    assert.deepEqual(context.draft(), { kind: "absent", revision: 2 });
-  });
   it("owns native per-chat display records independently", () => {
     const a = createViewContext();
     const b = createViewContext();

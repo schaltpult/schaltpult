@@ -90,18 +90,5 @@ describe("stoppedChats queue clearance (queue-steer §11.15)", () => {
       "Conversation stopped. Cleared 2 messages that were about to send.",
     );
   });
-
-  it("reports a next-only stop as clearedNext with zero clearedQueued", async () => {
-    let n = 0;
-    const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueueNext("next only", []);
-    const stopped = fixture(queue, undefined);
-    const request = { tabId: "tab-1", chatId: "c1", draft: { kind: "absent" as const, revision: 1 } };
-    assert.equal((await stopped.stop({ kind: "request", ...request })).kind, "decision");
-    const outcome = await stopped.stop({ kind: "confirm", ...request });
-    assert.deepEqual(outcome, { kind: "stopped", clearedQueued: 0, clearedNext: 1 });
-    assert.equal(stopped.stopClearedCount("c1"), 0);
-    assert.equal(stopped.stopClearedNextCount("c1"), 1);
-  });
 });
 

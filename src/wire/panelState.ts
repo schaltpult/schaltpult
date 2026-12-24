@@ -175,7 +175,8 @@ export type ChatDisplayStore = {
   retire(chatId: string): void;
 };
 
-export function createChatDisplayStore(): ChatDisplayStore {
+/** `onDraft` hears every draft that a view sets. */
+export function createChatDisplayStore(onDraft?: (chatId: string, text: string) => void): ChatDisplayStore {
   const records = new Map<string, ChatDisplay>();
   const record = (chatId: string): ChatDisplay => {
     let r = records.get(chatId);
@@ -196,6 +197,7 @@ export function createChatDisplayStore(): ChatDisplayStore {
       const r = record(chatId);
       r.draft = text;
       r.draftRevision++;
+      onDraft?.(chatId, text);
     },
     attachmentsOf(chatId) {
       return [...(records.get(chatId)?.attachments ?? [])];

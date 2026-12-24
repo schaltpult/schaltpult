@@ -97,7 +97,7 @@ describe("overview card time (E2)", () => {
     const cleared: unknown[] = [];
     const noop = (): void => undefined;
     const intents: OverviewIntents = {
-      ready: noop, localUi: noop, activate: noop, find: noop, start: noop, nextInput: noop, rename: noop, pin: noop,
+      ready: noop, localUi: noop, activate: noop, find: noop, start: noop, nextInput: noop, rename: noop, pin: noop, markUnread: noop,
       cancelTurn: noop, restartRequest: noop, closeRequest: noop, closeConfirm: noop, closeCancel: noop,
       selectChild: noop, toggleExpand: noop, toggleIdleGroup: noop, cancelChild: noop, dismissHealth: noop,
     };

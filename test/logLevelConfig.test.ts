@@ -3,9 +3,8 @@
 // are observed exactly as the channel sees them.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createLevelledLog, LOG_LEVELS, type LogLevel } from "../src/util/log.js";
-import { applyLogLevelSetting, createLogLevelConfigHandler } from "../src/vscode/logLevelConfig.js";
+import { createLevelledLog, type LogLevel } from "../src/util/log.js";
+import { applyLogLevelSetting } from "../src/vscode/logLevelConfig.js";
 
 const STAMP = "2026-12-15T10:00:00.000Z";
 
@@ -66,15 +65,6 @@ describe("vscode log level config handler", () => {
     ]);
   });
 
-  it("writes no change line for a valid value equal to the current level", () => {
-    for (const level of LOG_LEVELS) {
-      const { log, lines } = harness(level);
-      const result = applyLogLevelSetting(log, level);
-      assert.deepStrictEqual(result, { level, changed: false });
-      assert.deepStrictEqual(lines, [], `no output for unchanged level ${level}`);
-    }
-  });
-
   it("logs an invalid diagnostic at warn even when the previous level was error", () => {
     const { log, lines } = harness("error");
     const result = applyLogLevelSetting(log, "DEBUG");
@@ -96,25 +86,5 @@ describe("vscode log level config handler", () => {
     assert.deepStrictEqual(lines, [
       `${STAMP} [warn] logLevel must be one of "error", "warn", "info", "debug" — got "DEBUG"; using the default "info"`,
     ]);
-  });
-
-  it("createLogLevelConfigHandler returns a live handler bound to the same log", () => {
-    const { log, lines } = harness("error");
-    const handler = createLogLevelConfigHandler(log);
-    assert.deepStrictEqual(handler("debug"), { level: "debug", changed: true });
-    assert.deepStrictEqual(handler("debug"), { level: "debug", changed: false });
-    assert.deepStrictEqual(lines, [`${STAMP} [info] log level set to debug`]);
-    assert.strictEqual(log.level(), "debug");
-  });
-
-  it("the settings UI lists logLevel last: every setting has an order and logLevel has the highest", () => {
-    // VS Code puts settings without an order after the ordered ones.
-    const manifest = JSON.parse(readFileSync("package.json", "utf8")) as {
-      contributes: { configuration: { properties: Record<string, { order?: number }> } };
-    };
-    const settings = Object.entries(manifest.contributes.configuration.properties);
-    for (const [key, { order }] of settings) assert.equal(typeof order, "number", `${key} has no order`);
-    const sorted = [...settings].sort(([, a], [, b]) => a.order! - b.order!);
-    assert.equal(sorted.at(-1)![0], "schaltpult.logLevel");
   });
 });

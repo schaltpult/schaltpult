@@ -5,6 +5,7 @@
 import type { TrackOptions, TrackedRequest } from "../chat/requestTracker.js";
 import type { ElicitationUnconstructableReason } from "../presentation/elicitationForm.js";
 import type { ElicitationFieldView, UrlWarning } from "../wire/protocol.js";
+import type { PermissionFacts } from "./rawPermissionRequests.js";
 import type { RequestIdKind, RequestOwnerScope } from "../subagents/interactions.js";
 
 // --- Agent-initiated client requests --------------------------------
@@ -30,6 +31,9 @@ export type RegisterPendingInteraction =
       rawInput: string;
       locations: PermissionLocationView[];
       options: PermissionOptionView[];
+      /** What an "always allow" rule may look at, from the unparsed frame.
+       * Absent: no rule applies. Never sent to a view. */
+      facts?: PermissionFacts;
     }
   | {
       kind: "elicitation";

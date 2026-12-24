@@ -186,8 +186,8 @@ function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>):
     onFormChange: (interactionId, values) => ctx.emit("chat/partial-form", { chatId: m.chatId, childId: m.childId, interactionId, values }),
     placeQuestion: (card, id, afterItemId, order) => ctx.viewState.interactions.questionTimeline?.place(card, id, afterItemId, true, order),
     intents: {
-      permissionAnswer: (interactionId, optionId) =>
-        ctx.emit("chat/permission-answer", { chatId: m.chatId, childId: m.childId, interactionId, optionId }),
+      permissionAnswer: (interactionId, optionId, remember) =>
+        ctx.emit("chat/permission-answer", { chatId: m.chatId, childId: m.childId, interactionId, optionId, ...(remember === true ? { remember } : {}) }),
       autoApproveToggle: () => undefined, // physically omitted in child mode
       elicitationAnswer: (interactionId, action, content) => ctx.emit("chat/elicitation-answer", {
         chatId: m.chatId,

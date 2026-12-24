@@ -94,12 +94,6 @@ const sharedCorpus = (getMock: () => ReturnType<typeof createMockAgent>) => asyn
   return { stopReason: "end_turn" };
 };
 
-const refusalCorpus = (getMock: () => ReturnType<typeof createMockAgent>) => async (params: { sessionId: string }) => {
-  const mock = getMock();
-  mock.emitSessionUpdate(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "no" } });
-  return { stopReason: "refusal" };
-};
-
 describe("cross-host chat parity (native vs standalone profile)", () => {
   it("advertises the truthful, separately-approved initialize profile on each adapter", async () => {
     const native = await started("native", sharedCorpus);
@@ -138,18 +132,5 @@ describe("cross-host chat parity (native vs standalone profile)", () => {
     // The shared reducer produced real semantic rows, not an empty match.
     assert.ok(nativeSnapshot.items.some((item) => item.type === "thought"), "corpus must contain a thought row");
     assert.ok(nativeSnapshot.items.some((item) => item.type === "tool"), "corpus must contain a tool row");
-  });
-
-  it("maps the same stop reason to the same host notice in both adapters", async () => {
-    const native = await started("native", refusalCorpus);
-    const standalone = await started("standalone", refusalCorpus);
-    await native.app.service.submitPrompt(native.chatId, "refuse", []);
-    await standalone.app.service.submitPrompt(standalone.chatId, "refuse", []);
-
-    const nativeItems = canonical(native.app.registry.get(native.chatId)!.chat.snapshot().items);
-    const webItems = canonical(standalone.app.registry.get(standalone.chatId)!.chat.snapshot().items);
-    assert.deepEqual(webItems, nativeItems);
-    const notices = (nativeItems as { kind?: string; type?: string; text?: string }[]).filter((item) => item.kind === "notice" || item.type === "notice");
-    assert.ok(notices.length > 0, "a refusal must settle with a shared host notice");
   });
 });

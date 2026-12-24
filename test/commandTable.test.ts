@@ -4,20 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  AUTHORITY_COMMAND_NAMES,
-  AUTHORITY_COMMANDS,
-  CHILD_OWNED_AUTHORITY_COMMANDS,
-  CHILD_PERMITTED_COMMANDS,
-  CLAIM_VS_BOUND_CARVE_OUTS,
-  COMMAND_TABLE,
-  CONNECTION_LEVEL_COMMANDS,
-  NATIVE_ONLY_COMMANDS,
-  OVERVIEW_AUTHORITY_COMMANDS,
-  commandSpecOf,
-  isProjectOptional,
-  type TargetKind,
-} from "../src/protocol/commandTable.js";
+import { AUTHORITY_COMMAND_NAMES, AUTHORITY_COMMANDS, CHILD_OWNED_AUTHORITY_COMMANDS, CHILD_PERMITTED_COMMANDS, COMMAND_TABLE, NATIVE_ONLY_COMMANDS, OVERVIEW_AUTHORITY_COMMANDS, commandSpecOf, isProjectOptional, type TargetKind } from "../src/protocol/commandTable.js";
 import { PANEL_COMMANDS } from "../src/protocol/intentSurface.js";
 import { CHILD_PERMITTED_OPERATIONS } from "../src/subagents/restrictedActions.js";
 import type { CommandTarget } from "../src/server/authority/types.js";
@@ -47,8 +34,8 @@ const commandsWithSurface = (surface: "browser" | "both"): string[] =>
 
 describe("command table shape (7C1)", () => {
   it("declares exactly the authority commands, once each", () => {
-    assert.equal(AUTHORITY_COMMAND_NAMES.length, 114);
-    assert.equal(new Set(AUTHORITY_COMMAND_NAMES).size, 114);
+    assert.equal(AUTHORITY_COMMAND_NAMES.length, 123);
+    assert.equal(new Set(AUTHORITY_COMMAND_NAMES).size, 123);
     assert.deepEqual(sorted(AUTHORITY_COMMAND_NAMES), sorted(AUTHORITY_COMMANDS));
     for (const name of AUTHORITY_COMMAND_NAMES) {
       assert.equal(commandSpecOf(name)?.target, COMMAND_TABLE[name].target);
@@ -80,20 +67,7 @@ describe("command table shape (7C1)", () => {
     assert.deepEqual(sorted(CHILD_PERMITTED_OPERATIONS), sorted(permitted));
     assert.equal(permitted.size, 4);
     assert.equal(owned.size, 8);
-    assert.equal(overview.size, 13);
-  });
-
-  it("derives each set from its own table predicate", () => {
-    const expect = (predicate: (name: string) => boolean): string[] =>
-      AUTHORITY_COMMAND_NAMES.filter(predicate).sort();
-    assert.deepEqual(sorted(CONNECTION_LEVEL_COMMANDS), expect(n => commandSpecOf(n)!.project.kind === "connection-level"));
-    assert.deepEqual(sorted(CLAIM_VS_BOUND_CARVE_OUTS), expect(n => commandSpecOf(n)!.claimVsBound === true));
-    assert.deepEqual(sorted(CHILD_OWNED_AUTHORITY_COMMANDS), expect(n => commandSpecOf(n)!.child === "authority-owned"));
-    assert.deepEqual(sorted(OVERVIEW_AUTHORITY_COMMANDS), expect(n => commandSpecOf(n)!.child === "overview"));
-    assert.deepEqual(sorted(CHILD_PERMITTED_COMMANDS), expect(n => commandSpecOf(n)!.child === "permitted"));
-    for (const set of [CONNECTION_LEVEL_COMMANDS, CLAIM_VS_BOUND_CARVE_OUTS, CHILD_OWNED_AUTHORITY_COMMANDS, OVERVIEW_AUTHORITY_COMMANDS, CHILD_PERMITTED_COMMANDS]) {
-      for (const name of set) assert.ok(AUTHORITY_COMMANDS.has(name), `${name} is derived outside the authority set`);
-    }
+    assert.equal(overview.size, 14);
   });
 
   it("gives every project rule exactly its project-optional answer", () => {

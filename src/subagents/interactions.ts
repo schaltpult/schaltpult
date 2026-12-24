@@ -15,8 +15,8 @@ export type DurableAutoApproveSetting =
   | { mode: "allowAll"; layer: DurableAutoApproveLayer };
 
 /** Settled-card provenance of an automatic approval: either durable layer or
- * the chat-lifetime toggle. */
-export type AutoApprovalSource = "setting-global" | "setting-project" | "chat";
+ * the chat-lifetime toggle, or an "always allow" rule of the user. */
+export type AutoApprovalSource = "setting-global" | "setting-project" | "chat" | "rule";
 
 /** JSON-RPC id kind — numeric and string ids are never interchangeable. */
 export type RequestIdKind = "number" | "string";
@@ -36,7 +36,9 @@ export type RequestOwnerScope = {
  * enabled the automatic approval. */
 export type PolicySnapshot =
   | { mode: "ask" }
-  | { mode: "allowAll"; source: AutoApprovalSource };
+  | { mode: "allowAll"; source: AutoApprovalSource }
+  /** One saved rule covers exactly this request; `name` says which. */
+  | { mode: "rule"; name: string };
 
 export function snapshotEffectivePolicy(
   setting: DurableAutoApproveSetting | undefined,

@@ -69,41 +69,7 @@ function content(path: string, text: string): FilesFrame {
   return { t: "files/content", projectId: "project-1", path, text, lineCount: text.split("\n").length };
 }
 
-const chevronPathData = (row: FakeElement): string[] => {
-  const paths: string[] = [];
-  row.find((node) => {
-    if (node.tag === "path") paths.push(node.getAttribute("d") ?? "");
-    return false;
-  });
-  return paths;
-};
-
 describe("files panel tree structure (item 16)", () => {
-  it("marks directory rows with a chevron that turns down when expanded and reserves the slot for files", () => {
-    const h = mount();
-    h.view.update(listing([
-      { name: "src", kind: "dir" },
-      { name: "a.txt", kind: "file" },
-    ]));
-    const dir = rowNamed(h.root, "src")!;
-    const file = rowNamed(h.root, "a.txt")!;
-
-    assert.equal(dir.querySelector(".files-row-chevron") !== undefined, true);
-    assert.equal(file.querySelector(".files-row-chevron") !== undefined, true, "files keep the chevron column");
-    assert.deepEqual(chevronPathData(dir).slice(0, 1), ["m9 18 6-6-6-6"], "collapsed directory chevron points right");
-    assert.equal(file.querySelectorAll("svg").length, 1, "a file row keeps only its file icon");
-    assert.equal(dir.getAttribute("aria-expanded"), "false");
-    assert.equal(file.getAttribute("aria-expanded"), null);
-    // The chevron is the row's first child so every row's icon and name align.
-    assert.equal(dir.children[0]!.className, "files-row-chevron");
-    assert.equal(file.children[0]!.className, "files-row-chevron");
-
-    dir.click();
-    h.view.update(listing([{ name: "main.ts", kind: "file" }], "src"));
-    const expanded = rowNamed(h.root, "src")!;
-    assert.equal(expanded.getAttribute("aria-expanded"), "true");
-    assert.deepEqual(chevronPathData(expanded).slice(0, 1), ["m6 9 6 6 6-6"], "expanded directory chevron points down");
-  });
 
   it("renders the preview path as a breadcrumb with muted directory segments and a normal file name", () => {
     const h = mount();

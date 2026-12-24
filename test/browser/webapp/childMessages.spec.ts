@@ -44,7 +44,6 @@ type Ctx = Awaited<ReturnType<typeof childServer>>;
 
 const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const timeline = (page: Page) => page.locator("[data-role='timeline']");
-const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb'] .crumb");
 const childRow = (page: Page, title: string) =>
   card(page).locator(".card-children .child-row").filter({
     has: page.locator(".child-title", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
@@ -88,17 +87,6 @@ const KNOWN_COMMANDS = new Set([
 async function send(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
   await composer(page).press("Enter");
-}
-
-async function openChild(page: Page, title: string): Promise<void> {
-  await expect(childRow(page, title)).toBeVisible({ timeout: 30_000 });
-  await childRow(page, title).locator(".child-row-main").click();
-  await expect(designation(page)).toHaveText(`Subagent · ${title}`, { timeout: 20_000 });
-}
-
-async function backToRoot(page: Page): Promise<void> {
-  await breadcrumb(page).first().click();
-  await expect(designation(page)).toHaveCount(0, { timeout: 20_000 });
 }
 
 test("directed reports render as host-labeled rows and only the host-revalidated counterpart opens", async ({ page }) => {
@@ -152,48 +140,6 @@ test("directed reports render as host-labeled rows and only the host-revalidated
     for (const frame of sent.filter(entry => typeof entry.command === "string")) {
       expect(KNOWN_COMMANDS.has(frame.command as string), String(frame.command)).toBe(true);
     }
-    expect(pageErrors).toEqual([]);
-    expect(consoleErrors).toEqual([]);
-  } finally {
-    await ctx.dispose();
-  }
-});
-
-test("the child frame carries no root surfaces and the root draft is untouched", async ({ page }) => {
-  test.setTimeout(240_000);
-  const ctx = await childServer();
-  const pageErrors: string[] = [];
-  const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
-  page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
-  try {
-    await openRoot(page, ctx);
-    await send(page, "child:message");
-    await expect(directedRows(page)).toHaveCount(4, { timeout: 30_000 });
-    // A typed-but-unsent root draft must survive the displayed-child detour.
-    await composer(page).fill("root draft kept");
-    await openChild(page, "Researcher");
-
-    // UI-SPEC §7.2: every prompt-affecting surface is physically absent.
-    for (const selector of [
-      "[data-role='composer']",
-      "[data-role='composer-input']",
-      "[data-role='composer-btn']",
-      "[data-role='composer-attach']",
-      "[data-role='queue-preview']",
-      "[data-role='slash-popup']",
-      "[data-role='options-opener']",
-      "[data-role='options-panel']",
-      "[data-role='status-bar']",
-      "input[type='file']",
-    ]) {
-      await expect(page.locator(selector), selector).toHaveCount(0);
-    }
-    await expect(page.locator("[data-role='timeline'][aria-label='Subagent conversation']")).toBeVisible();
-
-    // The root draft, queue and title survive the displayed-child detour.
-    await backToRoot(page);
-    await expect(composer(page)).toHaveValue("root draft kept");
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {

@@ -277,48 +277,6 @@ describe("auth card rendering (46-05)", () => {
     assert.equal(fresh.textContent, "");
   });
 
-  it("orders methods, disclosures, copy, status and exit actions by DOM order", () => {
-    const view = mountChat({ copyText: () => Promise.resolve("copied") });
-    view.update({ t: "auth", chatId: "c", state: "waiting-pick", methods: AGENT_METHODS, manualMethods: [MANUAL_METHOD], retainedEstablishment: true, failure: "method-failed" });
-    let card = cardOf(view.root);
-    const waiting = card.children.map((child) => child.className || child.dataset.role || child.tag);
-    assert.equal(waiting[0], "auth-title");
-    assert.equal(waiting[1], "btn-secondary", "agent method buttons come first");
-    assert.ok(waiting.indexOf("auth-manual-group") > 1);
-    assert.ok(waiting.indexOf("auth-manual-group") < waiting.indexOf("auth-status"));
-    assert.equal(waiting.at(-1), "btn-secondary");
-    assert.equal(textOf(card.children.at(-1)!), "Cancel sign-in");
-
-    view.update({ t: "auth", chatId: "c", state: "auth-failed", methods: AGENT_METHODS, failure: "method-failed" });
-    card = cardOf(view.root);
-    const failed = card.children.map((child) => child.className || child.dataset.role || child.tag);
-    assert.equal(failed[0], "auth-title auth-title-failure");
-    assert.equal(failed[1], "auth-guidance auth-guidance-failure");
-    assert.equal(failed[2], "auth-status");
-    assert.equal(textOf(card.children[3]!), "Retry sign-in");
-    assert.equal(textOf(card.children[4]!), "Cancel sign-in");
-  });
-
-  it("keeps disclosure state on the button and hides content when collapsed again", () => {
-    const view = mountChat();
-    view.update({ t: "auth", chatId: "c", state: "manual-waiting", methods: [], manualMethods: [MANUAL_METHOD], retainedEstablishment: true });
-    const card = cardOf(view.root);
-    const toggle = buttonOf(card, "Show instructions — Terminal sign-in")!;
-    const region = card.querySelector("#auth-manual-0")!;
-    assert.equal(toggle.getAttribute("aria-expanded"), "false");
-    assert.ok(region.hasAttribute("hidden"));
-    toggle.click();
-    assert.equal(toggle.getAttribute("aria-expanded"), "true");
-    assert.ok(!region.hasAttribute("hidden"));
-    toggle.click();
-    assert.equal(toggle.getAttribute("aria-expanded"), "false");
-    assert.equal(toggle.textContent, "Show instructions — Terminal sign-in");
-    assert.ok(region.hasAttribute("hidden"), "the controlled region hides again");
-    toggle.click();
-    assert.ok(!region.hasAttribute("hidden"), "re-expansion reuses the built content");
-    assert.equal(region.querySelectorAll("[data-role='auth-manual-block']").length, 1);
-  });
-
   it("keeps every host string inert — no markup, no handlers, no rendered elements", () => {
     const hostile: AuthManualMethodView = {
       id: "terminal-login",

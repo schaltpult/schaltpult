@@ -23,6 +23,8 @@ import { createSettingsStore, settingsPathFor } from "./settingsStore.js";
 import { createSettingsWiring } from "./settingsWiring.js";
 import { createStandaloneReportFor } from "./standaloneReportFor.js";
 import { createModelFavoritesStore } from "./modelFavoritesStore.js";
+import { createPermissionRulesStore } from "./permissionRulesStore.js";
+import { createSavedPromptsStore } from "./savedPromptsStore.js";
 import { createMessageDismissalsStore } from "./messageDismissalsStore.js";
 import { createProjectMessageCenters } from "./messageCenters.js";
 import { createHistoryDocuments } from "./historyDocuments.js";
@@ -135,6 +137,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   // Saved message dismissals (key + episode + expiry); sticky messages themselves
   // are rebuilt from host state and never saved.
   const messageDismissals = createMessageDismissalsStore({ stateDir, log });
+  const savedPrompts = createSavedPromptsStore({ stateDir });
+  const permissionRules = createPermissionRulesStore({ stateDir, log });
   // The three project-keyed history/capability/options documents.
   const historyDocuments = createHistoryDocuments({
     stateDir,
@@ -144,6 +148,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       return entry === undefined ? undefined : agentProtocolFingerprint(entry.agentDefinition);
     },
     savesPrompts: projectId => resolveSettings(projectId).promptHistory.value === "save",
+    keepsUnsent: projectId => resolveSettings(projectId).keepUnsent.value === "save",
   });
   // One pure resolver over the two durable layers.
   const resolveSettings = (projectId: string | undefined): EffectiveSettings => resolveEffectiveSettings({
@@ -178,6 +183,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   const runtimeId = randomBytes(16).toString("base64url");
   const clientVersion = options.clientVersion ?? "0.0.0-unknown";
   const ports = createStandalonePorts({
+    permissionRules,
     log,
     clientVersion,
     agentInfo,
@@ -502,6 +508,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     projectEvents,
     messages: messageCenters,
     modelFavorites,
+    savedPrompts,
+    permissionRules,
     settings: {
       resolve: projectId => resolveSettings(projectId),
       save: request => {
@@ -549,6 +557,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   // After every runtime settled, await the document queues so the last
   // debounced history write is durable before shutdown resolves.
   const shutdown = () => {
+    // Before anything stops: drafts and queues as they are now.
+    for (const project of projects.all()) void project.stores().unsent.close();
     channel.dispose();
     return coordinator().then(async (result) => {
       // Chats still record activity while they close, after their runtime's own
@@ -556,6 +566,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       await Promise.all(projects.all().map(project => project.stores().flush()));
       await historyDocuments.flush();
       await messageDismissals.flush();
+      await savedPrompts.flush();
+      await permissionRules.flush();
       return result;
     });
   };

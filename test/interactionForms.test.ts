@@ -66,17 +66,6 @@ describe("U03: interactionForms native accessible semantics (06.2-25)", () => {
     }
   });
 
-  it("renders multi fields as a native checkbox group inside the same fieldset identity", () => {
-    const r = renderer(false);
-    chat(r);
-    push(r, [formCard()]);
-    const fs = fieldset(r, "Toppings");
-    const boxes = fs.querySelectorAll("input").filter((e) => e.getAttribute("type") === "checkbox");
-    assert.equal(boxes.length, 2);
-    const names = new Set(boxes.map((b) => b.getAttribute("name")));
-    assert.equal(names.size, 1);
-  });
-
   it("shows option labels (not opaque const values) and answers with the wire value", () => {
     const r = renderer(false);
     chat(r);

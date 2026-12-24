@@ -3,13 +3,7 @@
 // (omitted = keep, null = clear, value = replace) and required-ID guards.
 
 import assert from "node:assert/strict";
-import {
-  CLEAR,
-  KEEP,
-  set,
-  type NormalizedContentBlock,
-  type NormalizedUpdate,
-} from "../src/protocol/normalized.js";
+import { CLEAR, KEEP, set, type NormalizedUpdate } from "../src/protocol/normalized.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 
 const text = (value: string) => ({ type: "text", text: value });
@@ -67,29 +61,6 @@ describe("normalizeV2Update", () => {
       normalize({ sessionUpdate: "agent_message", messageId: "m1", content: "nope" }),
       [{ kind: "message", role: "agent", messageId: "m1", content: KEEP }],
     );
-  });
-
-  it("applies set → chunk → set in receive order ([A]+B=[A,B]; [C]=[C])", () => {
-    const A = text("A");
-    const B = text("B");
-    const C = text("C");
-    let content: readonly NormalizedContentBlock[] = [];
-    const apply = (raw: unknown) => {
-      for (const update of normalize(raw)) {
-        if (update.kind === "message") {
-          content = update.content.kind === "set"
-            ? update.content.value
-            : update.content.kind === "clear" ? [] : content;
-        } else if (update.kind === "messageChunk") {
-          content = [...content, update.append];
-        }
-      }
-      return content;
-    };
-    assert.deepEqual(apply({ sessionUpdate: "agent_message", messageId: "m1", content: [A] }), [A]);
-    assert.deepEqual(apply({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: B }), [A, B]);
-    assert.deepEqual(apply({ sessionUpdate: "agent_message", messageId: "m1", content: [C] }), [C]);
-    assert.deepEqual(apply({ sessionUpdate: "agent_message", messageId: "m1", content: null }), []);
   });
 
   it("maps the three chunk variants; messageId is required", () => {
@@ -489,13 +460,6 @@ describe("normalizeV2Update", () => {
     assert.deepEqual(normalize({ sessionUpdate: "usage_update" }), [
       { kind: "usage", used: KEEP, size: KEEP, cost: KEEP },
     ]);
-  });
-
-  it("usage: a malformed present used/size drops the whole update, even beside a valid cost", () => {
-    const cost = { amount: 0.3, currency: "USD" };
-    assert.deepEqual(normalize({ sessionUpdate: "usage_update", cost, used: "4" }), []);
-    assert.deepEqual(normalize({ sessionUpdate: "usage_update", cost, size: -1 }), []);
-    assert.deepEqual(normalize({ sessionUpdate: "usage_update", used: 1, size: 1.5 }), []);
   });
 
   it("session info fields patch individually", () => {

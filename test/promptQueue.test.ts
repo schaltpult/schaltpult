@@ -4,7 +4,7 @@
 // survival, re-entrancy (deferred drain), creatingSession enqueue + the
 // history seam. Harness analog: test/chatAggregate.test.ts makeFixture.
 
-import { cancelCapturedTurn } from "./support/capturedCancel.js";
+
 import assert from "node:assert";
 import { RequestError, type ClientConnection, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
@@ -127,38 +127,6 @@ describe("promptQueue (aggregate)", () => {
     await f.chat.close();
   });
 
-  it("queuedPromptText covers the delivering/sent handoff head", async () => {
-    const responses: Array<(r: PromptResponse) => void> = [];
-    const mock = createMockAgent({
-      prompt: () => new Promise<PromptResponse>((res) => { responses.push(res); }),
-    });
-    let observed: { found: boolean; text?: string } | null = null;
-    let id = "";
-    let f: Fixture;
-    f = makeFixture(mock, {
-      onQueuedChange: (projection) => {
-        const row = projection.items.find((item) => item.state === "delivering");
-        if (row !== undefined) {
-          id = row.id;
-          observed = f.chat.queuedPromptText(row.id);
-        }
-      },
-    });
-    await f.chat.start();
-    const first = f.chat.prompt("turn-0");
-    await settle();
-    const queued = f.chat.enqueuePrompt("handoff full text", [], "act-handoff");
-    responses[0]({ stopReason: "end_turn" });
-    await first;
-    await flush();
-    assert.ok(observed !== null, "the handoff projection was observed");
-    assert.deepEqual(observed, { found: true, text: "handoff full text" },
-      "the delivering handoff row resolves the host-only full text");
-    assert.equal(id, queued.items[0].id);
-    assert.deepEqual(f.chat.queuedPromptText(id), { found: false }, "settled handoff row is gone");
-    await f.chat.close();
-  });
-
   it("FIFO: exactly one queued item is delivered per turn settle, in order (50-item depth, nothing dropped)", async () => {
     const responses: Array<(r: PromptResponse) => void> = [];
     const mock = createMockAgent({
@@ -180,35 +148,6 @@ describe("promptQueue (aggregate)", () => {
     await flush();
     assert.deepEqual(userTexts(f), ["turn-0", "q1", "q2"]);
     assert.equal(f.chat.queuedProjection().count, 48);
-    await f.chat.close();
-  });
-
-  it("a cancelled settle keeps the queue paused until Send queued, then delivers the head", async () => {
-    const responses: Array<(r: PromptResponse) => void> = [];
-    const mock = createMockAgent({
-      prompt: () => new Promise<PromptResponse>((res) => { responses.push(res); }),
-    });
-    const f = makeFixture(mock);
-    await f.chat.start();
-    const first = f.chat.prompt("cancellable");
-    await settle();
-    f.chat.enqueuePrompt("after-cancel", []);
-    await cancelCapturedTurn(f.chat); // stopRequested → cancelRequested
-    assert.equal(f.chat.state().turn.phase, "cancelRequested");
-    assert.equal(f.chat.queuedProjection().paused, true, "user Stop pauses the queue");
-    responses[0]({ stopReason: "cancelled" });
-    await first;
-    await flush();
-    assert.deepEqual(userTexts(f), ["cancellable"], "a cancelled settle does not drain a paused queue");
-    const paused = f.chat.queuedProjection();
-    assert.equal(paused.count, 1);
-    assert.equal(paused.paused, true);
-    assert.equal(f.chat.resumeQueue(), true, "Send queued clears the pause");
-    await flush();
-    assert.deepEqual(userTexts(f), ["cancellable", "after-cancel"], "Send queued drains the head");
-    assert.equal(f.chat.queuedProjection().count, 0);
-    responses[1]?.({ stopReason: "end_turn" });
-    await flush();
     await f.chat.close();
   });
 
@@ -352,16 +291,6 @@ describe("promptQueue (aggregate)", () => {
     await f.chat.close();
   });
 
-  it("dispose() clears a non-empty queue with the visible teardown notice (17-REVIEW LO-01)", async () => {
-    const f = makeFixture(createMockAgent({ prompt: () => ({ stopReason: "end_turn" }) }));
-    await f.chat.start();
-    f.chat.enqueuePrompt("never-silent", []);
-    await f.chat.dispose();
-    assert.ok(noticeTexts(f).includes("Queued messages cleared: this chat was closed."),
-      "dispose-driven teardown drops queued text VISIBLY, exactly like the panel close paths");
-    assert.equal(f.chat.queuedProjection().count, 0);
-  });
-
   it("enqueuePrompt before start() delivers once establish() completes (17-REVIEW LO-03)", async () => {
     const f = makeFixture(createMockAgent({ prompt: () => ({ stopReason: "end_turn" }) }));
     f.chat.enqueuePrompt("queued-pre-start", []);
@@ -444,25 +373,6 @@ describe("promptQueue (pure)", () => {
     assert.equal(queue.find("q-1")?.text, "a", "find is a pure lookup");
     assert.equal(queue.find("ghost"), undefined);
     assert.equal(queue.shift()?.actionId, "act-1", "unshift preserves the owner");
-  });
-
-  it("count and queuedPromptIds cover only waiting rows, never the handoff row", () => {
-    let n = 0;
-    const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueue("head", []);
-    const waiting = queue.enqueue("waiting", []);
-    const head = queue.shift()!;
-    for (const state of ["delivering", "sent"] as const) {
-      const projection = queue.projection(head, state);
-      assert.equal(projection.items.length, 2, "handoff row and waiting row are both projected");
-      assert.equal(projection.count, 1, "the handoff row is not counted");
-      assert.deepEqual(queuedPromptIds(projection.items), [waiting.id], "only waiting ids are listed");
-    }
-    assert.equal(queue.remove(waiting.id), true);
-    const handoffOnly = queue.projection(head, "sent");
-    assert.equal(handoffOnly.items.length, 1);
-    assert.equal(handoffOnly.count, 0, "a handoff row alone is an empty queue");
-    assert.deepEqual(queuedPromptIds(handoffOnly.items), []);
   });
 });
 

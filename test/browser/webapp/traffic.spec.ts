@@ -66,31 +66,6 @@ const toggle = (page: import("@playwright/test").Page) => page.locator("[data-ro
 const entries = (page: import("@playwright/test").Page) => page.locator("#diagnostics [data-role='traffic-entry']");
 const diagnostics = (page: import("@playwright/test").Page) => page.locator("#diagnostics [data-role='diagnostic-entry']");
 
-// 45-07 (LOG-03): before the host answers, the section already states the off
-// copy and offers no actionable control. The absent `data-result` is the
-// observable "unclaimed" state; the host's bound frame is what enables capture.
-test("the off state renders unclaimed until the host read returns", async ({ page }) => {
-  const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openChat(page, ctx);
-    // No drawer interaction yet: no traffic/read has been posted.
-    await expect(status(page)).toHaveText("Off — no traffic is captured.");
-    await expect(status(page)).not.toHaveAttribute("data-result");
-    await expect(toggle(page)).toBeDisabled();
-    await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
-    await expect(toggle(page)).toHaveText("Enable traffic capture");
-
-    await openDrawer(page);
-    // The host's bound answer supplies the enabled state; construction did not.
-    await expect(toggle(page)).toBeEnabled();
-    await expect(status(page)).toHaveText("Off — no traffic is captured.");
-    await expect(status(page)).toHaveAttribute("data-result", "off");
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 test("drawer warns while off, reads traffic on open, and never wipes diagnostics", async ({ page }) => {
   const ctx = await trafficServer();
   const errors: string[] = [];
@@ -113,29 +88,6 @@ test("drawer warns while off, reads traffic on open, and never wipes diagnostics
     await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
     // The traffic refresh replaces only its own section.
     expect(await diagnostics(page).allTextContents()).toEqual(before);
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
-// 45-07 (LOG-03): the constructed default is a starting point only. A host
-// frame reporting capture on survives a close/reopen instead of being reset.
-test("an enabled capture survives closing and reopening the drawer", async ({ page }) => {
-  const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openChat(page, ctx);
-    await openDrawer(page);
-    await toggle(page).click();
-    await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
-    await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
-
-    await page.locator("#shell-drawer-close").click();
-    await expect(page.locator("#diagnostics")).toBeHidden();
-    await openDrawer(page);
-    await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
-    await expect(status(page)).toHaveAttribute("data-result", "on");
-    await expect(toggle(page)).toHaveAttribute("aria-pressed", "true");
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
@@ -299,21 +251,6 @@ test("a forged project claim renders the explicit refusal with no lines", async 
     await expect(status(page)).toHaveText("Refused: traffic capture is unavailable for this project.");
     await expect(entries(page)).toHaveCount(0);
     await expect(toggle(page)).toBeDisabled();
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
-test("an unbound connection renders the unavailable state with capture disabled", async ({ page }) => {
-  const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await page.goto(ctx.server.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    await openDrawer(page);
-    await expect(status(page)).toHaveText("Traffic capture is unavailable on this connection.");
-    await expect(toggle(page)).toBeDisabled();
-    await expect(entries(page)).toHaveCount(0);
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

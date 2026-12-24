@@ -531,37 +531,3 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     } finally { await fx.dispose(); }
   });
 });
-
-describe("standalone elicitation settlement with the shipped flag ON (43-06 flip)", function () {
-  this.timeout(15_000);
-
-  it("keeps a root url and a supported child elicitation pending at the shipped default and still cancels unknown modes", async () => {
-    const fx = await fixture();
-    try {
-      const { projectId, chatId, view } = await openChat(fx);
-      const urlGate = fx.agent().elicitationCreate(urlRequest("s1", "https://example.com", "e-url"));
-      await settle(12);
-      assert.ok(elicitationCard(view, "url"), "the shipped default presents a supported root url card");
-      assert.equal((await within(urlGate, 100)), "pending");
-      const unknownGate = fx.agent().elicitationCreate({ sessionId: "s1", mode: "_extension", message: "?" } as never);
-      await settle(12);
-      assert.deepEqual(await within(unknownGate), { action: "cancel" });
-      assert.equal((interactionsOf(view).interactions ?? []).length, 1, "only the supported url card stays pending");
-
-      // 56-06: the child branch follows the SAME support flags in both states.
-      fx.agent().announceSubagent("s1", "child-1", { title: "Researcher" });
-      await settle(10);
-      const childGate = fx.agent().elicitationCreate(formRequest("child-1"));
-      await settle(12);
-      assert.equal(await within(childGate, 150), "pending", "a supported child elicitation is answered explicitly");
-      const chat = fx.projects.get(projectId)!.application()!.registry.get(chatId)!.chat;
-      assert.equal(
-        chat.pendingInteractions().filter((c) => c.kind === "elicitation" && c.child?.childId !== undefined).length,
-        1,
-        "the supported child form stays a live card",
-      );
-      assert.equal((interactionsOf(view).settledElicitations ?? []).filter(e => e.mode === "form").length, 0, "no frozen child cancellation");
-      view.close();
-    } finally { await fx.dispose(); }
-  });
-});

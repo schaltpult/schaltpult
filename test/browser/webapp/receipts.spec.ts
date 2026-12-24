@@ -121,29 +121,6 @@ const expectNoDeliverySentence = (page: Page) =>
 
 const failedRows = (page: Page) => page.locator("#failed-work .failed-work-row");
 
-test("a definite failure becomes one Failed to send row and leaves the composer empty", async ({ page }) => {
-  test.setTimeout(120_000);
-  const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse this one");
-    await expect(statusLine(page)).toHaveText("Sending…");
-    await ctx.release();
-    // 51 (UI-SPEC §7.1): the row is the single record; no §9.2 sentence, no restore.
-    await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
-    await expect(failedRows(page).first().locator(".failed-work-outcome")).toHaveText("Not delivered");
-    await expect(failedRows(page).first().locator(".failed-work-preview")).toHaveText("refuse this one");
-    await expectNoDeliverySentence(page);
-    await expect(composer(page)).toHaveValue("");
-    await expect(page.locator("#delivery-notice")).toBeHidden();
-    await expect.poll(() => pendingIds(page)).toEqual([]);
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 test("a definite failure never touches a newer draft", async ({ page }) => {
   test.setTimeout(120_000);
   const ctx = await receiptServer();

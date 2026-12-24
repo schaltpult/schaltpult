@@ -5,6 +5,8 @@
 
 import { h } from "./dom.js";
 import { queuedBadgeLabel, queuedChipAriaLabel } from "../presentation/queueText.js";
+import { missingAttachmentsText, SEND_LATER_COPY, scheduledText } from "../presentation/sendLater.js";
+import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
 import { messageText } from "../messages/catalog.js";
 import type { QueuedPromptsView } from "../client/chatModel.js";
 import type { QueuedPromptView } from "../wire/protocol.js";
@@ -72,7 +74,21 @@ function sharedQueueAnnouncement(
     case "uncertain": return "A queued message's delivery is uncertain. It is under Failed to send.";
     case "paused": return `Queue paused. ${n} queued.`;
     case "resumed": return `Sending the queue. ${n} queued.`;
+    case "scheduled":
+    case "schedule-changed":
+    case "schedule-late":
+    case "schedule-removed": return SCHEDULE_ANNOUNCEMENTS[delta];
   }
+}
+
+const SCHEDULE_ANNOUNCEMENTS = {
+  "scheduled": "Scheduled a message.",
+  "schedule-changed": "Changed a scheduled message.",
+  "schedule-late": "The time of a scheduled message has passed. It was not sent.",
+  "schedule-removed": "Removed a scheduled message.",
+} as const;
+function scheduleAnnouncement(delta: QueuedPromptsView["lastDelta"]): string | undefined {
+  return delta !== undefined && Object.hasOwn(SCHEDULE_ANNOUNCEMENTS, delta) ? SCHEDULE_ANNOUNCEMENTS[delta as keyof typeof SCHEDULE_ANNOUNCEMENTS] : undefined;
 }
 
 /** The one pending focus restoration, user-initiated only. */
@@ -93,6 +109,10 @@ type ComposerQueueState = {
   queueFullText: { id: string; text: string } | null;
   /** The one row whose `chat/queue-show` request is in flight. */
   queueShowPendingId: string | null;
+  /** The scheduled row being edited; its form keeps the typed text over every push. */
+  editor: { id: string; form: SendLaterForm } | null;
+  /** The row whose full text the editor waits for. */
+  editPendingId: string | null;
 };
 
 export type ComposerQueuePort = {
@@ -105,6 +125,8 @@ export type ComposerQueuePort = {
     queueClear(includeNext?: boolean): void;
     queueResume(): void;
     queueShow(id: string): void;
+    queueUpdate(id: string, change: { text?: string; sendAt?: number }): void;
+    queueSend(id: string): void;
   };
   /** Live composer state; a getter, never a value copied at construction. */
   getState(): { sharedQueue: boolean; queued: QueuedPromptsView };
@@ -129,6 +151,8 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     expandedQueueId: null,
     queueFullText: null,
     queueShowPendingId: null,
+    editor: null,
+    editPendingId: null,
   };
 
   /** Chip + strip + live region — pure functions of the
@@ -140,6 +164,8 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     if (queueState.expandedQueueId !== null && !ids.has(queueState.expandedQueueId)) queueState.expandedQueueId = null;
     if (queueState.queueShowPendingId !== null && !ids.has(queueState.queueShowPendingId)) queueState.queueShowPendingId = null;
     if (queueState.queueFullText !== null && !ids.has(queueState.queueFullText.id)) queueState.queueFullText = null;
+    if (queueState.editPendingId !== null && !ids.has(queueState.editPendingId)) queueState.editPendingId = null;
+    if (queueState.editor !== null && !queued.items.some((item) => item.id === queueState.editor!.id && item.state === "scheduled")) queueState.editor = null;
     if (queueState.expandedQueueId === null && queueState.queueFullText !== null) queueState.queueFullText = null;
     renderQueueSurfaces(queued, stateOf().sharedQueue ? "shared" : "shipped");
     queueState.lastQueued = {
@@ -230,6 +256,12 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
 
   /** The host answered `chat/queue-show` for the one pending request. */
   function queuedTextResult(id: string, result: { status: "present"; text: string } | { status: "absent" }): void {
+    if (!isDisposed() && id === queueState.editPendingId) {
+      queueState.editPendingId = null;
+      const item = stateOf().queued.items.find((entry) => entry.id === id);
+      if (result.status === "present" && item?.state === "scheduled") openEditor(item, result.text);
+      return;
+    }
     if (isDisposed() || id !== queueState.queueShowPendingId) return;
     queueState.queueShowPendingId = null;
     const index = stateOf().queued.items.findIndex((item) => item.id === id);
@@ -245,6 +277,87 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     rerenderQueue();
     const active = document.activeElement;
     if (active === null || !active.isConnected) input.focus();
+  }
+
+  function openEditor(item: QueuedPromptView, text: string): void {
+    const close = (): void => {
+      queueState.editor = null;
+      rerenderQueue();
+      (queueStrip.querySelector<HTMLElement>(`.queue-edit[data-queue-id="${item.id}"]`) ?? input).focus();
+    };
+    const form = createSendLaterForm({
+      confirm: SEND_LATER_COPY.save, text,
+      ...(item.sendAt !== undefined ? { at: item.sendAt } : {}),
+      submit({ at, text: changed }) {
+        if (!queueActionsLive()) return "Not connected to the server.";
+        if (at !== undefined || changed !== undefined) {
+          intents.queueUpdate(item.id, { ...(changed !== undefined ? { text: changed } : {}), ...(at !== undefined ? { sendAt: at } : {}) });
+        }
+        close();
+        return undefined;
+      },
+      close,
+    });
+    queueState.editor = { id: item.id, form };
+    rerenderQueue();
+    form.focus();
+  }
+
+  /** A row with a time of its own: when, Send now, Edit and remove. */
+  function scheduledRow(item: QueuedPromptView, position: number, total: number, removeButtons: HTMLButtonElement[], live: boolean): HTMLElement {
+    const row = h("div", "queue-item");
+    row.dataset.queueId = item.id;
+    row.dataset.state = "scheduled";
+    if (item.held !== undefined) row.dataset.held = item.held;
+    const editor = queueState.editor?.id === item.id ? queueState.editor.form : undefined;
+    if (editor !== undefined) {
+      row.append(editor.el);
+      return row;
+    }
+    const text = h("span", "queue-text");
+    text.textContent = item.preview;
+    row.append(text, ...noteElements(item));
+    const when = h("span", "queue-item-state");
+    when.textContent = scheduledText(item, Date.now());
+    const action = (className: string, label: string, run: () => void): HTMLButtonElement => {
+      const button = h("button", className) as HTMLButtonElement;
+      button.type = "button";
+      button.dataset.queueId = item.id;
+      button.textContent = label;
+      button.setAttribute("aria-label", `${label}: scheduled message ${position} of ${total}`);
+      if (!live) button.setAttribute("aria-disabled", "true");
+      button.addEventListener("click", () => { if (!isDisposed() && queueActionsLive()) run(); });
+      return button;
+    };
+    const remove = action("queue-remove", "×", () => {
+      queueState.queueFocusPending = { kind: "remove", id: item.id, index: removeButtons.indexOf(remove) };
+      intents.queueRemove(item.id);
+    });
+    remove.setAttribute("aria-label", `Remove scheduled message ${position} of ${total}`);
+    row.append(
+      when,
+      action("queue-action queue-send", SEND_LATER_COPY.sendNow, () => intents.queueSend(item.id)),
+      action("queue-action queue-edit", SEND_LATER_COPY.edit, () => {
+        if (!item.truncated) return openEditor(item, item.preview);
+        queueState.editPendingId = item.id;
+        intents.queueShow(item.id);
+      }),
+      remove,
+    );
+    removeButtons.push(remove);
+    return row;
+  }
+
+  function noteElements(item: QueuedPromptView): HTMLElement[] {
+    const note = (text: string): HTMLElement => {
+      const el = h("span", "queue-files");
+      el.textContent = text;
+      return el;
+    };
+    return [
+      ...(item.attachments > 0 ? [note(queuedFilesSuffix(item.attachments))] : []),
+      ...(item.missingAttachments !== undefined ? [note(missingAttachmentsText(item.missingAttachments))] : []),
+    ];
   }
 
   /** One renderer for both queue styles. `shared` is the browser capability (host-authoritative
@@ -272,15 +385,20 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     const live = shared ? queueActionsLive() : true;
     const removeButtons: HTMLButtonElement[] = [];
     const showButtons: HTMLButtonElement[] = [];
+    const scheduled = queued.items.filter((item) => item.state === "scheduled");
+    const rows = queued.items.filter((item) => item.state !== "scheduled");
+    // A rebuild takes the editor out of the page for a moment.
+    const editing = queueState.editor?.form.el.contains?.(document.activeElement) === true ? document.activeElement as HTMLElement : null;
     queueStrip.textContent = "";
-    if (queueState.expandedQueueId !== null) queueStrip.dataset.expanded = "true";
+    if (queueState.expandedQueueId !== null || queueState.editor !== null) queueStrip.dataset.expanded = "true";
     else delete queueStrip.dataset.expanded;
     if (shared) {
       queueStrip.setAttribute("role", "group");
       queueStrip.setAttribute("aria-label", SHARED_QUEUED_STRIP_LABEL);
     }
-    if (queued.items.length > 0) {
-      queueStrip.removeAttribute("hidden");
+    if (queued.items.length > 0) queueStrip.removeAttribute("hidden");
+    else queueStrip.setAttribute("hidden", "");
+    if (rows.length > 0) {
       const head = h("div", "queue-preview-head");
       const title = h("span", "queue-preview-title");
       const paused = queued.paused === true;
@@ -330,9 +448,9 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
       queueStrip.appendChild(head);
       let position = 0;
       let nextPosition = 0;
-      const total = queued.items.length;
+      const total = rows.length;
       const nextTotal = queued.items.filter((item) => item.state === "next").length;
-      queued.items.forEach((item, index) => {
+      rows.forEach((item, index) => {
         const expanded = queueState.expandedQueueId === item.id;
         const pending = queueState.queueShowPendingId === item.id;
         const row = h("div", "queue-item");
@@ -344,11 +462,7 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
           text.textContent = item.preview; // host-bounded ≤280 chars; CSS 2-line clamp
           row.appendChild(text);
         }
-        if (item.attachments > 0) {
-          const files = h("span", "queue-files");
-          files.textContent = queuedFilesSuffix(item.attachments);
-          row.appendChild(files);
-        }
+        for (const note of noteElements(item)) row.appendChild(note);
         const isNext = item.state === "next";
         const handoff = item.state === "delivering" || item.state === "sent";
         if (handoff || isNext) {
@@ -443,9 +557,15 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
           queueStrip.appendChild(full);
         }
       });
-    } else {
-      queueStrip.setAttribute("hidden", "");
     }
+    if (scheduled.length > 0) {
+      const head = h("div", "queue-preview-head");
+      const title = h("span", "queue-preview-title");
+      title.textContent = SEND_LATER_COPY.rowsTitle;
+      head.append(title);
+      queueStrip.append(head, ...scheduled.map((item, index) => scheduledRow(item, index + 1, scheduled.length, removeButtons, live)));
+    }
+    editing?.focus();
 
     if (shared) {
       // One sentence per LIVE delta, never from a count
@@ -460,7 +580,10 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     // Live region: membership changes announced from snapshot deltas only.
     if (queueState.lastQueued !== null) {
       const prev = queueState.lastQueued;
-      if (queued.lastDelta === "next-removed") {
+      const announced = scheduleAnnouncement(queued.lastDelta);
+      if (announced !== undefined) {
+        queueLive.textContent = announced;
+      } else if (queued.lastDelta === "next-removed") {
         queueLive.textContent = NEXT_ROW_REMOVED_SENTENCE;
       } else if (queued.lastDelta === "discarded") {
         queueLive.textContent = discardedAnnouncement(prev);
@@ -495,6 +618,8 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     queueState.expandedQueueId = null;
     queueState.queueFullText = null;
     queueState.queueShowPendingId = null;
+    queueState.editor = null;
+    queueState.editPendingId = null;
   }
 
   return { update: updateQueueSurfaces, queuedTextResult, dispose };

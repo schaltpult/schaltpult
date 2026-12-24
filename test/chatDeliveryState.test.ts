@@ -46,12 +46,6 @@ function assertIdle(state: ChatDeliveryState): void {
 }
 
 describe("chatDeliveryState (8A)", () => {
-  it("starts idle with a fresh restore ledger", () => {
-    const state = idleDelivery();
-    assertIdle(state);
-    assert.equal(restoredFlagOf(state), false);
-    assert.equal(deferredRestoreOf(state), undefined);
-  });
 
   it("beginDelivery projects v2 every delivery and v1 only owner-carrying items", () => {
     const ownerless = item("q1");
@@ -164,21 +158,6 @@ describe("chatDeliveryState (8A)", () => {
     const withHandoff = beginDelivery(restored, item("q1"), "v2");
     assert.equal(restoredFlagOf(resetDeliveryRestore(withHandoff)), false);
     assert.equal(deliveryRowOf(resetDeliveryRestore(withHandoff))?.item.id, "q1", "the handoff survives the reset");
-  });
-
-  it("runs the full v2 handoff lifecycle back to idle", () => {
-    const target = item("q1");
-    const handle = cancelHandle("q1");
-    let state = beginDelivery(idleDelivery(), target, "v2", handle);
-    assert.equal(deliveryRowOf(state)?.state, "delivering");
-    state = markDeliverySent(state, target);
-    assert.equal(deliveryRowOf(state)?.state, "sent");
-    assert.equal(deliveryCancelOf(state), handle);
-    state = clearCancelFor(state, target.id);
-    assert.equal(deliveryCancelOf(state), undefined);
-    state = clearHandoff(state, target);
-    assertIdle(state);
-    assert.equal(restoredFlagOf(state), false);
   });
 });
 

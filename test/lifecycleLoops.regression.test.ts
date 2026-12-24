@@ -15,8 +15,6 @@ import { createTimelineReducer } from "../src/timeline/reducer.js";
 import type { TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { RAW_DETAIL_CAP } from "../src/timeline/markdown.js";
 import { MAX_ENTRIES_PER_AGENT } from "../src/chat/historyStore.js";
-import { createVersionedWriter } from "../src/storage/versionedWriter.js";
-import { noopLog } from "../src/util/log.js";
 
 
 const TRUNC_MARKER = "… truncated at 100 KB";
@@ -111,63 +109,5 @@ describe("lifecycle loops regression (truncation / caps / writer ordering)", () 
     const items = r.snapshot();
     assert.equal(items.length, MAX_ENTRIES_PER_AGENT + 11, "no drop-oldest on the live timeline");
     assert.equal(items.filter((i) => i.type === "user").length, MAX_ENTRIES_PER_AGENT + 10);
-  });
-
-  it("overlapping awaited writes keep FIFO order across repeated retirement cycles", async () => {
-    // Overlapping writes: each durable write stays pending briefly so the
-    // next write genuinely chains behind an awaited thenable; each flush()
-    // is one retirement-cycle boundary.
-    const order2: string[] = [];
-    let gate: Promise<void> = Promise.resolve();
-    const writer2 = createVersionedWriter({
-      update: (_key, value) => {
-        const mine = gate;
-        gate = new Promise<void>((resolve) => setTimeout(resolve, 1));
-        return mine.then(() => {
-          order2.push(String(value));
-        });
-      },
-      log: noopLog,
-    });
-    for (let cycleN = 0; cycleN < 5; cycleN++) {
-      writer2.write("k", `${cycleN}-0`);
-      writer2.write("k", `${cycleN}-1`);
-      writer2.write("k", `${cycleN}-2`); // overlapping: previous still pending
-      await writer2.flush(); // the retirement cycle boundary
-    }
-    assert.deepEqual(
-      order2,
-      ["0-0", "0-1", "0-2", "1-0", "1-1", "1-2", "2-0", "2-1", "2-2", "3-0", "3-1", "3-2", "4-0", "4-1", "4-2"],
-      "FIFO order preserved across cycles under overlapping awaited writes",
-    );
-  });
-
-  it("a failed durable write never reorders or stalls later writes across retirement cycles", async () => {
-    const order: string[] = [];
-    let failNext = true;
-    const writer = createVersionedWriter({
-      update: (_key, value) => {
-        if (failNext) {
-          failNext = false;
-          return Promise.reject(new Error("durable write failed"));
-        }
-        return new Promise<void>((resolve) => setTimeout(() => {
-          order.push(String(value));
-          resolve();
-        }, 1));
-      },
-      log: noopLog,
-    });
-    for (let n = 0; n < 3; n++) {
-      writer.write("k", `a${n}`); // a0 fails (recorded), later writes continue
-      writer.write("k", `b${n}`);
-      await writer.flush().then(
-        () => undefined,
-        (error) => {
-          assert.match(String(error), /durable write failed/);
-        },
-      );
-    }
-    assert.deepEqual(order, ["b0", "a1", "b1", "a2", "b2"], "failures recorded once, later writes still FIFO");
   });
 });

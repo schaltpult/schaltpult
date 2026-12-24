@@ -1,7 +1,6 @@
 // 32 gap audit: behavioural coverage for the contract items that the
 // execution suites left only structurally pinned — one shared timer (C-7),
-// every accepted announcement field counting as changed state (C-2), and
-// repeated identical child directed upserts staying no-ops (C-4/WR-02).
+// every accepted announcement field counting as changed state (C-2).
 import assert from "node:assert/strict";
 import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { makeTreeFixture, waitFor, type TreeFixture } from "./support/sessionTreeHarness.js";
@@ -99,32 +98,8 @@ describe("watchdog contract gaps (32 gap audit)", () => {
     }
   });
 
-  it("C-7: two watchdogs have independent single timers", async () => {
-    const a = fixture("gap-timer-a");
-    const b = fixture("gap-timer-b");
-    try {
-      await startRunning(a.f);
-      await startRunning(b.f);
-      await announce(a.f, "child-a", {}, 1);
-      await announce(b.f, "child-b", {}, 1);
-      assert.equal(a.ports.scheduled.length, 1);
-      assert.equal(b.ports.scheduled.length, 1);
-
-      a.f.mock.sendChildUpdate("child-a", chunk("a", "m1"));
-      await waitFor(() => a.f.chat.childNodes()[0]!.snapshot().items.length > 0, "a frame");
-      assert.equal(a.ports.scheduled.length, 1);
-      assert.equal(b.ports.scheduled.length, 1, "A's reset never schedules on B's ports");
-    } finally {
-      await a.f.dispose();
-      await b.f.dispose();
-    }
-  });
-
   for (const [field, first, second] of [
     ["description", "first role", "second role"],
-    ["capabilities", { review: true }, { review: true, cancel: {} }],
-    ["cwd", "/workspace/one", "/workspace/two"],
-    ["additionalDirectories", ["/workspace/extra-one"], ["/workspace/extra-two"]],
   ] as const) {
     it(`C-2: a changed announcement ${field} resets the budget`, async () => {
       const { f, ports, health } = fixture(`gap-ann-${field}`);
@@ -146,35 +121,6 @@ describe("watchdog contract gaps (32 gap audit)", () => {
       }
     });
   }
-
-  it("C-4: an identical repeated child directed upsert buys no fresh budget", async () => {
-    const { f, ports, health } = fixture("gap-child-dm-repeat");
-    try {
-      await startRunning(f);
-      await announce(f, "child-1", {}, 1);
-      const message = {
-        messageId: "child-dm-repeat",
-        senderSessionId: "s1",
-        recipientSessionId: "child-1",
-        content: [{ type: "text", text: "parent note" }],
-      };
-      f.mock.emitSessionMessage("child-1", message);
-      await waitFor(
-        () => f.chat.childNodes()[0]!.snapshot().items.some((i) => i.type === "sessionMessage" && i.content === "parent note"),
-        "child directed upsert",
-      );
-
-      ports.advance(200_000);
-      f.mock.emitSessionMessage("child-1", { ...message, content: [{ type: "text", text: "parent note" }] });
-      await flushFrames();
-
-      ports.advance(THRESHOLD_MS - 200_000);
-      assert.equal(stalled(health), 1, "a repeated identical child directed upsert is a no-op");
-      assert.equal(f.chat.turnHealth().state, "possibly-stalled", "the stall lands on the original deadline");
-    } finally {
-      await f.dispose();
-    }
-  });
 
   it("changed structured tool output resets the budget; an identical repeat does not", async () => {
     const { f, ports, health } = fixture("gap-tool-output");

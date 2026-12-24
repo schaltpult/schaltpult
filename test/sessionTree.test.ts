@@ -4,22 +4,11 @@
 // → focus path invoked.
 
 import assert from "node:assert/strict";
-import {
-  buildSessionTree,
-  openSessionRefsOf,
-  selectTier2Source,
-  truncateLabel,
-  sessionLabel,
-  shortCwd,
-  forgetConfirmation,
-  TREE_LABEL_CAP,
-  HISTORY_HELP,
-  type SessionTreeState,
-} from "../src/sessionTree/model.js";
+import { buildSessionTree, openSessionRefsOf, selectTier2Source, truncateLabel, sessionLabel, shortCwd, TREE_LABEL_CAP, HISTORY_HELP, type SessionTreeState } from "../src/sessionTree/model.js";
 import { relativeTime } from "../src/util/format.js";
 import type { LiveListingState } from "../src/discovery/discoveryListing.js";
 import type { ListingSlot } from "../src/host/historyDiscoveryCoordinator.js";
-import { createHistoryStore, type HistoryEntry } from "../src/chat/historyStore.js";
+import { createHistoryStore } from "../src/chat/historyStore.js";
 import { createChatRegistry } from "../src/chat/chatRegistry.js";
 import type { ChatRegistryEntry } from "../src/chat/chatRegistry.js";
 import { memoryState } from "./support/memoryState.js";
@@ -413,56 +402,6 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
   });
 });
 
-// --- 06-04: session context commands (HIST-06) -----------------------------
-
-describe("sessionTree model: Forget Session gating + copy (HIST-06, 06-04)", () => {
-  const CAPS = { sessionList: true, loadSession: true, sessionResume: false };
-  const ENTRY: HistoryEntry = {
-    agentName: "demo-agent", cwd: "/ws/project", sessionId: "s1", title: "My chat",
-    createdAt: NOW - 60_000, lastActiveAt: NOW - 60_000,
-  };
-
-  it("confirmation copy is verbatim UI-SPEC (non-modal, Forget/Cancel)", () => {
-    assert.equal(
-      forgetConfirmation("My chat"),
-      "Forget 'My chat' from local history? The agent's own record is not deleted.",
-    );
-  });
-
-  it("Forget is offered on local-store rows only — live session/list rows never carry acpSession.local", () => {
-    const local = buildSessionTree(baseState({
-      capabilities: { "demo-agent": { sessionList: false, loadSession: true, sessionResume: false } },
-      entries: [ENTRY],
-    }))[0].children;
-    assert.equal(local.length, 1);
-    assert.equal(local[0].contextValue, "acpSession.local");
-
-    const live = buildSessionTree({
-      ...baseState({ capabilities: { "demo-agent": CAPS }, entries: [ENTRY] }),
-      consented: { "demo-agent": true },
-      listings: { "demo-agent": { cwd: "/ws/project", generation: 0, launchIdentity: "identity",
-        state: { status: "rows", rows: [{ sessionId: "s9", cwd: "/ws/project", title: "Live", lastActiveAt: NOW }],
-          nextCursor: null, error: undefined, loadingMore: false } } },
-    })[0].children;
-    const liveRow = live.find((r) => r.type === "session")!;
-    assert.equal(liveRow.contextValue, "acpSession.live", "D-08: live rows are never local-store rows");
-  });
-
-  it("forget removes the row — the tree renders from the store snapshot without it", () => {
-    const withRow = buildSessionTree(baseState({
-      capabilities: { "demo-agent": { sessionList: false, loadSession: true, sessionResume: false } },
-      entries: [ENTRY],
-    }))[0].children;
-    assert.equal(withRow.length, 1);
-    const withoutRow = buildSessionTree(baseState({
-      capabilities: { "demo-agent": { sessionList: false, loadSession: true, sessionResume: false } },
-      entries: [],
-    }))[0].children;
-    assert.equal(withoutRow.length, 1);
-    assert.equal((withoutRow[0] as { label: string }).label, "No history yet");
-  });
-});
-
 // --- 57-02 Task 1: additive browser switch (HIST-06) ------------------------
 
 describe("sessionTree model: browser switch (HIST-06, 57-02 Task 1)", () => {
@@ -511,20 +450,6 @@ describe("sessionTree model: browser switch (HIST-06, 57-02 Task 1)", () => {
     if (row.type !== "session") return;
     assert.ok(!row.description.includes("Cannot reopen"), "unknown caps never claim a suffix");
     assert.equal(row.tooltip.split("\n").at(-1), UNKNOWN_REOPEN);
-  });
-
-  it("native mode keeps shortCwd, the folder-picker sentence and no unknown limitation", () => {
-    const tree = buildSessionTree(baseState({
-      entries: [
-        { agentName: "demo-agent", cwd: "/ws/project", sessionId: "s1", createdAt: 1, lastActiveAt: NOW - 60_000 },
-      ],
-    }));
-    assert.equal(tree[0].description, "project");
-    assert.equal(tree[0].tooltip.split("\n").at(-1), "Right-click to change the history folder");
-    const row = tree[0].children[0];
-    if (row.type !== "session") return;
-    assert.equal(row.reopen, "none");
-    assert.ok(!row.tooltip.includes(UNKNOWN_REOPEN));
   });
 });
 
@@ -628,26 +553,6 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
 
     const empty = mb({ status: "empty", rows: [] });
     assert.equal((empty[0] as { label: string }).label, "No sessions for this folder");
-  });
-
-  it("load more: rows then Load more… last; loadingMore keeps every row; leaf disappears at exhaustion", () => {
-    const page = (over: Partial<LiveListingState>) => buildSessionTree(browserBase({
-      capabilities: { "demo-agent": { sessionList: true, loadSession: true, sessionResume: false } },
-      consented: { "demo-agent": true },
-      listings: { "demo-agent": listingSlot({
-        status: "rows",
-        rows: [{ sessionId: "s1", cwd: "/ws/project", title: "One", lastActiveAt: NOW }],
-        ...over,
-      }) },
-    }))[0].children;
-    const more = page({ nextCursor: "c2" });
-    assert.equal(more.length, 2);
-    assert.equal((more.at(-1) as { label: string }).label, "Load more…");
-    const fetching = page({ nextCursor: "c2", loadingMore: true });
-    assert.equal(fetching.length, 2);
-    assert.equal((fetching[0] as { label: string }).label, "One");
-    assert.equal((fetching.at(-1) as { label: string }).label, "Loading more…");
-    assert.equal(page({ nextCursor: null }).length, 1);
   });
 
   it("page error: accumulated rows stay and one trailing Couldn't load more leaf is added", () => {

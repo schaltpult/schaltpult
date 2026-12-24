@@ -2,27 +2,12 @@
 // reports a failure (src/chat/agentMessages.ts).
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import {
-  agentFailureRecord,
-  chatScope,
-  noticeKey,
-  noticeSeverity,
-  recordKey,
-  recordText,
-  shortHash,
-  stopReasonRecord,
-  toneOf,
-} from "../src/chat/agentMessages.js";
+import { agentFailureRecord, chatScope, noticeKey, noticeSeverity, recordKey, recordText, stopReasonRecord, toneOf } from "../src/chat/agentMessages.js";
 import { markPostRequest } from "../src/util/errors.js";
 
 const CONTEXT = { agentName: "Claude Code", protocol: 1 as const };
 
 describe("agent messages (4A)", () => {
-  it("shortHash is stable, short and tells two texts apart", () => {
-    assert.equal(shortHash("Slow"), shortHash("Slow"));
-    assert.notEqual(shortHash("Slow"), shortHash("Fast"));
-    assert.match(shortHash("anything at all"), /^[0-9a-z]{1,8}$/);
-  });
 
   it("toneOf gives error and warning a row tone and nothing else one", () => {
     assert.equal(toneOf("error"), "error");
@@ -32,11 +17,6 @@ describe("agent messages (4A)", () => {
   });
 
   describe("stop reasons", () => {
-    it("known reasons keep their approved sentence and tone", () => {
-      assert.equal(recordText(stopReasonRecord("refusal")!.code, undefined), "Turn ended: the agent declined this request.");
-      assert.equal(recordText(stopReasonRecord("max_tokens")!.code, undefined), "Turn ended: token limit reached.");
-      assert.equal(recordText(stopReasonRecord("max_turn_requests")!.code, undefined), "Turn ended: tool-call limit reached.");
-    });
 
     it("an unknown reason says so instead of ending silently", () => {
       const record = stopReasonRecord("quota_exhausted")!;

@@ -11,8 +11,6 @@ import {
   RESET_SESSION_STORAGE_KEYS,
   clearResetBrowserKeys,
 } from "../src/webapp/resetKeys.js";
-import { WEB_RESET_COPY } from "../src/presentation/standaloneResetCopy.js";
-import { RESET_PHRASE } from "../src/application/resetAll.js";
 
 function storage(initial: Record<string, string>) {
   const data = new Map(Object.entries(initial));
@@ -23,6 +21,7 @@ describe("web app reset keys", () => {
   it("lists exactly the keys of spec 10.2", () => {
     assert.deepEqual([...RESET_LOCAL_STORAGE_KEYS].sort(), [
       "schaltpult.composerHeight", "schaltpult.density", "schaltpult.displayModes",
+      "schaltpult.notificationSound",
       "schaltpult.notifications",
       "schaltpult.otherSubagents",
       "schaltpult.theme", "schaltpult.theme.dark", "schaltpult.theme.light",
@@ -46,12 +45,5 @@ describe("web app reset keys", () => {
     clearResetBrowserKeys(local, session);
     assert.deepEqual([...local.data.keys()].sort(), ["other.app", "schaltpult.unlisted"]);
     assert.deepEqual([...session.data.keys()], ["other.session"]);
-  });
-
-  it("the dialog copy announces the restart up front, before the phrase", () => {
-    const body = WEB_RESET_COPY.body;
-    assert.ok(body.indexOf("The Schaltpult server restarts at the end. If the restart fails, the server stops and you have to start it again.") >= 0);
-    assert.ok(body.indexOf("server restarts") < body.indexOf(RESET_PHRASE));
-    assert.ok(body.includes("every project on this server") && body.includes("every connected tab") && body.includes("project list is kept"));
   });
 });

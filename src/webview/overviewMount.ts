@@ -49,6 +49,7 @@ export function mountOverviewView(args: {
         : { command: "overview/next-input" },
     ),
     rename: (chatId, title) => bridge.post({ command: "overview/rename", chatId, title }),
+    markUnread: chatId => bridge.post({ command: "overview/mark-unread", chatId }),
     pin: (chatId, pinned) => bridge.post({ command: "overview/pin", chatId, pinned }),
     cancelTurn: (chatId) => bridge.post({ command: "overview/cancel-turn", chatId }),
     restartRequest: (chatId) => bridge.post({ command: "overview/restart-request", chatId }),

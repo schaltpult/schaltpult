@@ -12,6 +12,7 @@ type OverviewAuthorityCommand =
   | "overview/toggle-idle-group"
   | "overview/rename"
   | "overview/pin"
+  | "overview/mark-unread"
   | "overview/close-request"
   | "overview/close-confirm"
   | "overview/close-cancel"
@@ -84,6 +85,7 @@ export const OVERVIEW_AUTHORIZERS = {
   "overview/toggle-idle-group": overviewIntent,
   "overview/rename": overviewIntent,
   "overview/pin": overviewIntent,
+  "overview/mark-unread": overviewIntent,
   "overview/close-request": overviewIntent,
   "overview/close-confirm": overviewIntent,
   "overview/close-cancel": overviewIntent,

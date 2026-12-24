@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { canonicalDirectoryState, type ProjectRuntimes } from "./projects.js";
+import { canonicalDirectoryState } from "../files/directoryState.js";
+import type { ProjectRuntimes } from "./projects.js";
 import type { CatalogSnapshot, ProjectCatalog } from "./projectCatalog.js";
 import type { HistoryDocuments } from "./historyDocuments.js";
 import { isPlainObject } from "../util/guards.js";

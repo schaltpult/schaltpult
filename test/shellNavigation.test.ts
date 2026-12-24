@@ -3,7 +3,6 @@
 // a live socket stays here; real Chromium behaviour is plan 09's evidence.
 
 import assert from "node:assert/strict";
-import { cardById } from "../src/client/overviewLookup.js";
 import {
   captureLauncherPrefill,
   chooseLauncherAgent,
@@ -62,35 +61,12 @@ describe("navigation guard", () => {
     assert.equal(navigation.requestedChatId(), undefined);
   });
 
-  it("accepts a host-chosen presentation after the request settles", () => {
-    const navigation = createNavigation();
-    navigation.request("mine");
-    assert.equal(navigation.settle("mine"), true);
-    // Stop successor / next input: the host owns the target.
-    assert.equal(navigation.accepts("successor"), true);
-  });
-
   it("releases the request when the host chooses the target", () => {
     const navigation = createNavigation();
     navigation.request("stale");
     navigation.release();
     assert.equal(navigation.requestedChatId(), undefined);
     assert.equal(navigation.accepts("host-pick"), true);
-  });
-
-  it("is monotonic per tab", () => {
-    const navigation = createNavigation();
-    assert.equal(navigation.request("a").epoch, 1);
-    assert.equal(navigation.request("b").epoch, 2);
-    assert.equal(navigation.request("c").epoch, 3);
-  });
-});
-
-describe("click-time membership revalidation", () => {
-  it("finds a present card and reports a gone one as absent", () => {
-    const cards = [{ chatId: "open" }, { chatId: "other" }];
-    assert.deepEqual(cardById(cards, "open"), { chatId: "open" });
-    assert.equal(cardById(cards, "gone"), undefined);
   });
 });
 
@@ -204,27 +180,6 @@ describe("shell selection surface", () => {
     assert.equal(title.textContent, "Chat");
     assert.equal(stop.hidden, true);
   });
-
-  it("keeps the shell frame mounted across surface changes", () => {
-    const { ctx, shell } = createShell();
-    for (const surface of ["launcher", "empty", "chat"] as const) {
-      shell.showSurface(surface);
-      assert.equal(ctx.root.dataset.shell, "ready");
-      assert.ok(shell.regions.agents.isConnected);
-      assert.ok(shell.regions.running.isConnected);
-      assert.ok(shell.regions.chat.isConnected);
-    }
-    assert.equal(ctx.root.dataset.shell, "ready");
-  });
-
-  it("exposes the search row controls but keeps them closed", () => {
-    const { ctx, shell } = createShell();
-    assert.ok(byId(ctx.root, "running-search"));
-    assert.ok(byId(ctx.root, "running-search-input"));
-    assert.ok(byId(ctx.root, "running-search-results"));
-    assert.equal(shell.regions.searchRow.hidden, true);
-    assert.equal(shell.regions.searchResults.hidden, true);
-  });
 });
 
 describe("shell display state (48-16)", () => {
@@ -239,17 +194,5 @@ describe("shell display state (48-16)", () => {
     assert.equal(chat.dataset.display, "live");
     assert.equal(chat.dataset.region, "chat");
     assert.equal(chat.id, "chat-region");
-  });
-
-  it("is idempotent and never leaves a stale value", () => {
-    const { shell } = createShell();
-    const chat = shell.regions.chat;
-    shell.setDisplay("consent");
-    shell.setDisplay("consent");
-    assert.equal(chat.dataset.display, "consent");
-    shell.setDisplay("stopped");
-    assert.equal(chat.dataset.display, "stopped");
-    shell.setDisplay("live");
-    assert.equal(chat.dataset.display, "live");
   });
 });

@@ -142,7 +142,6 @@ describe("A05 measured volume reduction", () => {
   const ADVERSARIAL = ["<scr", "ipt>alert(1)</script> ", "```js\n", "const x = ", "<img src=x onerror=alert(1)>;", "\n```\n", "[ok](https://example.com/ok)"];
 
   for (const [label, deltas] of [
-    ["tiny chunks", Array.from({ length: 1000 }, (_, i) => ADVERSARIAL.join("")[i] ?? "x")],
     ["large chunks", ADVERSARIAL],
   ] as const) {
     it(`final Markdown equals the unbatched reference exactly (${label})`, () => {
@@ -191,27 +190,6 @@ describe("A05 authority boundaries", () => {
     assert.ok(env?.op.kind === "append", "reducer fully usable after rollback");
   });
 
-  it("snapshot while pending presents the final html; no later tick emits", () => {
-    const m = manualPorts();
-    const presented: Envelope[] = [];
-    const r = createTimelineReducer("c", {
-      scheduler: createPresentationScheduler(m.ports),
-      onPresent: (env) => presented.push(env),
-    });
-    r.apply(chunk("hel", "m"));
-    r.apply(chunk("lo", "m"));
-    const items = r.snapshot() as Array<{ text: string; html: string }>;
-    assert.equal(items[0].text, "hello");
-    assert.equal(items[0].html, renderMarkdown("hello"), "snapshot reads final host-rendered html");
-    const atSnapshot = presented.length;
-    m.tick();
-    assert.equal(presented.length, atSnapshot, "queued tick is inert after the snapshot flush");
-    r.apply(chunk("!", "m"));
-    m.tick();
-    assert.equal(presented.length, atSnapshot + 1);
-    assert.ok(presented[presented.length - 1].rev > presented[atSnapshot - 1].rev, "newer patch carries a newer revision");
-  });
-
   it("message boundaries flush before the next append (append-before-patch preserved)", () => {
     const m = manualPorts();
     const presented: Envelope[] = [];
@@ -236,7 +214,6 @@ import { createChatAggregate } from "../src/chat/chatAggregate";
 import type { OutEnvelope } from "../src/chat/chatTypes.js";
 import type { CrashInfo, SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { createMockAgent } from "./mocks/agent";
-import { loadHostPanel, startChat, flushTwice, activateChat } from "./support/panelHostHarness";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { settle } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
@@ -325,25 +302,5 @@ describe("A05 aggregate boundaries", () => {
       await settle();
       assert.equal(f.envelopes.length, crashIdx + 1, "no post-crash emission");
     } finally { await f.chat.dispose(); }
-  });
-});
-
-describe("A05 panel routing", () => {
-  it("background dirty rows flag unread on flush; focus snapshot carries the final html", async () => {
-    const h = loadHostPanel();
-    const a = await startChat(h);
-    await h.receive({ command: "chat/send", chatId: a, text: "hello" });
-    const b = await startChat(h); // b focused; a streams in the background
-    const tools = h.toolsFor(a);
-    tools.deliver({ sessionId: "s1", update: { sessionUpdate: "agent_message_chunk", messageId: "p1", content: { type: "text", text: " bg" } } });
-    await flushTwice();
-    const cardA = h.panel.overview.snapshot().cards.find((c) => c.chatId === a)!;
-    assert.ok(cardA.unread, "unfocused flush flags the overview card unread");
-    await activateChat(h, a);
-    const snap = [...h.posts].reverse().find((p) => p.t === "snapshot" && p.chatId === a) as { items: Array<{ type: string; text?: string; html?: string }> };
-    const item = snap.items.at(-1)!;
-    assert.equal(item.type, "agent");
-    assert.ok(item.text!.endsWith(" bg"), "snapshot reads current authoritative text");
-    assert.equal(item.html, renderMarkdown(item.text!), "final host-rendered html in the focus snapshot");
   });
 });

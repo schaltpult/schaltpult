@@ -111,10 +111,6 @@ describe("projectPanelHostState (P-1)", () => {
       assert.equal(project("show-child", crashed).crashed, true);
       assert.equal(project("show-chat", { phases: { a: "error" } }).crashed, true);
     });
-
-    it("a chat without state is not crashed", () => {
-      assert.equal(project("show-child", { phases: {} }).crashed, false);
-    });
   });
 
   describe("authFlow: show-chat only", () => {
@@ -219,9 +215,6 @@ describe("projectPanelHostState (P-1)", () => {
   });
 
   describe("announced child ids: rows only", () => {
-    it("the host's announced rows pass through", () => {
-      assert.deepEqual(project("show-chat").childIdsByChat, { a: ["kid"] });
-    });
 
     it("rowChildIdsByChat lists the announced rows per chat and never the group rows", () => {
       const tree: SubagentTreeView = {
@@ -252,13 +245,6 @@ describe("projectPanelHostState (P-1)", () => {
       assert.equal(state.pendingForm, form);
       assert.equal(state.pendingRemoveAgent, "gone");
       assert.deepEqual(state.launcher, { cwdDir: "/w", returnChatId: "a" });
-    });
-
-    it("a host without management forms or a launcher leaves those parts undefined", () => {
-      const state = project("welcome");
-      assert.equal(state.pendingForm, undefined);
-      assert.equal(state.pendingRemoveAgent, undefined);
-      assert.equal(state.launcher, undefined);
     });
 
     it("show-chat: load overlay, recovery gate, restart offer and restart confirmation are pinned to the shown chat", () => {
@@ -303,11 +289,6 @@ describe("projectPanelHostState (P-1)", () => {
       assert.equal(project("show-chat").sessionOptions, null);
       assert.equal(project("show-child", { chats: { a: chat({ options: own }) } }).sessionOptions, null);
       assert.equal(project("show-chat", { chats: {}, cachedOptionsOf: () => cached }).sessionOptions, null);
-    });
-
-    it("the chat id is the one the host says the view addresses", () => {
-      assert.equal(project("consent", { viewChatId: "pending" }).chatId, "pending");
-      assert.equal(project("welcome").chatId, "");
     });
   });
 

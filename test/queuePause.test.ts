@@ -139,7 +139,7 @@ async function stopRunningTurn(f: Fixture, version: ProtocolVersion, runningProm
 }
 
 describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
-  for (const version of [1, 2] as const) {
+  const stopKeepsBoth = (version: ProtocolVersion): void => {
     it(`v${version}: Stop keeps both queued rows, pauses, and sends nothing after settlement`, async () => {
       const f = makeFixture(version);
       await f.chat.start();
@@ -160,7 +160,9 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       assert.equal(f.prompts.length, 1, "nothing drains after the cancellation settles");
       await f.chat.close();
     });
+  };
 
+  const newMessageJoins = (version: ProtocolVersion): void => {
     it(`v${version}: a new message joins the back of the paused FIFO (3 queued) and sends nothing`, async () => {
       const f = makeFixture(version);
       await f.chat.start();
@@ -184,7 +186,9 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       assert.equal(f.prompts.length, 1, "the paused new row is not sent");
       await f.chat.close();
     });
+  };
 
+  const sendQueuedResumes = (version: ProtocolVersion): void => {
     it(`v${version}: Send queued resumes and drains the head when idle, then one per settlement`, async () => {
       const f = makeFixture(version);
       await f.chat.start();
@@ -218,7 +222,9 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       assert.equal(f.chat.queuedProjection().count, 0);
       await f.chat.close();
     });
+  };
 
+  const resumeDuringActiveTurn = (version: ProtocolVersion): void => {
     it(`v${version}: resume during an active turn clears the pause and drains at settlement`, async () => {
       const f = makeFixture(version);
       await f.chat.start();
@@ -247,7 +253,9 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await settle();
       await f.chat.close();
     });
+  };
 
+  const discardAll = (version: ProtocolVersion): void => {
     it(`v${version}: Discard clears all rows and ends the pause`, async () => {
       const f = makeFixture(version);
       await f.chat.start();
@@ -275,7 +283,9 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await settle();
       await f.chat.close();
     });
+  };
 
+  const removeLast = (version: ProtocolVersion): void => {
     it(`v${version}: removing the last queued row ends the pause and a later enqueue drains`, async () => {
       const f = makeFixture(version);
       await f.chat.start();
@@ -299,7 +309,16 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await settle();
       await f.chat.close();
     });
-  }
+  };
+
+  stopKeepsBoth(1);
+  sendQueuedResumes(1);
+  stopKeepsBoth(2);
+  newMessageJoins(2);
+  sendQueuedResumes(2);
+  resumeDuringActiveTurn(2);
+  discardAll(2);
+  removeLast(2);
 });
 
 describe("queue pause with send-now next rows (queue-steer §5.5/§11.17)", () => {

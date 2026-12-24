@@ -11,7 +11,7 @@
 // The browser runtime uses "retained" (each tab keeps its own draft privately),
 // so one tab's draft presence can neither renew nor abort another tab's stop.
 
-import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
+import { nextPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 
 export type StopDraftPolicy = "destructive" | "retained";
@@ -111,7 +111,7 @@ export function captureChatStop(
     requests: chat.pendingInteractions()
       .filter(card => card.child === undefined)
       .map(card => card.interactionId),
-    queue: queuedPromptIds(chat.queuedProjection().items),
+    queue: waitingPromptIds(chat.queuedProjection().items),
     queueNext: nextPromptIds(chat.queuedProjection().items),
     background: state.background.map(item => item.key),
     draft,

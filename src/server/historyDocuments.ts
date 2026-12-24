@@ -1,17 +1,19 @@
 // The durable, versioned, project-keyed documents the standalone server
 // keeps under the application state root: history.json,
-// session-capabilities.json, session-options.json, session-commands.json and
-// prompt-history.json.
+// session-capabilities.json, session-options.json, session-commands.json,
+// prompt-history.json and unsent.json.
 // Each document holds one envelope (`{version:1, projects:{<projectId>: <project slice>}}`)
 // and is written through one FIFO mutation tail with same-directory temp +
 // fsync + atomic rename. The shipped historyStore/capabilityCache/
 // optionsCache/commandsCache are reused byte-for-byte over a project-scoped
 // WorkspaceStateLike view; no transcript, env, token or operation id has a
-// path into any document, and sent messages only into prompt-history.json. Reads are defensive: ENOENT is an empty ready
+// path into any document, and sent messages only into prompt-history.json
+// and unsent ones only into unsent.json. Reads are defensive: ENOENT is an empty ready
 // document, a content defect is an explicit error state with no write path, and
 // a read fault keeps the last good projection answerable. No DOM, vscode or
 // webview imports.
 
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   CAPABILITY_CACHE_STORAGE_KEY,
@@ -32,6 +34,7 @@ import {
 } from "../chat/historyStore.js";
 import { OPTIONS_CACHE_STORAGE_KEY, createOptionsCache, type OptionsCache } from "../chat/optionsCache.js";
 import { createPromptHistory, PROMPT_HISTORY_STORAGE_KEY, type PromptHistory } from "../chat/promptHistory.js";
+import { createUnsentStore, UNSENT_STORAGE_KEY, type UnsentStore } from "../chat/unsentStore.js";
 import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
 import type { StateDirInput } from "./agentDefinitionStoreSupport.js";
@@ -46,6 +49,7 @@ const SESSION_CAPABILITIES_FILE = "session-capabilities.json";
 const SESSION_OPTIONS_FILE = "session-options.json";
 const SESSION_COMMANDS_FILE = "session-commands.json";
 const PROMPT_HISTORY_FILE = "prompt-history.json";
+const UNSENT_FILE = "unsent.json";
 
 /** Top-level document envelope version (inner stores version their own payloads). */
 const HISTORY_DOCUMENT_VERSION = 1;
@@ -59,6 +63,7 @@ export type ProjectHistoryStores = {
   readonly options: OptionsCache;
   readonly commands: CommandsCache;
   readonly prompts: PromptHistory;
+  readonly unsent: UnsentStore;
   /** The per-project recorder always provides `forget`: the Agents session's
    * forget goes through it (the notifying seam), so a wiring that omitted it
    * must fail to compile instead of silently doing nothing. */
@@ -81,6 +86,7 @@ export type HistoryDocumentsState = {
   options: DocumentState;
   commands: DocumentState;
   prompts: DocumentState;
+  unsent: DocumentState;
 };
 
 /** `failed` lists the document files whose drop write was rejected. */
@@ -95,7 +101,7 @@ export type HistoryDocuments = {
    * Never rejects; a write that did not land is reported by file name so the
    * caller can say the namespace may still be on disk. */
   dropProject(projectId: string): Promise<DropProjectResult>;
-  /** The setting changed: remove the prompts of every project that keeps none. */
+  /** A setting changed: remove the sent and unsent messages of every project that keeps none. */
   applyPromptSetting(): void;
   /** Await every queued document write; never rejects. */
   flush(): Promise<void>;
@@ -114,6 +120,8 @@ export type HistoryDocumentsOptions = {
   fingerprintFor?(projectId: string, agentName: string): string | undefined;
   /** Does this project save sent prompts? Absent = yes (tests). */
   savesPrompts?(projectId: string): boolean;
+  /** Does this project save unsent messages? Absent = yes (tests). */
+  keepsUnsent?(projectId: string): boolean;
 };
 
 type ReadResult =
@@ -140,6 +148,8 @@ function createDocument(options: {
   fileName: string;
   resolved: storeSupport.ResolvedStateDir;
   log: Log;
+  /** An outdated copy is worse than none: remove the file when a write fails. */
+  removeOnFailure?: boolean;
 }): Document {
   const enqueue = storeSupport.createMutationQueue();
   let loading: Promise<void> | undefined;
@@ -206,7 +216,14 @@ function createDocument(options: {
     const payload = serialize(projects, extras);
     const stateDir = options.resolved.stateDir;
     const fileName = options.fileName;
-    const run = enqueue(() => storeSupport.writeAtomicFile(stateDir, fileName, payload)).catch((error: unknown) => {
+    const run = enqueue(async () => {
+      try {
+        await storeSupport.writeAtomicFile(stateDir, fileName, payload);
+      } catch (error) {
+        if (options.removeOnFailure === true) await rm(join(stateDir, fileName), { force: true }).catch(() => {});
+        throw error;
+      }
+    }).catch((error: unknown) => {
       reportError(`write failed: ${errorMessage(error)}`);
       throw error;
     });
@@ -329,6 +346,7 @@ function buildStores(
     options: WorkspaceStateLike;
     commands: WorkspaceStateLike;
     prompts: WorkspaceStateLike;
+    unsent: WorkspaceStateLike;
   },
   log: Log,
   options: {
@@ -336,6 +354,7 @@ function buildStores(
     timerFactory?(): HistoryTimer;
     fingerprintOf?(agentName: string): string | undefined;
     savesPrompts?(): boolean;
+    keepsUnsent?(): boolean;
     flushDocuments(): Promise<void>;
   },
 ): ProjectHistoryStores {
@@ -390,6 +409,11 @@ function buildStores(
 
   const prompts = createPromptHistory(views.prompts, { enabled: options.savesPrompts ?? (() => true), log });
 
+  const unsent = createUnsentStore(views.unsent, {
+    enabled: options.keepsUnsent ?? (() => true), log,
+    ...(options.flushMs === undefined ? {} : { flushMs: options.flushMs }),
+  });
+
   const base = createHistoryRecorder(history);
   const recorder: ProjectHistoryStores["recorder"] = {
     onSessionNew(agentName, cwd, sessionId, firstPrompt) {
@@ -406,6 +430,7 @@ function buildStores(
     },
     forget(agentName, cwd, sessionId) {
       history.forget(agentName, cwd, sessionId);
+      unsent.forget(agentName, cwd, sessionId);
       notify();
     },
     onPin(agentName, cwd, sessionId, pinned) {
@@ -420,7 +445,7 @@ function buildStores(
   };
 
   async function flush(): Promise<void> {
-    const results = await Promise.allSettled([history.dispose(), rawCapabilities.flush(), rawOptions.flush(), rawCommands.flush(), prompts.flush()]);
+    const results = await Promise.allSettled([history.dispose(), rawCapabilities.flush(), rawOptions.flush(), rawCommands.flush(), prompts.flush(), unsent.flush()]);
     for (const result of results) {
       if (result.status === "rejected") log.error(`historyDocuments: flush failed: ${errorMessage(result.reason)}`);
     }
@@ -434,6 +459,7 @@ function buildStores(
     options: optionsCache,
     commands: commandsCache,
     prompts,
+    unsent,
     recorder,
     onChange(listener) {
       return listeners.on(listener);
@@ -458,6 +484,7 @@ export function createMemoryHistoryStores(projectId: string): ProjectHistoryStor
       options: identityView(map, OPTIONS_CACHE_STORAGE_KEY),
       commands: identityView(map, COMMANDS_CACHE_STORAGE_KEY),
       prompts: identityView(map, PROMPT_HISTORY_STORAGE_KEY),
+      unsent: identityView(map, UNSENT_STORAGE_KEY),
     },
     noopLog,
     { flushDocuments: async () => {} },
@@ -471,7 +498,8 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
   const optionsDoc = createDocument({ fileName: SESSION_OPTIONS_FILE, resolved, log: options.log });
   const commandsDoc = createDocument({ fileName: SESSION_COMMANDS_FILE, resolved, log: options.log });
   const promptsDoc = createDocument({ fileName: PROMPT_HISTORY_FILE, resolved, log: options.log });
-  const documents = [historyDoc, capabilitiesDoc, optionsDoc, commandsDoc, promptsDoc];
+  const unsentDoc = createDocument({ fileName: UNSENT_FILE, resolved, log: options.log, removeOnFailure: true });
+  const documents = [historyDoc, capabilitiesDoc, optionsDoc, commandsDoc, promptsDoc, unsentDoc];
   const stores = new Map<string, ProjectHistoryStores>();
   // A dropped project's slice must not be resurrected by a stale store's
   // pending debounced write: each store set is bound to the epoch it was minted
@@ -527,6 +555,10 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
           read: (slice) => slice,
           write: (value) => value,
         }, current, onStale),
+        unsent: documentView(unsentDoc, projectId, UNSENT_STORAGE_KEY, {
+          read: (slice) => slice,
+          write: (value) => value,
+        }, current, onStale),
       },
       options.log,
       {
@@ -534,6 +566,7 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
         ...(options.timerFactory === undefined ? {} : { timerFactory: options.timerFactory }),
         ...fingerprintOption,
         savesPrompts: () => options.savesPrompts?.(projectId) ?? true,
+        keepsUnsent: () => options.keepsUnsent?.(projectId) ?? true,
         flushDocuments,
       },
     );
@@ -568,11 +601,16 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
       return { ok: failed.length === 0, failed };
     },
     applyPromptSetting() {
-      for (const store of stores.values()) store.prompts.settingChanged();
-      for (const projectId of promptsDoc.projectIds()) {
-        if (stores.has(projectId) || options.savesPrompts?.(projectId) !== false) continue;
-        // The document logs a failed write itself.
-        promptsDoc.removeProject(projectId)?.catch(() => {});
+      for (const store of stores.values()) {
+        store.prompts.settingChanged();
+        store.unsent.settingChanged();
+      }
+      for (const [document, saves] of [[promptsDoc, options.savesPrompts], [unsentDoc, options.keepsUnsent]] as const) {
+        for (const projectId of document.projectIds()) {
+          if (stores.has(projectId) || saves?.(projectId) !== false) continue;
+          // The document logs a failed write itself.
+          document.removeProject(projectId)?.catch(() => {});
+        }
       }
     },
     async flush() {
@@ -585,6 +623,7 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
         options: optionsDoc.state(),
         commands: commandsDoc.state(),
         prompts: promptsDoc.state(),
+        unsent: unsentDoc.state(),
       };
     },
   };

@@ -291,6 +291,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
           if (ctx.recoveryCtl.restartOffered(root.chatId)) actions.push("restart-request");
           // A pin is remembered for the session.
           if (root.sessionId !== undefined) actions.push("pin");
+          actions.push("mark-unread");
           return actions;
         },
         confirmations: () => {

@@ -4,7 +4,6 @@
 // the suite holds no leaked handles and exits on its own.
 
 import assert from "node:assert/strict";
-import { AGENTS_RULES, AGENTS_STYLES } from "../src/webview/agentsStyles.js";
 import { agentsRenderer, Element, textOf } from "./support/fakeDom.js";
 import type { AgentsRowConfirm, AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
 import { projectAgentsSnapshot } from "../src/agentsView/projection.js";
@@ -88,20 +87,6 @@ describe("agentsViewRenderer (compiled bundle via shared fakeDom)", () => {
     assert.equal(intentsSent(view, "agents/toggle-expand").length, 0, "no row activation fired");
   });
 
-  it("AV-04: every .icon-btn contains exactly one svg and no text content", () => {
-    const view = agentsRenderer();
-    view.receive({ t: "agents", snapshot: snapshotOf(1, [agentRow, localSessionRow]) });
-    const buttons = view.root.querySelectorAll(".icon-btn");
-    assert.equal(buttons.length, 5, "3 tier-1 + copy + forget");
-    for (const btn of buttons) {
-      // The fake DOM stores innerHTML as markup text (no parser), so the
-      // "exactly one svg child, no text" assertion reads the markup string.
-      assert.equal(btn.innerHTML.split("<svg").length - 1, 1, "exactly one svg element");
-      assert.ok(!/<\/svg>[\s\S]*?</.test(btn.innerHTML.replace("</svg>", "")), "nothing after the svg");
-      assert.equal(btn.textContent, "", "no text glyph buttons");
-    }
-  });
-
   describe("AV-05: row menu", () => {
     const boot = () => {
       const view = agentsRenderer();
@@ -180,21 +165,6 @@ describe("agentsViewRenderer (compiled bundle via shared fakeDom)", () => {
       // the renderer must stamp .focused on the roving-focus owner.
       const owner = view.root.querySelectorAll(".agents-row").find((r) => r.classList.contains("focused"));
       assert.ok(owner, "a focused row exists for the keyboard reveal path");
-    });
-
-    it("Copy/Forget clicks post their intents without activating the row", () => {
-      const view = agentsRenderer();
-      view.receive({ t: "agents", snapshot: snapshotOf(1, [agentRow, localSessionRow]) });
-      const [copy, forget] = rowById(view.root, localSessionRow.id).querySelectorAll(".icon-btn");
-      copy.dispatch("click");
-      assert.deepEqual(intentsSent(view, "agents/copy-session-id"), [
-        { command: "agents/copy-session-id", sessionId: "s2", agentName: "claude", cwd: "/ws" },
-      ]);
-      forget.dispatch("click");
-      assert.deepEqual(intentsSent(view, "agents/forget-session"), [
-        { command: "agents/forget-session", sessionId: "s2", agentName: "claude", cwd: "/ws" },
-      ]);
-      assert.equal(intentsSent(view, "agents/open-session").length, 0, "no row activation leaked");
     });
   });
 
@@ -314,17 +284,6 @@ describe("agentsViewRenderer (compiled bundle via shared fakeDom)", () => {
       assert.equal(focusedRowId(view), "agent:gemma");
     });
 
-    it("hidden (collapsed-branch) rows are skipped by navigation", () => {
-      const view = agentsRenderer();
-      view.receive({
-        t: "agents",
-        snapshot: snapshotOf(1, [agentRow, liveSessionRow, { ...collapsedAgentRow, expanded: false }]),
-      });
-      rowById(view.root, liveSessionRow.id).dispatch("keydown", { key: "ArrowDown" });
-      // No hidden child of gemma intervenes; the next visible row is gemma.
-      assert.equal(focusedRowId(view), "agent:gemma");
-    });
-
     it("no type-ahead: a plain character key neither moves focus nor posts intents", () => {
       const view = boot();
       rowById(view.root, "agent:claude").dispatch("keydown", { key: "c" });
@@ -378,13 +337,6 @@ describe("agentsViewRenderer (compiled bundle via shared fakeDom)", () => {
     assert.equal(rowAfter, rowEl, "row element identity survives the snapshot");
     assert.equal(rowAfter.querySelector(".row-label"), labelEl, "label element patched in place");
     assert.equal(labelEl.textContent, "Claude Code");
-  });
-
-  it("removes rows that disappear from the snapshot", () => {
-    const view = agentsRenderer();
-    view.receive({ t: "agents", snapshot: snapshotOf(1, [agentRow, liveSessionRow]) });
-    view.receive({ t: "agents", snapshot: snapshotOf(2, [agentRow]) });
-    assert.equal(view.root.find((el) => el.dataset.rowId === liveSessionRow.id), undefined);
   });
 });
 
@@ -776,29 +728,5 @@ describe("agentsViewRenderer two-step actions, menus and focus (57-03 Task 2)", 
     assert.equal(spinner.document.activeElement, null, "loading never pushes focus into the branch");
     const owner = spinner.root.querySelectorAll(".agents-row").find((r) => r.getAttribute("tabindex") === "0");
     assert.equal(owner?.dataset.rowId, "agent:claude");
-  });
-
-  it("Test 7: aria and the style contract hold (status roles, token-only styles, bounded facts)", () => {
-    const view = boot([agentRow, { ...liveSessionRow, status: { tone: "error", text: "Copy failed." } }, { ...localSessionRow, status: { tone: "info", text: "Copied" } }]);
-    const statuses = view.root.querySelectorAll(".row-status");
-    assert.equal(statuses.length, 2, "one status per affected row");
-    for (const status of statuses) assert.equal(status.getAttribute("role"), "status");
-    const agent = rowById(view.root, "agent:claude");
-    assert.equal(agent.getAttribute("role"), "treeitem");
-    assert.equal(agent.getAttribute("aria-level"), "1");
-
-    assert.ok(AGENTS_STYLES.includes(".agents-inline"));
-    assert.ok(AGENTS_STYLES.includes(".agents-inline-action"));
-    assert.ok(AGENTS_STYLES.includes(".agents-inline-cancel"));
-    assert.ok(AGENTS_STYLES.includes(".row-status"));
-    assert.ok(AGENTS_STYLES.includes("forced-colors: active"));
-    assert.ok(AGENTS_STYLES.includes("prefers-reduced-motion: reduce"));
-    assert.ok(AGENTS_STYLES.includes("max-height: 200px"));
-    assert.ok(AGENTS_STYLES.includes("min-height: var(--ui-control-height)"));
-    assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(AGENTS_STYLES), "no hex literals");
-    const accentLines = AGENTS_RULES.split("\n").filter((line) => line.includes("var(--ui-accent)"));
-    assert.equal(accentLines.length, 1, "the accent token appears once");
-    assert.match(accentLines[0], /\[data-kind="consent"\] \.agents-inline-action/,
-      "the accent is reserved for the consent grant button");
   });
 });

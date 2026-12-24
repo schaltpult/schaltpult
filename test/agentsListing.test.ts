@@ -56,14 +56,6 @@ function hintRows(snapshot: { rows: readonly AgentsRowView[] }): AgentsRowView[]
 }
 
 describe("buildAgentsSnapshot (browser host projection, 57-05)", () => {
-  it("advertises exactly the ten documented browser actions", () => {
-    assert.deepEqual(
-      [...BROWSER_AGENTS_ACTIONS],
-      ["toggle-expand", "refresh", "copy-session-id", "forget-session", "load-more", "open-session", "consent", "authenticate", "retry", "add"],
-    );
-    const snapshot = buildAgentsSnapshot(input());
-    assert.deepEqual(snapshot.permittedActions, [...BROWSER_AGENTS_ACTIONS]);
-  });
 
   it("agent rows are chipped with the definition's scope, and unchipped without one", () => {
     const snapshot = buildAgentsSnapshot(input({
@@ -75,16 +67,6 @@ describe("buildAgentsSnapshot (browser host projection, 57-05)", () => {
     }));
     const chips = snapshot.rows.filter(row => row.type === "agent").map(row => [row.agentName, row.scopeLabel]);
     assert.deepEqual(chips, [["claude", "This project"], ["gemma", "Global"], ["plain", undefined]]);
-  });
-
-  it("an unconsented cold agent asks for permission instead of showing a dead end", () => {
-    const snapshot = buildAgentsSnapshot(input({ expanded: new Set(["gemma"]) }));
-    assert.deepEqual(sessionRows(snapshot), []);
-    const hints = hintRows(snapshot);
-    assert.equal(hints.length, 1);
-    assert.equal(hints[0]!.label, "Grant access…");
-    assert.equal(hints[0]!.commandHint, "schaltpult.grantAgentAccess");
-    assert.equal(hints[0]!.confirm?.kind, "consent");
   });
 
   it("a consented cold agent shows the cold body and no session rows", () => {

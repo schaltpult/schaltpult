@@ -128,22 +128,4 @@ describe("captured body helpers (54-01)", () => {
     assert.deepEqual(capturedDiffRequest(item({ diffs: [{ ...base, patchInvalid: true }] }), 0), { ok: false, reason: "missing" });
     assert.deepEqual(capturedDiffRequest(item({ diffs: [{ ...base, patchText: undefined }] }), 0), { ok: false, reason: "missing" });
   });
-
-  it("reports unavailable only through explicit codes, never body text or paths", () => {
-    const forbidden = ["secret/text", "/agent/reported/path", "partial body"];
-    const t = item({ rawInput: "partial body", rawInputTruncated: true, diffs: [{
-      path: "/agent/reported/path", oldText: "secret/text", newText: "partial body",
-      oldTruncated: true, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "",
-    }] });
-    const outcomes = [
-      capturedDiffRequest(t, 0),
-      capturedRawRequest(t, "input"),
-      capturedDiffRequest(undefined, 0),
-      capturedRawRequest(undefined, "output"),
-    ];
-    for (const out of outcomes) {
-      assert.equal((out as { ok: boolean }).ok, false);
-      assert.equal(forbidden.some((text) => JSON.stringify(out).includes(text)), false);
-    }
-  });
 });

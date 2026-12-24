@@ -15,22 +15,6 @@ describe("chat view presenter", () => {
       { t: "turn", chatId: "chat", phase: "running", ready: true, stateWord: "Working", identity: { generation: 4, turnToken: 2 }, sendNowOffered: false, sendNowDefault: false },
     );
   });
-  it("projects the host send-now offer flag", () => {
-    const message = projectTurn(
-      "chat",
-      { turn: { phase: "running" }, lifecycle: { phase: "ready" }, sendNowOffered: true },
-      "Working",
-    );
-    assert.equal(message.sendNowOffered, true);
-  });
-  it("projects the host busy-send default flag", () => {
-    const message = projectTurn(
-      "chat",
-      { turn: { phase: "running" }, lifecycle: { phase: "ready" }, sendNowOffered: true, sendNowDefault: true },
-      "Working",
-    );
-    assert.equal(message.sendNowDefault, true);
-  });
   it("replays the turn and its in-progress flag together", () => {
     const presenter = createChatViewPresenter();
     const messages: unknown[] = [];

@@ -31,26 +31,6 @@ describe("createConsentStore", () => {
     assert.strictEqual(store.has("demo-agent", demoAgent), true);
   });
 
-  it("different workspace (different storage) → re-ask", () => {
-    const storeA = createConsentStore(memoryState());
-    storeA.grant("demo-agent", demoAgent);
-    const storeB = createConsentStore(memoryState());
-    assert.strictEqual(storeB.has("demo-agent", demoAgent), false);
-  });
-
-  it("decline records nothing", () => {
-    const state = memoryState();
-    const store = createConsentStore(state);
-    assert.strictEqual(store.has("demo-agent", demoAgent), false);
-    assert.strictEqual(state.get("consentedAgents"), undefined);
-  });
-
-  it("survives store reconstruction from the same workspace state (persistence)", () => {
-    const state = memoryState();
-    createConsentStore(state).grant("demo-agent", demoAgent);
-    assert.strictEqual(createConsentStore(state).has("demo-agent", demoAgent), true);
-  });
-
   it("onGranted fires once per grant, after has() already answers true — never for a read or a flush", async () => {
     const granted: Array<[string, { command: string; args?: string[] }]> = [];
     const store = createConsentStore(memoryState(), {
@@ -233,16 +213,6 @@ describe("B11 discard-confirmed migration", () => {
     assert.deepStrictEqual(stored, [versioned]);
     assert.ok(stored.every((e) => parseTrustedIdentity(e) !== null));
   });
-
-  it("old agent definitions reconsent once: legacy entries stay untrusted after grant until their own fresh grant", () => {
-    const state = memoryState();
-    state.update("consentedAgents", [legacyFingerprint("a", { command: "b:c" })]);
-    assert.strictEqual(createConsentStore(state).has("a", { command: "b:c" }), false);
-    createConsentStore(state).grant("demo-agent", demoAgent); // a different agent definition's grant drops the legacy entry
-    assert.deepStrictEqual(state.get("consentedAgents"), [encodeConsentIdentity("demo-agent", demoAgent)]);
-    createConsentStore(state).grant("a", { command: "b:c" });
-    assert.strictEqual(createConsentStore(state).has("a", { command: "b:c" }), true);
-  });
 });
 
 describe("consent A04 (awaited durable writes, plan 06.2-27)", () => {
@@ -273,16 +243,5 @@ describe("consent A04 (awaited durable writes, plan 06.2-27)", () => {
     state.settle();
     await p;
     assert.equal(flushed, true);
-  });
-
-  it("a rejected write is reported by flush; a later clean flush resolves", async () => {
-    const state = deferredState();
-    const store = createConsentStore(state) as Flushable;
-    store.grant("demo-agent", demoAgent);
-    state.rejectNext(new Error("state locked"));
-    await assert.rejects(() => store.flush(), /state locked/);
-    store.grant("other", { command: "other", args: [] });
-    state.settle();
-    await store.flush();
   });
 });

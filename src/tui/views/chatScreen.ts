@@ -1,11 +1,14 @@
 // The screen for one project: chat list, transcript, messages, status.
 
+import { changesReceipts, turnReceipts, type TurnReceipt } from "../../presentation/turnReceipt.js";
+import { awayParts, awaySummary } from "../../presentation/awaySummary.js";
 import { basename } from "node:path";
 import { HStack, ScrollView, type StackEntry, truncateToWidth, visibleWidth, VStack, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { CardSummary } from "../../agentOverview/contract.js";
 import type { TranscriptChange } from "../../client/transcript.js";
 import { counts, selectLine, TRANSIENT_MS } from "../../presentation/messagePlacement.js";
-import { AUTO_APPROVAL_COPY, elicitationOutcome, permissionReceipt } from "../../presentation/interactionReceipts.js";
+import { autoApprovalText, elicitationOutcome, permissionReceipt } from "../../presentation/interactionReceipts.js";
+import { hasScheduled, missingAttachmentsText, scheduledText } from "../../presentation/sendLater.js";
 import { contextText } from "../../presentation/usageText.js";
 import { messageText } from "../../messages/catalog.js";
 import { otherProjects, type AgentGroupsModel } from "../../agentOverview/agentGroups.js";
@@ -94,6 +97,8 @@ export type ChatScreen = {
   toggleDetails(): boolean;
   /** Scroll to the user's message before or after; false when there is none. */
   jump(step: 1 | -1): boolean;
+  /** Scroll to a row and stay there; false when it is gone. */
+  goTo(id: string): boolean;
   /** Another display mode was chosen. */
   modesChanged(): void;
   /** Chats and subagents whose name, agent or directory has this text; all
@@ -235,15 +240,25 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   /** What waits to be sent, next to the box it was written in. */
   function queue(): string[] {
     const { count, items, paused } = client.feed.model.compose.queuedPrompts;
-    if (count === 0 || client.feed.surface() !== "chat") return [];
-    const shown = items.slice(0, QUEUE_LINES);
+    if ((count === 0 && !hasScheduled(items)) || client.feed.surface() !== "chat") return [];
+    const scheduled = items.filter(item => item.state === "scheduled");
+    // A message that is not sent by itself any more must not be cut off.
+    const shown = [...items.filter(item => item.held !== undefined), ...items.filter(item => item.held === undefined)].slice(0, QUEUE_LINES);
+    const total = [
+      ...(count > 0 ? [`${count} queued${paused === true ? ", paused" : ""}`] : []),
+      ...(scheduled.length > 0 ? [`${scheduled.length} scheduled`] : []),
+    ].join(", ");
+    const waiting = items.filter(item => item.state !== "delivering" && item.state !== "sent").length;
+    const shownWaiting = shown.filter(item => item.state !== "delivering" && item.state !== "sent").length;
     return [
-      theme.dim(`${count} queued${paused === true ? ", paused" : ""} (${keys.name("menu")}: manage)`),
+      theme.dim(`${total} (${keys.name("menu")}: manage)`),
       ...shown.map(item => {
-        const state = item.state === undefined ? "" : `[${item.state}] `;
-        return theme.dim(`  ${state}${cleanLine(item.preview) || `${item.attachments} files`}`);
+        const state = item.state === undefined ? "" : `[${item.state === "scheduled" ? scheduledText(item, Date.now()) : item.state}] `;
+        const missing = item.missingAttachments === undefined ? "" : ` (${missingAttachmentsText(item.missingAttachments)})`;
+        const line = `  ${state}${cleanLine(item.preview) || `${item.attachments} files`}${missing}`;
+        return item.held === undefined ? theme.dim(line) : theme.warning(line);
       }),
-      ...(count > shown.length ? [theme.dim(`  and ${count - shown.length} more`)] : []),
+      ...(waiting > shownWaiting ? [theme.dim(`  and ${waiting - shownWaiting} more`)] : []),
     ];
   }
 
@@ -258,8 +273,8 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     };
     for (const card of permissionSettled) {
       const { outcome, text } = permissionReceipt(card);
-      const source = card.autoApprovalSource === undefined ? undefined : AUTO_APPROVAL_COPY[card.autoApprovalSource];
-      add(card.afterItemId, `${outcome === "allowed" ? theme.success("✓") : theme.error("✗")} ${cleanLine(text)}${source === undefined ? "" : theme.dim(` (${source})`)}`);
+      const source = cleanLine(autoApprovalText(card));
+      add(card.afterItemId, `${outcome === "allowed" ? theme.success("✓") : theme.error("✗")} ${cleanLine(text)}${source === "" ? "" : theme.dim(` (${source})`)}`);
     }
     for (const card of settledElicitations) {
       add(card.afterItemId, `${card.outcome === "accept" ? theme.success("✓") : theme.error("✗")} ${elicitationOutcome(card)} · ${cleanLine(card.message)}`);
@@ -293,6 +308,37 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const more = total.error + total.warning + total.info - 1;
     const label = message.severity === "error" ? theme.error("Error: ") : message.severity === "warning" ? theme.warning("Warning: ") : "";
     return [`${label}${cleanLine(message.text)}${more > 0 ? theme.dim(` (+${more} more)`) : ""}`];
+  }
+
+  let receipts: readonly TurnReceipt[] = [];
+  let receiptsKey = "";
+  /** The line after each finished turn; a streamed word changes none. */
+  function turnLines(change: TranscriptChange): readonly TurnReceipt[] {
+    const { session } = client.feed.model;
+    // A history that still loads would be read again for each of its rows.
+    if (client.feed.surface() !== "chat" || session.loadOverlay.up) { receiptsKey = ""; return []; }
+    const running = session.turnPhase !== "idle";
+    const key = [session.currentChatId, running].join(SEPARATOR);
+    const touched = change.kind === "reset" || (change.kind !== "none" && changesReceipts(client.feed.transcript.get(change.id), running));
+    if (touched || key !== receiptsKey) receipts = turnReceipts(client.feed.transcript.items(), { running });
+    receiptsKey = key;
+    return receipts;
+  }
+
+  let counted: { key: string; about: string } | undefined;
+  /** Counted again when rows, questions or the turn change, not for each streamed word. */
+  function unreadAbout(): string {
+    const row = client.unreadRow();
+    if (row === undefined) return "";
+    const items = client.feed.transcript.items();
+    const { session, interactions } = client.feed.model;
+    const questions = interactions.permissionPending.length + interactions.pendingElicitations.length;
+    const key = [session.currentChatId, row, items.length, questions, session.turnPhase].join(SEPARATOR);
+    if (counted?.key !== key) {
+      const summary = awaySummary(items, row, questions);
+      counted = { key, about: summary === undefined ? "" : awayParts(summary).map(part => part.text).join(", ") };
+    }
+    return counted.about;
   }
 
   function status(): string {
@@ -366,6 +412,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       else if (step === 1) scroll.scrollToEnd();
       return line !== undefined;
     },
+    goTo(id) {
+      const line = hasTranscript() ? transcript.lineOf({ id, offset: 0 }) : undefined;
+      if (line !== undefined) scroll.scrollTo(line, { disableFollow: true });
+      return line !== undefined;
+    },
     update(change) {
       const { currentChatId } = client.feed.model.session;
       const shown = `${currentChatId}${SEPARATOR}${client.feed.model.session.childSelection?.childId ?? ""}`;
@@ -377,7 +428,8 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       }
       transcript.apply(change);
       transcript.setNotes(answers());
-      transcript.setUnread(client.unreadRow());
+      transcript.setReceipts(turnLines(change));
+      transcript.setUnread(client.unreadRow(), unreadAbout());
       if (leaves) {
         shownChat = shown;
         scroll.scrollToEnd();

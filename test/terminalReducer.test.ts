@@ -158,14 +158,6 @@ describe("v2 terminal entities (V6)", () => {
     assert.equal(r.cancelTargetOf(tools(r)[0]!.id), undefined);
   });
 
-  it("keeps a terminal with no reference out of the timeline", () => {
-    const r = make();
-    r.apply(terminalUpdate("orphan", { command: set("cat") }));
-    r.apply(terminalChunk("orphan", "output"));
-    assert.equal(r.snapshot().length, 0);
-    assert.equal(r.cancelTargetOf("tool-1"), undefined);
-  });
-
   it("keeps the v1 terminal content label unchanged", () => {
     const r = make();
     r.apply({

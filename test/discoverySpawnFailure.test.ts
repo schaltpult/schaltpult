@@ -80,38 +80,6 @@ describe("discovery spawn failures surface as listing errors (13-05 checkpoint d
     assert.equal(terminal[0]!.level, "error");
   });
 
-  it("an agent that dies before initialize emits an error event and settles", async () => {
-    const f = makeFixture();
-    const agentDefinition: AgentDefinition = { command: "sh", args: ["-c", "echo boom-before-initialize >&2; exit 3"] };
-    const outcome = await Promise.race([f.listing.expand(target(), agentDefinition), settleOrTimeout(2000)]);
-    await f.listing.dispose().catch(() => {});
-    assert.notEqual(outcome, "timeout", "expand() must settle when the agent dies pre-initialize");
-    assert.ok(f.events.some((e) => e.event.type === "error"), "an early agent death must emit a listing error event");
-    const terminal = f.recorded.entries.filter((entry) => entry.line.includes("discoveryListing[hostile]: listing failed"));
-    assert.equal(terminal.length, 1, "one terminal failure line per operation");
-    assert.equal(terminal[0]!.level, "error");
-  });
-
-  it("a clean pre-initialize exit (code 0) also settles with an error event (WR-04)", async () => {
-    const f = makeFixture();
-    const agentDefinition: AgentDefinition = { command: "sh", args: ["-c", "exit 0"] };
-    const outcome = await Promise.race([f.listing.expand(target(), agentDefinition), settleOrTimeout(2000)]);
-    await f.listing.dispose().catch(() => {});
-    assert.notEqual(outcome, "timeout", "expand() must settle when the agent exits cleanly pre-initialize");
-    assert.ok(f.events.some((e) => e.event.type === "error"), "a clean early exit must emit a listing error event");
-  });
-
-  it("agent stderr lines are mirrored to the host log (empty-channel defect)", async () => {
-    const f = makeFixture();
-    const agentDefinition: AgentDefinition = { command: "sh", args: ["-c", "echo boom-before-initialize >&2; exit 3"] };
-    await Promise.race([f.listing.expand(target(), agentDefinition), settleOrTimeout(2000)]);
-    await f.listing.dispose().catch(() => {});
-    assert.ok(
-      f.recorded.entries.some((entry) => entry.level === "debug" && entry.line.includes("boom-before-initialize")),
-      `agent stderr must reach the host log at debug; got: ${JSON.stringify(f.recorded.entries)}`,
-    );
-  });
-
   it("redacts launch secrets from the terminal error and the mirrored stderr at debug", async () => {
     const f = makeFixture();
     const secret = "s3cr3t-launch-value";

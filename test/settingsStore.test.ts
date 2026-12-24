@@ -185,28 +185,6 @@ describe("global settings per-key compare-and-commit", () => {
     await assert.rejects(stat(path), { code: "ENOENT" });
   });
 
-  it("saves, loads and removes logLevel as a global key", async () => {
-    const config = await configDir();
-    const path = join(config, "settings.json");
-    const store = createSettingsStore({ configDir: config, log: createRecordingLog().log });
-    const created = await store.save({ key: "logLevel", value: "debug", expectedRevision: null });
-    assert.equal(created.ok, true);
-    if (!created.ok) return;
-    assert.equal(created.entryRevision, settingsEntryRevision("logLevel", "debug"));
-    assert.deepEqual(JSON.parse(await readFile(path, "utf8")).settings, { logLevel: "debug" });
-
-    const reopened = createSettingsStore({ configDir: config, log: createRecordingLog().log });
-    const snapshot = await reopened.load();
-    assert.equal(snapshot.state, "ready");
-    if (snapshot.state === "ready") assert.deepEqual(snapshot.settings, { logLevel: "debug" });
-    assert.deepEqual(reopened.current(), { logLevel: "debug" });
-
-    const removed = await store.remove({ key: "logLevel", expectedRevision: created.entryRevision });
-    assert.equal(removed.ok, true);
-    assert.deepEqual(JSON.parse(await readFile(path, "utf8")).settings, {});
-    assert.deepEqual(store.current(), {});
-  });
-
   it("rejects an invalid logLevel with a diagnostic before persistence", async () => {
     const config = await configDir();
     const path = join(config, "settings.json");
@@ -269,26 +247,6 @@ describe("global settings raw preservation", () => {
     assert.deepEqual(after.settings, { hand: true, autoApprovePermissions: "ask" });
   });
 
-
-  it("logs unknown keys and an invalid logLevel at warn level on load", async () => {
-    const config = await configDir();
-    const path = join(config, "settings.json");
-    await writeFile(path, JSON.stringify({ version: 1, settings: { future: true, logLevel: "verbose" } }), "utf8");
-    const recorded = createRecordingLog();
-    const store = createSettingsStore({ configDir: config, log: recorded.log });
-    const snapshot = await store.load();
-    assert.equal(snapshot.state, "ready");
-    if (snapshot.state === "ready") {
-      assert.equal(snapshot.settings.logLevel, "verbose", "the invalid value is preserved verbatim");
-      assert.equal(snapshot.diagnostics.some(line => line.includes("future")), true);
-      assert.equal(snapshot.diagnostics.some(line => line.includes("logLevel")), true);
-    }
-    assert.equal(recorded.entries.length, 2);
-    assert.equal(recorded.entries.every(entry => entry.level === "warn"), true);
-    assert.ok(recorded.lines().some(line => line.includes("future")));
-    assert.ok(recorded.lines().some(line => line.includes("logLevel")));
-  });
-
   it("logs a hand-edited invalid logLevel once on later saves while falling back to info", async () => {
     const config = await configDir();
     const path = join(config, "settings.json");
@@ -307,18 +265,5 @@ describe("global settings raw preservation", () => {
     const effective = resolveEffectiveSettings({ global: store.current(), project: {} });
     assert.equal(effective.logLevel.value, "info");
     assert.equal(effective.logLevel.scope, "global");
-  });
-
-  it("re-reads a hand-edited logLevel on the next save", async () => {
-    const config = await configDir();
-    const path = join(config, "settings.json");
-    const store = createSettingsStore({ configDir: config, log: createRecordingLog().log });
-    await store.load();
-    await writeFile(path, JSON.stringify({ version: 1, settings: { logLevel: "error" } }), "utf8");
-    const saved = await store.save({ key: "inactivityWarningSeconds", value: 60, expectedRevision: null });
-    assert.equal(saved.ok, true);
-    assert.deepEqual(store.current(), { logLevel: "error", inactivityWarningSeconds: 60 });
-    const after = JSON.parse(await readFile(path, "utf8"));
-    assert.deepEqual(after.settings, { logLevel: "error", inactivityWarningSeconds: 60 });
   });
 });

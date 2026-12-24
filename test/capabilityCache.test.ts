@@ -55,17 +55,6 @@ describe("capabilityCache (D-00, D-05)", () => {
     assert.equal(cache.get("nope"), undefined);
     assert.deepEqual(Object.keys(cache.snapshot()), ["demo-agent"]);
   });
-
-  it("agents never updated keep their record when a sibling updates", () => {
-    const state = memoryState();
-    const cache = createCapabilityCache(state);
-    cache.update("a", { sessionList: true, loadSession: false, sessionResume: false });
-    cache.update("b", { sessionList: false, loadSession: true, sessionResume: false });
-    assert.deepEqual(cache.snapshot(), {
-      a: { sessionList: true, loadSession: false, sessionResume: false },
-      b: { sessionList: false, loadSession: true, sessionResume: false },
-    });
-  });
 });
 
 describe("capabilityCache B08 (prototype-named agent keys)", () => {

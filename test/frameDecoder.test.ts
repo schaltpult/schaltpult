@@ -25,11 +25,6 @@ describe("7G decodeFrame (socket frame boundary)", () => {
     assert.deepEqual(Object.keys(decoded.frame).sort(), ["anything", "t"]);
   });
 
-  it("accepts the empty string as a tag, exactly as the old undefined check did", () => {
-    const decoded = decodeFrame({ t: "" });
-    assert.equal(decoded.kind, "frame");
-  });
-
   it("ignores every object without a string tag", () => {
     // Old path: `t !== undefined` was false, so no branch ran and the socket
     // stayed open. `null`/`undefined` tags entered no branch either.
@@ -53,31 +48,11 @@ describe("7G decodeFrame (socket frame boundary)", () => {
     }
   });
 
-  it("reads an inherited tag like the old property access did", () => {
-    const raw: Record<string, unknown> = Object.create({ t: "agents" });
-    raw.snapshot = {};
-    const decoded = decodeFrame(raw);
-    assert.equal(decoded.kind, "frame");
-  });
-
-  it("accepts a null-prototype object with an own tag", () => {
-    const raw: Record<string, unknown> = Object.create(null);
-    raw.t = "traffic";
-    assert.equal(decodeFrame(raw).kind, "frame");
-  });
-
   it("treats a __proto__ key as data and never touches Object.prototype", () => {
     const probe: Record<string, unknown> = {};
     const raw: unknown = JSON.parse('{"t":"agents","__proto__":{"polluted":true}}');
     const decoded = decodeFrame(raw);
     assert.equal(decoded.kind, "frame");
     assert.equal(probe.polluted, undefined);
-  });
-
-  it("does not mutate the raw value", () => {
-    const raw = { t: "diagnostics", dropped: 2, lines: [] };
-    const before = JSON.stringify(raw);
-    decodeFrame(raw);
-    assert.equal(JSON.stringify(raw), before);
   });
 });

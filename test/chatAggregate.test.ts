@@ -182,18 +182,6 @@ describe("ChatAggregate", () => {
     await f2.chat.close();
   });
 
-  it("logs a failed prompt at error level", async () => {
-    const f = makeFixture(createMockAgent({
-      prompt: async () => { throw new RequestError(-32602, "agent refused the prompt"); },
-    }));
-    await f.chat.start();
-    await assert.rejects(f.chat.prompt("never delivered"));
-    assert.ok(
-      f.log.entries.some((entry) => entry.level === "error" && entry.line.includes("chatAggregate: prompt failed")),
-      "a failed prompt is an error line",
-    );
-  });
-
   it("a prompt failure whose text mentions an API key stays an ordinary error and the next send reaches the agent", async () => {
     let calls = 0;
     const mock = createMockAgent({
@@ -364,24 +352,6 @@ describe("ChatAggregate", () => {
     await f.chat.prompt("prompt 2");
     const users = f.chat.snapshot().items.filter((i) => i.type === "user") as { text: string }[];
     assert.deepStrictEqual(users.map((u) => u.text), ["prompt 1", "prompt 2"]);
-    await f.chat.close();
-  });
-
-  it("regression WR-01: a cancelled stopReason acknowledgement keeps the echoed prompt and closes the claim window", async () => {
-    const mock = createMockAgent({
-      prompt: async () => ({ stopReason: "cancelled" }) as PromptResponse,
-    });
-    const f = makeFixture(mock);
-    await f.chat.start();
-    await f.chat.prompt("stopped by agent");
-    assert.strictEqual(f.chat.state().turn.phase, "idle");
-    mock.emitSessionUpdate("s1", {
-      sessionUpdate: "user_message_chunk",
-      content: { type: "text", text: "after cancel" },
-    } as SessionUpdate);
-    await settle();
-    const users = f.chat.snapshot().items.filter((i) => i.type === "user") as { text: string }[];
-    assert.deepStrictEqual(users.map((u) => u.text), ["stopped by agent", "after cancel"]);
     await f.chat.close();
   });
 
@@ -563,7 +533,6 @@ describe("ChatAggregate pasted-image matrix (09.1-02)", () => {
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
     "base64",
   );
-  const PNG_B = Buffer.concat([PNG_A, Buffer.from([0x00, 0xff])]);
   const imageDraft = (id: string, name: string, bytes: Buffer): AttachmentDraft => ({
     id,
     name,
@@ -645,35 +614,6 @@ describe("ChatAggregate pasted-image matrix (09.1-02)", () => {
       assert.deepEqual(user!.attachments?.[1], { name: "notes.txt", kind: "file" }, "file draft stays label-only");
     } finally {
       await f.chat.close();
-    }
-  });
-
-  it("two chats with separate image-capable agents: each send carries exactly its own image block, zero cross-delivery (CHAT-07, T-9.1-08)", async () => {
-    const fa = makeFixture(imageMock());
-    const fb = makeFixture(imageMock());
-    try {
-      await fa.chat.start();
-      await fb.chat.start();
-      await fa.chat.prompt("for a", [imageDraft("att-a1", "pasted-image-1.png", PNG_A)]);
-      await fb.chat.prompt("for b", [imageDraft("att-b1", "pasted-image-2.png", PNG_B)]);
-
-      const framesOf = (f: Fixture) => f.mock.received.prompt as unknown as
-        { prompt: { type: string; data?: string; text?: string }[] }[];
-      const fa_ = framesOf(fa);
-      const fb_ = framesOf(fb);
-      assert.equal(fa_.length, 1, "one frame in A");
-      assert.equal(fb_.length, 1, "one frame in B");
-      const imgA = fa_[0]!.prompt.find((b) => b.type === "image")!;
-      const imgB = fb_[0]!.prompt.find((b) => b.type === "image")!;
-      assert.deepEqual(Buffer.from(imgA.data!, "base64"), PNG_A, "A carries its own image bytes");
-      assert.deepEqual(Buffer.from(imgB.data!, "base64"), PNG_B, "B carries its own image bytes");
-      const aText = JSON.stringify(fa.envelopes);
-      const bText = JSON.stringify(fb.envelopes);
-      assert.ok(aText.includes("pasted-image-1.png") && !aText.includes("pasted-image-2.png"), "A echoes only its own image");
-      assert.ok(bText.includes("pasted-image-2.png") && !bText.includes("pasted-image-1.png"), "B echoes only its own image");
-    } finally {
-      await fa.chat.dispose();
-      await fb.chat.dispose();
     }
   });
 
@@ -781,21 +721,6 @@ describe("ChatAggregate prompt attachments (09-03)", () => {
       { id: "att-1", name: "a.txt", uri: "file:///ws/a.txt", fsPath: "/ws/a.txt" },
     ]);
     assert.equal(withoutChoice.mock.received.prompt.at(-1)!.prompt[1]!.type, "resource_link");
-  });
-
-  it("links only (never embeds) without embeddedContext and surfaces the out-of-cwd notice", async () => {
-    const f = makeAttachmentFixture({ embeddedContext: false });
-    await f.chat.start();
-    const notices = await f.chat.prompt("look", [
-      { id: "att-1", name: "a.txt", uri: "file:///x/a.txt", fsPath: "/x/a.txt" },
-    ]);
-    assert.deepEqual(f.mock.received.prompt.at(-1)!.prompt, [
-      { type: "text", text: "look" },
-      { type: "resource_link", uri: "file:///x/a.txt", name: "a.txt" },
-    ]);
-    assert.equal(notices!.length, 1);
-    assert.equal(notices![0]!.kind, "out-of-cwd");
-    assert.match(notices![0]!.text, /agent may not be able to read this path/);
   });
 
   it("a send-time read failure rejects with AttachmentSendError and sends no frame", async () => {

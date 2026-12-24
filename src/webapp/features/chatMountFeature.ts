@@ -4,6 +4,7 @@
 // height helpers are private to the factory.
 
 import { DRAFT_RECOVERED, mountChatView } from "../../webview/chatMount.js";
+import { createChatMemory } from "../../presentation/chatMemory.js";
 import type { Emitter } from "../../util/emitter.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { BrowserActions } from "../browserActions.js";
@@ -32,6 +33,7 @@ export type ChatMountFeatureCtx = {
   setChatView(next: ChatView | undefined): void;
   readonly revisions: RevisionTracker;
   setDisplay(state: ChatDisplay): void;
+  openLauncher(sourceChatId: string): void;
   postToHost(message: Record<string, unknown>): void;
   /** The window's local message sink. */
   readonly localStatus: StatusSink;
@@ -53,6 +55,8 @@ export type ChatMountFeature = {
 
 export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeature {
   const shell = ctx.shell;
+  /** Each chat gets a mount of its own; this outlives them. */
+  const memory = createChatMemory();
 
   /** The composer height is per-browser presentation state. The
    * renderer's `getState`/`setState` seam reads and writes only this key. */
@@ -103,7 +107,8 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
       // trailing scroll idle; the native VSIX mount never passes this.
           // The server now accepts the shared
       // option intents, so the already-built session-controls cluster is offered.
-      capabilities: createWebappChatCapabilities(text => ctx.browserActions.copyText(text), (name, text) => ctx.browserActions.saveText(name, text)),
+      capabilities: createWebappChatCapabilities(text => ctx.browserActions.copyText(text), (name, text) => ctx.browserActions.saveText(name, text), chatId => ctx.openLauncher(chatId)),
+      memory,
       bridge: {
         post: ctx.postToHost,
         subscribe: listener => {

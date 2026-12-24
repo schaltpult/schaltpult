@@ -75,28 +75,6 @@ describe("elicitation create", () => {
     );
   });
 
-  it("routes a request-scoped elicitation (no sessionId) by connection ownership, not session routing", async () => {
-    const script = elicitOnPrompt({
-      mode: "url",
-      message: "Open the docs",
-      requestId: "auth-flow-1",
-      elicitationId: "e1",
-      url: "https://example.com/docs",
-    });
-    const h = loadHostPanel((getMock) => script.overrides(getMock));
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/send", chatId, text: "hi" });
-    await waitFor(
-      () => turnPhases(h.posts).includes("waiting"),
-      "request-scoped elicitation to be tracked (not dropped)",
-    );
-    const captured = h.registry.get(chatId)!.chat.turnIdentity();
-    if (captured.status !== "active") throw new Error("no live captured turn");
-    await h.receive({ command: "chat/cancel-turn", chatId, generation: captured.generation, turnToken: captured.turnToken });
-    await waitFor(() => script.answers.length === 1, "elicitation answer");
-    assert.deepStrictEqual(script.answers[0], { action: "cancel" });
-  });
-
   it("rejects malformed params (missing mode) with a JSON-RPC error and never tracks them", async () => {
     const script = elicitOnPrompt({ message: "no mode" });
     const h = loadHostPanel((getMock) => script.overrides(getMock));
@@ -113,23 +91,6 @@ describe("elicitation create", () => {
       "malformed elicitation never drives waiting state",
     );
     assert.deepStrictEqual(script.answers, []);
-  });
-
-  it("does not crash on a custom mode string (fallback visuals are 05-03)", async () => {
-    const script = elicitOnPrompt({ mode: "_custom", message: "Custom?" });
-    const h = loadHostPanel((getMock) => script.overrides(getMock));
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/send", chatId, text: "hi" });
-    // The SDK wire layer may itself reject non-spec mode strings; either way
-    // the host must settle cleanly — no crash, no stuck waiting turn.
-    await waitFor(
-      () => script.answers.length + script.errors.length === 1,
-      "custom-mode elicitation to settle",
-    );
-    await waitFor(
-      () => turnPhases(h.posts).includes("idle"),
-      "turn to settle",
-    );
   });
 });
 

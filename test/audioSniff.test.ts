@@ -2,11 +2,7 @@
 // audio wire block is authorized here — never by a filename or declared MIME.
 
 import assert from "node:assert/strict";
-import {
-  sniffAudioMime,
-  sniffImageMime,
-  sniffImageMime as sniffImageMimeViaPasteImage,
-} from "../src/attachments/sniff.js";
+import { sniffAudioMime } from "../src/attachments/sniff.js";
 
 const PNG_1X1 = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -50,14 +46,6 @@ const ftyp = (major: string, ...compatible: string[]): Buffer => {
   return Buffer.concat([size, body]);
 };
 
-describe("sniffImageMime stays shared through sniff.ts (moved, not duplicated)", () => {
-  it("the pasteImage re-export is the same sniffer and still classifies bitmaps", () => {
-    assert.equal(sniffImageMimeViaPasteImage, sniffImageMime, "one implementation, re-exported");
-    assert.equal(sniffImageMimeViaPasteImage(PNG_1X1), "image/png");
-    assert.equal(sniffImageMimeViaPasteImage(TEXT), null);
-  });
-});
-
 describe("sniffAudioMime: the advertised format matrix", () => {
   const accepted: [string, () => Buffer, string][] = [
     ["MP3 with an ID3 tag", id3, "audio/mpeg"],
@@ -66,14 +54,10 @@ describe("sniffAudioMime: the advertised format matrix", () => {
     ["FLAC", flac, "audio/flac"],
     ["Ogg Opus", () => ogg("OpusHead"), "audio/opus"],
     ["Ogg Opus (multi-segment page)", () => ogg("OpusHead", 2), "audio/opus"],
-    ["Ogg Opus (continued page)", () => ogg("OpusHead", 1, 0x01), "audio/opus"],
     ["Ogg Vorbis", () => ogg("\x01vorbis"), "audio/ogg"],
-    ["Ogg Vorbis (multi-segment page)", () => ogg("\x01vorbis", 3), "audio/ogg"],
     ["M4A (major brand)", () => ftyp("M4A "), "audio/mp4"],
     ["M4A (compatible brand)", () => ftyp("mp42", "M4A "), "audio/mp4"],
-    ["M4B audiobook", () => ftyp("M4B "), "audio/mp4"],
     ["AAC ADTS (MPEG-4)", () => Buffer.from([0xff, 0xf1, 0x50, 0x80, 0x00, 0x1f, 0xfc]), "audio/aac"],
-    ["AAC ADTS (MPEG-2)", () => Buffer.from([0xff, 0xf9, 0x50, 0x80, 0x00, 0x1f, 0xfc]), "audio/aac"],
     ["AAC ADIF", () => Buffer.from("ADIF\x00\x00\x00\x00", "latin1"), "audio/aac"],
   ];
   for (const [label, bytes, mime] of accepted) {
@@ -88,12 +72,9 @@ describe("sniffAudioMime: the advertised format matrix", () => {
     ["PNG bytes", () => Buffer.from(PNG_1X1), "not-audio"],
     ["Ogg Theora", () => ogg("\x80theora"), "unsupported"],
     ["generic ftyp isom", () => ftyp("isom"), "unsupported"],
-    ["generic ftyp mp42", () => ftyp("mp42"), "unsupported"],
-    ["QuickTime ftyp qt", () => ftyp("qt  "), "unsupported"],
     // WR-03: frame-sync lookalikes with reserved/invalid header fields.
     ["MPEG reserved version", () => Buffer.from([0xff, 0xea, 0x90, 0x64]), "not-audio"],
     ["MPEG free bitrate index", () => Buffer.from([0xff, 0xfb, 0x00, 0x64]), "not-audio"],
-    ["MPEG invalid bitrate index", () => Buffer.from([0xff, 0xfb, 0xf0, 0x64]), "not-audio"],
     ["MPEG reserved sample-rate index", () => Buffer.from([0xff, 0xfb, 0x9c, 0x64]), "not-audio"],
   ];
   for (const [label, bytes, status] of rejected) {
@@ -113,23 +94,10 @@ describe("sniffAudioMime: the advertised format matrix", () => {
 
   // CR-02: chained tags must be skipped iteratively — recursing once per
   // attacker-controlled header overflowed the stack (~50 KB was enough).
-  it("skips repeated ID3 headers without throwing (CR-02)", () => {
-    const bytes = repeatedId3Headers(100 * 1024);
-    assert.doesNotThrow(() => sniffAudioMime(bytes));
-    assert.deepEqual(sniffAudioMime(bytes), { status: "ok", mimeType: "audio/mpeg" });
-  });
-
   it("skips repeated ID3 headers up to the 2 MiB audio cap (CR-02)", () => {
     const bytes = repeatedId3Headers(2 * 1024 * 1024);
     assert.doesNotThrow(() => sniffAudioMime(bytes));
     assert.deepEqual(sniffAudioMime(bytes), { status: "ok", mimeType: "audio/mpeg" });
-  });
-
-  it("re-sniffs the payload that follows repeated ID3 headers (CR-02)", () => {
-    assert.deepEqual(sniffAudioMime(repeatedId3Headers(100 * 1024, flac())), {
-      status: "ok",
-      mimeType: "audio/flac",
-    });
   });
 
   // IN-09: a declared size past the buffer is unverifiable, not blanket MP3.

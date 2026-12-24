@@ -2,9 +2,11 @@
 // text stays here until it is accepted, so a refusal or a lost connection
 // never loses it.
 
+import { SEND_LATER_COPY } from "../../presentation/sendLater.js";
 import { Editor, matchesKey, truncateToWidth, type Component, type Focusable, type TUI, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { ChatFeed } from "../../client/chatFeed.js";
 import { acceptsInput, alternateMode, createSubmission, enterMode, MESSAGE_CAP } from "../../client/composerSubmission.js";
+import { withPart } from "../../presentation/messageParts.js";
 import { composerReason } from "../../presentation/composerReason.js";
 import type { FilesEntryView } from "../../files/contract.js";
 import type { HostMessage, SubmissionMode } from "../../wire/protocol.js";
@@ -22,6 +24,10 @@ export type ComposerOptions = {
   command(command: string, extra?: Readonly<Record<string, unknown>>): void;
   listFiles(directory: string): Promise<readonly FilesEntryView[]>;
   focus(): void;
+  /** A line above the box about the chat, such as a full context window. */
+  notice?(): string | undefined;
+  /** The server handed over this unsent text of the chat. */
+  received?(text: string): void;
   /** A long text is not sent whole; say so. */
   tell(text: string): void;
 };
@@ -147,6 +153,22 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     this.sendDraft();
   }
 
+  /** Add a quote, a prompt or comments below what is there; false when the box cannot take it. */
+  append(part: string): boolean {
+    if (!this.writable) return false;
+    const text = withPart(this.text(), part);
+    if (text.length > MESSAGE_CAP) return false;
+    this.replace(text);
+    return true;
+  }
+
+  /** Send a command of the agent; false when the box holds a message. */
+  runCommand(name: string): boolean {
+    if (!this.insert(`/${name}`)) return false;
+    this.send(enterMode(this.facts()));
+    return true;
+  }
+
   private left(chatId: string): void {
     const text = this.text();
     if (text.trim() === "") this.drafts.delete(chatId);
@@ -199,6 +221,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   }
 
   private present(chatId: string, draft: string): void {
+    if (draft !== "") this.options.received?.(draft);
     if (chatId !== this.chatId) {
       if (this.chatId !== undefined) this.left(this.chatId);
       this.start();
@@ -229,17 +252,20 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     for (const text of this.kept) this.editor.addToHistory(text);
   }
 
-  send(mode: SubmissionMode): void {
+  send(mode: SubmissionMode, sendAt?: number): void {
     const facts = this.facts();
     if (this.submission.state() === "pending" || !acceptsInput(facts) || facts.loadOverlayUp) return;
     const full = this.editor.getExpandedText();
     const { attachments } = this.options.feed.model.compose;
     if (attachments.some(file => file.pending === true)) return this.options.tell("A file is still being read. Try again in a moment.");
     const attachmentIds = attachments.filter(file => file.state === undefined && file.error === undefined).map(file => file.id);
-    if (full.trim() === "" && attachmentIds.length === 0) return;
+    if (full.trim() === "" && attachmentIds.length === 0) {
+      if (sendAt !== undefined) this.options.tell(SEND_LATER_COPY.empty);
+      return;
+    }
     if (full.length > MESSAGE_CAP) return this.options.tell(`This message is too long: ${full.length} characters, at most ${MESSAGE_CAP}.`);
     this.submission.begin();
-    this.options.command("chat/send", { text: full, attachmentIds, mode });
+    this.options.command("chat/send", { text: full, attachmentIds, mode, ...(sendAt === undefined ? {} : { sendAt }) });
   }
 
   /** Send the way Enter does not: now instead of queued, or the reverse. */
@@ -279,7 +305,12 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   invalidate(): void { this.editor.invalidate(); }
 
   /** One line that says why the box is not simply waiting for a message. */
-  private above(): string[] { return [...this.files(), ...this.state()]; }
+  private above(): string[] { return [...this.notice(), ...this.files(), ...this.state()]; }
+
+  private notice(): string[] {
+    const text = this.options.notice?.();
+    return text === undefined ? [] : [this.options.theme.warning(cleanLine(text))];
+  }
 
   private files(): string[] {
     const { theme, feed } = this.options;

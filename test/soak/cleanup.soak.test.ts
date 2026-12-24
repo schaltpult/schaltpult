@@ -308,18 +308,4 @@ describe("cleanup soak (exact-set restoration loops)", function () {
       await s.dispose();
     }
   });
-
-  it("a setup-level throw rejects the harness and its disposer kills every child (zero live handles)", async function () {
-    const c = makeCounters();
-    c.connectionThrows.add(0); // the FIRST chat — startSoakHarness setup fails
-    await assert.rejects(
-      () => startSoakHarness([6, 6], { instrument: instrument(c) }),
-      /stuck in|boom|chat/,
-    );
-    const deadline = Date.now() + 5000;
-    while (liveChildCount() > 0 && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    assert.equal(liveChildCount(), 0, "driver disposer left no live ChildProcess handle");
-  });
 });

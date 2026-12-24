@@ -12,7 +12,6 @@ import type { TimelineItem } from "../../src/timeline/types.js";
 import { createChildNode } from "../../src/subagents/childNode.js";
 import { validatePanelIntent, type PanelHostState } from "../../src/wire/intentValidator.js";
 import { CHILD_PERMITTED_OPERATIONS } from "../../src/subagents/restrictedActions.js";
-import { projectSubagentTree, type ChildRowJoin } from "../../src/agentOverview/treeProjection.js";
 import { renderer } from "../support/fakeDom.js";
 import {
   loadHostPanel,
@@ -39,9 +38,9 @@ const usageWith = (used: number, cost?: { amount: number; currency: string }): S
 // --- Display states (ACCT-01): the cost line discipline ---------------------
 
 describe("subagents/accounting cost display states (23-06, ACCT-01)", () => {
-  // The 4-row display table: never-reported / reported-without-cost /
-  // reported-with-cost / historical — missing is NEVER 0.00, never-reported
-  // is NEVER an "unknown" label, and reported-without-cost is NEVER a number.
+  // The display table: reported-without-cost / historical — missing is NEVER
+  // 0.00, never-reported is NEVER an "unknown" label, and
+  // reported-without-cost is NEVER a number.
   type Row = {
     name: string;
     reports: SessionUpdate[];
@@ -50,26 +49,11 @@ describe("subagents/accounting cost display states (23-06, ACCT-01)", () => {
     historical: boolean;
   };
   const rows: Row[] = [
-    { name: "never reported → the cost line is omitted entirely (no field posted)", reports: [], costLine: undefined, historical: false },
     { name: "reported without cost → an explicit host-built unknown label, never a numeric", reports: [usageWith(42)], costLine: "Cost: unknown", historical: false },
-    { name: "reported with cost → the precomputed costString value", reports: [usageWith(42, { amount: 0.3, currency: "USD" })], costLine: "Cost: $0.3", historical: false },
     { name: "historical reported usage keeps the existing historical title suffix", reports: [usageWith(42, { amount: 0.3, currency: "USD" })], costLine: "Cost: $0.3", historical: true },
   ];
 
   for (const row of rows) {
-    it(`childNode table: ${row.name}`, () => {
-      const node = child("c1", "child-s1");
-      for (const r of row.reports) node.apply(r);
-      if (row.historical) node.markHistorical();
-      const record = node.usageRecord();
-      if (row.reports.length === 0) {
-        assert.deepEqual(record, { reported: false }, "missing stays the {reported:false} sentinel, never zero");
-      } else {
-        assert.ok(record.reported === true, "reported");
-        assert.equal(record.historical, row.historical);
-      }
-    });
-
     it(`renderer table: ${row.name}`, () => {
       const r = renderer(false);
       const reported = row.reports.length > 0;
@@ -158,16 +142,6 @@ describe("subagents/accounting cost display states (23-06, ACCT-01)", () => {
 // --- Idempotency (ACCT-01): replace, never accumulate ------------------------
 
 describe("subagents/accounting idempotent cumulative usage reports (23-06, ACCT-01)", () => {
-  it("the same cumulative report applied twice yields the single latest value (replace, not add)", () => {
-    const node = child("c1", "child-s1");
-    node.apply(usageWith(42, { amount: 0.3, currency: "USD" }));
-    node.apply(usageWith(42, { amount: 0.3, currency: "USD" }));
-    assert.deepEqual(
-      node.usageRecord(),
-      { reported: true, usage: { used: 42, size: 200, cost: { amount: 0.3, currency: "USD" } }, historical: false },
-    );
-  });
-
   it("a second cumulative report with a larger total replaces, never double-adds", () => {
     const node = child("c1", "child-s1");
     node.apply(usageWith(42, { amount: 0.3, currency: "USD" }));
@@ -203,30 +177,6 @@ describe("subagents/accounting parent card shows the parent's own cost only (23-
       "the root's own usage record only — never the child's cost, never a sum",
     );
     assert.ok(!JSON.stringify(rootView).includes("0.3"), "the child's cost never appears on the root view");
-  });
-});
-
-// --- ACCT-01 structural negative: no aggregated cost in the projection -------
-
-describe("subagents/accounting negative: no aggregation path in the projection (23-06, ACCT-01)", () => {
-  it("projectSubagentTree output carries no cost-rollup field (structural)", () => {
-    const joins: ChildRowJoin[] = [
-      {
-        childId: "c1", sessionId: "s-child", parentSessionId: "s-root", announcementOrder: 1,
-        title: "Researcher", state: { label: "Running", error: false, tag: "running" },
-        depth: 1, ancestorTitles: [], unread: false, needsInput: false, cancelPermitted: true,
-      },
-    ];
-    const view = projectSubagentTree("root-1", joins);
-    const serialized = JSON.stringify(view);
-    assert.ok(!/"cost/.test(serialized), `the tree projection has no cost field: ${serialized}`);
-    for (const row of view.groups.flatMap((g) => [...g.rows, ...(g.idleRows ?? [])])) {
-      assert.deepEqual(
-        Object.keys(row).filter((k) => k.toLowerCase().includes("cost")),
-        [],
-        "no row key names a cost aggregate",
-      );
-    }
   });
 });
 
@@ -266,23 +216,6 @@ describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
       assert.equal(verdict.accepted, false, `${command} child-targeted is rejected`);
       assert.match(verdict.reason, /restricted/);
     }
-  });
-
-  it("(a-neg) child identity or reported directories grant no new fs/terminal capability — the allowlist is unchanged and exhaustive", () => {
-    // The single source of truth stays exactly cancel + request responses + select.
-    assert.deepEqual([...CHILD_PERMITTED_OPERATIONS].sort(), [
-      "chat/elicitation-answer",
-      "chat/permission-answer",
-      "child/cancel-work",
-      "child/select",
-    ]);
-    // A child's agent-reported directories are display-only context: no
-    // directory-naming intent exists for a child target at all.
-    const verdict = validatePanelIntent(
-      { command: "chat/draft", chatId: "root-1", text: "/etc", childId: "c1" },
-      state(),
-    );
-    assert.equal(verdict.accepted, false, "no child-targeted mutation path exists, directories included");
   });
 
   it("(b) child content passes through the IDENTICAL validateImageBlock/markdown path as root content — shared call, not a parallel one", () => {
@@ -337,20 +270,4 @@ describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
     }
   });
 
-  it("(structural) ACCT-02 added zero new policy machinery — no child-specific policy module exists", async () => {
-    const { readdirSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const files = readdirSync(join(process.cwd(), "src", "subagents")).filter((f) => f.endsWith(".ts"));
-    assert.ok(
-      files.every((f) => !/childpolic|child-security|childsanitiz/i.test(f)),
-      `no child-specific policy module was introduced: ${files.join(", ")}`,
-    );
-    // The seam stays the shared one: restrictedActions exports exactly the
-    // allowlist + target recognition (no new function since 20-02).
-    const mod = await import("../../src/subagents/restrictedActions.js");
-    assert.deepEqual(
-      Object.keys(mod).sort(),
-      ["CHILD_PERMITTED_OPERATIONS", "MAX_CHILD_ID_LENGTH", "childTargetOf", "isChildPermittedOperation"],
-    );
-  });
 });

@@ -17,6 +17,8 @@ import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import type { SubmissionAcceptance } from "./submissionAcceptance.js";
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import { createSubmissionFlow } from "./submissionFlow.js";
+import { createUnsentWork, type UnsentWork } from "./unsentWork.js";
+import type { UnsentStore } from "../chat/unsentStore.js";
 import type {
   AcceptSubmission,
   SubmissionFlowDeps,
@@ -97,6 +99,8 @@ export type ChatServiceDeps = SubmissionFlowDeps & {
   resolveCwd(): Promise<WorkingDirResult>;
   createHostDeps(agentName: string, chatId: string): HostAggregateDeps;
   auth?: AuthFlowSink;
+  /** Drafts and queues that survive a restart. Absent = they do not. */
+  unsent?: UnsentStore;
 };
 
 /** The RPC-error sink shared by the VSIX auth engine and the standalone per-chat flow. */
@@ -219,7 +223,7 @@ export type ChatService = {
   /** True while an accepted submission is still waiting in this chat's FIFO. */
   isQueuedSubmission(chatId: string, actionId: string): boolean;
   closeConversation(chatId: string): Promise<CloseConversationOutcome>;
-};
+} & Pick<UnsentWork, "noteDraft" | "claimDraft">;
 
 export type ReconnectConsentOutcome =
   | { status: "reconnected" }
@@ -272,6 +276,13 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
   let counter = 0;
   const nextChatId = () => `chat-${Date.now().toString(36)}-${++counter}`;
   const flow = createSubmissionFlow(deps);
+  const unsent = deps.unsent === undefined ? undefined : createUnsentWork({
+    store: deps.unsent, registry: deps.registry, restoreRows: flow.restoreRows,
+  });
+  if (unsent !== undefined) {
+    // For the service's lifetime, like the registry itself.
+    deps.registry.onChatsChange(({ entries }) => unsent.chatsChanged(new Set(entries.map(entry => entry.chatId))));
+  }
 
   /** Session-title metadata + activity ride the session-info seam. */
   function applyHistoryMeta(chatId: string): void {
@@ -381,6 +392,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         if (live()) view.emit(env);
       },
       onStateChange: (state) => {
+        unsent?.stateChanged(chatId);
         if (live()) view.onStateChange(state);
       },
       onInteractionsChange: () => {
@@ -389,6 +401,9 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       onQueuedChange: (projection) => {
         if (live()) view.onQueuedChange?.(projection);
       },
+      onUnsentChange: () => unsent?.rowsChanged(chatId),
+      beforeHandOver: (text) => unsent?.beforeHandOver(chatId, text),
+      onQueuedItemEdited: (actionId, text) => flow.editQueuedItem(chatId, actionId, text),
       onQueuedDeliveryFailure: (failure) => {
         if (live()) view.onQueuedDeliveryFailure?.(failure);
       },
@@ -442,6 +457,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       },
       onSignInOfferWithdrawn: () => deps.auth?.withdrawOffer?.(chatId),
       onSessionGone: (sessionId) => {
+        unsent?.sessionGone(chatId); // before the forget, which drops the session's texts
         // Prune the local history entry for the exact triple.
         deps.history?.forget?.(agentName, cwd, sessionId);
       },
@@ -473,12 +489,14 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       agentName: current.name,
       deps: aggregateDeps(chatId, current.name, cwd.dir),
     });
+    unsent?.opened(chatId);
     attachment?.presentation.events.chatRegistered(chatId, current.name, cwd.dir);
     try {
       await registered.chat.start();
       return { status: "started", chatId };
     } catch (error) {
       deps.log.error(`chatService: chat start failed: ${String(error)}`);
+      unsent?.failed(chatId); // before the teardown empties the queue
       await registered.chat.dispose();
       await deps.registry.close(chatId);
       return { status: "failed", chatId, error };
@@ -497,6 +515,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       agentName: entry.name,
       deps: aggregateDeps(chatId, entry.name, ref.cwd),
     });
+    unsent?.opened(chatId, ref.sessionId);
     // The opening caller owns these two hooks. They run beside the
     // project-wide events, and a throwing hook never changes the outcome.
     const notify = (hook: (() => void) | undefined): void => {
@@ -541,6 +560,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
         // the aggregate; the chat is retained, visibly failed.
         return still;
       }
+      unsent?.failed(chatId);
       await registered.chat.dispose();
       await deps.registry.close(chatId);
       const reason =
@@ -709,6 +729,8 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     pinChat,
     acceptance: () => flow.acceptance(),
     isQueuedSubmission: flow.isQueuedSubmission,
+    noteDraft: (chatId, viewId, text) => unsent?.noteDraft(chatId, viewId, text),
+    claimDraft: (chatId, display) => unsent?.claimDraft(chatId, display),
     closeConversation,
   };
 }

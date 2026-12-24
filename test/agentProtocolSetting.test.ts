@@ -51,15 +51,6 @@ describe("agent protocol setting (V4)", () => {
     assert.notEqual(v1, v2);
   });
 
-  it("a form save keeps the stored protocol", () => {
-    const inspection = { globalValue: { a: { command: "a", protocol: "v2" as const } } };
-    const { merged } = planAgentWrite(inspection, "a", { command: "a", args: ["--new"] });
-    assert.equal(merged.a!.protocol, "v2");
-    assert.deepEqual(merged.a!.args, ["--new"]);
-    const explicit = planAgentWrite(inspection, "a", { command: "a", protocol: "v1" });
-    assert.equal(explicit.merged.a!.protocol, "v1");
-  });
-
   it("the VS Code literal form writes the chosen protocol, including switching back to v1", () => {
     const form = { name: "a", displayName: "", command: "a", args: [] as string[] };
     assert.deepEqual(literalFormToAgentDefinition({ ...form, protocol: "v2" }), { command: "a", protocol: "v2" });

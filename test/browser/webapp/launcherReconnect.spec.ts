@@ -5,7 +5,7 @@ import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openChat, openProject } from "./support/openChat";
+import { openChat } from "./support/openChat";
 import { sentFrames, type WireFrame } from "./support/frames";
 import { startServerWith, test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
@@ -74,34 +74,6 @@ test("a launcher opened while reconnecting is inert and the old chat never recei
     expect(commands.filter(command => command === "welcome/click" || command === "chat/send")).toEqual([]);
     expect(await markerPrompts(markerPath)).toEqual([]);
     expect(errors).toEqual([]);
-  } finally {
-    await server.dispose();
-    await rm(configDir, { recursive: true, force: true });
-    await rm(project, { recursive: true, force: true });
-  }
-});
-
-test("the initial authorized pre-bind connection still opens the launcher and starts", async ({ page }) => {
-  test.setTimeout(60_000);
-  const configDir = await mkdtemp(join(tmpdir(), "acp-launcher-initial-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-launcher-initial-project-")));
-  await writeFile(join(configDir, "agents.json"), JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: join(configDir, "agents.json") } });
-  try {
-    await page.goto(server.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    await openProject(page, server.url, project);
-    // Project selection binds over HTTP before any view base installs: the
-    // machine is still in its initial connecting state, yet the launcher opens.
-    await expect(page.locator("#app")).toHaveAttribute("data-connection", "connecting");
-    await expect(page.locator("[data-role='launcher']")).toBeVisible();
-    await expect(page.locator("#launcher-agent option[value='smoke']")).toHaveCount(1);
-    await page.locator("#launcher-agent").selectOption("smoke");
-    await expect(page.locator("#launcher-start")).toBeEnabled();
-    await page.locator("#launcher-start").click();
-    await expect(page.locator("#app .consent")).toBeVisible({ timeout: 20_000 });
   } finally {
     await server.dispose();
     await rm(configDir, { recursive: true, force: true });

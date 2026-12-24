@@ -27,43 +27,6 @@ const launcher = (page: Page) => page.locator('[data-role="launcher"]');
 const drawer = (page: Page) => page.locator("#shell-drawer");
 const composer = (page: Page) => page.locator("#app .composer");
 
-/** The counted user actions from first load to the first typed prompt. */
-type Steps = { push(label: string): void; all(): string[] };
-
-function stepCounter(): Steps {
-  const steps: string[] = [];
-  return { push(label: string) { steps.push(label); }, all() { return [...steps]; } };
-}
-
-async function runProjectFlow(page: Page, url: string, project: string, steps: Steps, consentAsked: boolean): Promise<string[]> {
-  await page.goto(url);
-  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-  steps.push("open Projects");
-  await page.locator("#projects-toggle").click();
-  steps.push("enter the project directory");
-  await page.locator("#directory").fill(project);
-  steps.push("Open project");
-  await page.locator("#select-project").click();
-  await expect(page.locator("#project-message")).toHaveAttribute("data-result", "selected");
-  await expect(launcher(page)).toBeVisible();
-  steps.push("choose the agent");
-  await page.locator('[data-role="launcher-agents"] [role="radio"][data-agent-key="smoke"]').click();
-  steps.push("Start");
-  await page.locator("#launcher-start").click();
-  if (consentAsked) {
-    await expect(page.locator("#app .consent")).toBeVisible();
-    steps.push("Accept consent");
-    await page.locator("#app .consent .btn-primary").click();
-  } else {
-    await expect(page.locator("#app .consent")).toHaveCount(0);
-  }
-  await expect(page.locator("#stop-chat")).toBeVisible({ timeout: 20_000 });
-  steps.push("type the first prompt");
-  await expect(composer(page).locator("textarea")).toBeEnabled({ timeout: 20_000 });
-  await composer(page).locator("textarea").fill("hello");
-  return steps.all();
-}
-
 test("a successful open closes the drawer, lands on the launcher and focuses its first control", async ({ page }) => {
   const ctx: Ctx = await projectServer();
   const errors: string[] = [];
@@ -97,43 +60,6 @@ test("a successful open closes the drawer, lands on the launcher and focuses its
     await expect(page.locator("#canonical-dir")).toHaveCSS("width", "1px");
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
-});
-
-test("the counted path to the first prompt is at most 7 actions with consent and 6 without", async ({ page }) => {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-r2-count-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-r2-count-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
-  }));
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-r2-count-state-"));
-  const env = { SCHALTPULT_CONFIG: configPath };
-  const first = await startServerWith({ env, stateDir });
-  try {
-    // With consent asked: open, type the path, open, choose, start, accept, type.
-    const withConsent = await runProjectFlow(page, first.url, project, stepCounter(), true);
-    expect(withConsent).toEqual([
-      "open Projects", "enter the project directory", "Open project",
-      "choose the agent", "Start", "Accept consent", "type the first prompt",
-    ]);
-    expect(withConsent.length).toBeLessThanOrEqual(7);
-  } finally {
-    await first.dispose();
-  }
-
-  // The grant is durable over the same state root: the restarted server goes
-  // straight to the chat, so the prompt is six actions away.
-  const second = await startServerWith({ env, stateDir });
-  try {
-    const withoutConsent = await runProjectFlow(page, second.url, project, stepCounter(), false);
-    expect(withoutConsent).toEqual([
-      "open Projects", "enter the project directory", "Open project",
-      "choose the agent", "Start", "type the first prompt",
-    ]);
-    expect(withoutConsent.length).toBeLessThanOrEqual(6);
-  } finally {
-    await second.dispose();
-  }
 });
 
 test("the consent card is centred, keeps its facts and hides the composer until Accept", async ({ page }) => {

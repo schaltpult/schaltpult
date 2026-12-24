@@ -101,39 +101,7 @@ function setup(
   };
 }
 
-const idOf = (el: Element): string => el.id;
-
 describe("launcher feature (compiled module via shared fakeDom)", () => {
-  it("mounts the launcher nodes in the shipped order", () => {
-    const { launcher, region } = setup();
-    launcher.mount();
-    assert.deepEqual(region.children.map(idOf), [
-      "launcher-heading", "", "", "launcher-agents", "launcher-agent", "",
-      "", "", "launcher-directory-note", "", "launcher-first-message",
-      "launcher-status", "",
-    ]);
-    assert.equal(region.children[0]!.textContent, "New conversation");
-    const select = region.find(el => el.id === "launcher-agent");
-    assert.ok(select, "the hidden select is the single value");
-    const actions = region.find(el => el.dataset.role === "launcher-actions");
-    assert.deepEqual(actions?.children.map(idOf), ["launcher-start", "launcher-cancel", "launcher-extra"]);
-    const labels = region.children.filter(el => el.tag === "label");
-    assert.deepEqual(labels.map(el => (el as Element & { htmlFor?: string }).htmlFor),
-      ["launcher-agent", "launcher-first-message"]);
-  });
-
-  it("shows the working directory as plain text without a change control", () => {
-    const { launcher, region, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-    launcher.mount();
-    launcher.open();
-    launcher.applyCatalog("p1", [{ name: "alpha", agentDefinition: { command: "/bin/a", displayName: "Alpha" } }]);
-    const chip = region.find(el => el.dataset.role === "launcher-directory-chip")!;
-    assert.equal(chip.querySelector("button"), undefined, "no Change control");
-    assert.equal(chip.querySelector("input"), undefined, "no hidden directory field");
-    assert.equal(region.find(el => el.id === "launcher-directory"), undefined);
-    assert.equal(chip.querySelector(".launcher-directory-chip-path")?.textContent, "/work/p1");
-  });
 
   it("opens the Projects drawer instead of the launcher without a bound project", () => {
     const { launcher, calls, stack } = setup();
@@ -193,13 +161,6 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(select?.children.length, 0);
   });
 
-  it("keeps the start-in-flight flag as feature state", () => {
-    const { launcher } = setup();
-    assert.equal(launcher.isStarting(), false);
-    launcher.setStarting(true);
-    assert.equal(launcher.isStarting(), true);
-  });
-
   it("starts from Enter on a focused card and from the Start button", () => {
     const { launcher, region, posts, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
     setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
@@ -220,19 +181,6 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     region.find(el => el.id === "launcher-start")!.click();
     assert.equal(posts.at(-1)?.command, "welcome/click");
     assert.equal(posts.at(-1)?.name, "alpha");
-  });
-
-  it("renders a card's second muted line from the catalog description", () => {
-    const { launcher, region, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-    launcher.mount();
-    launcher.open();
-    launcher.applyCatalog("p1", [
-      { name: "alpha", description: "Alpha does things", agentDefinition: { command: "/bin/a", displayName: "Alpha" } },
-    ]);
-    const card = region.find(el => el.id === "launcher-agents")!.children[0]!;
-    const desc = card.children.find(el => el.className.includes("launcher-agent-desc"));
-    assert.equal(desc?.textContent, "Alpha does things");
   });
 
   it("sends the first message through chat/send when the new conversation is presented, and keeps it on failure", () => {

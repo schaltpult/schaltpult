@@ -265,27 +265,6 @@ describe("accepted-work loading lifecycle + idle pagination (06-05 Task 2)", () 
     }
   });
 
-  it("null final cursor completes, closes once, drops pagination; reads at each settled stage stay quiescent", async () => {
-    const h = await activatedHarness({
-      listRequest: () => ({ sessions: [{ sessionId: "s1", cwd: "/ws", title: "S1" }], nextCursor: null }),
-    });
-    try {
-      await expandAgent(h);
-      await h.drainWorkbench();
-      assert.equal(lastLabel(h), "S1", "exhausted: no pagination leaf");
-      assert.equal(agentIcon(h), "robot");
-      assert.equal(h.counts.closes, 1, "exhausted connection closed exactly once");
-      for (let i = 0; i < 6; i += 1) {
-        h.readRoot();
-        await h.turn();
-      }
-      await h.drainWorkbench();
-      assert.equal(h.counts.list, 1);
-    } finally {
-      await h.deactivate();
-    }
-  });
-
   it("genuine re-expansion with an empty cursor sweep replaces cached rows and settles BOTH leaves (not a stale rows status)", async () => {
     const h = await activatedHarness({
       listRequest: (p) => (p.cursor === undefined

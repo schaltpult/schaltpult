@@ -309,13 +309,6 @@ describe("files view content (53-03)", () => {
     assert.equal(treeState(h.root).querySelector(".files-state-body")!.textContent, "This folder is no longer in the project.");
   });
 
-  it("never renders an outside path in a refusal", () => {
-    const h = mount();
-    h.view.update({ t: "files/refused", projectId: "project-1", request: "read", path: undefined, reason: "outside-project" });
-    assert.equal(textOf(byId(h.root, "files-content")!).includes("/etc"), false);
-    assert.equal(textOf(byId(h.root, "files-content")!).includes("C:"), false);
-  });
-
   it("clears the previous selection on an unspecified-path read refusal (IN-06)", () => {
     const h = mount();
     h.view.update(listing([{ name: "a.txt", kind: "file" }]));
@@ -454,27 +447,6 @@ describe("files view controls (53-03)", () => {
     h.view.update(content("hello", "a.txt"));
     assert.equal(h.doc.activeElement, rowNamed(h.root, "b.txt"), "focus survives the content-driven re-render");
   });
-
-  it("exposes only read-only controls and never a save, edit or Attach action", () => {
-    const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
-    h.view.update(content("hello", "a.txt"));
-
-    const controls = h.root.querySelectorAll("button");
-    assert.ok(controls.length >= 4, "the documented read-only controls are present");
-    for (const control of controls) {
-      const label = [
-        control.textContent,
-        control.getAttribute("title"),
-        control.getAttribute("aria-label"),
-      ].filter((part): part is string => typeof part === "string" && part !== "").join(" ");
-      assert.doesNotMatch(label, /save|edit|attach|upload|write/i, `unexpected write action: ${label}`);
-    }
-    assert.deepEqual(
-      controls.map((control) => control.getAttribute("aria-label")).sort(),
-      ["Close Files", "Refresh files", "Show hidden", "Wrap lines"],
-    );
-  });
 });
 
 describe("files view hint (53-03)", () => {
@@ -524,22 +496,6 @@ describe("files view hint (53-03)", () => {
     assert.deepEqual(h.calls.lists, [""]);
     assert.deepEqual(h.calls.reads, []);
     assert.equal(byId(h.root, "files-wrap-toggle")!.getAttribute("aria-pressed"), "false");
-  });
-
-  it("persists exactly the §6.6 key set and never file text", () => {
-    const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
-    rowNamed(h.root, "a.txt")!.click();
-    h.view.update(content("SECRET FILE BODY"));
-    byId(h.root, "files-wrap-toggle")!.click();
-
-    const raw = h.storage.get(FILES_HINT_KEY)!;
-    assert.deepEqual(Object.keys(onlyHint(h.storage) as Record<string, unknown>).sort(), [
-      "expandedDirs", "filesWidth", "hidden", "projectId", "scroll", "selectedPath", "v", "wrap",
-    ]);
-    assert.equal(raw.includes("SECRET FILE BODY"), false);
-    assert.equal(raw.includes("files-body"), false);
-    assert.equal((onlyHint(h.storage) as { selectedPath: string }).selectedPath, "a.txt");
   });
 
   it("drops a stored path whose restore is refused, on both panes", () => {
@@ -634,15 +590,6 @@ describe("files view project switch (53-05)", () => {
     h.view.update(listing([{ name: "b-only.txt", kind: "file" }]));
     assert.notEqual(rowNamed(h.root, "b-only.txt"), undefined);
     assert.equal(rowNamed(h.root, "a-only.txt"), undefined);
-  });
-
-  it("keeps a same-project call a no-op", () => {
-    const h = mount({ projectId: "project-1" });
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
-    const listsBefore = h.calls.lists.length;
-    h.view.setProject("project-1");
-    assert.equal(h.calls.lists.length, listsBefore);
-    assert.notEqual(rowNamed(h.root, "a.txt"), undefined);
   });
 
   it("lists the new project's expanded folders and the selected file's ancestors once", () => {

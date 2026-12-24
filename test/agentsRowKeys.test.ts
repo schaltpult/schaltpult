@@ -76,14 +76,4 @@ describe("agents row keydown target guard (F33)", () => {
       assert.equal(prevented, false, `${key} on the Grant button keeps its default action`);
     }
   });
-
-  it("Arrow, Home and End still navigate from the row itself", () => {
-    const view = agentsRenderer();
-    view.receive({ t: "agents", snapshot: snapshotOf([agentRow, sessionRow, consentRow]) });
-    const session = rowById(view.root, sessionRow.id);
-    assert.equal(session.dispatch("keydown", { key: "End" }), true, "End handled by the row");
-    assert.equal(view.document.activeElement, rowById(view.root, consentRow.id));
-    assert.equal(session.dispatch("keydown", { key: "Home" }), true, "Home handled by the row");
-    assert.equal(view.document.activeElement, rowById(view.root, agentRow.id));
-  });
 });

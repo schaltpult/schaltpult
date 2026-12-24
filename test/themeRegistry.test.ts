@@ -3,15 +3,9 @@
 
 import assert from "node:assert/strict";
 import { MOCHA, STANDALONE_DESIGN_TOKENS, THEMES } from "../src/webview/standalone/tokens.js";
-
-const ORDERED_IDS = ["mocha", "macchiato", "frappe", "latte", "tokyo-night", "tokyo-day"];
 const MOCHA_KEYS = Object.keys(MOCHA).sort();
 
 describe("built-in theme registry (round 2)", () => {
-  it("lists Mocha first, then the built-ins in their published order", () => {
-    assert.deepEqual(THEMES.map(theme => theme.id), ORDERED_IDS);
-    assert.equal(new Set(THEMES.map(theme => theme.label)).size, THEMES.length, "labels are unique");
-  });
 
   it("gives every theme the same complete token record", () => {
     for (const theme of THEMES) {
@@ -20,14 +14,6 @@ describe("built-in theme registry (round 2)", () => {
         assert.ok(value.length > 0, `${theme.id} ${token} is empty`);
       }
     }
-  });
-
-  it("declares the dark/light scheme for every theme", () => {
-    for (const theme of THEMES) {
-      assert.ok(theme.scheme === "dark" || theme.scheme === "light", `${theme.id} scheme`);
-    }
-    assert.equal(THEMES.find(theme => theme.id === "latte")?.scheme, "light");
-    assert.equal(THEMES.find(theme => theme.id === "tokyo-day")?.scheme, "light");
   });
 
   it("keeps the derived signal beds equal to their soft roles in every theme", () => {

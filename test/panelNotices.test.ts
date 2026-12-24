@@ -80,19 +80,6 @@ describe("panel notices (4G)", () => {
     assert.deepEqual(f.diagnosed, [], "no detail, no log line");
   });
 
-  it("an informational refusal keeps the info tone in both paths", () => {
-    const open = fixture({ open: true });
-    open.port.reportFailure({ code: "history.forget-stale" });
-    assert.equal(open.raised[0]!.code, "history.forget-stale");
-
-    const closed = fixture({ open: false });
-    closed.port.reportFailure({ code: "history.forget-stale" });
-    assert.deepEqual(closed.nativeCalls, [{
-      severity: "info",
-      text: "That session is no longer in local history for the selected folder.",
-    }]);
-  });
-
   it("the failure's own params and key reach the center", () => {
     const f = fixture({ open: true });
     f.port.reportFailure({

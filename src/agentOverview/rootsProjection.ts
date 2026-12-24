@@ -20,7 +20,7 @@ import type {
   OverviewTurnHealth,
 } from "./contract.js";
 import type { TurnState } from "../domain/turn.js";
-import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
+import { nextPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
 
 /** Browser capability hint: the full shipped
  * card action set. A hint only — the host revalidates every intent, and the
@@ -29,6 +29,7 @@ import { nextPromptIds, queuedPromptIds } from "../chat/promptQueue.js";
 export const BROWSER_ROOTS_ACTIONS: readonly OverviewPermittedAction[] = [
   "rename",
   "pin",
+  "mark-unread",
   "cancel-turn",
   "restart-request",
   "stop-and-close",
@@ -188,7 +189,7 @@ export function cardConfirmationOf(
 ): CardConfirmation {
   const background = chat?.state().background.length ?? 0;
   const items = chat?.queuedProjection().items ?? [];
-  const queued = queuedPromptIds(items).length;
+  const queued = waitingPromptIds(items).length;
   const queueNext = nextPromptIds(items).length;
   return {
     chatId,

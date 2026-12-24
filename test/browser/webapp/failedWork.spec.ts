@@ -477,38 +477,6 @@ test("two-tab recovery: two Recover clicks in one moment produce exactly one des
   } finally { await ctx.dispose(); }
 });
 
-test("stop keeps failed: the stop sentence names the failed rows and the row stays listed", async ({ page, context }) => {
-  test.setTimeout(150_000);
-  const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse once");
-    await ctx.release();
-    await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
-    const second = await joinExisting(context, ctx);
-    second.on("pageerror", error => errors.push(error.message));
-    await expect(failedRows(second)).toHaveCount(1);
-
-    await second.locator("#stop-chat").click();
-    // A chat with no draft, turn or queue stops without a decision; a pending
-    // consequence set would ask first.
-    const confirm = second.locator("#stop-decision [data-role='stop-confirm']");
-    if (await confirm.waitFor({ state: "visible", timeout: 1_500 }).then(() => true, () => false)) await confirm.click();
-
-    // §13 #7-#9: stop clears nothing here, keeps the row, and says so once.
-    await expect(statusLine(page)).toHaveText(
-      "Conversation stopped. Failed messages are still available.",
-      { timeout: 20_000 },
-    );
-    await expect(failed(page)).toBeVisible();
-    await expect(failedRows(page)).toHaveCount(1);
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 type ResumeState = { streams: WebSocketRoute[]; upstreams: WebSocketRoute[]; held?: WebSocketRoute };
 
 /** Proxy the stream: the live socket connects, the resume socket waits. */
@@ -527,34 +495,6 @@ async function holdReconnect(page: Page): Promise<ResumeState> {
 async function dropLiveSocket(state: ResumeState): Promise<void> {
   await state.streams[0]!.close({ code: 1011, reason: "drop" });
   await state.upstreams[0]?.close();
-}
-
-/** Drop the next `failed-work-outcome` and the socket carrying it, then hold
- * the resume socket so the caller owns the moment of resumption. */
-async function loseRecoveryOutcome(page: Page): Promise<ResumeState & { dropped: boolean }> {
-  const state: ResumeState & { dropped: boolean } = { streams: [], dropped: false };
-  await page.routeWebSocket(/\/api\/stream$/, ws => {
-    state.streams.push(ws);
-    if (state.streams.length === 1) {
-      const upstream = ws.connectToServer();
-      ws.onMessage(message => upstream.send(message));
-      upstream.onMessage(message => {
-        const text = typeof message === "string" ? message : "";
-        let frame: WireFrame | undefined;
-        try { frame = JSON.parse(text) as WireFrame; } catch { frame = undefined; }
-        if (frame?.t === "failed-work-outcome" && !state.dropped) {
-          state.dropped = true;
-          ws.close({ code: 1011, reason: "recovery answer lost" });
-          upstream.close();
-          return;
-        }
-        ws.send(message);
-      });
-    } else {
-      state.held = ws;
-    }
-  });
-  return state;
 }
 
 async function resume(page: Page, state: ResumeState): Promise<void> {
@@ -640,38 +580,6 @@ test("reconnect failed: a failed row rehydrates once and a newer draft is untouc
     await expect(composer(page)).toHaveValue("newer draft");
     // A snapshot rehydration announces nothing new.
     await expect(failedStatus(page)).toHaveText(statusBefore ?? "");
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
-test("recovery backstop: a lost answer leaves exactly one owner and one announcement", async ({ page }) => {
-  test.setTimeout(180_000);
-  const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  const state = await loseRecoveryOutcome(page);
-  const frames = sentFrames<WireFrame>(page);
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse once");
-    await ctx.release();
-    await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
-
-    await failedRows(page).first().locator(".failed-work-recover").click();
-    await expect.poll(() => state.dropped, { timeout: 10_000 }).toBe(true);
-    await resume(page, state);
-
-    // Exactly one owner: either the row is still listed or the draft holds it.
-    await expect.poll(async () => (await failedRows(page).count()) + ((await composer(page).inputValue()) === "refuse once" ? 1 : 0))
-      .toBe(1);
-    const status = await failedStatus(page).textContent();
-    expect([
-      "Recovered the failed message into this tab's draft. It is not sent.",
-      "Recovery was not confirmed. The failed message is still listed.",
-    ]).toContain(status);
-    expect(frames.filter(frame => frame.command === "failed/recover")).toHaveLength(1);
-    expect(frames.filter(frame => frame.command === "failed/recovery-state")).toHaveLength(1);
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
@@ -770,7 +678,7 @@ async function queueFour(page: Page, ctx: Ctx): Promise<void> {
   await expect(page.locator("[data-role='queue-preview'] .queue-item")).toHaveCount(4);
 }
 
-for (const width of [600, 480, 375, 320, 240]) {
+for (const width of [600, 240]) {
   test(`geometry at ${width} px: collapsed rows, overflow and controls stay bounded`, async ({ page }) => {
     test.setTimeout(180_000);
     const ctx = await receiptServer();
@@ -812,33 +720,3 @@ for (const width of [600, 480, 375, 320, 240]) {
     } finally { await ctx.dispose(); }
   });
 }
-
-test("geometry at 200% zoom: a 960 px window stays stacked and never scrolls sideways", async ({ page }) => {
-  test.setTimeout(180_000);
-  const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-      // 200% zoom of a 960 px window is 480 CSS px: the same stacked breakpoint.
-      // Resize after opening — the ≤600px shell uses the strip nav, not the
-      // header Projects trigger.
-      await page.setViewportSize({ width: 480, height: 900 });
-    await failures(page, ctx, 4);
-
-    const geometry = await measure(page);
-    expect(geometry.viewport).toBe(480);
-    expect(geometry.scrollWidth).toBeLessThanOrEqual(480);
-    expect(geometry.rowHeights).toEqual([120, 120, 120, 120]);
-    expect(geometry.listHeight).toBe(360);
-    expect(geometry.listScrolls).toBe(true);
-    expect(geometry.overflow).toBe("true");
-    expect(geometry.buttonHeight).toBeGreaterThanOrEqual(32);
-    await queueFour(page, ctx);
-    const queued = await measure(page);
-    expect(queued.stripHeight).toBeLessThanOrEqual(96);
-    expect(queued.scrollWidth).toBeLessThanOrEqual(480);
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});

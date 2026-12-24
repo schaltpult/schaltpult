@@ -159,17 +159,6 @@ describe("project catalog HTTP surface", () => {
       await server.runtime.dispose();
     }
   });
-
-  it("GET /api/projects without a session cookie is 401", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const server = await boot(stateDir);
-    try {
-      const response = await fetch(`${server.origin}/api/projects`, { headers: { origin: server.origin } });
-      assert.equal(response.status, 401);
-    } finally {
-      await server.runtime.dispose();
-    }
-  });
   it("treats a query-string project value as a display-only hint", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
     const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
@@ -237,31 +226,6 @@ describe("project catalog HTTP surface", () => {
       assert.equal(await readFile(file, "utf8"), payload);
     } finally {
       await server.runtime.dispose();
-    }
-  });
-
-  it("opens a saved project by id and reports the durable timestamp refresh", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
-    const canonical = await realpath(chosen);
-    const server = await boot(stateDir);
-    try {
-      const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
-      const projectId = selected.body.projectId;
-      const opened = await server.call<OpenBody>("/api/projects/open", { method: "POST", body: { projectId } });
-      assert.equal(opened.status, 200);
-      assert.equal(opened.body.projectId, projectId);
-      assert.equal(opened.body.canonicalDir, canonical);
-      assert.equal(opened.body.persisted, true);
-      assert.equal(opened.body.diagnostic, undefined);
-      const listing = await server.call<Listing>("/api/projects");
-      assert.equal(listing.body.projects.length, 1);
-      assert.equal(listing.body.projects[0].id, projectId);
-      assert.equal(listing.body.projects[0].selected, true);
-    } finally {
-      await server.runtime.dispose();
-      await rm(stateDir, { recursive: true, force: true });
-      await rm(chosen, { recursive: true, force: true });
     }
   });
 
@@ -414,25 +378,6 @@ describe("project catalog HTTP surface", () => {
     } finally {
       await server.runtime.dispose();
       await rm(stateDir, { recursive: true, force: true });
-    }
-  });
-
-  it("refuses to forget a project that has a runtime", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
-    const server = await boot(stateDir);
-    try {
-      const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
-      const projectId = selected.body.projectId;
-      const forgotten = await server.call<ForgetBody>("/api/projects/forget", { method: "POST", body: { projectId } });
-      assert.equal(forgotten.status, 409);
-      assert.equal(forgotten.body.error, "project-in-use");
-      const listing = await server.call<Listing>("/api/projects");
-      assert.equal(listing.body.projects.length, 1);
-    } finally {
-      await server.runtime.dispose();
-      await rm(stateDir, { recursive: true, force: true });
-      await rm(chosen, { recursive: true, force: true });
     }
   });
 

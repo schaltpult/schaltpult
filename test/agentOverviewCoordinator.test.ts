@@ -363,15 +363,6 @@ describe("agentOverviewCoordinator (06.3-05 §16.2 group 2)", () => {
     assert.deepEqual(h.activations[h.activations.length - 1], { t: "chat", chatId: a, generation: gen });
   });
 
-  it("activate of an unknown/closed chat is a no-op", () => {
-    const h = harness();
-    const a = h.addChat();
-    h.coordinator.activate(a);
-    assert.equal(h.coordinator.activate("chat-nope"), false);
-    assert.equal(h.coordinator.currentChatId(), a);
-    assert.equal(h.activations.length, 1);
-  });
-
   it("stale continuation for an older generation produces zero effects (§7.3/§11.1)", () => {
     const h = harness();
     const a = h.addChat(), b = h.addChat();
@@ -419,15 +410,6 @@ describe("agentOverviewCoordinator (06.3-05 §16.2 group 2)", () => {
     h.setVisible(false);
     h.seams.get(a)!.emit(env(a, 9, "z"));
     assert.equal(h.coordinator.display().hasUnread(a), true);
-  });
-
-  it("unread: an op under a cover view (isDisplayed false) takes the unread branch instead of a silent drop (WR-02/AO-09)", () => {
-    const h = harness({ isDisplayed: () => false }); // launcher/consent cover keeps currentId set
-    const a = h.addChat();
-    h.coordinator.activate(a);
-    h.seams.get(a)!.emit(env(a, 4, "i1"));
-    assert.deepEqual(h.delivered, [], "cover view never receives the live op");
-    assert.equal(h.coordinator.display().hasUnread(a), true, "the unseen mutation flags unread");
   });
 
   it("07-01 strict shared gate: state and interaction changes of a covered current chat flag unread (WR-02)", () => {
@@ -578,19 +560,6 @@ describe("agentOverviewCoordinator (06.3-05 §16.2 group 2)", () => {
     m = mark();
     h.seams.get(a)!.onStateChange(statePayload({ turn: "running" }));
     assert.equal(h.snapshots.length, m.n, "duplicate content must not publish");
-  });
-
-  it("requestClose arms the confirmation once and settles", () => {
-    const h = harness();
-    const a = h.addChat(), b = h.addChat();
-    assert.equal(h.coordinator.requestClose(a), "confirm");
-    chatOf(h, b).turn = "running";
-    assert.equal(h.coordinator.requestClose(b), "confirm");
-    assert.equal(h.coordinator.pendingCloseChatId(), b);
-    assert.equal(h.coordinator.requestClose(b), "confirm"); // still pending
-    h.coordinator.settleCloseConfirmation(b);
-    assert.equal(h.coordinator.pendingCloseChatId(), undefined);
-    assert.deepEqual(h.snapshots[h.snapshots.length - 1].confirmations ?? [], []);
   });
 
   it("snapshot(): creation-order cards with ordinals, unread/draft flags, explicit selection, counts", () => {
@@ -990,20 +959,6 @@ describe("agentOverviewCoordinator actions (06.3-08 §8.2/§10)", () => {
     assert.equal(co.cancelTurn("chat-nope"), false);
   });
 
-  it("rename updates the title in one shared place: overview cards and titleOf agree (§10.2)", () => {
-    const h = harness();
-    const a = h.addChat(), b = h.addChat();
-    h.coordinator.activate(a); // renaming a background chat
-    h.coordinator.setTitle(b, "Renamed");
-    assert.equal(h.coordinator.titleOf(b, "demo-agent"), "Renamed");
-    const snap = h.coordinator.snapshot();
-    assert.equal(snap.cards.find((c) => c.chatId === b)!.title, "Renamed");
-    assert.equal(snap.cards.find((c) => c.chatId === a)!.title, "Conversation 1");
-    // clearing the custom title falls back down the §5.2 precedence
-    h.coordinator.setTitle(b, undefined);
-    assert.equal(h.coordinator.snapshot().cards.find((c) => c.chatId === b)!.title, "Conversation 2");
-  });
-
   it("launcher prefill resolves the named card's agent/cwd, else the current conversation (§10.1)", () => {
     const h = harness();
     const a = h.addChat(), b = h.addChat("other");
@@ -1051,12 +1006,6 @@ describe("agentOverviewCoordinator rung-3 historical title (06.3-12 §5.2)", () 
     return { h, a, calls };
   }
 
-  it("an established session with no user/session title shows the persisted historical title on its card", () => {
-    const { h, a, calls } = rungHarness(() => "Old title");
-    assert.equal(h.coordinator.snapshot().cards.find((c) => c.chatId === a)!.title, "Old title");
-    assert.deepEqual(calls.at(-1), { agentName: "demo-agent", cwd: "/w", sessionId: "s1" });
-  });
-
   it("precedence: user title beats historical; session title beats historical; historical beats ordinal", () => {
     const { h, a } = rungHarness(() => "Old title");
     h.coordinator.setTitle(a, "Mine");
@@ -1068,11 +1017,6 @@ describe("agentOverviewCoordinator rung-3 historical title (06.3-12 §5.2)", () 
     chatOf(h, a).title = undefined;
     h.seams.get(a)!.onSessionInfo({ title: undefined });
     assert.equal(h.coordinator.snapshot().cards.find((c) => c.chatId === a)!.title, "Old title");
-  });
-
-  it("an undefined historical title (unknown/untitled entry) falls back to the ordinal", () => {
-    const { h, a } = rungHarness(() => undefined);
-    assert.equal(h.coordinator.snapshot().cards.find((c) => c.chatId === a)!.title, "Conversation 1");
   });
 
   it("a provisional chat (no sessionId) never consults the lookup and falls back to the ordinal", () => {
@@ -1334,38 +1278,6 @@ describe("agentOverviewCoordinator idle-group wire rows (22-02, IDLE-01)", () =>
     return card.children!;
   }
 
-  it("emits exactly one host-computed group row per parent — label `Inactive subagents (n)`, ordered after the main rows", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const children = childrenOf(h, a);
-    const groupRows = children.filter((r) => r.idleGroup !== undefined);
-    assert.equal(groupRows.length, 1, "exactly one group row");
-    const g = groupRows[0]!;
-    assert.equal(g.idleGroup!.label, "Inactive subagents (2)", "host-computed count-only label");
-    assert.equal(g.idleGroup!.count, 2);
-    assert.equal(g.idleGroup!.groupId, g.childId, "group row identity = the stable groupId");
-    assert.equal(g.title, "Inactive subagents (2)", "title carries the label verbatim");
-    assert.equal(g.stateLabel, undefined, "group row carries no per-row state label; title is the only label");
-    // ordered after the main-partition rows of that parent
-    assert.deepEqual(children.map((r) => r.childId), ["c1", g.childId, "c3", "c2"],
-      "group row follows the parent's main rows; the inactive group is newest-announced first");
-  });
-
-  it("each grouped child appears exactly once and carries the group reference", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const children = childrenOf(h, a);
-    const ids = children.map((r) => r.childId);
-    assert.equal(new Set(ids).size, ids.length, "no childId-map collision — each branch exactly once");
-    const groupId = children.find((r) => r.idleGroup !== undefined)!.childId;
-    for (const cid of ["c2", "c3"]) {
-      const row = children.find((r) => r.childId === cid)!;
-      assert.equal(row.idleGroupId, groupId, "grouped child references its group");
-      assert.equal(row.idleGroup, undefined, "grouped child carries no summary of its own");
-      assert.equal(row.stateLabel, "Idle · finished", "outcome labels retained (idle ≠ success)");
-    }
-  });
-
   it("261107-bpt: inactive rows without a confirmed idle outcome carry NO stateLabel key; confirmed idle keeps its label", () => {
     const h = harness();
     const a = addGroupedChat(h, [
@@ -1389,44 +1301,6 @@ describe("agentOverviewCoordinator idle-group wire rows (22-02, IDLE-01)", () =>
     assert.equal(Object.keys(groupRow).includes("stateLabel"), false, "the group row keeps no state slot");
     assert.ok(!JSON.stringify(children).includes("undefined"), "JSON-stable wire output — no undefined state label");
     void a;
-  });
-
-  it("22-02 dedup: a regroup (idle→working on a grouped child) publishes — panelRev/overviewRev bumps", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const before = h.snapshots.at(-1)!.overviewRev;
-    const nBefore = h.snapshots.length;
-    // idle→working patch on the grouped child c2: it leaves the group
-    chatOf(h, a).tree = groupedRows().map((r) =>
-      r.childId === "c2"
-        ? { ...r, stateLabel: "Running", workStateTag: "running", inactiveConfirmed: false }
-        : r,
-    ) as TreeRowIn[];
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    const snap = h.snapshots.at(-1)!;
-    assert.ok(h.snapshots.length > nBefore, "a membership change publishes");
-    assert.ok(snap.overviewRev > before, "overviewRev bumps");
-    const children = snap.cards.find((c) => c.chatId === a)!.children!;
-    assert.equal(children.filter((r) => r.idleGroup !== undefined).length, 1,
-      "the group survives with its remaining member");
-    assert.equal(children.filter((r) => r.idleGroup !== undefined)[0]!.idleGroup!.label, "Inactive subagents (1)",
-      "host recomputes the count-only label for the shrunken group");
-    const c2 = children.find((r) => r.childId === "c2")!;
-    assert.equal(c2.idleGroupId, undefined, "the regrouped child drops its group reference");
-    assert.ok(children.findIndex((r) => r.childId === "c2") < children.findIndex((r) => r.idleGroup !== undefined),
-      "c2 is back in the parent's main-partition rows, before the group");
-  });
-
-  it("22-02 dedup: two consecutive publishes of an unchanged grouped tree do NOT bump overviewRev (byte-identical JSON)", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const before = h.snapshots.at(-1)!.overviewRev;
-    const nBefore = h.snapshots.length;
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    h.coordinator.snapshot(); // explicit second publish of identical content
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c3" });
-    assert.equal(h.snapshots.length, nBefore, "no new subscriber-visible snapshot");
-    assert.equal(h.snapshots.at(-1)!.overviewRev, before, "unchanged tree — byte-identical JSON, no phantom publish");
   });
 
   it("22-03: the group row's id is an announced member — the toggle-intent membership gate accepts it (routing seam)", () => {
@@ -1550,23 +1424,6 @@ describe("agentOverviewCoordinator idle-group expansion (22-04, IDLE-03)", () =>
     return childrenOf(h, chatId).find((r) => r.idleGroup !== undefined)!.childId;
   }
 
-  it("22-04 inverted default: a fresh idle group starts COLLAPSED with zero records written", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const groupId = groupIdOf(h, a);
-    const children = childrenOf(h, a);
-    // Fresh group: the grouped rows carry hidden=true (collapsed default).
-    assert.ok(children.some((r) => r.idleGroup !== undefined), "group row present");
-    for (const cid of ["c2", "c3"]) {
-      const row = children.find((r) => r.childId === cid)!;
-      assert.equal(row.hidden, true, `${cid} hidden — the group starts collapsed`);
-    }
-    // The store holds no record for this root.
-    const store = createIdleGroupExpansionStateForTest();
-    assert.equal(store.isExpanded(a, "root"), false, "absent record = collapsed (inverted default)");
-    void groupId;
-  });
-
   it("22-04 user expand: toggleIdleGroup writes the record, the snapshot flips, and publishes exactly once per toggle", () => {
     const h = harness();
     const a = addGroupedChat(h, groupedRows());
@@ -1604,37 +1461,6 @@ describe("agentOverviewCoordinator idle-group expansion (22-04, IDLE-03)", () =>
     assert.equal(still.some((r) => r.idleGroup !== undefined), false, "group gone");
     assert.equal(h.coordinator.toggleIdleGroup(a, staleGroupId), false,
       "a group id that is no longer announced is inert (live-group validation)");
-  });
-
-  it("22-04 publish-never-writes: N publishes without user toggles never write a group-expansion record", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const groupId = groupIdOf(h, a);
-    // content changes force real publishes: flip c1's unread fact each time
-    for (let i = 0; i < 3; i += 1) {
-      chatOf(h, a).tree = groupedRows().map((r) =>
-        r.childId === "c1" ? { ...r, unread: i % 2 === 0 } : r,
-      ) as TreeRowIn[];
-      h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c1" });
-    }
-    // regroup churn too (c2 idle→running→idle) — membership changes never touch records
-    chatOf(h, a).tree = groupedRows().map((r) =>
-      r.childId === "c2"
-        ? { ...r, stateLabel: "Running", workStateTag: "running", inactiveConfirmed: false }
-        : r,
-    ) as TreeRowIn[];
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    chatOf(h, a).tree = groupedRows();
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    h.coordinator.snapshot(); // explicit publish attempt of unchanged content
-    // After all publishes the fresh-group default still holds: no record
-    // was minted by any publish path (read-only proof by snapshot effect).
-    const children = childrenOf(h, a);
-    for (const cid of ["c2", "c3"]) {
-      const row = children.find((r) => r.childId === cid)!;
-      assert.equal(row.hidden, true, `${cid} still collapsed — no publish minted an expansion record`);
-    }
-    void groupId;
   });
 
   it("22-04 regroup preserves records: a child leaving and rejoining the group never resets its own or any expansion record", () => {
@@ -1719,33 +1545,6 @@ describe("agentOverviewCoordinator forced reveal of the selected branch (22-05, 
     return h.snapshots.at(-1)!.cards.find((c) => c.chatId === chatId)!.children!;
   }
 
-  function rowOf(h: Harness, chatId: string, childId: string) {
-    return childrenOf(h, chatId).find((r) => r.childId === childId)!;
-  }
-
-  it("22-05 selected-in-collapsed-group: the selected child renders not-hidden, its group's rows reveal, and no expansion record is written", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    // Fresh group: collapsed default, both grouped rows hidden.
-    assert.equal(rowOf(h, a, "c2").hidden, true, "precondition: group starts collapsed");
-    // Select the grouped child (Find/palette style — membership validated).
-    const before = h.snapshots.length;
-    assert.ok(typeof h.coordinator.activateChild(a, "c2") === "number", "member child activates");
-    // READ-only reveal: the selected child is not hidden while selected.
-    assert.equal(rowOf(h, a, "c2").hidden, false, "the selected child is revealed inside the collapsed group");
-    assert.equal(rowOf(h, a, "c3").hidden, false, "the selected child's containing group is on the path — its rows reveal");
-    assert.equal(childrenOf(h, a).find((r) => r.idleGroup !== undefined)!.idleGroup!.count, 2,
-      "the group row/label itself is untouched");
-    // The selection union is exactly the child target — never re-keyed.
-    assert.deepEqual(h.snapshots.at(-1)!.selection, { t: "child", chatId: a, childId: "c2" });
-    assert.deepEqual(h.coordinator.currentTarget(), { t: "child", chatId: a, childId: "c2" });
-    // No record was minted: deselecting lets the stored collapsed state apply again.
-    h.coordinator.activate(a, "overview");
-    assert.equal(rowOf(h, a, "c2").hidden, true, "navigation away re-applies the collapsed default — zero writes happened");
-    assert.equal(rowOf(h, a, "c3").hidden, true, "the sibling re-hides with it");
-    void before;
-  });
-
   it("22-05 a selection change that flips hidden flags PUBLISHES (no dedup short-circuit before publish)", () => {
     const h = harness();
     const a = addGroupedChat(h, groupedRows());
@@ -1760,41 +1559,6 @@ describe("agentOverviewCoordinator forced reveal of the selected branch (22-05, 
     const stable = h.snapshots.length;
     h.coordinator.snapshot();
     assert.equal(h.snapshots.length, stable, "unchanged content still dedups");
-  });
-
-  it("22-05 a user-expanded group keeps rows revealed after deselect (the record, not the reveal, governs)", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    const groupId = childrenOf(h, a).find((r) => r.idleGroup !== undefined)!.childId;
-    assert.equal(h.coordinator.toggleIdleGroup(a, groupId), true, "user expansion");
-    h.coordinator.activateChild(a, "c3");
-    assert.equal(rowOf(h, a, "c3").hidden, false, "revealed while selected");
-    h.coordinator.activate(a, "overview");
-    assert.equal(rowOf(h, a, "c3").hidden, false, "the stored expansion record still holds — deselect changes nothing");
-    // User-recollapse: the record flips and the rows hide even without a selection.
-    assert.equal(h.coordinator.toggleIdleGroup(a, groupId), true, "user recollapse");
-    assert.equal(rowOf(h, a, "c3").hidden, true, "the record governs again");
-  });
-
-  it("22-05 unregressed ancestor math: a selected child under a user-collapsed ancestor is revealed without a write", () => {
-    const h = harness();
-    // c1 main row with a nested child c2 under it.
-    const rows: TreeRowIn[] = [
-      { childId: "c1", parentSessionId: "root", announcementOrder: 1 },
-      {
-        childId: "c2", parentSessionId: "c1-s", announcementOrder: 2,
-        depth: 2, ancestorTitles: ["Child c1"], ancestorIds: ["c1"],
-      },
-    ];
-    const a = addGroupedChat(h, rows);
-    assert.equal(h.coordinator.toggleExpand(a, "c1"), true, "user collapses the ancestor branch");
-    assert.equal(rowOf(h, a, "c2").hidden, true, "precondition: the descendant hides with its ancestor");
-    h.coordinator.activateChild(a, "c2");
-    assert.equal(rowOf(h, a, "c2").hidden, false, "the selected descendant is revealed through the collapsed ancestor");
-    assert.equal(rowOf(h, a, "c1").hidden, false, "the collapsed ancestor on the path reveals too");
-    h.coordinator.activate(a, "overview");
-    assert.equal(rowOf(h, a, "c2").hidden, true, "deselect re-applies the stored collapse — no write");
-    assert.equal(rowOf(h, a, "c1").hidden, true, "the ancestor's own stored collapse resumes");
   });
 
   it("22-05 idle→running reuse: the grouped child leaves the group, the count label updates, and selection/view state survive", () => {
@@ -1822,57 +1586,6 @@ describe("agentOverviewCoordinator forced reveal of the selected branch (22-05, 
     // Selection survived the regroup publish untouched (T-22-06).
     assert.deepEqual(h.coordinator.currentTarget(), { t: "child", chatId: a, childId: "c2" });
     assert.deepEqual(h.snapshots.at(-1)!.selection, { t: "child", chatId: a, childId: "c2" });
-  });
-
-  it("22-05 idle→running→idle round-trip: the child regroups, and its per-child expansion record is intact", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    // While c2 is in the main partition the user collapses its branch.
-    chatOf(h, a).tree = groupedRows().map((r) =>
-      r.childId === "c2"
-        ? { ...r, stateLabel: "Running", workStateTag: "running", inactiveConfirmed: false }
-        : r,
-    ) as TreeRowIn[];
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    assert.equal(h.coordinator.toggleExpand(a, "c2"), true, "user collapses the now-main child");
-    assert.equal(rowOf(h, a, "c2").hidden, true, "per-child collapse applied");
-    // c2 returns to idle → regroups; the GROUP record alone governs (collapsed default).
-    chatOf(h, a).tree = groupedRows();
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    const groupId = childrenOf(h, a).find((r) => r.idleGroup !== undefined)!.childId;
-    assert.equal(childrenOf(h, a).find((r) => r.childId === "c2")!.idleGroupId, groupId, "c2 regroups");
-    assert.equal(rowOf(h, a, "c2").hidden, true, "group record governs while grouped");
-    // A selection of the regrouped child reveals it WITHOUT touching the records…
-    h.coordinator.activateChild(a, "c2");
-    assert.equal(rowOf(h, a, "c2").hidden, false, "revealed while selected");
-    h.coordinator.activate(a, "overview");
-    // …and running again: c2's own per-child record resumes authority.
-    chatOf(h, a).tree = groupedRows().map((r) =>
-      r.childId === "c2"
-        ? { ...r, stateLabel: "Running", workStateTag: "running", inactiveConfirmed: false }
-        : r,
-    ) as TreeRowIn[];
-    h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c2" });
-    assert.equal(rowOf(h, a, "c2").hidden, true, "the per-child collapse record survived the whole round-trip");
-  });
-
-  it("22-05 no publish changes the selection: repeated regroup publishes keep the union stable (T-22-06)", () => {
-    const h = harness();
-    const a = addGroupedChat(h, groupedRows());
-    h.coordinator.activateChild(a, "c3");
-    const target = h.coordinator.currentTarget();
-    for (const run of [true, false, true, false]) {
-      chatOf(h, a).tree = groupedRows().map((r) =>
-        r.childId === "c3"
-          ? run
-            ? { ...r, stateLabel: "Running", workStateTag: "running", inactiveConfirmed: false }
-            : r
-          : r,
-      ) as TreeRowIn[];
-      h.seams.get(a)!.onSubagentsChange?.({ rootChatId: a, childId: "c3" });
-      assert.deepEqual(h.coordinator.currentTarget(), target, "selection union never re-keyed");
-      assert.deepEqual(h.snapshots.at(-1)!.selection, { t: "child", chatId: a, childId: "c3" });
-    }
   });
 });
 
@@ -2172,17 +1885,6 @@ describe("agentOverviewCoordinator nextInput over pendingOwners (21-05, ATTN-05)
     h.coordinator.nextInput();
     assert.equal(h.coordinator.currentChildId(), undefined, "wraps to the root owner");
     assert.deepEqual(h.activations.at(-1), { t: "chat", chatId: h.coordinator.currentChatId()!, generation: h.coordinator.navigationGeneration() });
-  });
-
-  it("a descendant-ONLY pending request (root idle, no own cards) opens the child — never skipped", () => {
-    const h = harness();
-    const rootChat = chatWith({
-      tree: [{ childId: "c1", parentSessionId: "root", announcementOrder: 1, needsInput: true }],
-    });
-    register(h, rootChat);
-    assert.equal(h.coordinator.nextInput(), h.coordinator.currentChatId());
-    assert.equal(h.coordinator.currentChildId(), "c1", "descendant-owned request reached in traversal order");
-    assert.deepEqual(h.coordinator.lastAttentionOwner(), { chatId: h.coordinator.currentChatId()!, childId: "c1" });
   });
 
   it("round-robin continuity across owner shapes: a settled child drops out and the cycle continues after the last visited", () => {

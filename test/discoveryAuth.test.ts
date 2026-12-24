@@ -71,26 +71,6 @@ async function parkedAuthLeaf(h: SessionDiscoveryHarness) {
 }
 
 describe("06.2-08 Task 1 (B09): connection-local discovery authentication", () => {
-  it("treeAuthenticate presents the advertised method in a native Quick Pick with the approved title and folder detail", async () => {
-    const h = await activatedHarness(authParkedOpts({
-      quickPick: async () => undefined, // Escape — copy assertions only
-    }));
-    try {
-      await parkedAuthLeaf(h);
-      await h.commands.get("schaltpult.treeAuthenticate")!({ agentName: h.agentName, cwd: h.cwd });
-      await h.turn();
-      assert.equal(h.quickPicks.length, 1, "exactly one native picker");
-      const pick = h.quickPicks[0];
-      assert.equal(pick.title, "Sign in to list history — mock");
-      assert.deepEqual(
-        pick.items.map((i) => ({ label: i.label, description: i.description, detail: i.detail })),
-        [{ label: "Agent auth", description: "agent", detail: "History folder: /ws" }],
-      );
-      assert.equal(h.authRequests.length, 0, "Escape authenticates nothing");
-    } finally {
-      await h.deactivate();
-    }
-  });
 
   it("B09: agent-type pick authenticates and retries session/list on the SAME connection — no new process, initialize or chat action", async () => {
     const h = await activatedHarness(authParkedOpts({

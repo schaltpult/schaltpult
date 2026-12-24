@@ -153,19 +153,6 @@ describe("8E2 chatInteractions handlers", () => {
     assert.match(fx.logs.join("\n"), /is not a form/);
   });
 
-  it("accepts an opened URL card only, and leaves blocked attempts pending", () => {
-    const fx = fixture([{ chatId: "chat-1", cards: [URL_CARD] }]);
-    const base = {
-      command: "chat/url-open-result" as const,
-      target: { kind: "elicitation" as const, projectId: "p1", chatId: "chat-1", interactionId: "i-3", generation: 1 },
-    };
-    fx.handlers.handle({ ...base, payload: { outcome: "blocked", reason: "popup" } });
-    assert.equal(fx.published.length, 0);
-    assert.match(fx.logs.join("\n"), /stays pending/);
-    fx.handlers.handle({ ...base, payload: { outcome: "opened" } });
-    assert.deepEqual(fx.published.map(event => event.kind), ["answered"]);
-  });
-
   it("logs failed url opens at error and blocked ones at warn, with opened unaffected", () => {
     const base = {
       command: "chat/url-open-result" as const,

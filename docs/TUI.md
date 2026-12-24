@@ -10,6 +10,8 @@ This document specifies the terminal client and its observable behaviour. The
 server's side (projects, chats, consent, receipts, history, reset) is specified
 in `docs/WEBAPP.md`. The user guide is on the website
 (`website/src/content/docs/guides/tui.mdx`).
+The server↔client wire contract shared with the web app is specified in
+`docs/WIRE-PROTOCOL.md`.
 
 **Run it sandboxed.** The server that the client starts spawns real agent
 processes under your user account and credentials. Run the client, the server
@@ -96,7 +98,8 @@ saves it as a project and opens it; a refused path is asked again, and `Esc`
 returns to the project you came from. "Another directory…" leads back to the start page, from
 where `Esc` returns to the project. Chats keep running. One client shows one project at a time. Coming back to a
 project shows the chat and the drafts you left there, as long as the client and
-the server run. A draft that the server no longer has is among the unsent texts.
+the server run. A draft that the server no longer has is among the unsent texts,
+or comes back when you open its session again (see "Unsent text").
 
 The client starts in the project and chat of the last time on the same server
 (kept in `tui-view.json`). If the current directory is itself a saved project of
@@ -179,6 +182,7 @@ the chat, send a message, or go away again and miss something new.
 | `Ctrl+V` | Attach the image in the clipboard |
 | `/`, `@` | Complete an agent command, a project file |
 | `Shift+Up`, `Shift+Down` | Go to your message before or after, or to "New since you left" |
+| `Alt+J` | List your messages in this chat; `Enter` goes to one |
 | `Ctrl+R` | Search what you sent before, in any chat of the project |
 | `Alt+E` | Write the message in your editor |
 | `Up` | In an empty message box: earlier messages |
@@ -249,14 +253,34 @@ own selection on `Shift`+drag.
   consent, as in the web app. `Esc` declines.
 - **Send.** The text stays in the box until the server has accepted it. While
   the agent works, `Enter` queues; the menu lists and removes queued messages.
+- **Send later.** The menu entry asks when: `20m`, `2h`, `18:30` or
+  `tomorrow 8:00`. The message then waits under "Queued messages", where you can
+  send it now, change its time or text, or cancel it. The server must keep
+  running and the chat must stay open: a server that this client started ends
+  with it. The rules are the web app's, see `docs/WEBAPP.md` (**Send later**).
+  A text of several lines is changed in your editor.
 - **Write in your editor.** `Alt+E` opens the text of the message box in the
   editor, through a private temporary file that is removed afterwards. Closing
   the editor puts the text back into the box; nothing is sent.
+- **After a finished turn** one line gives its time and tool calls. See `docs/WEBAPP.md` (**The line after a finished turn**).
 - **Earlier messages.** `Ctrl+R` searches what was sent in this project from any
   client. `Enter` puts one into the box without sending it. See
-  `docs/WEBAPP.md` (**Search earlier messages**) for what is saved; "Saving sent
+  `docs/WEBAPP.md` (**Search earlier messages**) for what is saved; "Saving
   messages" in the menu turns it off and removes the saved ones.
+- **Saved prompts** in the menu keeps texts under a name on the server, for every
+  project and client. Choosing one adds it to the message.
+- **Always allow…** below the answers of a permission request shows in full what
+  a rule would cover, then saves it and allows the request. **Always allowed** in
+  the menu lists the project's rules and removes them. The rules are those of
+  `docs/WEBAPP.md` (**Always-allow rules**).
+- **Quote in message** in the menu lists the answers and their paragraphs, and
+  adds the chosen one as a quote.
+- **Context window.** A line above the message box says when it is nearly full;
+  the menu then offers a new chat and the agent's own command to shorten it.
 - **Pin** keeps a chat at the top of the list, in every client.
+- **Mark this chat as unread** keeps a chat marked until it is opened again.
+- **Waiting chats** are counted in the title of the terminal, as in
+  `(2) Schaltpult`.
 - **Attach.** By path (relative to the project, absolute, or with `~`) or from
   the clipboard, where the agent takes files. The limits are the server's:
   8 MiB for an image, 2 MiB for another file, 20 MiB in all. On a local
@@ -268,7 +292,9 @@ own selection on `Shift`+drag.
   A file is not attached when you leave the chat before it is read.
 - **Review changes.** The menu lists every file the chat's tools reported as
   changed, with counts; `Enter` shows all edits of one, `n` and `p` go to the
-  next and previous file. See `docs/WEBAPP.md` (**Review changes**) for what is
+  next and previous file. `Up` and `Down` choose a line, `Shift` with them
+  several, and `Enter` comments on them; the list of files then offers to put
+  all comments into the message. See `docs/WEBAPP.md` (**Review changes**) for what is
   included.
 - **Copy.** Click `copy` beside a speaker, or beside the input or output of an
   open tool. "Copy from this chat" in the menu lists answers, their code blocks,
@@ -303,8 +329,14 @@ Drafts are kept per chat while the client runs. The draft of a chat that is
 stopped, and all drafts at the end of the client, are saved in
 `tui-unsent.json` in the state root (mode `0600`, the newest 50 texts). The menu
 entry "Unsent texts" puts one back, copies or discards it. Several clients can
-use the file at the same time. After a crash or `SIGKILL` the drafts of that
-moment are lost.
+use the file at the same time.
+
+The server also saves drafts and queued messages of open chats (see
+`docs/WEBAPP.md`, **Unsent messages over a restart**). They come back when you
+open the session again: the draft in the message box, the queue paused. So this
+client keeps no copy of a draft that its own server saves, and removes its copy
+of a text that comes back into the message box. "Saving messages…" in the menu
+turns the server's saving off; then all drafts go to `tui-unsent.json` as before.
 
 ## Subagents
 
@@ -392,6 +424,7 @@ chat state, submission and formatting are shared with the web app in
 | `test/tuiChat.test.ts` | Writing, questions, options, stop, failures |
 | `test/tuiMenu.test.ts` | Menu, mouse, subagents, sessions, forks, files, unsent text |
 | `test/tuiComforts.test.ts` | Jumping, editor, earlier messages, pins, Markdown, new text, notifications, last place |
+| `test/tuiMessageComforts.test.ts` | Saved prompts, quotes, comments on changes, unread mark, what came while away |
 | `test/tuiClipboard.test.ts` | The clipboard image over OSC 5522: support, chunks, stalled packets, refusals |
 | `test/tuiProcess.test.ts` | Real process: exit paths, own and joined server, reset |
 | `test/tuiSanitize.test.ts`, `test/tuiOptions.test.ts`, `test/tuiSettings.test.ts`, `test/tuiShared.test.ts` | Text cleaning, options, shared modules |

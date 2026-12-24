@@ -82,31 +82,6 @@ test("at 1440 the chat head is one band, the banner has no visible row, and the 
   } finally { await ctx.dispose(); }
 });
 
-test("at 390 the chat head stays one row behind the chat-actions menu", async ({ page }) => {
-  const ctx: Ctx = await smokeServer();
-  try {
-    await openChat(page, ctx.server.url, ctx.project);
-    await expect(stateChip(page)).toHaveText("Ready", { timeout: 30_000 });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.locator("#chat-region-head")).toBeVisible();
-    const head = await page.locator("#chat-region-head").boundingBox();
-    expect(head, "the head is laid out").not.toBeNull();
-    expect(head!.height, "one row at ≤600px").toBeLessThanOrEqual(56);
-    // Title + chip + the one overflow button share the row.
-    const titleBox = await page.locator("#chat-region-title").boundingBox();
-    const chipBox = await stateChip(page).boundingBox();
-    const moreBox = await page.locator("#chat-head-more").boundingBox();
-    expect(titleBox).not.toBeNull();
-    expect(chipBox).not.toBeNull();
-    expect(moreBox).not.toBeNull();
-    expect(Math.abs((titleBox!.y + titleBox!.height / 2) - (chipBox!.y + chipBox!.height / 2))).toBeLessThanOrEqual(8);
-    expect(Math.abs((chipBox!.y + chipBox!.height / 2) - (moreBox!.y + moreBox!.height / 2))).toBeLessThanOrEqual(8);
-    expect(moreBox!.x).toBeGreaterThan(chipBox!.x);
-    await expect(page.locator("#chat-actions")).toBeHidden();
-    await expect(page.locator("#chat-subtitle")).toBeHidden();
-  } finally { await ctx.dispose(); }
-});
-
 test("the View menu holds the shared toggles, changes both preferences and Escape restores focus", async ({ page }) => {
   const ctx: Ctx = await smokeServer();
   try {

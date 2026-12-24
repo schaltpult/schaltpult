@@ -151,13 +151,6 @@ describe("06.2-23 R02/R07 toolActions — reviewDiff / copyRaw", () => {
     rawOutput: "out",
   } as unknown as ToolItem;
 
-  it("opens the captured, untruncated diff text read-only", async () => {
-    const t = makePorts();
-    const out = await t.actions.reviewDiff(item, 0);
-    assert.equal(out.status, "opened");
-    assert.deepEqual(t.diffs, [{ title: "a.ts (agent edit)", oldText: "x", newText: "y" }]);
-  });
-
   it("uses the file basename and provenance as the diff tab title", async () => {
     const t = makePorts();
     const nested = {

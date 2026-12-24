@@ -1,5 +1,7 @@
 # Schaltpult
 
+[![One chat, three screens: started in the browser, approved on the phone and finished in the terminal](https://schaltpult.github.io/marketplace/tour-poster.png)](https://schaltpult.github.io/marketplace/tour-demo.webm)
+
 Agent Client Protocol client — run AI coding agents as Schaltpult chat
 sessions, either inside VS Code (webview views or a chat editor tab) or in a
 local browser (standalone web app). Both surfaces share the chat, connection
@@ -189,6 +191,8 @@ it and run `node server/main.js`; no build step is needed.
   composer above any text already typed. Files changed since then stay as they
   are, attachments are not carried over, and a waiting queue stays paused. A
   rewind the agent makes on its own is applied too.
+- **Add to chat.** In VS Code, the context menus of the editor and the explorer and
+  the light bulb at a problem add a selection, files or problems to the message.
 - **Background tasks.** On ACP v2, a `N background tasks` indicator opens a list
   of work the agent reports running outside the turn: tool calls, terminals
   and subagents, with name and status. Selecting a row opens its timeline row,

@@ -10,7 +10,16 @@ export const AUTO_APPROVAL_COPY: Record<AutoApprovalSource, string> = {
   "setting-global": "Auto-approval enabled by Settings (global)",
   "setting-project": "Auto-approval enabled by Settings (this project)",
   chat: "Auto-approval enabled for this conversation",
+  rule: "Allowed by your rule",
 };
+
+/** Why nobody was asked; empty for a value this client does not know. */
+export function autoApprovalText(card: Pick<SettledPermissionCard, "autoApprovalSource" | "autoApprovalRule">): string {
+  const source = card.autoApprovalSource;
+  if (source === undefined || !Object.hasOwn(AUTO_APPROVAL_COPY, source)) return "";
+  const rule = source === "rule" ? card.autoApprovalRule : undefined;
+  return `${AUTO_APPROVAL_COPY[source]}${rule === undefined ? "" : `: ${rule}`}`;
+}
 
 export type PermissionReceipt = { outcome: "allowed" | "rejected" | "cancelled"; text: string };
 

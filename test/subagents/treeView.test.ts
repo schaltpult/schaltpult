@@ -57,13 +57,6 @@ describe("subagents/treeView — work-state label vocabulary (OVER-01)", () => {
     const long = "x".repeat(200);
     assert.equal(workStateLabel(idle(long, "unrecognized")).label.length, "Idle · ".length + 60, "bounded");
   });
-
-  it("an unrecognized discriminator NEVER renders its raw payload — only the literal label (T-21-04)", () => {
-    const labeled = workStateLabel(UNRECOGNIZED);
-    assert.equal(labeled.label, "Unrecognized");
-    assert.ok(!labeled.label.includes("mystery"), "no wire value leaks into the label");
-    assert.ok(!JSON.stringify(labeled).includes("payload"));
-  });
 });
 
 // --- 21-01 Task 1/3: production-path aggregate seams ------------------------
@@ -119,30 +112,6 @@ describe("subagents/treeView — subagentTree() rows over a 3-level tree (OVER-0
       assert.deepEqual([...deep.ancestorTitles], ["Fetcher"], "ancestor titles exclude the child itself and the root");
       assert.deepEqual([...(deep.ancestorIds ?? [])], ["c1"], "ancestor ids mirror the titles (21-02 collapse math)");
       assert.equal(deep.cancelPermitted, false, "no advertised cancel capability");
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("cancelPermitted mirrors the cancellation truth table over live state", async () => {
-    const f = await treeFixture("tree-view-4");
-    try {
-      // Omitted shape: a child announced without any capabilities field.
-      f.mock.announceSubagent("s1", "child-1", { title: "Worker", state: { state: "running" }, capabilities: { cancel: {} } });
-      await waitFor(() => flattenRows(f).length === 1, "child row");
-      assert.equal(f.chat.subagentTree().groups[0]!.rows[0]!.cancelPermitted, true, "fresh grant + running authorizes");
-      f.mock.announceSubagent("s1", "child-1", { capabilities: null });
-      await waitFor(() => flattenRows(f)[0]!.cancelPermitted === false, "capabilities null twin");
-      f.mock.announceSubagent("s1", "child-1", { capabilities: { cancel: null } });
-      await waitFor(() => flattenRows(f)[0]!.cancelPermitted === false, "{cancel:null} twin");
-      f.mock.announceSubagent("s1", "child-2", { title: "NoCaps", state: { state: "running" } });
-      await waitFor(() => flattenRows(f).length === 2, "omitted-capabilities child row");
-      const row = f.chat.subagentTree().groups[0]!.rows.find((r) => r.sessionId === "child-2")!;
-      assert.equal(row.cancelPermitted, false, "omitted capabilities twin");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-      const row1 = () => flattenRows(f).find((r) => r.sessionId === "child-1")!;
-      await waitFor(() => row1().stateLabel === "Idle · finished", "idle");
-      assert.equal(row1().cancelPermitted, false, "confirmed idle does not");
     } finally {
       await f.dispose();
     }

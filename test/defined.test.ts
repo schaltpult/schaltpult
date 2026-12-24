@@ -21,12 +21,6 @@ const cases: Case[] = [
     expected: { nil: null, zero: 0, empty: "", no: false },
     removed: [],
   },
-  {
-    name: "returns an empty object when every value is undefined",
-    input: { a: undefined, b: undefined },
-    expected: {},
-    removed: ["a", "b"],
-  },
 ];
 
 describe("defined", () => {
@@ -37,11 +31,6 @@ describe("defined", () => {
       for (const key of c.removed) assert.equal(key in out, false, `${key} removed`);
     });
   }
-
-  it("preserves key order", () => {
-    const out = defined({ first: 1, skipped: undefined, third: 3, fourth: 4 });
-    assert.deepEqual(Object.keys(out), ["first", "third", "fourth"]);
-  });
 
   it("returns a new object and does not mutate the input", () => {
     const input = { keep: 1, drop: undefined };

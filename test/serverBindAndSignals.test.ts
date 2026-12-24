@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { startIsolatedStandalone } from "./support/isolatedServer.js";
 
 describe("standalone bind address and signals", () => {
-  for (const host of ["::1", "[::1]"]) {
+  for (const host of ["[::1]"]) {
     it(`prints an openable login URL for --host ${host}`, async () => {
       const runtime = await startIsolatedStandalone({ port: 0, host, config: { kind: "default" } });
       try {

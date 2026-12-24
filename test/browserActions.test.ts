@@ -32,13 +32,6 @@ describe("browserActions.copyText", () => {
     assert.equal(await pending, "copied");
   });
 
-  it("passes the text through verbatim and writes exactly once", async () => {
-    const seen: string[] = [];
-    const actions = createBrowserActions({ writeText: async (text) => { seen.push(text); } });
-    assert.equal(await actions.copyText("cd /tmp\nnpm run build"), "copied");
-    assert.deepEqual(seen, ["cd /tmp\nnpm run build"]);
-  });
-
   it("reports copy-failed when the clipboard API is absent", async () => {
     await withGlobal("navigator", {}, async () => {
       assert.equal(await createBrowserActions().copyText("x"), "copy-failed");

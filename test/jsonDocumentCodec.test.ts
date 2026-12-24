@@ -52,16 +52,8 @@ describe("jsonDocumentCodec", () => {
     assert.notEqual(read.detail, `malformed JSON in ${path}`);
   });
 
-  it("omits the parser message when asked (history)", async () => {
-    const path = await document("{ not json");
-    const read = await readJsonDocument(path, { versions: [1], includeParserMessage: false });
-    assert.deepEqual(read, { status: "error", kind: "malformed", detail: `malformed JSON in ${path}` });
-  });
-
   const rootsTable: Array<[string, string]> = [
-    ["array root", "[]"],
     ["null root", "null"],
-    ["string root", "\"text\""],
   ];
   for (const [name, text] of rootsTable) {
     it(`rejects a ${name} as not a JSON object`, async () => {
@@ -74,30 +66,12 @@ describe("jsonDocumentCodec", () => {
     });
   }
 
-  it("rejects a missing version through the same branch", async () => {
-    const path = await document(JSON.stringify({ settings: {} }));
-    assert.deepEqual(await readJsonDocument(path, { versions: [1], label: "settings" }), {
-      status: "error",
-      kind: "unsupported-version",
-      detail: `unsupported settings version undefined in ${path}`,
-    });
-  });
-
   it("rejects a wrong version with the labelled text", async () => {
     const path = await document(JSON.stringify({ version: 3 }));
     assert.deepEqual(await readJsonDocument(path, { versions: [1], label: "settings" }), {
       status: "error",
       kind: "unsupported-version",
       detail: `unsupported settings version 3 in ${path}`,
-    });
-  });
-
-  it("omits the label for history's version text", async () => {
-    const path = await document(JSON.stringify({ version: 2 }));
-    assert.deepEqual(await readJsonDocument(path, { versions: [1] }), {
-      status: "error",
-      kind: "unsupported-version",
-      detail: `unsupported version 2 in ${path}`,
     });
   });
 

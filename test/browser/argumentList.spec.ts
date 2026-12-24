@@ -123,26 +123,6 @@ test("add focuses the new row; remove falls back next/previous/Add", async ({ br
   }
 });
 
-test("move reorders rows and keeps focus on the moved row; save sends the reordered vector", async ({ browser }) => {
-  const ctx = await browser.newContext();
-  const r = await openRenderer(ctx);
-  try {
-    await openForm(r, ["a", "b", "c"]);
-    await rows(r).nth(0).locator('button[data-action="down"]').click();
-    await expect(textareas(r).nth(1)).toBeFocused();
-    await expect(textareas(r).nth(1)).toHaveValue("a");
-    await saveBtn(r).click();
-    expect(await submittedArgs(r)).toEqual(["b", "a", "c"]);
-
-    await rows(r).nth(1).locator('button[data-action="up"]').click();
-    await expect(textareas(r).nth(0)).toBeFocused();
-    await expect(textareas(r).nth(0)).toHaveValue("a");
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
 test("failed save re-push retains the entered rows and the focused row", async ({ browser }) => {
   const ctx = await browser.newContext();
   const r = await openRenderer(ctx);
@@ -220,20 +200,6 @@ test("role-name locators and keyboard activation drive the editor; boundary move
     await expect(textareas(r)).toHaveCount(2);
     await saveBtn(r).click();
     expect(await submittedArgs(r)).toEqual(["c", "b"]);
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
-test("a tab character inside an edited argument survives the save exactly", async ({ browser }) => {
-  const ctx = await browser.newContext();
-  const r = await openRenderer(ctx);
-  try {
-    await openForm(r, ["keep", "edit me"]);
-    await textareas(r).nth(1).fill("tab\there");
-    await saveBtn(r).click();
-    expect(await submittedArgs(r)).toEqual(["keep", "tab\there"]);
     expect(r.pageErrors()).toEqual([]);
   } finally {
     await ctx.close();

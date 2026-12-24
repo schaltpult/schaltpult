@@ -37,6 +37,7 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
   const GATED_CONTROL_SELECTOR = [
     "[data-role='composer-btn']",
     "[data-role='composer-attach']",
+    "[data-role='composer-later']",
     "[data-role='interaction-slot'] button",
     "[data-role='interaction-slot'] [role='button']",
     "[data-role='interaction-slot'] input[type='submit']",
@@ -107,7 +108,7 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
   function refreshQueueGating(): void {
     const live = client.connectionIsLive();
     const controls = Array.from(shell.regions.chatMount.querySelectorAll<HTMLElement>(
-      "[data-role='queue-preview'] .queue-remove, [data-role='queue-preview'] .queue-clear, [data-role='queue-preview'] .queue-resume, [data-role='queue-preview'] .queue-discard, [data-role='queue-preview'] .queue-show",
+      "[data-role='queue-preview'] .queue-remove, [data-role='queue-preview'] .queue-clear, [data-role='queue-preview'] .queue-resume, [data-role='queue-preview'] .queue-discard, [data-role='queue-preview'] .queue-action, [data-role='queue-preview'] .queue-show",
     ));
     for (const control of controls) {
       if (live) control.removeAttribute("aria-disabled");

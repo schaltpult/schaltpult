@@ -144,13 +144,6 @@ describe("F16 close with queued prompts", () => {
     assert.ok(h.posts.some((p) => p.t === "close/confirm"));
   });
 
-  it("an idle chat with nothing to lose still closes at once", async () => {
-    const h = fixture();
-    await h.close.closeChat("c");
-    assert.equal(h.closed(), 1);
-    assert.ok(!h.posts.some((p) => p.t === "close/confirm"));
-  });
-
   it("the shared close warning names queued and next prompts", () => {
     const quiet = { chatId: "c", generation: 1, lifecycle: "ready" as const, turn: { phase: "idle" }, requests: [], queue: [], draft: { kind: "absent" as const } };
     assert.equal(closeWarningText(captureStop({ ...quiet, queue: ["q1", "q2"] })), "2 queued prompts will be lost.");

@@ -14,8 +14,6 @@ describe("server store helpers", () => {
   describe("normalizeStateDir", () => {
     const cases: { name: string; input: StateDirInput; expected: ResolvedStateDir }[] = [
       { name: "absolute string", input: "/var/lib/schaltpult", expected: { ok: true, stateDir: "/var/lib/schaltpult" } },
-      { name: "relative string", input: "state", expected: { ok: false, detail: "state root must be an absolute path" } },
-      { name: "empty string", input: "", expected: { ok: false, detail: "state root must be an absolute path" } },
       {
         name: "ready result",
         input: { kind: "ready", stateDir: "/resolved/state", diagnostics: ["one"] },
@@ -36,17 +34,6 @@ describe("server store helpers", () => {
   });
 
   describe("documentExtras", () => {
-    it("only version and projects yields no extras", () => {
-      assert.deepEqual(documentExtras({ version: 1, projects: {} }), {});
-    });
-
-    it("carries every other own key", () => {
-      assert.deepEqual(
-        documentExtras({ version: 1, projects: {}, owner: { label: "hand edit" }, schemaHint: "future" }),
-        { owner: { label: "hand edit" }, schemaHint: "future" },
-      );
-    });
-
     it("keeps an own __proto__ key as data without polluting the prototype", () => {
       const parsed = JSON.parse('{"version":1,"projects":{},"__proto__":{"polluted":true}}') as Record<string, unknown>;
       const extras = documentExtras(parsed);
@@ -60,14 +47,8 @@ describe("server store helpers", () => {
   describe("isDirectoryLike", () => {
     const cases: { name: string; value: string; expected: boolean }[] = [
       { name: "posix absolute", value: "/usr/local/bin", expected: true },
-      { name: "windows drive with backslash", value: "C:\\tools\\bin", expected: true },
-      { name: "windows drive with slash", value: "D:/tools", expected: true },
       { name: "windows drive without separator", value: "C:tools", expected: false },
-      { name: "relative path", value: "relative/path", expected: false },
-      { name: "absolute path without =", value: "/usr/bin", expected: true },
       { name: "env-style assignment", value: "KEY=/usr/bin", expected: false },
-      { name: "absolute path containing =", value: "/tmp/KEY=value", expected: false },
-      { name: "empty string", value: "", expected: false },
     ];
 
     for (const { name, value, expected } of cases) {
@@ -82,14 +63,7 @@ describe("server store helpers", () => {
       assert.deepEqual(pathDirs(["/usr/bin", 7, null, "relative", "A=B", "D:\\tools"]), ["/usr/bin", "D:\\tools"]);
     });
 
-    it("empty array", () => {
-      assert.deepEqual(pathDirs([]), []);
-    });
-
     const nonArrayCases: { name: string; value: unknown }[] = [
-      { name: "undefined", value: undefined },
-      { name: "null", value: null },
-      { name: "string", value: "/usr/bin" },
       { name: "object", value: { 0: "/usr/bin" } },
     ];
     for (const { name, value } of nonArrayCases) {

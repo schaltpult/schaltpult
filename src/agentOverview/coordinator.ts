@@ -330,7 +330,7 @@ export function createOverviewCoordinator(
 
   function permittedActionsOf(entry: ChatRegistryEntry): OverviewPermittedAction[] {
     const turn = entry.chat.state().turn.phase;
-    const actions: OverviewPermittedAction[] = ["rename", "stop-and-close", "new-with-agent"];
+    const actions: OverviewPermittedAction[] = ["rename", "mark-unread", "stop-and-close", "new-with-agent"];
     // A pin is remembered for the session.
     if (entry.chat.state().sessionId !== undefined && deps.pinnedOf !== undefined) actions.push("pin");
     if (turn === "running" || turn === "waiting" || turn === "cancelRequested") {

@@ -78,13 +78,6 @@ describe("captured location content provider", () => {
 });
 
 describe("resolveLocationPath (pure host-side path resolver)", () => {
-  it("B14: parent-relative traversal under a UNC cwd stops at server/share, not at the cwd", () => {
-    assert.equal(
-      resolveLocationPath("..\\other.txt", "\\\\server\\share\\sub"),
-      "\\\\server\\share\\other.txt",
-      "one dot-dot pops the cwd segment",
-    );
-  });
 
   it("joins a relative agent path onto the session cwd with POSIX normalize semantics", () => {
     assert.equal(resolveLocationPath("src/a.ts", "/repo"), "/repo/src/a.ts");

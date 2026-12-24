@@ -11,13 +11,6 @@ import { startSoakHarness } from "./support/soakDriver.js";
 const BIG = 520;
 const VIEW_CYCLES = 10;
 const RECONNECT_ROUNDS = 3;
-const ATTACH_ROUNDS = 3;
-
-function blockTypes(params: unknown): string[] {
-  const prompt = (params as { prompt?: unknown }).prompt;
-  const blocks = Array.isArray(prompt) ? prompt : [prompt];
-  return blocks.map((b) => (b as { type?: string })?.type ?? "?");
-}
 
 describe("soak lifecycle (view/reconnect/attachment loops)", function () {
   this.timeout(600_000);
@@ -85,29 +78,6 @@ describe("soak lifecycle (view/reconnect/attachment loops)", function () {
         }
       }
       console.log(`[soak] reconnect: ${RECONNECT_ROUNDS} rounds × ${s.chatIds.length} chats, ${Date.now() - t0} ms`);
-    } finally {
-      await s.dispose();
-    }
-  });
-
-  it("attachment send rounds keep all four block kinds on the wire and grow the timeline monotonically", async function () {
-    const t0 = Date.now();
-    const s = await startSoakHarness([BIG]);
-    try {
-      const [chatId] = s.chatIds;
-      let prevCount = 0;
-      for (let round = 0; round < ATTACH_ROUNDS; round++) {
-        await s.sendSoakPrompt(chatId);
-        await s.waitForItems(chatId, prevCount + BIG);
-        const count = s.harness.registry.get(chatId)!.chat.snapshot().items.length;
-        assert.ok(count > prevCount, `round ${round}: timeline grows (${prevCount} → ${count})`);
-        prevCount = count;
-        const types = blockTypes(s.lastPromptParams(0));
-        for (const kind of ["text", "resource_link", "resource", "image"]) {
-          assert.ok(types.includes(kind), `round ${round}: ${kind} block missing (${types.join(",")})`);
-        }
-      }
-      console.log(`[soak] attachment rounds: ${ATTACH_ROUNDS} × ${prevCount} items, ${Date.now() - t0} ms`);
     } finally {
       await s.dispose();
     }

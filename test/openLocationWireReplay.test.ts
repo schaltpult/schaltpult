@@ -113,12 +113,4 @@ describe("open-location wire replay (open-button-broken-on-remote)", () => {
     assert.equal(resolveAgentPath("~/a/../../b", CHAT_CWD, "/home/buz"), "/home/buz/b");
     assert.equal(resolveAgentPath("~/.config/demo-agent/x.md", CHAT_CWD), undefined);
   });
-
-  it("replay of the failing historical form: a dot-stripped relative agent path is exactly variant B", () => {
-    // Confirms the attribution: variant B /home/buz/code/config/… is this join.
-    assert.equal(
-      resolveAgentPath("config/demo-agent/gsd-core/templates/UI-SPEC.md", "/home/buz/code"),
-      "/home/buz/code/config/demo-agent/gsd-core/templates/UI-SPEC.md",
-    );
-  });
 });

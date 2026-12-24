@@ -21,7 +21,7 @@ Key ACP documentation is in`reference/acp/` — `reference/README.md` maps each 
 Distilled product and architecture decisions: `docs/DECISION-LOG.md`.
 
 ## Test
-Every test is P (priority: fast, deterministic, core), E (exhaustive: slow, real child/server, long timeouts, Playwright, variants), or R (remove candidate, needs human review). Current counts live in `test/test-tiers.json`; do not duplicate them here.
+Every test is P (priority: fast, deterministic, core), E (exhaustive: slow, real child/server, long timeouts, Playwright, variants), or R (remove candidate, needs human review). R is empty since its tests were archived in `removed/`; see `removed/README.md`. Current counts live in `test/test-tiers.json`; do not duplicate them here.
 
 - `npm run test:unit:priority` — P-only mocha, parallel; run after every change.
 - `npm run test:unit:exhaustive` — P+E mocha, no browser, parallel.
@@ -38,7 +38,7 @@ ONLY invoke mocha or playwright directy when targetting subsets of the test suit
 
 Running individual test files: `config/.mocharc.json` pins `spec` to the whole `dist-test/**` tree, so `npx mocha <file>` silently runs the ENTIRE suite (including R). Compile first (`node scripts/tsc-test.mjs`), then bypass the config:
 `npx mocha --no-config --timeout 10000 --require dist-test/test/support/processGuard.js dist-test/test/<name>.test.js [...]`
-Add `--grep "<title>"` for one test. Never loop a bare `npx mocha <file>` for flake checks. Never `pkill -f mocha` blindly: it can kill your own shell; check `ps` and kill by PID.
+Put `node scripts/with-tmp.mjs` before a direct `npx mocha` or `npx playwright test`, as the npm scripts do: tests leave directories in the temporary directory, and this deletes them after the run (`/tmp` can be in memory). Add `--grep "<title>"` for one test. Never loop a bare `npx mocha <file>` for flake checks. Never `pkill -f mocha` blindly: it can kill your own shell; check `ps` and kill by PID.
 
 Pieces: `test/test-tiers.json` (runtime file+title → bucket), `scripts/test-tiers.mjs` (manifest/install/archive), `config/.mocharc.tiers.cjs` (loads only files holding a selected key; base settings in `config/.mocharc.tiers.json`) + `scripts/mocha-test-tiers.cjs` (per-test filter). `config/.mocharc.json` remains the full run.
 

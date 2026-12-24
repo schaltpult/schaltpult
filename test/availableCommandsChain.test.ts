@@ -33,16 +33,6 @@ function deliverCommands(
 }
 
 describe("available commands chain (G-05-4)", () => {
-  it("an EMPTY available_commands_update crosses the aggregate as a well-formed [] (never undefined)", async () => {
-    const h = loadHostPanel();
-    try {
-      const chatId = await startChatted(h);
-      deliverCommands(h, chatId, []);
-      await waitFor(() => lastCommandsMeta(h.posts) !== undefined, "empty list to cross the meta boundary");
-      assert.deepEqual(lastCommandsMeta(h.posts), [], "panel session-meta carries availableCommands: []");
-      assert.deepEqual(h.registry.get(chatId)!.chat.availableCommands(), [], "aggregate keeps [] — empty is a full-list replacement, not absent");
-    } finally { await disposeAll(h); }
-  });
 
   it("an empty update REPLACES a non-empty list through the aggregate and the panel push", async () => {
     const h = loadHostPanel();

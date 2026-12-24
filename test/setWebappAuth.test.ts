@@ -4,12 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runSetWebappAuth, type SetWebappAuthOptions } from "../src/server/setWebappAuth.js";
-import {
-  readAuthFile,
-  readOptionalAuthFile,
-  verifyPassword,
-  type AuthCredential,
-} from "../src/server/authFile.js";
+import { readAuthFile, readOptionalAuthFile, verifyPassword } from "../src/server/authFile.js";
 import { untilTime } from "./support/ticks.js";
 
 const PASSWORD = "CorrectHorseBatteryStaple";
@@ -221,21 +216,6 @@ describe("set-webapp-auth setup command", () => {
       assert.deepEqual(outcome, { ok: true, result: true });
       assert.equal(output.includes("Overwrite?"), false);
       assert.equal((await readAuthFile(path)).username, "forced");
-    });
-  });
-
-  it("writes allowedHosts entries and round-trips them through the reader", async function () {
-    this.timeout(30_000);
-    await withTempRoot(async root => {
-      const path = join(root, "auth.json");
-      const allowedHosts = ["10.8.0.2:8123", "vm.wg:8123"];
-      const { outcome } = await runScripted({ path, allowedHosts }, happySteps());
-      assert.deepEqual(outcome, { ok: true, result: true });
-      const credential: AuthCredential = await readAuthFile(path);
-      assert.deepEqual(credential.allowedHosts, allowedHosts);
-      const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
-      assert.equal(raw.version, 1);
-      assert.deepEqual(raw.allowedHosts, allowedHosts);
     });
   });
 

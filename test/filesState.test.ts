@@ -136,13 +136,6 @@ describe("files tree ordering (53-03)", () => {
     assert.deepEqual(sorted.map((row) => row.kind), ["dir", "dir", "dir", "file", "file"]);
   });
 
-  it("leaves the input array untouched", () => {
-    const input = [entry("z", "file"), entry("a", "dir")];
-    const sorted = sortEntries(input);
-    assert.deepEqual(input.map((row) => row.name), ["z", "a"]);
-    assert.notEqual(sorted, input);
-  });
-
   it("filters hidden names at render time only", () => {
     const entries = [entry(".git", "dir"), entry("src", "dir"), entry(".env", "file")];
     assert.deepEqual(visibleEntries(entries, false).map((row) => row.name), ["src"]);

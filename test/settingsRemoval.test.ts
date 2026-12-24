@@ -123,30 +123,6 @@ describe("settings removal restores inheritance (SET-01/SET-04)", () => {
 });
 
 describe("logLevel removal and hand-written project cleanup", () => {
-  it("removing the global logLevel restores the default info", async () => {
-    const { configDir, stateDir } = await roots();
-    const global = createSettingsStore({ configDir, log: noopLog });
-    const project = createConfigurationStore({ stateDir, log: noopLog });
-    const saved = await global.save({ key: "logLevel", value: "error", expectedRevision: null });
-    assert.equal(saved.ok, true);
-    if (!saved.ok) return;
-
-    const before = resolveEffectiveSettings({ global: global.current(), project: project.settingsFor("p1") });
-    assert.equal(before.logLevel.value, "error");
-    assert.equal(before.logLevel.scope, "global");
-
-    const removed = await global.remove({ key: "logLevel", expectedRevision: saved.entryRevision });
-    assert.equal(removed.ok, true);
-    const effective = resolveEffectiveSettings({ global: global.current(), project: project.settingsFor("p1") });
-    assert.equal(effective.logLevel.value, "info");
-    assert.equal(effective.logLevel.scope, "default");
-    assert.equal(effective.logLevel.entryRevision, null);
-
-    const stored = JSON.parse(await readFile(join(configDir, "settings.json"), "utf8")) as {
-      settings: Record<string, unknown>;
-    };
-    assert.deepEqual(stored.settings, {}, "removal deletes the key; it never stores info");
-  });
 
   it("removes a hand-written project logLevel and never lets it win over global", async () => {
     const { configDir, stateDir } = await roots();

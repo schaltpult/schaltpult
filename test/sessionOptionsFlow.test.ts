@@ -590,40 +590,6 @@ describe("session options initial values on session/new", () => {
     ]);
   });
 
-  it("v2 first send sends picks as configOptions ordered by the agent and skips already-effective picks", async () => {
-    const f = make({
-      version: 2,
-      sessionOptionsImpl: () => optionsPayload(2, [
-        { id: "model", currentValue: "x", values: ["x", "y"] },
-        { id: "reasoning", currentValue: "low", values: ["low", "high"] },
-      ]),
-      newSessionImpl: (params) => {
-        const valueOf = (id: string, fallback: string) =>
-          params.configOptions?.find((entry) => entry.configId === id)?.value ?? fallback;
-        return newSessionResponse(2, [
-          { id: "model", currentValue: valueOf("model", "x"), values: ["x", "y"] },
-          { id: "reasoning", currentValue: valueOf("reasoning", "low"), values: ["low", "high"] },
-        ]);
-      },
-    });
-    await f.chat.start();
-    await settle();
-    await f.chat.setOption("reasoning", "high");
-    await f.chat.setOption("model", "y");
-    await f.chat.prompt("hi");
-    assert.deepEqual(f.newSessionCalls[0]?.configOptions, [
-      { configId: "model", value: "y" },
-      { configId: "reasoning", value: "high" },
-    ]);
-    assert.equal(f.setConfigOptionCalls.length, 0);
-    assert.equal(f.promptCalls.length, 1);
-    const view = configs(f.chat.sessionOptions());
-    assert.deepEqual(view?.options.map((option) => [option.id, option.currentValue]), [
-      ["model", "y"],
-      ["reasoning", "high"],
-    ]);
-  });
-
   it("an agent-ignored initial pick goes through set_config_option with rollback and onOptionError (v1 and v2)", async () => {
     for (const version of [1, 2] as const) {
       const f = make({

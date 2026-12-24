@@ -6,6 +6,9 @@
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { ProjectGroup } from "../../agentOverview/projectFeed.js";
 import type { OtherTarget } from "../../webview/overviewGroups.js";
+import { SAVED_PROMPTS_COPY } from "../../presentation/savedPromptsView.js";
+import { pressed } from "../../webview/shortcuts.js";
+import { SHORTCUTS_COPY } from "../shortcutsDialog.js";
 import { THEMES } from "../../webview/standalone/tokens.js";
 import { isThemeId, type ThemeChoice } from "../appearance.js";
 import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
@@ -38,6 +41,8 @@ export type PaletteFeatureCtx = {
   launcherEntries(entries: readonly CatalogRecord[]): LauncherCatalogEntry[];
   connectionIsLive(): boolean;
   chatIsLive(): boolean;
+  /** Of the displayed chat. */
+  openSavedPrompts?(): void;
   requestRootActivation(chatId: string): void;
   otherProjects?(): readonly ProjectGroup[];
   openOther?(target: OtherTarget): void;
@@ -47,6 +52,7 @@ export type PaletteFeatureCtx = {
   focusLauncherChoice(): void;
   openDrawer(key: DrawerKey): void;
   setThemeChoice(next: ThemeChoice): void;
+  openShortcuts(): void;
   /** Open the reset-all dialog (it never resets directly). */
   openReset(): void;
 };
@@ -137,12 +143,16 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
         });
       }
     }
+    if (ctx.chatIsLive() && ctx.openSavedPrompts !== undefined) {
+      entries.push({ id: "panel:saved-prompts", kind: "panel", title: SAVED_PROMPTS_COPY.title, detail: SAVED_PROMPTS_COPY.help, keywords: "prompt template snippet insert message" });
+    }
     entries.push(
       { id: "panel:files", kind: "panel", title: "Files", detail: "Toggle the Files panel", keywords: "panel toggle" },
       { id: "panel:projects", kind: "panel", title: "Projects", detail: "Toggle the Projects panel", keywords: "panel toggle project" },
       { id: "panel:agent-management", kind: "panel", title: "Agent management", detail: "Manage agent definitions", keywords: "panel toggle agents definitions" },
       { id: "panel:settings", kind: "panel", title: "Settings", detail: "Toggle the Settings panel", keywords: "panel toggle preferences appearance" },
       { id: "panel:diagnostics", kind: "panel", title: "Diagnostics", detail: "Toggle the Diagnostics panel", keywords: "panel toggle logs" },
+      { id: "panel:shortcuts", kind: "panel", title: SHORTCUTS_COPY.title, detail: SHORTCUTS_COPY.help, keywords: "keys keyboard hotkeys help" },
       { id: "panel:reset-all", kind: "panel", title: RESET_COMMAND_TITLE, detail: "Remove all Schaltpult settings and state", keywords: "reset clear remove settings state destructive" },
       { id: "panel:messages", kind: "panel", title: "Show messages", detail: "Current and recent messages", keywords: "messages notices errors status recent current" },
     );
@@ -186,7 +196,9 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
     if (entry.kind === "panel") {
       // Files is a docked column on wide screens and a drawer on narrow ones;
       // the header toggle owns that choice, so the palette presses it.
-      if (value === "reset-all") ctx.openReset();
+      if (value === "saved-prompts") ctx.openSavedPrompts?.();
+      else if (value === "shortcuts") ctx.openShortcuts();
+      else if (value === "reset-all") ctx.openReset();
       else if (value === "files") shell.regions.filesToggle.click();
       // The message list is the bottom bar's own overlay: open it and focus its tab.
       else if (value === "messages") shell.messages.open("current");
@@ -199,8 +211,7 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
   function mount(): void {
     shell.regions.paletteToggle.addEventListener("click", () => openPalette());
     document.addEventListener("keydown", event => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      if (event.key.toLowerCase() !== "k") return;
+      if (!pressed("palette", event)) return;
       event.preventDefault();
       if (palette.isOpen()) return;
       openPalette();

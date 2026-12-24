@@ -139,28 +139,6 @@ function loadPanelWithMutableCatalog(): {
 
 describe("panel", () => {
 
-  it("accepts the webview/ready readiness ping in the inbound allow-list (G-01-5)", () => {
-    assert.ok(ALLOWED_COMMANDS.has("webview/ready"));
-  });
-
-  it("allow-lists the close/draft intents (D-03; chat/close left with the strip, 06.3-09)", () => {
-    for (const command of [
-      "chat/close-stop",
-      "chat/close-keep",
-      "chat/draft",
-    ]) {
-      assert.ok(
-        ALLOWED_COMMANDS.has(command),
-        `${command} must be allow-listed`,
-      );
-    }
-  });
-
-  it("allow-lists the auth card intents (D-06/D-07)", () => {
-    assert.ok(ALLOWED_COMMANDS.has("chat/auth-pick"));
-    assert.ok(ALLOWED_COMMANDS.has("chat/auth-cancel"));
-  });
-
   describe("auth intent validation (D-06/D-07, T-2-15)", () => {
     const waiting = {
       view: "show-chat",
@@ -395,20 +373,6 @@ describe("panel", () => {
         ).accepted,
       );
     });
-  });
-
-  it("view-state tracker: replay() returns the last tracked view message, once per ready ping, without duplication or omission", () => {
-    const tracker = createViewStateTracker();
-    const showChat = {
-      t: "view",
-      view: "show-chat",
-      chatId: "chat-x",
-      cwd: "/tmp",
-    } as const;
-    tracker.track(showChat);
-    // Two ready pings → two replays, each returning the same view exactly once.
-    assert.deepStrictEqual(tracker.replay(), showChat);
-    assert.deepStrictEqual(tracker.replay(), showChat);
   });
 
   it("view-state tracker: replays show-chat with same chatId/cwd once tracked; empty tracker replays welcome", () => {

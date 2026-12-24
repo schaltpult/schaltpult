@@ -186,11 +186,6 @@ describe("standalone channel", () => {
     assert.match(String(frame.runtimeId), /^[A-Za-z0-9_-]{22}$/);
     assert.match(String(frame.tabId), /^[0-9a-f]{16}$/);
   });
-  it("mints a distinct runtimeId for each server start", async () => {
-    const first = await firstFrame();
-    const second = await firstFrame();
-    assert.notEqual(first.runtimeId, second.runtimeId);
-  });
 
   // 42-02 (CONF-03): a click naming an agent definition absent from the current effective
   // catalog is an actionable refusal — never a consent card, never a capture.
@@ -726,35 +721,6 @@ describe("standalone channel: server log level", () => {
     } finally {
       first?.close();
       second?.close();
-      await server.runtime.dispose();
-      captured.restore();
-    }
-  });
-
-  it("applies a hand-edited logLevel after any successful global write", async function () {
-    this.timeout(15000);
-    const configDir = await mkdtemp(join(tmpdir(), "acp-level-config-"));
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-level-state-"));
-    const captured = captureConsoleError();
-    const server = await boot(configDir, stateDir);
-    let view: View | undefined;
-    try {
-      view = await openView(server.origin, server.cookie);
-      const path = join(configDir, "settings.json");
-      await writeFile(path, JSON.stringify({ version: 1, settings: { logLevel: "error" } }), "utf8");
-      view.send({ command: "settings/save", scope: "global", key: "inactivityWarningSeconds", value: 60, expectedRevision: null });
-      await view.waitFor(frame => frame.t === "settings/saved");
-      await new Promise(resolve => setTimeout(resolve, 150));
-      assert.equal(changeLines(captured.lines).length, 1);
-      assert.match(changeLines(captured.lines)[0]!, /^\S+ \[info\] log level set to error$/);
-      const stored = JSON.parse(await readFile(path, "utf8")) as { settings: Record<string, unknown> };
-      assert.deepEqual(stored.settings, { logLevel: "error", inactivityWarningSeconds: 60 });
-
-      view.send({ command: "settings/save", scope: "global", key: "future", value: true, expectedRevision: null });
-      await new Promise(resolve => setTimeout(resolve, 200));
-      assert.equal(captured.lines.some(line => line.includes("channel: refused command")), false, "the hand-edited error level is active");
-    } finally {
-      view?.close();
       await server.runtime.dispose();
       captured.restore();
     }

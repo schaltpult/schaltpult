@@ -7,7 +7,7 @@
 // Root frames pass through untouched, and a foreign child never touches the
 // displayed child's base.
 import assert from "node:assert/strict";
-import { childKey, classifyChildFrame, createChildFrameClassifier } from "../src/client/childFrames.js";
+import { classifyChildFrame, createChildFrameClassifier } from "../src/client/childFrames.js";
 
 const displayed = { chatId: "root-1", childId: "c1" };
 
@@ -98,11 +98,5 @@ describe("webapp child frame classifier (56-04)", () => {
     classifyChildFrame(frames, displayed, snapshot({ rev: 1 }));
     frames.forget(displayed);
     assert.equal(classifyChildFrame(frames, displayed, op(2)), "gap");
-  });
-
-  it("keys a child by both chat and child id", () => {
-    assert.equal(childKey("root-1", "c1"), childKey("root-1", "c1"));
-    assert.notEqual(childKey("root-1", "c1"), childKey("root-2", "c1"));
-    assert.notEqual(childKey("root-1", "c1"), childKey("root-1", "c2"));
   });
 });

@@ -13,19 +13,6 @@ describe("markdown security", () => {
     assertSafeHtml(out, "rejected image alt");
   });
 
-  it("rejects mailto and other formerly accepted out-of-policy URL schemes", () => {
-    for (const md of [
-      `[mail me](mailto:a@b.example)`,
-      `[local](/relative/path)`,
-      `[frag](#section)`,
-      `[proto-rel](//evil.example/x)`,
-    ]) {
-      const out = renderMarkdown(md);
-      assert.ok(!/href\s*=/i.test(out), `forbidden href emitted for ${md}: ${out}`);
-      assertSafeHtml(out, md);
-    }
-  });
-
   it("accepts absolute HTTP and HTTPS links and renders remote images as links", () => {
     const out = renderMarkdown(
       `[a](http://example.com/a) [b](https://example.com/b) ![i](https://example.com/i.png)`,

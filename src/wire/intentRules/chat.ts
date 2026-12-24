@@ -9,6 +9,11 @@ import { isPlainObject } from "../../util/guards.js";
 import { MAX_ATTACHMENTS_PER_INTENT, MAX_ATTACHMENT_ID_LENGTH, MAX_PASTE_BASE64_LENGTH, MAX_CLIENT_FILE_BASE64_LENGTH } from "./limits.js";
 import { inChatSurfaceView, answerViewGate, owningChatId, reject, type IntentRule } from "./shared.js";
 
+/** Milliseconds since the epoch, within what a Date can hold. */
+function isInstant(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 8.64e15;
+}
+
 export const chatSend: IntentRule<"chat/send"> = (raw, state, { command }) => {
   if (state.view !== "show-chat") return reject("chat/send outside the chat view");
   const chatId = owningChatId(raw, state.chatId);
@@ -17,6 +22,8 @@ export const chatSend: IntentRule<"chat/send"> = (raw, state, { command }) => {
     return reject("invalid submission mode");
   }
   const mode = raw.mode as "queue" | "send-now" | undefined;
+  // An absolute instant; whether it has passed is for the host's clock.
+  if (raw.sendAt !== undefined && !isInstant(raw.sendAt)) return reject("invalid send time");
   // Attachments-only sends are legal — empty text is
   // rejected only when no attachment ids ride the intent.
   const hasAttachments = Array.isArray(raw.attachmentIds) && raw.attachmentIds.length > 0;
@@ -47,6 +54,7 @@ export const chatSend: IntentRule<"chat/send"> = (raw, state, { command }) => {
       text: raw.text,
       ...(attachmentIds !== undefined ? { attachmentIds } : {}),
       ...(mode !== undefined ? { mode } : {}),
+      ...(raw.sendAt !== undefined ? { sendAt: raw.sendAt as number } : {}),
     },
   };
 };
@@ -96,7 +104,22 @@ export const chatDismissHealth: IntentRule<"chat/dismiss-health"> = (raw, state,
   };
 };
 
-export const chatQueueEdit: IntentRule<"chat/queue-remove" | "chat/queue-clear" | "chat/queue-show" | "chat/queue-resume" | "chat/prompts"> = (raw, state, { command }) => {
+export const chatQueueUpdate: IntentRule<"chat/queue-update"> = (raw, state, { command }) => {
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
+  const { id, text, sendAt } = raw;
+  if (typeof id !== "string" || id.length === 0 || id.length > MAX_ATTACHMENT_ID_LENGTH) return reject("invalid queued item id");
+  if (text !== undefined && (typeof text !== "string" || text.trim().length === 0 || text.length > 100_000)) return reject("invalid prompt text");
+  if (sendAt !== undefined && !isInstant(sendAt)) return reject("invalid send time");
+  if (text === undefined && sendAt === undefined) return reject(`${command} without a change`);
+  return {
+    accepted: true,
+    intent: { command, chatId, id, ...(text !== undefined ? { text } : {}), ...(sendAt !== undefined ? { sendAt } : {}) },
+  };
+};
+
+export const chatQueueEdit: IntentRule<"chat/queue-remove" | "chat/queue-send" | "chat/queue-clear" | "chat/queue-show" | "chat/queue-resume" | "chat/prompts" | "chat/saved-prompts"> = (raw, state, { command }) => {
   // The chat/send case shape — view gate,
   // owning chatId, bounded id. Queue membership is decided host-side by
   // the aggregate's removeQueued / queuedPromptText (a forged or foreign id
@@ -104,7 +127,7 @@ export const chatQueueEdit: IntentRule<"chat/queue-remove" | "chat/queue-clear" 
   if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
   const chatId = owningChatId(raw, state.chatId);
   if (typeof chatId !== "string") return chatId;
-  if (command === "chat/queue-remove" || command === "chat/queue-show") {
+  if (command === "chat/queue-remove" || command === "chat/queue-send" || command === "chat/queue-show") {
     if (typeof raw.id !== "string" || raw.id.length === 0 || raw.id.length > MAX_ATTACHMENT_ID_LENGTH) {
       return reject("invalid queued item id");
     }
@@ -120,6 +143,35 @@ export const chatQueueEdit: IntentRule<"chat/queue-remove" | "chat/queue-clear" 
     };
   }
   return { accepted: true, intent: { command, chatId } };
+};
+
+export const chatListFiles: IntentRule<"chat/list-files"> = (raw, state, { command }) => {
+  // The host resolves and contains the path; only its shape is checked here.
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
+  if (typeof raw.path !== "string" || raw.path.length > 1_024) return reject("invalid path");
+  return { accepted: true, intent: { command, chatId, path: raw.path } };
+};
+
+const validPromptName = (name: unknown): name is string => typeof name === "string" && name.length > 0 && name.length <= 1_000;
+
+export const chatSavedPromptSet: IntentRule<"chat/saved-prompt-set"> = (raw, state, { command }) => {
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
+  if (!validPromptName(raw.name)) return reject("invalid prompt name");
+  if (typeof raw.text !== "string" || raw.text.length === 0) return reject("invalid prompt text");
+  if (raw.text.length > 100_000) return reject("prompt text exceeds the 100k cap");
+  return { accepted: true, intent: { command, chatId, name: raw.name, text: raw.text } };
+};
+
+export const chatSavedPromptRemove: IntentRule<"chat/saved-prompt-remove"> = (raw, state, { command }) => {
+  if (state.view !== "show-chat") return reject(`${command} outside the chat view`);
+  const chatId = owningChatId(raw, state.chatId);
+  if (typeof chatId !== "string") return chatId;
+  if (!validPromptName(raw.name)) return reject("invalid prompt name");
+  return { accepted: true, intent: { command, chatId, name: raw.name } };
 };
 
 export const chatCancelLoad: IntentRule<"chat/cancel-load"> = (raw, state, { command }) => {
@@ -188,7 +240,7 @@ export const chatDraft: IntentRule<"chat/draft" | "chat/edit-message"> = (raw, s
   return { accepted: true, intent: { command, chatId, text: raw.text } };
 };
 
-export const chatAttach: IntentRule<"chat/attach" | "chat/save-markdown"> = (raw, state, { command }) => {
+export const chatAttach: IntentRule<"chat/attach" | "chat/save-markdown" | "chat/new-chat"> = (raw, state, { command }) => {
   // The ONLY input channel is the host-owned native
   // dialog — the intent carries chatId and nothing else (no
   // path can ever ride this payload).
@@ -405,7 +457,11 @@ export const chatPermissionAnswer: IntentRule<"chat/permission-answer"> = (raw, 
   if (!card.options.includes(raw.optionId)) {
     return reject("optionId is not an advertised permission option");
   }
-  return { accepted: true, intent: { command, chatId, interactionId: raw.interactionId, optionId: raw.optionId } };
+  if (raw.remember !== undefined && raw.remember !== true) return reject("invalid remember");
+  return {
+    accepted: true,
+    intent: { command, chatId, interactionId: raw.interactionId, optionId: raw.optionId, ...(raw.remember === true ? { remember: true } : {}) },
+  };
 };
 
 export const chatElicitationAnswer: IntentRule<"chat/elicitation-answer"> = (raw, state, { command, childTarget, ownsAnswerCard }) => {

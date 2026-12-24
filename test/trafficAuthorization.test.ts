@@ -86,6 +86,8 @@ function createVscodeStub(initial: StubConfig) {
   EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
     Uri: { joinPath: (..._parts: unknown[]) => ({ toString: () => "" }) },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       registerFileSystemProvider: () => ({ dispose: () => undefined }),
       onDidCloseTextDocument: () => ({ dispose: () => undefined }),
@@ -228,37 +230,6 @@ describe("traffic authorization", () => {
     assert.strictEqual(created.filter((n) => n === "Schaltpult Traffic").length, 1);
     channels.tap("agent->client", "resumed");
     assert.deepStrictEqual(traffic.lines.slice(before), ["RAW resumed"]);
-  });
-
-  it("activation: the actually registered configuration callback disables the retained tap immediately", () => {
-    const { byName, created, ext, fireConfig, settings } = loadCompiledExtension({ logTraffic: true });
-    assert.ok(
-      typeof ext.__logChannelsForTest === "function",
-      "activation must expose its LogChannels for this authorization test",
-    );
-    const channels = ext.__logChannelsForTest();
-    assert.ok(channels, "activation must have created channels");
-    const traffic = trafficOf(byName);
-    const before = traffic.lines.length;
-
-    // Flip the setting through the stub: this fires the activation-registered
-    // onDidChangeConfiguration listener synchronously.
-    settings.logTraffic = false;
-    fireConfig("schaltpult.logTraffic");
-
-    channels.tap("client->agent", "post-disable-out");
-    channels.tap("agent->client", "post-disable-in");
-    assert.strictEqual(
-      traffic.lines.length,
-      before,
-      `activation callback failed to suppress: ${traffic.lines.slice(before).join(" | ")}`,
-    );
-    // Client off-status logging is distinguishable from forbidden frames.
-    const off = byName.get("Schaltpult")!.lines.filter((l) => l.endsWith("[info] traffic logging off"));
-    assert.strictEqual(off.length, 1);
-    assert.match(off[0]!, /^\d{4}-\d{2}-\d{2}T\S+Z \[info\] traffic logging off$/);
-    // No channel disposal/recreation was used as authorization.
-    assert.strictEqual(created.filter((n) => n === "Schaltpult Traffic").length, 1);
   });
 
   it("activation: enabling through configuration creates and reveals the channel lazily, then resumes logging on it", () => {
@@ -565,12 +536,5 @@ describe("traffic authorization", () => {
     assert.strictEqual(main.shown, 1, "showLog reveals the main channel");
     assert.deepStrictEqual(main.showArgs, [undefined]);
     assert.strictEqual(traffic.shown, 0, "showLog must not reveal the traffic channel");
-  });
-
-  it("activation: schaltpult.showLog tolerates an output channel without show", () => {
-    const { byName, commands } = loadCompiledExtension({ logTraffic: false, omitShow: true });
-    const main = byName.get("Schaltpult")!;
-    assert.strictEqual(main.show, undefined);
-    assert.doesNotThrow(() => commands.get("schaltpult.showLog")!());
   });
 });

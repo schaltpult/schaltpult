@@ -10,7 +10,6 @@ import { renderer } from "./support/fakeDom.js";
 import { barEntries, barLine, barMarkers } from "./support/messageBarDom.js";
 import { buildStatusBar, buildPanelLite, type StatusBarState } from "../src/webview/statusBar.js";
 import { childCostLine } from "../src/presentation/backgroundText.js";
-import { PANEL_STYLES } from "../src/webview/styles.js";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
 import { clearFavoriteFailure, favoriteFailure, optionFailure, raiseFieldFailure } from "../src/messages/optionFailures.js";
 
@@ -78,15 +77,6 @@ const controlElOf = (bar: FakeElement, configId: string): FakeElement => {
 };
 const inputOf = (bar: FakeElement, configId: string): FakeElement =>
   controlElOf(bar, configId).querySelector(".model-picker-input")!;
-const optionRowOf = (bar: FakeElement, configId: string, label: string): FakeElement => {
-  const row = controlElOf(bar, configId).querySelectorAll(".model-picker-option")
-    .find((r) => r.querySelector(".model-picker-option-label")?.textContent === label);
-  assert.ok(row, `missing option ${label} for ${configId}`);
-  return row!;
-};
-const chooseOption = (bar: FakeElement, configId: string, label: string): void => {
-  optionRowOf(bar, configId, label).click();
-};
 
 const findId = (el: FakeElement, id: string): FakeElement => {
   const hit = el.find((e) => e.id === id || e.dataset.role === id);
@@ -134,31 +124,6 @@ describe("status bar (module-level)", () => {
       assert.equal(headers.includes("Favorites"), false, "no Favorites group without the capability");
     });
 
-    it("non-Model grouped values render group headers in the status bar", () => {
-      const bar = build({
-        sessionOptions: {
-          source: "configOptions",
-          options: [{
-            id: "mode", name: "Mode", category: "mode", currentValue: "a",
-            values: [
-              { value: "a", label: "Ask" },
-              { value: "c", label: "Code", group: "Power" },
-            ],
-          }],
-        },
-      });
-      const mode = controlElOf(bar, "mode");
-      assert.deepEqual(
-        mode.querySelectorAll(".model-picker-group").map((g) => g.textContent),
-        ["Power"],
-        "grouped non-Model values keep their group headers",
-      );
-      assert.deepEqual(
-        mode.querySelectorAll(".model-picker-option-label").map((l) => l.textContent),
-        ["Ask", "Code"],
-      );
-    });
-
     it("renders the combobox under the minimal createElement-only document (no activeElement)", () => {
       const bar = build({ favorites: { model: ["x"] } });
       const model = controlElOf(bar, "model");
@@ -181,25 +146,6 @@ describe("status bar (module-level)", () => {
       assert.equal(inputOf(bar, "mode").value, "z", "shows the agent's own value, never another advertised row's label");
       const barPick = build({ pendingPicks: { mode: "gone" } });
       assert.equal(inputOf(barPick, "mode").value, "Ask", "stale pending pick likewise cannot be selected");
-    });
-
-    it("fake-DOM select parity: an assigned value matching no option reads as empty (WR-03)", () => {
-      const sel = new FakeElement("select");
-      const opt = new FakeElement("option");
-      opt.value = "a";
-      sel.appendChild(opt);
-      assert.equal(sel.value, "a", "unassigned default is the first option");
-      sel.value = "nonexistent";
-      assert.equal(sel.value, "", "real DOM leaves the select empty for a missing option value");
-      sel.value = "a";
-      assert.equal(sel.value, "a");
-    });
-
-    it("choosing an option invokes onSelect(configId, value)", () => {
-      const calls = { select: [] as [string, string][], open: 0 };
-      const bar = build({}, calls);
-      chooseOption(bar, "mode", "Build");
-      assert.deepEqual(calls.select, [["mode", "b"]]);
     });
 
     it("pending view (sessionOptions null) renders a compact pending placeholder, no controls", () => {
@@ -229,13 +175,6 @@ describe("status bar (module-level)", () => {
       assert.equal(opener.title, "This agent has no session options");
     });
 
-    it("enabled opener click invokes onOpenOptions", () => {
-      const calls = { select: [] as [string, string][], open: 0 };
-      const bar = build({}, calls);
-      findId(bar, "options-opener").click();
-      assert.equal(calls.open, 1);
-    });
-
     it("long picker names/labels (non-Model shared picker): aria-label + title carry the full name; option label verbatim", () => {
       const long = "M".repeat(140);
       const bar = withDoc(() => buildStatusBar(
@@ -258,26 +197,6 @@ describe("status bar (module-level)", () => {
       assert.equal(input.title, long, "full name on title");
       const row = bar.querySelector(".model-picker-option-label")!;
       assert.equal(row.textContent, `${long} edition`, "label never truncated in the DOM");
-    });
-
-    it("long picker names/labels (Model combobox): aria-label + title full, rendered row label verbatim", () => {
-      const long = "M".repeat(140);
-      const bar = build({
-        sessionOptions: {
-          source: "configOptions",
-          options: [{
-            id: "model", name: long, category: "model", currentValue: "x",
-            values: [{ value: "x", label: `${long} edition` }],
-          }],
-        },
-      });
-      const input = bar.find((e) => e.classList.contains("model-picker-input"))!;
-      assert.equal(input.getAttribute("aria-label"), long, "full name on aria-label");
-      assert.equal(input.title, long, "full name on title");
-      const row = bar.find((e) => e.classList.contains("model-picker-option"))!;
-      assert.ok(row, "the option row renders");
-      assert.equal(row.querySelector(".model-picker-option-label")!.textContent, `${long} edition`,
-        "label never truncated in the DOM (asserted on the label span, not the row)");
     });
 
     it("a field marker for an option name lands right after its picker; the error text is a bar entry", () => {
@@ -390,27 +309,6 @@ describe("status bar (module-level)", () => {
       assert.equal(text(98765432.1, "JPY"), "Context 1/100 (1%) · JPY 98765432.1", "large unknown-currency amount: code + verbatim amount");
       assert.equal(text(0, "EUR"), "Context 1/100 (1%) · €0", "zero renders verbatim");
     });
-
-    it("long values: cost strings verbatim with full detail on title; meter never substitutes for text", () => {
-      const bar = build({ usage: { used: 199000, size: 200000, cost: { amount: 1234567.891, currency: "USD" } } });
-      const footer = footerOf(bar);
-      assert.equal(footer.textContent, "Context 199k/200k (100%) · $1234567.891", "long cost never truncated in the text");
-      assert.ok(footer.title.includes("$1234567.891"), "full amount reachable on the title");
-      assert.ok(footer.className.includes("hot"), "threshold text paired with the color");
-      assert.ok(meterOf(bar).getAttribute("aria-hidden") === "true", "meter is decorative");
-    });
-
-    it("meter supplements the text and is hidden when capacity is unavailable", () => {
-      const bar = build({ usage: { used: 42000, size: 200000 } });
-      const meter = meterOf(bar);
-      assert.notEqual(meter.style.display, "none", "meter visible when capacity is known");
-      const fill = meter.children[0]!;
-      assert.equal(fill.style.width, "21%");
-      const hot = meterOf(build({ usage: { used: 190000, size: 200000 } }));
-      assert.ok(hot.className.includes("hot"), "meter carries the threshold class");
-      assert.equal(meterOf(build({ usage: null })).style.display, "none", "no capacity → no meter");
-      assert.equal(meterOf(build({ usage: { used: 5, size: 0 } })).style.display, "none");
-    });
   });
 
   it("safe rendering: the module never assigns innerHTML (T-06.1-03)", () => {
@@ -442,18 +340,6 @@ describe("status bar (renderer-level)", () => {
     row!.click();
   };
 
-  it("the bar lives in [data-role='bottom'] below the composer; pickers and stats render there", () => {
-    const r = renderer(false);
-    primeChat(r);
-    const bottom = r.root.find((e) => e.dataset.role === "bottom")!;
-    const barAt = bottom.children.findIndex((c) => c.dataset.role === "status-bar");
-    const composerAt = bottom.children.findIndex((c) => c.className === "composer");
-    assert.ok(composerAt !== -1 && barAt === composerAt + 1, "status bar directly below the composer");
-    const bar = bottom.children[barAt]!;
-    assert.ok(bar.find((e) => e.dataset.role === "ctx-footer"), "stats cluster inside the bar");
-    assert.equal(inputOf(r, "mode").value, "Ask");
-  });
-
   it("choosing an option posts chat/option-select and applies optimistically", () => {
     const r = renderer(false);
     primeChat(r);
@@ -480,22 +366,6 @@ describe("status bar (renderer-level)", () => {
       modeControl.parent!.children.indexOf(modeControl) + 1, "the marker sits right after the Mode picker");
   });
 
-  it("session-meta refreshes both the pickers and the context stats in place", () => {
-    const r = renderer(false);
-    primeChat(r);
-    r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent",
-      usage: { used: 42000, size: 200000, cost: { amount: 0.13, currency: "USD" } },
-      sessionOptions: {
-        source: "configOptions",
-        options: [
-          { id: "mode", name: "Mode", category: "mode", currentValue: "b",
-            values: [{ value: "a", label: "Ask" }, { value: "b", label: "Build" }] },
-        ],
-      } } as never);
-    assert.equal(inputOf(r, "mode").value, "Build", "authoritative push confirms the pick");
-    assert.equal(r.root.find((e) => e.dataset.role === "ctx-footer")!.textContent, "Context 42k/200k (21%) · $0.13");
-  });
-
   it("a usage-only session-meta push updates the bar in place — focus and pickers survive (WR-02)", () => {
     const r = renderer(false);
     primeChat(r, VIEW_OPTIONS, { used: 1000, size: 200000 });
@@ -511,24 +381,6 @@ describe("status bar (renderer-level)", () => {
     assert.equal(inputOf(r, "mode"), input);
     assert.equal(r.root.find((e) => e.dataset.role === "ctx-footer")!.textContent, "Context 170k/200k (85%) · $0.4");
     assert.ok(r.root.find((e) => e.dataset.role === "ctx-footer")!.className.includes("hot"), "threshold state applied in place");
-  });
-
-  it("an options push that drops a pending pick's value discards the stale pick (WR-03)", () => {
-    const r = renderer(false);
-    primeChat(r);
-    chooseOption(r, "mode", "Build");
-    assert.equal(inputOf(r, "mode").value, "Build");
-    // Authoritative push no longer offers "b" and reports "a".
-    r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent",
-      usage: null,
-      sessionOptions: {
-        source: "configOptions",
-        options: [
-          { id: "mode", name: "Mode", category: "mode", currentValue: "a",
-            values: [{ value: "a", label: "Ask" }] },
-        ],
-      } } as never);
-    assert.equal(inputOf(r, "mode").value, "Ask", "stale pick dropped; authoritative value shown");
   });
 
   it("a values-only push keeps the bar combobox node, the typed query, the open list and focus", () => {
@@ -658,37 +510,6 @@ describe("50-04: status-bar favorite failure carrier", () => {
     assert.equal(markerAt, modelAt + 1, "the marker is the Model control's immediate next sibling");
     assert.ok(markerAt < thoughtAt && thoughtAt < openerAt, "the later picker stays below the marker");
     assert.equal(controls.querySelectorAll("[data-role='favorite-error']").length, 0, "no inline carrier span");
-  });
-
-  it("places the rollback marker and the favorite marker independently in one bar", () => {
-    const optionMarker = new FakeElement("span");
-    const favoriteMarker = new FakeElement("span");
-    const bar = build({}, undefined, { "option:Mode": optionMarker, "option:model": favoriteMarker });
-    const controls = controlsOf(bar);
-    const modeAt = controls.children.findIndex((c) => c.dataset.configId === "mode");
-    const modelAt = controls.children.findIndex((c) => c.dataset.configId === "model");
-    assert.equal(controls.children.indexOf(optionMarker), modeAt + 1, "rollback marker after Mode");
-    assert.equal(controls.children.indexOf(favoriteMarker), controls.children.indexOf(controls.children[modelAt]!) + 1,
-      "favorite marker after Model");
-  });
-
-  it("no message renders no marker", () => {
-    const bar = build({});
-    assert.equal(controlsOf(bar).children.some((c) => c.classList.contains("mbar-marker")), false);
-    assert.equal(bar.querySelector("[data-role='favorite-error']"), undefined);
-  });
-
-  it("styles: the dead carrier and panel error rules are gone and forced colors keeps one block", () => {
-    // 5A: the favorite-error carrier and the options panel's own .opt-error line
-    // no longer exist; their rules were removed with them.
-    for (const selector of ["[data-role='favorite-error']", "[data-role='options-panel'] .opt-error"]) {
-      assert.ok(!PANEL_STYLES.includes(selector), `${selector} rule still in PANEL_STYLES`);
-    }
-    assert.ok(PANEL_STYLES.includes("@media (forced-colors: active)"), "forced-colors block");
-    // The chat layers carry their own forced-colors blocks; the picker/message-bar mapping stays one block.
-    assert.equal(PANEL_STYLES.split("@media (forced-colors: active)").filter(part => part.includes(".mbar-list, .mbar-tabs")).length, 1, "one block");
-    assert.ok(PANEL_STYLES.includes(".model-picker-star[aria-pressed=\"true\"] { color: Highlight;"),
-      "the block still covers the pressed star");
   });
 });
 

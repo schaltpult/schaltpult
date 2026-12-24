@@ -4,7 +4,8 @@
 // their only callers; every other helper is reached through ctx. No
 // module-scope mutable state.
 
-import { answerElicitation, answerPermission, resolveUrlCard, setChatAutoApprove, signOutChat } from "../../application/chatCommands.js";
+import { answerElicitation, answerPermission, resolveUrlCard, saveAnsweredRule, setChatAutoApprove, signOutChat } from "../../application/chatCommands.js";
+import type { PermissionRules } from "../../chat/permissionRules.js";
 import type { AuthorizedCommand } from "../authority/types.js";
 import type { ProjectEvents, ProjectTabOriginEvent } from "../projectEvents.js";
 import type { ProjectRuntimes } from "../projects.js";
@@ -37,6 +38,7 @@ type ChatInteractionsAuthorized = Extract<AuthorizedCommand, { command: ChatInte
 export type ChatInteractionsHandlersCtx = {
   readonly deps: {
     readonly projects: ProjectRuntimes;
+    readonly permissionRules?: PermissionRules;
   };
   readonly projectEvents: ProjectEvents;
   readonly tabId: string;
@@ -85,9 +87,22 @@ export function createChatInteractionsHandlers(ctx: ChatInteractionsHandlersCtx)
         const targetChildId = authorized.target.childId;
         const answered = answerPermission(chat, authorized.intent, { childId: targetChildId });
         if (!answered.settled) {
-          ctx.log.warn(`channel: permission answer ignored — interaction ${authorized.intent.interactionId} is not pending`);
+          ctx.log.warn(`channel: permission answer ignored — interaction ${authorized.intent.interactionId} (${answered.reason})`);
           ctx.postChildStaleNotice(authorized.target.chatId, targetChildId);
-        } else publishAnswered(runtime.projectId, authorized.target.chatId);
+          return;
+        }
+        publishAnswered(runtime.projectId, authorized.target.chatId);
+        if (answered.rule === undefined) return;
+        const { projectId } = runtime;
+        const rules = ctx.deps.permissionRules;
+        ctx.runSafely("chat/permission-answer", saveAnsweredRule(
+          rules === undefined ? undefined : async rule => {
+            const answer = await rules.add(projectId, rule);
+            // An open settings page shows the new rule.
+            ctx.send({ t: "permission-rules", projectId, ...answer });
+            return answer;
+          }, answered.rule, authorized.target.chatId,
+        ).then(notice => { if (notice !== undefined) ctx.send(notice); }));
         return;
       }
       case "chat/elicitation-answer": {

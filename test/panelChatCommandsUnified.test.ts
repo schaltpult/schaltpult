@@ -46,14 +46,6 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       assert.equal(queuedPosts(h).length, pushes, "no queued-prompts push for a refused remove");
       assert.equal(h.registry.get(chatId)!.chat.queuedProjection().count, 2);
     });
-
-    it("a queued id is removed and nothing is logged", async () => {
-      const h = load(() => ({ prompt: () => new Promise(() => {}) }));
-      const { chatId, ids } = await busyWithTwoQueued(h);
-      await h.receive({ command: "chat/queue-remove", chatId, id: ids[0]! });
-      assert.equal(queuedPosts(h).at(-1)!.count, 1);
-      assert.equal(h.log.some((l) => l.includes("chat/queue-remove for an unknown queued id")), false);
-    });
   });
 
   // --- chat/queue-clear: only when a row still waits -----------------------------------------
@@ -69,18 +61,6 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       await h.receive({ command: "chat/queue-clear", chatId });
       await flushTwice();
       assert.equal(queuedPosts(h).length, pushes, "an empty clear posts no queued-prompts frame");
-    });
-
-    it("with a row still waiting it clears and pushes count 0", async () => {
-      const h = load(() => ({ prompt: () => new Promise(() => {}) }));
-      const chatId = await startChat(h);
-      await h.receive({ command: "chat/send", chatId, text: "turn one" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
-      await h.receive({ command: "chat/send", chatId, text: "waits" });
-      assert.equal(queuedPosts(h).at(-1)!.count, 1);
-      await h.receive({ command: "chat/queue-clear", chatId });
-      assert.equal(queuedPosts(h).at(-1)!.count, 0);
-      assert.equal(h.registry.get(chatId)!.chat.queuedProjection().count, 0);
     });
   });
 

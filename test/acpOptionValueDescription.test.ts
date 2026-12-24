@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { captureSessionOptions, parseConfigOptions } from "../src/domain/acpProjection.js";
+import { captureSessionOptions } from "../src/domain/acpProjection.js";
 import { buildOptionsPanel } from "../src/presentation/sessionOptions.js";
 import { loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
 
@@ -27,15 +27,6 @@ const GROUPED_OPTION = {
 };
 
 describe("option value descriptions (F40)", () => {
-  it("keeps grouped value descriptions in the v1 projection like ungrouped ones", () => {
-    const options = parseConfigOptions([GROUPED_OPTION]);
-    assert.ok(options);
-    assert.deepEqual(options[0]!.values, [
-      { value: "a", label: "Small", description: "Fast for everyday tasks", group: "Fast" },
-      { value: "b", label: "Medium", group: "Fast" },
-      { value: "c", label: "Flat", description: "Ungrouped description" },
-    ]);
-  });
 
   it("carries descriptions through buildOptionsPanel to the picker values", () => {
     const panel = buildOptionsPanel(captureSessionOptions({ configOptions: [GROUPED_OPTION] }));

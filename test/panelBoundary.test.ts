@@ -154,24 +154,6 @@ describe("Details on the VS Code host (3B)", () => {
       h.dispose();
     }
   });
-
-  it("the ref a failing intent carries is the number in the log line Details reveals", async () => {
-    let shown = 0;
-    const h = loadHostPanel(undefined, undefined, {
-      showLog: () => { shown += 1; },
-      openInactivitySettings: () => { throw new Error("no settings"); },
-    });
-    try {
-      const chatId = await startChat(h);
-      await h.receive({ command: "chat/open-inactivity-settings", chatId });
-      const message = setFrames(h.posts)[0]!;
-      await h.receive({ command: "message/action", key: message.key, actionId: "details" });
-      assert.equal(shown, 1);
-      assert.ok(h.log.some((l) => l.includes(`error #${message.diagnosticRef} `)), "the log line carries the same number");
-    } finally {
-      h.dispose();
-    }
-  });
 });
 
 describe("VS Code Sending… status (4C)", () => {

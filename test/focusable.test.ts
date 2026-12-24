@@ -39,8 +39,4 @@ describe("focusableIn (S-6)", () => {
     const visible = focusableIn(containerOf(nodes));
     assert.deepEqual(visible.map(node => nodes.indexOf(node as unknown as Element)), [3, 4, 5]);
   });
-
-  it("returns [] when the container has no candidates", () => {
-    assert.deepEqual(focusableIn(containerOf([])), []);
-  });
 });

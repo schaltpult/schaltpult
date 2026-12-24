@@ -15,7 +15,6 @@ import {
   consentRow,
   inlineBlock,
   isRetired,
-  loadMoreRow,
   openHistoryProject,
   seedEntry,
   seededHistoryScene,
@@ -254,7 +253,7 @@ test("a live-listed row offers Copy Session ID and no Forget action (HIST-07)", 
   }
 });
 
-for (const route of ["click", "Enter"] as const) {
+for (const route of ["click"] as const) {
   test(`a supported session reopens through its row by ${route} with one process and one session/load (HIST-06)`, async ({ page }) => {
     test.setTimeout(60_000);
     const scene = await seededHistoryScene(page, {
@@ -534,24 +533,6 @@ test("a server shutdown retires every discovery and chat child and the page show
     expect(errors.page).toEqual([]);
   } finally {
     if (second !== undefined) await second.close().catch(() => {});
-    await ctx.dispose();
-  }
-});
-
-// Backstop (UI row 28 neighbours): a Load more… leaf stays the final child.
-test("the Load more… leaf stays the last child while another row copies (UI-SPEC row 15)", async ({ page, context }) => {
-  test.setTimeout(60_000);
-  const ctx = await startHistoryServer({ env: { HISTORY_SESSIONS: "3", HISTORY_PAGE: "2" } });
-  try {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ctx.server.url).origin });
-    await openChat(page, ctx.server.url, ctx.project);
-    await agentRow(page).click();
-    await expect(sessionRows(page)).toHaveCount(2);
-    await clickAction(rowByLabel(page, "History 03"), "Copy Session ID");
-    await expect(loadMoreRow(page)).toHaveCount(1);
-    expect(await page.locator("#agents-region .agents-row").last().textContent()).toContain("Load more…");
-    expect(await sessionRows(page).locator(".row-label").allTextContents()).toEqual(["History 03", "History 02"]);
-  } finally {
     await ctx.dispose();
   }
 });

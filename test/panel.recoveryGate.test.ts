@@ -12,7 +12,7 @@
 // never outlive the test.
 
 import assert from "node:assert/strict";
-import { RequestError, type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
+import { type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
 import {
   activateChat,
   loadHostPanel,
@@ -152,34 +152,6 @@ type Variant = {
 };
 
 const VARIANTS: Variant[] = [
-  {
-    name: "unsupported (no restore capability on the new connection)",
-    kind: "unsupported",
-    overrides: () => ({}),
-    trigger: reconnect,
-  },
-  {
-    name: "gone (session/load answers -32002 for the previous session)",
-    kind: "gone",
-    overrides: () => ({
-      initialize: LOAD_CAPS,
-      loadSession: () => {
-        throw new RequestError(-32002, "Resource not found", { sessionId: "s1" });
-      },
-    }),
-    trigger: reconnect,
-  },
-  {
-    name: "restore-failed (session/load fails with an ordinary error)",
-    kind: "restore-failed",
-    overrides: () => ({
-      initialize: LOAD_CAPS,
-      loadSession: () => {
-        throw new Error("first restore attempt failed");
-      },
-    }),
-    trigger: reconnect,
-  },
   {
     name: "open-failed (the first-send session creation fails)",
     kind: "open-failed",

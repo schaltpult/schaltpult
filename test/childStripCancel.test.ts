@@ -154,18 +154,6 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     assert.equal(r.document.activeElement, byRole(r, "timeline"), "a removed focused control falls back to the timeline");
   });
 
-  it("a focused cancel button removed by the pending fact also falls back to the timeline", () => {
-    const r = browserStrip();
-    const cancel = byRole(r, "child-cancel");
-    assert.ok(cancel);
-    cancel.focus();
-
-    r.receive(patchView({ cancelPending: true }));
-
-    assert.equal(byRole(r, "child-cancel"), undefined);
-    assert.equal(r.document.activeElement, byRole(r, "timeline"));
-  });
-
   it("pending clears with a grant: the button returns exactly once; without the grant nothing renders", () => {
     const r = browserStrip();
     const cancel = byRole(r, "child-cancel");
@@ -232,12 +220,6 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     assert.ok(cancel);
     cancel.click();
     assert.equal(cancels(r).length, 1, "the restored control posts on a single activation");
-  });
-
-  it("a confirmation is never rendered while the grant is withheld", () => {
-    const r = browserStrip({ cancelPermitted: false });
-    assert.equal(byRole(r, "child-cancel"), undefined);
-    assert.equal(byClass(r, "child-cancel-confirm"), undefined);
   });
 
   it("a mid-view confirmation-copy change patches the open box in place", () => {

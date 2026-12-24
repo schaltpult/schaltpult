@@ -14,13 +14,18 @@ import {
 } from "./attachmentChips.js";
 import { composerReason, isAwaitingReady, type ComposerReason } from "../presentation/composerReason.js";
 import { acceptsInput, alternateMode, createSubmission, enterMode, MESSAGE_CAP, type SubmissionState } from "../client/composerSubmission.js";
+import { withPart } from "../presentation/messageParts.js";
+import { createFilePopup, type FilePopup } from "./filePopup.js";
 import { icon } from "./icons.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import { createPasteHandler, fileSizeCap, isImageFile, toBase64 } from "./composerPaste.js";
 import type { SubmissionMode } from "../wire/protocol.js";
 import type { QueuedPromptsView } from "../client/chatModel.js";
+import { SEND_LATER_COPY } from "../presentation/sendLater.js";
+import { createSendLaterForm } from "./sendLaterForm.js";
 import { createComposerQueue, EMPTY_QUEUED_VIEW } from "./composerQueue.js";
+import { pressed } from "./shortcuts.js";
 
 export const COMPOSER_MIN_PX = 90;
 export const COMPOSER_MAX_PX = 400;
@@ -38,7 +43,7 @@ const ACTION_ICONS = {
 } as const;
 
 const COMPOSER_HELP_ESCAPE = "Esc stops the running agent turn.";
-const COMPOSER_HELP_TEXT = `Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands. ${COMPOSER_HELP_ESCAPE}`;
+const COMPOSER_HELP_TEXT = `Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands and @ for files. ${COMPOSER_HELP_ESCAPE}`;
 const STOP_HINT = "Stop agent turn (Esc)";
 
 const SEND_NOW_LABEL = "Send now";
@@ -85,7 +90,7 @@ const IMAGE_UNSUPPORTED_NOTE = "This agent does not support image attachments �
 
 export interface ComposerIntents {
   /** Send rides with the current attachments' opaque ids and the explicit mode. */
-  send(text: string, attachmentIds?: string[], mode?: SubmissionMode): void;
+  send(text: string, attachmentIds?: string[], mode?: SubmissionMode, sendAt?: number): void;
   draft(text: string): void;
   /** Hand pasted clipboard image bytes to the host exactly once. */
   pasteImage(payload: { bytesBase64: string; mime?: string; fileName?: string }): void;
@@ -109,6 +114,11 @@ export interface ComposerIntents {
   queueResume(): void;
   /** Request the host-only full text of one truncated row. */
   queueShow(id: string): void;
+  /** A scheduled row: a new text or time, and send it now. */
+  queueUpdate(id: string, change: { text?: string; sendAt?: number }): void;
+  queueSend(id: string): void;
+  /** Ask for the files of a directory; false without a connection. */
+  listFiles(path: string): boolean;
 }
 
 /** The host's answer to the pending send. */
@@ -134,6 +144,8 @@ export interface Composer {
   readonly input: HTMLTextAreaElement;
   readonly button: HTMLButtonElement;
   readonly slash: SlashController;
+  /** Completes `@path`. */
+  readonly files: FilePopup;
   /** The attachment chip strip child. */
   readonly chips: AttachmentChips;
   update(state: ComposerState): void;
@@ -155,6 +167,13 @@ export interface Composer {
   showPasteRefusal(text: string): void;
   /** Put text at the caret, as if the user had pasted it. */
   insertText(text: string): void;
+  /** Add a text at the end, on lines of its own, and go there. False when
+   * the message cannot change now or would be too long. */
+  append(part: string): boolean;
+  /** Send this command of the agent; false when the box is not empty or not ready. */
+  runCommand(name: string): boolean;
+  /** Scroll to the first open question and focus it. */
+  revealQuestion(): void;
   focus(): void;
   dispose(): void;
 }
@@ -448,8 +467,41 @@ export function createComposer(opts: {
     if (disposed) return;
     send(alternateMode(state));
   });
-  actions.append(attachBtn, queueChip, btn);
-  root.append(queueStrip, input, actions, help, reason, attachNote, pasteNote, imageNote, fileInput, fileNote, queueLive);
+  const laterBtn = h("button", refreshed ? "composer-later acp-icon-btn" : "composer-later btn-primary") as HTMLButtonElement;
+  laterBtn.type = "button";
+  laterBtn.dataset.role = "composer-later";
+  laterBtn.title = SEND_LATER_COPY.action;
+  laterBtn.setAttribute("aria-label", SEND_LATER_COPY.action);
+  laterBtn.setAttribute("aria-expanded", "false");
+  laterBtn.append(icon("clock", 16));
+  /** The open time form, between the message box and the buttons. */
+  const laterSlot = h("div", "composer-later-slot");
+  function closeLater(): void {
+    laterSlot.textContent = "";
+    laterBtn.setAttribute("aria-expanded", "false");
+  }
+  laterBtn.addEventListener("click", () => {
+    if (disposed) return;
+    if (laterSlot.children.length > 0) return closeLater();
+    if (!inputEligible()) return;
+    const form = createSendLaterForm({
+      confirm: SEND_LATER_COPY.confirm,
+      submit({ at }) {
+        if (input.value.trim() === "" && chips.ids().length === 0) return SEND_LATER_COPY.empty;
+        if (!inputEligible() || submissionPending()) return "The message cannot be sent now.";
+        send("queue", at);
+        closeLater();
+        input.focus();
+        return undefined;
+      },
+      close: () => { closeLater(); input.focus(); },
+    });
+    laterSlot.append(form.el);
+    laterBtn.setAttribute("aria-expanded", "true");
+    form.focus();
+  });
+  actions.append(attachBtn, queueChip, laterBtn, btn);
+  root.append(queueStrip, input, laterSlot, actions, help, reason, attachNote, pasteNote, imageNote, fileInput, fileNote, queueLive);
 
   /** Stage 4: the key hint lives below the card, so the mount owns its place. */
   let keyHint: HTMLElement | null = null;
@@ -505,6 +557,15 @@ export function createComposer(opts: {
     // An input-less command completion is a send.
     canDirectSend: () => inputEligible() && !submissionPending(),
     refreshPlaceholder: () => refreshPlaceholder(),
+  });
+
+  const files = createFilePopup({
+    input,
+    anchor: () => handle.parentElement === null ? null : { parent: handle.parentElement, ref: handle },
+    request: path => !disposed && intents.listFiles(path),
+    changed: () => onInput(),
+    popupOpened: () => { if (!disposed) intents.popupOpened(); },
+    popupClosed: () => { if (!disposed) intents.popupClosed(); },
   });
 
   function applyHeight(px: number): void {
@@ -580,6 +641,7 @@ export function createComposer(opts: {
       state = { ...state, attachments: [] }; // host repushes the list on failure
     }
     slash.close();
+    files.close();
     slash.clearHint();
     slash.setEmptyHint(false); // programmatic clear fires no input event
     refreshPlaceholder();
@@ -624,11 +686,11 @@ export function createComposer(opts: {
   }
 
   /** Emit one submission with the explicit selected mode. */
-  function emitSubmission(text: string, attachmentIds: string[] | undefined, mode: SubmissionMode): void {
-    intents.send(text, attachmentIds, mode);
+  function emitSubmission(text: string, attachmentIds: string[] | undefined, mode: SubmissionMode, sendAt?: number): void {
+    intents.send(text, attachmentIds, mode, sendAt);
   }
 
-  function sendShared(mode: SubmissionMode): void {
+  function sendShared(mode: SubmissionMode, sendAt?: number): void {
     if (submissionPending()) return; // one in-flight submission
     const ids = chips.ids();
     const text = input.value;
@@ -636,7 +698,7 @@ export function createComposer(opts: {
     const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
     submission.begin();
     applyPendingSubmission();
-    emitSubmission(capped, ids, mode);
+    emitSubmission(capped, ids, mode, sendAt);
   }
 
   /** An input-less slash command sends its full name as a text-only prompt.
@@ -657,13 +719,13 @@ export function createComposer(opts: {
     emitSubmission(text, undefined, enterMode(state));
   }
 
-  function send(mode: SubmissionMode = enterMode(state)): void {
+  function send(mode: SubmissionMode = enterMode(state), sendAt?: number): void {
     if (!inputEligible()) return; // Not ready, crashed, replaced or recovery-owned
     // The busy-turn gate is GONE — Enter during a running/
     // waiting/cancelling turn still emits chat/send at the accepted-send
     // boundary; the HOST decides queue-vs-send (panel chat/send routing).
     if (state.sharedQueue) {
-      sendShared(mode);
+      sendShared(mode, sendAt);
       return;
     }
     const ids = chips.ids();
@@ -672,7 +734,7 @@ export function createComposer(opts: {
     // Same cap as the draft validator — truncate so a huge paste still sends.
     const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
     clearCapturedSubmission();
-    emitSubmission(capped, ids, mode);
+    emitSubmission(capped, ids, mode, sendAt);
   }
 
   /** The host answered the pending send. `accepted` runs the
@@ -698,10 +760,10 @@ export function createComposer(opts: {
   const onKeydown = (e: KeyboardEvent): void => {
     if (disposed) return;
     if (isImeComposing(e)) return;
-    if (slash.handleKeydown(e)) return;
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault(); // Enter sends, Shift+Enter inserts a newline
-      send(e.altKey && state.sendNowOffered ? alternateMode(state) : enterMode(state));
+    if (slash.handleKeydown(e) || files.handleKeydown(e)) return;
+    if (pressed("send", e) && !pressed("newLine", e)) {
+      e.preventDefault();
+      send(pressed("sendOther", e) && state.sendNowOffered ? alternateMode(state) : enterMode(state));
     } else if (e.key === "Escape" && state.loadOverlayUp) {
       // The overlay owns Escape — cancel the load, never the turn.
       e.preventDefault();
@@ -712,7 +774,7 @@ export function createComposer(opts: {
       e.preventDefault();
       e.stopPropagation();
       intents.closeOptions();
-    } else if (e.key === "Escape" && (state.turnPhase === "running" || state.turnPhase === "waiting")) {
+    } else if (pressed("stop", e) && (state.turnPhase === "running" || state.turnPhase === "waiting")) {
       // Ladder floor: no popup or card holds focus — Escape cancels.
       e.preventDefault();
       e.stopPropagation();
@@ -726,6 +788,7 @@ export function createComposer(opts: {
     // keepable instead of being dropped by the wire.
     if (input.value.length > MESSAGE_CAP) input.value = input.value.slice(0, MESSAGE_CAP);
     slash.refreshFromInput();
+    files.refresh();
     syncAutoHeight();
     updateSendAction();
     intents.draft(input.value);
@@ -865,6 +928,7 @@ export function createComposer(opts: {
     // merely disabled — without usable attachment support. The busy-turn
     // disablement is GONE — Attach stays usable
     // while a turn runs/cancels (chips ride the next queued item).
+    laterBtn.disabled =
     attachBtn.disabled =
       state.crashed || waiting || state.recoveryBlocked ||
       state.owner !== "active-chat" || state.loadOverlayUp;
@@ -953,8 +1017,28 @@ export function createComposer(opts: {
       input.setSelectionRange(start + text.length, start + text.length);
       onInput();
       slash.close(); // an earlier command is chosen, not being typed
+      files.close();
     }
     input.focus();
+  }
+
+  function append(part: string): boolean {
+    if (disposed || submissionPending() || input.disabled) return false;
+    const text = withPart(input.value, part);
+    if (text.length > MESSAGE_CAP) return false;
+    input.value = text;
+    input.setSelectionRange(text.length, text.length);
+    onInput();
+    slash.close();
+    files.close();
+    input.focus();
+    return true;
+  }
+
+  function runCommand(name: string): boolean {
+    if (!inputEligible() || submissionPending() || input.value.trim() !== "") return false;
+    sendSlashCommand(`/${name}`);
+    return true;
   }
 
   function focus(): void {
@@ -965,6 +1049,7 @@ export function createComposer(opts: {
     if (disposed) return;
     disposed = true;
     slash.dispose();
+    files.dispose();
     input.removeEventListener("keydown", onKeydown);
     input.removeEventListener("input", onInput);
     input.removeEventListener("paste", onPaste);
@@ -992,6 +1077,7 @@ export function createComposer(opts: {
     get input() { return input; },
     get button() { return btn; },
     slash,
+    files,
     chips,
     update,
     setDraft,
@@ -1010,6 +1096,9 @@ export function createComposer(opts: {
       pasteNote.textContent = text;
     },
     insertText,
+    append,
+    runCommand,
+    revealQuestion: activateOpenRequest,
     focus,
     dispose,
   };

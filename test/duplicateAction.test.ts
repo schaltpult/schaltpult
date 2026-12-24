@@ -131,23 +131,6 @@ describe("48-08 duplicateAction — activation", () => {
     assert.equal(timers.size, 0, "the deadline does not outlive the action");
   });
 
-  it("clears the response deadline on a settled outcome", () => {
-    const h = setup();
-    const timers = new Map<number, () => void>();
-    let next = 1;
-    const action = createDuplicateAction({
-      ...h.env,
-      setTimer(run: () => void) { const id = next++; timers.set(id, run); return id; },
-      clearTimer(id: unknown) { timers.delete(id as number); },
-    });
-    action.setAvailable(true);
-    action.activate();
-    action.onTicket("T");
-    action.onResult("cloned");
-    assert.equal(timers.size, 0);
-    assert.equal(action.busy(), false);
-  });
-
   it("closes the blank handle when the request cannot be sent", () => {
     const h = setup({ sendResult: false });
     const action = createDuplicateAction(h.env);

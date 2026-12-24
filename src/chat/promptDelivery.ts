@@ -104,6 +104,12 @@ type PromptDeliveryMember =
   | "queuedPromptText"
   | "queueProjectionNow"
   | "waitingCount"
+  | "queuePaused"
+  | "schedulePrompt"
+  | "updateScheduled"
+  | "sendScheduled"
+  | "restoreUnsent"
+  | "unsentRows"
   | "discardForClose"
   | "notifyQueuedChange"
   | "settleDroppedQueued"
@@ -509,6 +515,12 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     };
     let promptNotices: AttachmentNotice[] = [];
     let startedTurn = false;
+    // Creating the session can take a while: until the hand-over the message
+    // still counts as unsent. A queued one is tracked by its delivery.
+    const unsent = options?.origin !== "queued" && owner.sessionId === undefined
+      ? { text, attachments: attachments ?? [] }
+      : undefined;
+    if (unsent !== undefined) queueDelivery.noteUnsent(unsent);
     try {
       // A cancel that arrived before the outer body started never reaches the wire.
       if (promptSignal.aborted) throw new PromptCancelledError();
@@ -528,6 +540,14 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
       abandonIfSuperseded();
       const payload: ContentBlock[] = blocks ?? [{ type: "text", text }];
       await ensurePromptSession(owner, peer, op, payload, abandonIfSuperseded);
+      if (promptSignal.aborted) throw new PromptCancelledError();
+      if (unsent !== undefined) queueDelivery.settleUnsent(unsent);
+      options?.onHandOver?.();
+      const taken = ctx.deps.beforeHandOver?.(text);
+      if (taken !== undefined) {
+        await taken;
+        abandonIfSuperseded();
+      }
       ctx.observeActivity();
       startedTurn = ctx.turn().phase === "idle";
       if (v2 && options?.origin !== "queued" && !startedTurn) {
@@ -570,6 +590,7 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     } finally {
       // V9: a pending echo never outlives its submission's operation.
       if (owner.pendingEcho !== undefined) owner.pendingEcho = undefined;
+      if (unsent !== undefined) queueDelivery.settleUnsent(unsent);
       if (directHandoff !== undefined) {
         const handoff = directHandoff;
         queueDelivery.clearDirectHandoff(handoff);

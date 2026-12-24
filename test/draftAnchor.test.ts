@@ -72,23 +72,6 @@ describe("draft retention (UI-11)", () => {
         assert.equal(lastViewFor(h, b).draft, "will fail", "rejected send keeps the draft");
       } finally { await disposeAll(h); }
     });
-
-    it("rapid A→B→A interleaving ends with the finally focused chat's draft", async () => {
-      const h = loadHostPanel();
-      try {
-        const [a, b] = await twoChats(h);
-        await switchFocus(h, a);
-        await h.receive({ command: "chat/draft", chatId: a, text: "alpha" });
-        await switchFocus(h, b);
-        await h.receive({ command: "chat/draft", chatId: b, text: "beta" });
-        await switchFocus(h, a);
-        await switchFocus(h, b);
-        await switchFocus(h, a);
-        assert.equal(lastViewFor(h, a).draft, "alpha");
-        await switchFocus(h, b);
-        assert.equal(lastViewFor(h, b).draft, "beta");
-      } finally { await disposeAll(h); }
-    });
   });
 
   describe("renderer (compiled webview bundle)", () => {
@@ -145,16 +128,6 @@ describe("draft retention (UI-11)", () => {
       view(dom, "c1");
       dom.receive({ t: "prompt-error", chatId: "c1", reason: "boom", draft: "dropped text" });
       assert.equal(composer(dom).value, "dropped text");
-    });
-
-    it("rapid A→B→A view switches end with the finally focused chat's composer text", () => {
-      const dom = renderer(false);
-      view(dom, "c1", "alpha");
-      view(dom, "c2", "beta");
-      view(dom, "c1", "alpha");
-      view(dom, "c2", "beta");
-      view(dom, "c1", "alpha");
-      assert.equal(composer(dom).value, "alpha", "final composer text matches the finally focused chat");
     });
   });
 

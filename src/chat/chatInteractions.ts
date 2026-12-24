@@ -7,16 +7,32 @@ import type { PermissionOptionView, RegisterPendingInteraction } from "../connec
 import type { createTimelineReducer } from "../timeline/reducer.js";
 import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import type { SubagentTree } from "../subagents/subagentTree.js";
-import type { ChildIdentity, RequestOwnerScope } from "../subagents/interactions.js";
+import type { ChildIdentity, PolicySnapshot, RequestOwnerScope } from "../subagents/interactions.js";
 import { policyApplicationProbe, rootRequestKey, snapshotEffectivePolicy, trackerKeyFor } from "../subagents/interactions.js";
-import type { PendingInteraction } from "../wire/interactionTypes.js";
+import type { OfferedRule, PendingInteraction } from "../wire/interactionTypes.js";
 import { fieldsOf } from "../util/guards.js";
+import { errorMessage } from "../util/errorMessage.js";
+import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { chatDebug } from "./chatDebug.js";
+import { describeDraft } from "./permissionRules.js";
+import { scopeName } from "./permissionScope.js";
 import type { ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
+
+/** The one "allow once" answer a rule may give; undefined unless it is certain
+ * which one that is. */
+function onceOption(options: readonly PermissionOptionView[]): PermissionOptionView | undefined {
+  const once = options.filter(option => option.kind === "allow_once");
+  const [option] = once;
+  if (option === undefined || once.length !== 1) return undefined;
+  return options.filter(other => other.optionId === option.optionId).length === 1 ? option : undefined;
+}
 
 /** Every aggregate fact the moved bodies read. */
 export type ChatInteractionsCtx = {
   readonly chatId: string;
+  readonly cwd: string;
+  /** The definition the running agent was launched with. */
+  agentDefinition(): AgentDefinition;
   readonly deps: ChatAggregateDeps;
   readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "snapshot">;
   readonly subagents: Pick<SubagentTree, "child">;
@@ -45,7 +61,7 @@ export type ChatInteractions = {
 };
 
 export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractions {
-  const { chatId, deps, reducer, subagents, watchdog, owns, current, nextSeq } = ctx;
+  const { chatId, cwd, agentDefinition, deps, reducer, subagents, watchdog, owns, current, nextSeq } = ctx;
   let autoApproveChat = false; // Chat-lifetime only — dies with the aggregate
 
   // Host-owned pending interaction cards — register/dismiss/resolve
@@ -74,6 +90,31 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     const requestIds = owner.interactions.filter((pending) => pending.child?.childId === child.childId && pending.child.rootSessionId === context.rootSessionId).map((pending) => pending.wireRequestId ?? pending.requestId);
     if (requestIds.length === 0) node?.clearRequestOnly();
     else node?.setRequestOnly({ ...context, requestIds });
+  }
+  /** The rule that would cover exactly this request; undefined: only ask. */
+  function offeredRule(input: Extract<RegisterPendingInteraction, { kind: "permission" }>): OfferedRule | undefined {
+    if (deps.permissionRules === undefined || input.facts === undefined) return undefined;
+    const once = onceOption(input.options);
+    if (once === undefined) return undefined;
+    let asking = cwd;
+    if (input.child !== undefined) {
+      // A subagent can work in a directory of its own.
+      const own = subagents.child(input.child.childId)?.effectiveDirs().cwd;
+      if (own === undefined) return undefined;
+      asking = own;
+    }
+    try {
+      const draft = deps.permissionRules.draft(agentDefinition(), { facts: input.facts, directory: cwd, cwd: asking });
+      return draft === undefined ? undefined : { draft, offer: { ...describeDraft(draft), optionId: once.optionId } };
+    } catch (error) {
+      deps.log.error(`chatAggregate: permission rule check failed: ${errorMessage(error)}`);
+      return undefined;
+    }
+  }
+  function policyFor(rule: OfferedRule | undefined): PolicySnapshot {
+    const policy = snapshotEffectivePolicy(deps.autoApproveSetting?.(), autoApproveChat);
+    if (policy.mode !== "ask" || rule === undefined || deps.permissionRules?.allows(rule.draft) !== true) return policy;
+    return { mode: "rule", name: scopeName(rule.draft.scope) };
   }
   function registerPending(owner: GenerationOwner, input: RegisterPendingInteraction): void {
     if (!owns(owner)) return;
@@ -104,17 +145,19 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
           generation: owner.identity.generation,
         }
       : undefined;
-    const policy = input.kind === "permission"
-      ? snapshotEffectivePolicy(deps.autoApproveSetting?.(), autoApproveChat)
-      : undefined;
+    const rule = input.kind === "permission" ? offeredRule(input) : undefined;
+    const policy = input.kind === "permission" ? policyFor(rule) : undefined;
+    // The raw frame has served its purpose; the card keeps what it shows.
+    const { facts: _facts, ...shown } = { facts: undefined, ...input };
     owner.interactions.push({
-      ...input,
+      ...shown,
       ...position,
       interactionOrder,
       interactionId: `interaction-${interactionOrder}`,
       trackerId,
       ...(child !== undefined ? { child } : {}),
       ...(policy !== undefined ? { policy } : {}),
+      ...(rule !== undefined ? { rule } : {}),
     } as PendingInteraction);
     chatDebug(deps, owner.identity, `interaction requested (kind=${input.kind}, interactionId=interaction-${interactionOrder}, subagent=${child !== undefined})`);
     publishInteractions(owner);
@@ -164,7 +207,7 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     // only for an actual auto-pick — no re-decision here.
     const policy = card.policy;
     const autoApprovalSource =
-      autoPicked && policy !== undefined && policy.mode === "allowAll" ? policy.source : undefined;
+      !autoPicked || policy === undefined || policy.mode === "ask" ? undefined : policy.mode === "rule" ? "rule" : policy.source;
     owner.answered.push({
       interactionId: card.interactionId,
       afterItemId: card.afterItemId,
@@ -178,6 +221,7 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
       autoPicked,
       outcome: "answered",
       ...(autoApprovalSource !== undefined ? { autoApprovalSource } : {}),
+      ...(autoPicked && policy?.mode === "rule" ? { autoApprovalRule: policy.name } : {}),
       ...(card.child !== undefined ? { child: card.child } : {}),
     });
     owner.answered = owner.answered.slice(-10); // audit tail only, never unbounded
@@ -199,6 +243,8 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
    * request stays visible. Single definition shared with the turn coalescing
    * below. */
   function autoApprovePick(card: Extract<PendingInteraction, { kind: "permission" }>): PermissionOptionView | undefined {
+    // A rule allows this one request; it never hands a lasting permission to the agent.
+    if (card.policy?.mode === "rule") return onceOption(card.options);
     if (card.policy?.mode !== "allowAll") return undefined;
     // The narrowest grant wins: a permanent one only when nothing else is offered.
     return card.options.find((o) => o.kind === "allow_once") ?? card.options.find((o) => o.kind === "allow_always");

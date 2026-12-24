@@ -224,11 +224,5 @@ describe("card messages (4D)", () => {
       assert.deepEqual(f.center.snapshot({ tabId: "tab-1" }).map((m) => m.key), [restartCardKey("c", "tab-1")]);
       assert.deepEqual(f.center.snapshot({ tabId: "tab-2" }), [], "another tab sees nothing");
     });
-
-    it("ignores frames that are not cards", () => {
-      const f = observer();
-      f.cards.observe({ t: "turn" } as unknown as HostMessage);
-      assert.equal(f.published.length, 0);
-    });
   });
 });

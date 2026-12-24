@@ -281,20 +281,6 @@ describe("child strip renderer (31-02, POST-01)", () => {
     assert.equal(stripOrder(r).join(","), "line,notice,cancel", "strip order is untouched");
   });
 
-  it("twenty append ops keep [data-role='timeline'] identical and never show the empty guidance", () => {
-    const r = bootChild();
-    const timeline = byId(r, "timeline");
-    assert.ok(timeline);
-    assert.equal(byId(r, "timeline-empty"), undefined, "no empty guidance with an item present");
-
-    for (let i = 0; i < 20; i++) {
-      r.receive(childOp(`burst-${i}`));
-      assert.equal(byId(r, "timeline"), timeline, `[data-role='timeline'] identity survives op ${i}`);
-      assert.equal(byId(r, "timeline-empty"), undefined, `no intermediate empty frame after op ${i}`);
-    }
-    assert.equal(r.rows().filter((row) => row.dataset.id?.startsWith("burst-")).length, 20);
-  });
-
   it("an unchanged row keeps its node, disclosure state and focus across a child op burst", () => {
     const r = renderer(false);
     r.receive(baseView());

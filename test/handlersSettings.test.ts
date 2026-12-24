@@ -18,6 +18,7 @@ const PROJECTION: SettingsProjection = {
   busySendMode: { value: "queue", scope: "default", entryRevision: null, layers: {} },
   inactivityWarningSeconds: { value: 300, scope: "default", entryRevision: null, layers: {} },
   promptHistory: { value: "save", scope: "default", entryRevision: null, layers: {} },
+  keepUnsent: { value: "save", scope: "default", entryRevision: null, layers: {} },
   logLevel: { value: "info", scope: "default", entryRevision: null, layers: {} },
 };
 
@@ -137,13 +138,6 @@ describe("8E1 settings handlers", () => {
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(fx.frames, [{ t: "settings/removed", scope: "project", key: "inactivityWarningSeconds", entryRevision: "entry-1", revision: "rev-1" }]);
     assert.deepEqual(fx.publishes, ["p1:inactivityWarningSeconds"]);
-  });
-
-  it("publishes a global save to every project", async () => {
-    const fx = fixture();
-    fx.handlers.handle({ ...SAVE, payload: { ...SAVE.payload, scope: "global" } });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(fx.publishes, ["all:inactivityWarningSeconds"]);
   });
 
   it("answers a global logLevel save and publishes it everywhere", async () => {

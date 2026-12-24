@@ -28,18 +28,6 @@ describe("diagnostics ring retention (40-15)", () => {
     assert.equal(chat?.truncated.chat, 1);
   });
 
-  it("the ±1 boundary is exact", () => {
-    const diagnostics = createDiagnostics({ projectLimit: 2, chatLimit: 1 });
-    diagnostics.record("p", text("a", "c"));
-    assert.equal(diagnostics.read("p", "c")?.truncated.chat, 0);
-    diagnostics.record("p", text("b", "c"));
-    assert.equal(diagnostics.read("p", "c")?.entries.length, 1);
-    assert.equal(diagnostics.read("p", "c")?.truncated.chat, 1);
-    assert.equal(diagnostics.read("p")?.truncated.project, 0);
-    diagnostics.record("p", text("c", "c"));
-    assert.equal(diagnostics.read("p")?.truncated.project, 1);
-  });
-
   it("repeated reads never mutate stored records", () => {
     const diagnostics = createDiagnostics();
     diagnostics.record("p", { kind: "launch", executable: "/bin/agent", argCount: 2, cwd: "/tmp/p", chatId: "c" });

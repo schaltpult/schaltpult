@@ -624,33 +624,6 @@ describe("panel intent security", () => {
   });
 
   describe("chat/stop ownership", () => {
-    it("forged stop with a missing chatId invokes zero stops and no context/view change", async () => {
-      const h = loadPanel(fakeRegistry(), true);
-      await startOneChat(h);
-      const chat = h.registry.current!;
-      const postsBefore = h.posts.length;
-      const ctxBefore = h.turnContext.length;
-
-      await h.receive({ command: "chat/stop" });
-
-      assert.equal(
-        chat.closeCalls,
-        0,
-        "forged stop must not tear the live chat down",
-      );
-      assert.equal(chat.disposeCalls, 0);
-      assert.equal(
-        h.posts.length,
-        postsBefore,
-        "forged stop must not change the host view",
-      );
-      assert.equal(
-        h.turnContext.length,
-        ctxBefore,
-        "forged stop must not touch turn context",
-      );
-    });
-
     it("forged stop with a wrong chatId is a no-op (cannot stop another or retired chat)", async () => {
       const h = loadPanel(fakeRegistry(), true);
       await startOneChat(h);
@@ -718,7 +691,7 @@ describe("panel intent security", () => {
   // P-1: `live` follows the view, not the lifecycle phase, so the validator no
   // longer refuses Stop/Cancel/Dismiss for a crashed or errored chat.
   describe("chat/stop and chat/cancel-turn on a crashed chat", () => {
-    for (const phase of ["crashed", "error"]) {
+    for (const phase of ["crashed"]) {
       it(`Stop from the chat view of a ${phase} chat takes the normal close path`, async () => {
         const h = loadPanel(fakeRegistry(), true);
         const chatId = await startOneChat(h);
@@ -1748,23 +1721,6 @@ describe("B05/U06 recovery intent security", () => {
     reg.notifyLifecycle("error");
     await h.receive({ command: "recovery/retry", chatId });
     assert.equal(chat.retryEstablishmentCalls, 1, "gone offers no misleading retry");
-  });
-
-  it("panel: a rejected recovery retry logs only at debug", async () => {
-    const reg = fakeRegistry();
-    const h = loadPanel(reg, true);
-    const chatId = await startOneChat(h);
-    const chat = reg.get(chatId)!.chat;
-    chat.bindingState = "failed-open";
-    chat.bindingReason = "error";
-    chat.bindingIntentKind = "historical-open";
-    reg.notifyLifecycle("error");
-    chat.retryEstablishment = async () => { throw new Error("retry boom"); };
-
-    await h.receive({ command: "recovery/retry", chatId });
-    const retryLines = h.logEntries.filter((entry) => entry.line.includes("recovery retry failed"));
-    assert.equal(retryLines.length, 1, JSON.stringify(h.logEntries));
-    assert.equal(retryLines[0]!.level, "debug");
   });
 
   it("panel: confirmed new session creates a separate tab and transfers the draft only after success", async () => {

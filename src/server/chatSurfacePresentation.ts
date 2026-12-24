@@ -101,6 +101,7 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
     const { delivery, facts } = beginPresentation(runtime, application, chatId);
     // A switch restores this tab's retained draft verbatim;
     // the per-connection store is the only draft owner.
+    application.service.claimDraft(chatId, conn.viewContext.displayStore);
     const retainedDraft = draftOfChat(chatId);
     const entry = application.registry.get(chatId);
     const chat = entry?.chat;
@@ -178,6 +179,7 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
     postInteractions(chatId);
     postAuthCard(chatId, runtime.auth()?.describe(chatId));
     postMetaTail(chatId);
+    application.service.claimDraft(chatId, conn.viewContext.displayStore);
     // Only THIS context's viewContext is read — never another tab's.
     const draft = draftOfChat(chatId);
     post({

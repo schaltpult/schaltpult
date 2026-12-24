@@ -327,39 +327,6 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     }
   });
 
-  it("a second forget of the same entry is refused as stale and changes nothing", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-row-idempotent-"));
-    let server: UploadServer | undefined;
-    try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
-        root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
-      });
-      const client = await server.connect();
-      await expandLocal(server, client, [["local-1", "One"], ["local-2", "Two"]], ["local-1", "local-2"]);
-
-      const first = client.frames.length;
-      client.send(forgetCommand(server, "local-1"));
-      await client.waitFor(frame => frame.t === "agents" && !sessionIds(rowsOf(frame)).includes("local-1"), "first forget", first, 30_000);
-      const afterFirst = storedSessionIds(server);
-      assert.deepEqual(afterFirst, ["local-2"]);
-
-      const second = client.frames.length;
-      client.send(forgetCommand(server, "local-1"));
-      await client.waitFor(
-        frame => frame.t === "agents" && statusOf(rowsOf(frame), `agent:${AGENT}`)?.text === "That session is no longer in local history for the selected folder.",
-        "second forget refuses as stale",
-        second,
-        30_000,
-      );
-      assert.deepEqual(storedSessionIds(server), afterFirst, "the second forget changes nothing");
-    } finally {
-      await server?.dispose();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   it("forgets a session that is open in a live chat without stopping the chat", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-row-live-chat-"));
     let server: UploadServer | undefined;

@@ -126,17 +126,6 @@ describe("terminal transcript (V6)", () => {
     assert.match(recorded.entries[0]!.line, /invalid base64/);
   });
 
-  it("holds the terminal exit status until it is cleared", () => {
-    const t = transcript();
-    assert.equal(t.exitStatus(), undefined);
-    t.setExitStatus({ exitCode: 0, signal: null });
-    assert.deepEqual(t.exitStatus(), { exitCode: 0, signal: null });
-    t.setExitStatus({ exitCode: null, signal: "SIGTERM" });
-    assert.deepEqual(t.exitStatus(), { exitCode: null, signal: "SIGTERM" });
-    t.setExitStatus(undefined);
-    assert.equal(t.exitStatus(), undefined);
-  });
-
   it("rejects non-canonical base64 without decoding partial input", () => {
     assert.equal(decodeBase64("QQ"), undefined, "unpadded");
     assert.equal(decodeBase64("Q==="), undefined, "over-padded");

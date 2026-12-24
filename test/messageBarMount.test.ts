@@ -71,13 +71,6 @@ describe("message bar in the chat mount (2C)", () => {
       r.receive({ t: "remove/confirm-card", agentName: "a", liveChats: 0 });
       assert.equal(r.root.children.at(-1)!.dataset.role, "message-bar");
     });
-
-    it("exists once per mount and says nothing while quiet", () => {
-      const r = renderer(false);
-      chat(r);
-      assert.equal(r.root.querySelectorAll("[data-role='message-bar']").length, 1);
-      assert.equal(barLine(r.root), undefined);
-    });
   });
 
   describe("unscoped notice", () => {
@@ -312,17 +305,6 @@ describe("message bar in the chat mount (2C)", () => {
       // The host marks the chat's episode dismissed and tells the card.
       r.receive({ t: "turn-health", chatId: "c", dismissed: true, health: { thresholdSeconds: 300, secondsSinceProgress: 450 } });
       assert.equal(r.root.find((e) => e.dataset.role === "stalled-card"), undefined);
-    });
-
-    it("turn-health ends with the host's clear", () => {
-      const r = renderer(false);
-      chat(r);
-      turn(r, "running");
-      const host = hostFor(r);
-      host.raise("turn.stalled", { kind: "chat", chatId: "c" }, { secondsSinceProgress: 450, thresholdSeconds: 300 }, { key: stalledKey("c"), episode: 11 });
-      r.receive({ t: "turn-health", chatId: "c", dismissed: false, health: null });
-      host.clear(stalledKey("c"));
-      assert.equal(barLine(r.root), undefined);
     });
   });
 

@@ -4,7 +4,7 @@
 // the delivery gate, and hold-vs-fail-drop classification.
 
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
-import type { QueuedPromptDelta, QueuedPromptView } from "../wire/protocol.js";
+import type { QueuedPromptDelta, QueuedPromptView, ScheduledHold } from "../wire/protocol.js";
 
 /** Bounded preview (280 chars, full text host-only). */
 const QUEUED_PREVIEW_CAP = 280;
@@ -36,6 +36,20 @@ export type QueuedPromptItem = {
   onSettled?: QueuedPromptSettled;
   /** V9 Retry: the duplicate-key acceptance may start no work. */
   settleAfterAcceptance?: true;
+  /** Attachments that did not survive a restart; the text did. */
+  missingAttachments?: number;
+  /** A scheduled row: when to send it (epoch ms), and why the host does not. */
+  sendAt?: number;
+  held?: ScheduledHold;
+};
+
+/** The text of a message that was not handed to an agent yet, as it is saved. */
+export type UnsentRow = {
+  text: string;
+  /** How many attachments it had; their content is never saved. */
+  missing?: number;
+  /** A scheduled row's time. */
+  sendAt?: number;
 };
 
 export type QueuedPromptProjection = {
@@ -59,6 +73,18 @@ export function nextPromptIds(
   return items.filter((item) => item.state === "next").map((item) => item.id);
 }
 
+/** Ids of rows that wait for a time of their own (`state === "scheduled"`). */
+function scheduledPromptIds(
+  items: readonly Pick<QueuedPromptView, "id" | "state">[],
+): string[] {
+  return items.filter((item) => item.state === "scheduled").map((item) => item.id);
+}
+
+/** Ids of the waiting rows that closing the chat discards, next rows aside. */
+export function waitingPromptIds(items: readonly Pick<QueuedPromptView, "id" | "state">[]): string[] {
+  return [...queuedPromptIds(items), ...scheduledPromptIds(items)];
+}
+
 function excerptOf(text: string): { preview: string; truncated: boolean } {
   if (text.length <= QUEUED_PREVIEW_CAP) return { preview: text, truncated: false };
   let end = QUEUED_PREVIEW_CAP;
@@ -75,6 +101,9 @@ export function createPromptQueue(nextId: () => string) {
   let items: QueuedPromptItem[] = [];
   /** Send-now rows waiting for the in-flight request (`state: "next"`). */
   let nextItems: QueuedPromptItem[] = [];
+  /** Rows with a time of their own, earliest first. They are not part of the
+   * queue: they block nothing, and neither pause nor clear touches them. */
+  let scheduled: QueuedPromptItem[] = [];
   let lastDelta: QueuedPromptDelta | undefined;
   let pausedFlag = false;
 
@@ -82,13 +111,19 @@ export function createPromptQueue(nextId: () => string) {
   function endPauseIfEmpty(): void {
     if (waitingLength() === 0) pausedFlag = false;
   }
-  function viewOf(item: QueuedPromptItem, state?: "delivering" | "sent" | "next", cancelable = false): QueuedPromptView {
+  function setScheduled(next: QueuedPromptItem[]): void {
+    // A stable sort: equal times keep the order in which they were made.
+    scheduled = next.sort((a, b) => a.sendAt! - b.sendAt!);
+  }
+  function viewOf(item: QueuedPromptItem, state?: QueuedPromptView["state"], cancelable = false): QueuedPromptView {
     return {
       id: item.id,
       ...excerptOf(item.text),
       attachments: item.attachments.length,
       ...(state !== undefined ? { state } : {}),
       ...(state === "delivering" || state === "sent" ? (cancelable ? { cancelable: true as const } : {}) : {}),
+      ...(item.missingAttachments !== undefined ? { missingAttachments: item.missingAttachments } : {}),
+      ...(state === "scheduled" ? { sendAt: item.sendAt!, ...(item.held !== undefined ? { held: item.held } : {}) } : {}),
     };
   }
 
@@ -101,6 +136,7 @@ export function createPromptQueue(nextId: () => string) {
     if (delivering !== undefined) items_.push(viewOf(delivering, state, heldCancel));
     for (const item of nextItems) items_.push(viewOf(item, "next"));
     for (const item of items) items_.push(viewOf(item));
+    for (const item of scheduled) items_.push(viewOf(item, "scheduled"));
     return {
       count: items.length,
       items: items_,
@@ -109,7 +145,7 @@ export function createPromptQueue(nextId: () => string) {
     };
   }
 
-  function removeEntry(id: string): { item: QueuedPromptItem; kind: "queued" | "next" } | undefined {
+  function removeEntry(id: string): { item: QueuedPromptItem; kind: "queued" | "next" | "scheduled" } | undefined {
     const queuedIndex = items.findIndex((i) => i.id === id);
     if (queuedIndex >= 0) {
       const item = items[queuedIndex]!;
@@ -126,7 +162,23 @@ export function createPromptQueue(nextId: () => string) {
       endPauseIfEmpty();
       return { item, kind: "next" };
     }
-    return undefined;
+    const waiting = takeScheduled(id);
+    if (waiting === undefined) return undefined;
+    lastDelta = "schedule-removed";
+    return { item: waiting, kind: "scheduled" };
+  }
+
+  /** Out of the scheduled rows, as an ordinary row without a time. */
+  function takeScheduled(id: string): QueuedPromptItem | undefined {
+    const found = scheduled.find((item) => item.id === id);
+    if (found === undefined) return undefined;
+    scheduled = scheduled.filter((item) => item !== found);
+    const { sendAt: _sendAt, held: _held, ...item } = found;
+    return item;
+  }
+
+  function capText(text: string): string {
+    return text.length > QUEUED_TEXT_CAP ? text.slice(0, QUEUED_TEXT_CAP) : text;
   }
 
   function buildItem(
@@ -135,13 +187,12 @@ export function createPromptQueue(nextId: () => string) {
     actionId?: string,
     idempotencyKey?: string,
   ): QueuedPromptItem {
-    const capped = text.length > QUEUED_TEXT_CAP ? text.slice(0, QUEUED_TEXT_CAP) : text;
     return {
       id: nextId(),
       // An owner-less item carries no property at all — absent stays explicit.
       ...(actionId !== undefined ? { actionId } : {}),
       ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-      text: capped,
+      text: capText(text),
       attachments: [...attachments],
     };
   }
@@ -178,9 +229,79 @@ export function createPromptQueue(nextId: () => string) {
       lastDelta = undefined;
       return item;
     },
+    /** A row that is sent at its own time. */
+    schedule(
+      text: string,
+      attachments: readonly AttachmentDraft[],
+      sendAt: number,
+      actionId?: string,
+      idempotencyKey?: string,
+    ): QueuedPromptItem {
+      const item = { ...buildItem(text, attachments, actionId, idempotencyKey), sendAt };
+      setScheduled([...scheduled, item]);
+      lastDelta = "scheduled";
+      return item;
+    },
+    /** Rows of an earlier run: the queue comes back paused, scheduled rows held. */
+    restore(rows: readonly (UnsentRow & { actionId?: string; idempotencyKey?: string })[]): void {
+      for (const row of rows) {
+        const item: QueuedPromptItem = {
+          ...buildItem(row.text, [], row.actionId, row.idempotencyKey),
+          ...(row.missing !== undefined ? { missingAttachments: row.missing } : {}),
+        };
+        if (row.sendAt === undefined) {
+          items = [...items, item];
+          pausedFlag = true;
+        } else {
+          setScheduled([...scheduled, { ...item, sendAt: row.sendAt, held: "restart" }]);
+        }
+      }
+      lastDelta = undefined;
+    },
+    /** New text or a new time for a scheduled row; a new time ends a hold. */
+    updateScheduled(id: string, change: { text?: string; sendAt?: number }): QueuedPromptItem | undefined {
+      const found = scheduled.find((item) => item.id === id);
+      if (found === undefined) return undefined;
+      const { held, ...rest } = found;
+      const next: QueuedPromptItem = {
+        ...rest,
+        ...(change.text !== undefined ? { text: capText(change.text) } : {}),
+        ...(change.sendAt !== undefined ? { sendAt: change.sendAt } : held !== undefined ? { held } : {}),
+      };
+      setScheduled(scheduled.map((item) => (item === found ? next : item)));
+      lastDelta = "schedule-changed";
+      return next;
+    },
+    /** The time passed too long ago: the user decides. */
+    holdLate(id: string): void {
+      setScheduled(scheduled.map((item) => (item.id === id ? { ...item, held: "late" as const } : item)));
+      lastDelta = "schedule-late";
+    },
+    takeScheduled,
+    /** An existing row becomes an ordinary queued row, at the end. */
+    append(item: QueuedPromptItem): void {
+      if (waitingLength() === 0) pausedFlag = false;
+      items = [...items, item];
+      lastDelta = "enqueued";
+    },
+    /** An existing row becomes a send-now row, at the end. */
+    appendNext(item: QueuedPromptItem): void {
+      if (waitingLength() === 0) pausedFlag = false;
+      nextItems = [...nextItems, item];
+      lastDelta = undefined;
+    },
+    /** A teardown takes the scheduled rows too. */
+    discardScheduled(): readonly QueuedPromptItem[] {
+      const dropped = scheduled;
+      scheduled = [];
+      return dropped;
+    },
+    scheduledItems(): readonly QueuedPromptItem[] {
+      return scheduled;
+    },
     /** Pure lookup by host id — never changes queue state. */
     find(id: string): QueuedPromptItem | undefined {
-      return items.find((i) => i.id === id) ?? nextItems.find((i) => i.id === id);
+      return items.find((i) => i.id === id) ?? nextItems.find((i) => i.id === id) ?? scheduled.find((i) => i.id === id);
     },
     /** Remove one queued or next row by host id; false = unknown id. */
     remove(id: string): boolean {

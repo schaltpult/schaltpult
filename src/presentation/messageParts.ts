@@ -1,0 +1,36 @@
+// Texts that other places put into the message box: a quote, a selection, a
+// problem, the notes of a review. One wording for every client.
+
+import { fenced, fileReference, type LineRange } from "./fileReferences.js";
+
+export const QUOTE_COPY = {
+  action: "Quote in message",
+  help: "Put the selected text into the message box as a quote",
+} as const;
+
+/** Markdown quote; the answer to it starts below. */
+export function quoted(text: string): string {
+  const lines = text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "").split("\n");
+  return lines.join("") === "" ? "" : `${lines.map(line => line === "" ? ">" : `> ${line}`).join("\n")}\n\n`;
+}
+
+/** The draft with a part added on a line of its own at the end. */
+export function withPart(draft: string, part: string): string {
+  if (draft.trim() === "") return part;
+  return `${draft.replace(/\s+$/, "")}\n\n${part}`;
+}
+
+export function selectionPart(path: string, lines: LineRange, text: string, language: string): string {
+  return `${fileReference(path, lines)}\n${fenced(text, language)}\n`;
+}
+
+export function filePart(paths: readonly string[]): string {
+  return `${paths.map(path => fileReference(path)).join(" ")} `;
+}
+
+export type Problem = { readonly severity: string; readonly message: string; readonly source?: string; readonly lines: LineRange };
+
+export function problemPart(path: string, problems: readonly Problem[]): string {
+  return `${problems.map(problem =>
+    `${fileReference(path, problem.lines)}: ${problem.severity}${problem.source === undefined ? "" : ` (${problem.source})`}: ${problem.message.replace(/\s+/g, " ").trim()}`).join("\n")}\n`;
+}

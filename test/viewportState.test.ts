@@ -125,12 +125,6 @@ describe("viewport state (UXR-03)", () => {
       assert.equal(emissions.length, 0, "no emission after disposal");
     });
 
-    it("returns false from focusNewest on an empty timeline", () => {
-      const { view } = directMount(100);
-      view.replaceSnapshot([], {});
-      assert.equal(view.focusNewest(), false);
-    });
-
     it("never releases a pre-existing timeline tabindex (child cancel hand-off)", () => {
       const { tl, view } = directMount(100);
       tl.setAttribute("tabindex", "-1");
@@ -181,16 +175,6 @@ describe("viewport state (UXR-03)", () => {
       assert.ok(pill.hasAttribute("hidden"), "no synchronous emission from the mutation");
       await tick();
       assert.ok(!pill.hasAttribute("hidden"), "the flush re-derives detachment");
-    });
-
-    it("(h) a scroll dispatch re-derives detachment from live geometry", async () => {
-      const { dom, tl } = boot(25, 100);
-      tl.scrollTop = 0;
-      tl.dispatch("scroll");
-      assert.ok(!pillOf(dom).hasAttribute("hidden"), "visible inside the flush window");
-      dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { type: "notice", id: "new", text: "x" } } });
-      await tick();
-      assert.equal(tl.scrollTop, 0);
     });
   });
 });

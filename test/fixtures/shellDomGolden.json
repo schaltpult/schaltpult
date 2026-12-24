@@ -1,5 +1,5 @@
 {
- "created": 202,
+ "created": 212,
  "root": {
   "i": null,
   "tag": "div",
@@ -45,6 +45,52 @@
       "attrs": {},
       "children": [
        {
+        "i": 15,
+        "tag": "div",
+        "id": "",
+        "cls": "brand",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": null,
+        "type": null,
+        "dataset": {},
+        "attrs": {},
+        "children": [
+         {
+          "i": 17,
+          "tag": "img",
+          "id": "",
+          "cls": "brand-mark",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": []
+         },
+         {
+          "i": 16,
+          "tag": "span",
+          "id": "",
+          "cls": "brand-name",
+          "text": "Schaltpult",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": []
+         }
+        ]
+       },
+       {
         "i": 2,
         "tag": "span",
         "id": "shell-project-name",
@@ -60,7 +106,7 @@
         "children": []
        },
        {
-        "i": 4,
+        "i": 11,
         "tag": "button",
         "id": "projects-toggle",
         "cls": "project-switcher",
@@ -78,7 +124,7 @@
         },
         "children": [
          {
-          "i": 5,
+          "i": 12,
           "tag": "span",
           "id": "",
           "cls": "project-switcher-name",
@@ -93,7 +139,7 @@
           "children": []
          },
          {
-          "i": 6,
+          "i": 13,
           "tag": "svg",
           "id": "",
           "cls": "",
@@ -119,7 +165,7 @@
           },
           "children": [
            {
-            "i": 7,
+            "i": 14,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -153,11 +199,145 @@
         "dataset": {},
         "attrs": {},
         "children": []
+       },
+       {
+        "i": 4,
+        "tag": "span",
+        "id": "shell-project-branch",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": true,
+        "tabIndex": null,
+        "type": null,
+        "dataset": {},
+        "attrs": {},
+        "children": [
+         {
+          "i": 6,
+          "tag": "svg",
+          "id": "",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {
+           "viewBox": "0 0 24 24",
+           "width": "14",
+           "height": "14",
+           "fill": "none",
+           "stroke": "currentColor",
+           "stroke-width": "1.75",
+           "stroke-linecap": "round",
+           "stroke-linejoin": "round",
+           "aria-hidden": "true",
+           "focusable": "false",
+           "class": "acp-icon"
+          },
+          "children": [
+           {
+            "i": 7,
+            "tag": "line",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "x1": "6",
+             "x2": "6",
+             "y1": "3",
+             "y2": "15"
+            },
+            "children": []
+           },
+           {
+            "i": 8,
+            "tag": "circle",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "cx": "18",
+             "cy": "6",
+             "r": "3"
+            },
+            "children": []
+           },
+           {
+            "i": 9,
+            "tag": "circle",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "cx": "6",
+             "cy": "18",
+             "r": "3"
+            },
+            "children": []
+           },
+           {
+            "i": 10,
+            "tag": "path",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "d": "M18 9a9 9 0 0 1-9 9"
+            },
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 5,
+          "tag": "span",
+          "id": "",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": []
+         }
+        ]
        }
       ]
      },
      {
-      "i": 8,
+      "i": 18,
       "tag": "div",
       "id": "shell-header-actions",
       "cls": "",
@@ -171,7 +351,7 @@
       "attrs": {},
       "children": [
        {
-        "i": 9,
+        "i": 19,
         "tag": "button",
         "id": "command-palette",
         "cls": "acp-icon-btn",
@@ -189,7 +369,7 @@
         },
         "children": [
          {
-          "i": 10,
+          "i": 20,
           "tag": "svg",
           "id": "",
           "cls": "",
@@ -215,7 +395,7 @@
           },
           "children": [
            {
-            "i": 11,
+            "i": 21,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -232,7 +412,7 @@
             "children": []
            },
            {
-            "i": 12,
+            "i": 22,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -255,7 +435,7 @@
         ]
        },
        {
-        "i": 13,
+        "i": 23,
         "tag": "button",
         "id": "header-more",
         "cls": "acp-icon-btn",
@@ -274,7 +454,7 @@
         },
         "children": [
          {
-          "i": 14,
+          "i": 24,
           "tag": "svg",
           "id": "",
           "cls": "",
@@ -300,7 +480,7 @@
           },
           "children": [
            {
-            "i": 15,
+            "i": 25,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -319,7 +499,7 @@
             "children": []
            },
            {
-            "i": 16,
+            "i": 26,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -338,7 +518,7 @@
             "children": []
            },
            {
-            "i": 17,
+            "i": 27,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -365,7 +545,7 @@
     ]
    },
    {
-    "i": 18,
+    "i": 28,
     "tag": "div",
     "id": "shell-body",
     "cls": "",
@@ -381,7 +561,7 @@
     "attrs": {},
     "children": [
      {
-      "i": 19,
+      "i": 29,
       "tag": "aside",
       "id": "shell-rail",
       "cls": "",
@@ -399,7 +579,7 @@
       },
       "children": [
        {
-        "i": 20,
+        "i": 30,
         "tag": "nav",
         "id": "shell-strip-nav",
         "cls": "",
@@ -415,7 +595,7 @@
         },
         "children": [
          {
-          "i": 21,
+          "i": 31,
           "tag": "button",
           "id": "strip-agents",
           "cls": "",
@@ -431,7 +611,7 @@
           },
           "children": [
            {
-            "i": 22,
+            "i": 32,
             "tag": "svg",
             "id": "",
             "cls": "",
@@ -457,7 +637,7 @@
             },
             "children": [
              {
-              "i": 23,
+              "i": 33,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -474,7 +654,7 @@
               "children": []
              },
              {
-              "i": 24,
+              "i": 34,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -491,7 +671,7 @@
               "children": []
              },
              {
-              "i": 25,
+              "i": 35,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -508,7 +688,7 @@
               "children": []
              },
              {
-              "i": 26,
+              "i": 36,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -525,7 +705,7 @@
               "children": []
              },
              {
-              "i": 27,
+              "i": 37,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -544,7 +724,7 @@
             ]
            },
            {
-            "i": 28,
+            "i": 38,
             "tag": "span",
             "id": "strip-label",
             "cls": "",
@@ -563,7 +743,7 @@
           ]
          },
          {
-          "i": 29,
+          "i": 39,
           "tag": "button",
           "id": "strip-running",
           "cls": "",
@@ -579,7 +759,7 @@
           },
           "children": [
            {
-            "i": 30,
+            "i": 40,
             "tag": "svg",
             "id": "",
             "cls": "",
@@ -605,7 +785,7 @@
             },
             "children": [
              {
-              "i": 31,
+              "i": 41,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -624,7 +804,7 @@
             ]
            },
            {
-            "i": 32,
+            "i": 42,
             "tag": "span",
             "id": "strip-label",
             "cls": "",
@@ -643,7 +823,7 @@
           ]
          },
          {
-          "i": 33,
+          "i": 43,
           "tag": "button",
           "id": "strip-files",
           "cls": "",
@@ -661,7 +841,7 @@
           },
           "children": [
            {
-            "i": 34,
+            "i": 44,
             "tag": "svg",
             "id": "",
             "cls": "",
@@ -687,7 +867,7 @@
             },
             "children": [
              {
-              "i": 35,
+              "i": 45,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -704,7 +884,7 @@
               "children": []
              },
              {
-              "i": 36,
+              "i": 46,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -721,7 +901,7 @@
               "children": []
              },
              {
-              "i": 37,
+              "i": 47,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -738,7 +918,7 @@
               "children": []
              },
              {
-              "i": 38,
+              "i": 48,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -757,7 +937,7 @@
             ]
            },
            {
-            "i": 39,
+            "i": 49,
             "tag": "span",
             "id": "strip-label",
             "cls": "",
@@ -776,7 +956,7 @@
           ]
          },
          {
-          "i": 65,
+          "i": 75,
           "tag": "div",
           "id": "shell-strip-separator",
           "cls": "shell-strip-separator",
@@ -793,7 +973,7 @@
           "children": []
          },
          {
-          "i": 40,
+          "i": 50,
           "tag": "button",
           "id": "strip-projects",
           "cls": "",
@@ -809,7 +989,7 @@
           },
           "children": [
            {
-            "i": 41,
+            "i": 51,
             "tag": "svg",
             "id": "",
             "cls": "",
@@ -835,7 +1015,7 @@
             },
             "children": [
              {
-              "i": 42,
+              "i": 52,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -854,7 +1034,7 @@
             ]
            },
            {
-            "i": 43,
+            "i": 53,
             "tag": "span",
             "id": "strip-label",
             "cls": "",
@@ -873,7 +1053,7 @@
           ]
          },
          {
-          "i": 44,
+          "i": 54,
           "tag": "button",
           "id": "strip-settings",
           "cls": "",
@@ -889,7 +1069,7 @@
           },
           "children": [
            {
-            "i": 45,
+            "i": 55,
             "tag": "svg",
             "id": "",
             "cls": "",
@@ -915,7 +1095,7 @@
             },
             "children": [
              {
-              "i": 46,
+              "i": 56,
               "tag": "path",
               "id": "",
               "cls": "",
@@ -932,7 +1112,7 @@
               "children": []
              },
              {
-              "i": 47,
+              "i": 57,
               "tag": "circle",
               "id": "",
               "cls": "",
@@ -953,7 +1133,7 @@
             ]
            },
            {
-            "i": 48,
+            "i": 58,
             "tag": "span",
             "id": "strip-label",
             "cls": "",
@@ -972,7 +1152,7 @@
           ]
          },
          {
-          "i": 49,
+          "i": 59,
           "tag": "button",
           "id": "strip-agent-management",
           "cls": "",
@@ -985,207 +1165,6 @@
           "dataset": {},
           "attrs": {
            "aria-label": "Agent management"
-          },
-          "children": [
-           {
-            "i": 50,
-            "tag": "svg",
-            "id": "",
-            "cls": "",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "viewBox": "0 0 24 24",
-             "width": "16",
-             "height": "16",
-             "fill": "none",
-             "stroke": "currentColor",
-             "stroke-width": "1.75",
-             "stroke-linecap": "round",
-             "stroke-linejoin": "round",
-             "aria-hidden": "true",
-             "focusable": "false",
-             "class": "acp-icon"
-            },
-            "children": [
-             {
-              "i": 51,
-              "tag": "rect",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "x": "6",
-               "y": "9",
-               "width": "12",
-               "height": "9",
-               "rx": "1.5"
-              },
-              "children": []
-             },
-             {
-              "i": 52,
-              "tag": "path",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "d": "M12 4.5V9M8.25 5.25v1.5M15.75 5.25v1.5M3.75 12v3M20.25 12v3"
-              },
-              "children": []
-             },
-             {
-              "i": 53,
-              "tag": "path",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "d": "M9.75 13.875v.015M14.25 13.875v.015"
-              },
-              "children": []
-             }
-            ]
-           },
-           {
-            "i": 54,
-            "tag": "span",
-            "id": "strip-label",
-            "cls": "",
-            "text": "Manage",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "aria-hidden": "true"
-            },
-            "children": []
-           }
-          ]
-         },
-         {
-          "i": 55,
-          "tag": "button",
-          "id": "strip-diagnostics",
-          "cls": "",
-          "text": "",
-          "title": "Diagnostics",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": "button",
-          "dataset": {},
-          "attrs": {
-           "aria-label": "Diagnostics"
-          },
-          "children": [
-           {
-            "i": 56,
-            "tag": "svg",
-            "id": "",
-            "cls": "",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "viewBox": "0 0 24 24",
-             "width": "16",
-             "height": "16",
-             "fill": "none",
-             "stroke": "currentColor",
-             "stroke-width": "1.75",
-             "stroke-linecap": "round",
-             "stroke-linejoin": "round",
-             "aria-hidden": "true",
-             "focusable": "false",
-             "class": "acp-icon"
-            },
-            "children": [
-             {
-              "i": 57,
-              "tag": "path",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "d": "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"
-              },
-              "children": []
-             }
-            ]
-           },
-           {
-            "i": 58,
-            "tag": "span",
-            "id": "strip-label",
-            "cls": "",
-            "text": "Diagnostics",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "aria-hidden": "true"
-            },
-            "children": []
-           }
-          ]
-         },
-         {
-          "i": 59,
-          "tag": "button",
-          "id": "strip-more",
-          "cls": "",
-          "text": "",
-          "title": "More",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": "button",
-          "dataset": {},
-          "attrs": {
-           "aria-label": "More",
-           "aria-haspopup": "menu",
-           "aria-controls": "strip-more-menu",
-           "aria-expanded": "false"
           },
           "children": [
            {
@@ -1216,7 +1195,7 @@
             "children": [
              {
               "i": 61,
-              "tag": "circle",
+              "tag": "rect",
               "id": "",
               "cls": "",
               "text": "",
@@ -1227,15 +1206,17 @@
               "type": null,
               "dataset": {},
               "attrs": {
-               "cx": "12",
-               "cy": "12",
-               "r": "1"
+               "x": "6",
+               "y": "9",
+               "width": "12",
+               "height": "9",
+               "rx": "1.5"
               },
               "children": []
              },
              {
               "i": 62,
-              "tag": "circle",
+              "tag": "path",
               "id": "",
               "cls": "",
               "text": "",
@@ -1246,15 +1227,13 @@
               "type": null,
               "dataset": {},
               "attrs": {
-               "cx": "19",
-               "cy": "12",
-               "r": "1"
+               "d": "M12 4.5V9M8.25 5.25v1.5M15.75 5.25v1.5M3.75 12v3M20.25 12v3"
               },
               "children": []
              },
              {
               "i": 63,
-              "tag": "circle",
+              "tag": "path",
               "id": "",
               "cls": "",
               "text": "",
@@ -1265,9 +1244,7 @@
               "type": null,
               "dataset": {},
               "attrs": {
-               "cx": "5",
-               "cy": "12",
-               "r": "1"
+               "d": "M9.75 13.875v.015M14.25 13.875v.015"
               },
               "children": []
              }
@@ -1278,7 +1255,7 @@
             "tag": "span",
             "id": "strip-label",
             "cls": "",
-            "text": "More",
+            "text": "Manage",
             "title": "",
             "placeholder": "",
             "hidden": false,
@@ -1291,1147 +1268,25 @@
             "children": []
            }
           ]
-         }
-        ]
-       },
-       {
-        "i": 66,
-        "tag": "section",
-        "id": "agents-region",
-        "cls": "",
-        "text": "",
-        "title": "",
-        "placeholder": "",
-        "hidden": false,
-        "tabIndex": null,
-        "type": null,
-        "dataset": {
-         "region": "agents"
-        },
-        "attrs": {
-         "aria-labelledby": "agents-heading"
-        },
-        "children": [
-         {
-          "i": 67,
-          "tag": "div",
-          "id": "",
-          "cls": "region-head",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 68,
-            "tag": "h2",
-            "id": "agents-heading",
-            "cls": "",
-            "text": "Agents",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           }
-          ]
          },
          {
-          "i": 69,
-          "tag": "div",
-          "id": "",
-          "cls": "region-body",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {
-           "role": "agents-mount"
-          },
-          "attrs": {},
-          "children": []
-         }
-        ]
-       },
-       {
-        "i": 70,
-        "tag": "div",
-        "id": "rail-split",
-        "cls": "",
-        "text": "",
-        "title": "",
-        "placeholder": "",
-        "hidden": false,
-        "tabIndex": 0,
-        "type": null,
-        "dataset": {},
-        "attrs": {
-         "role": "separator",
-         "aria-orientation": "horizontal",
-         "aria-label": "Resize agents and running agents",
-         "aria-valuemin": "160",
-         "aria-valuemax": "160",
-         "aria-valuenow": "6",
-         "aria-valuetext": "6 pixels"
-        },
-        "children": []
-       },
-       {
-        "i": 71,
-        "tag": "section",
-        "id": "running-region",
-        "cls": "",
-        "text": "",
-        "title": "",
-        "placeholder": "",
-        "hidden": false,
-        "tabIndex": null,
-        "type": null,
-        "dataset": {
-         "region": "running"
-        },
-        "attrs": {
-         "aria-labelledby": "running-heading"
-        },
-        "children": [
-         {
-          "i": 72,
-          "tag": "div",
-          "id": "",
-          "cls": "region-head",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 73,
-            "tag": "h2",
-            "id": "running-heading",
-            "cls": "",
-            "text": "Running agents",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           },
-           {
-            "i": 74,
-            "tag": "button",
-            "id": "running-search",
-            "cls": "acp-icon-btn",
-            "text": "",
-            "title": "Search conversations",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "Search conversations",
-             "aria-expanded": "false",
-             "aria-controls": "running-search-row"
-            },
-            "children": [
-             {
-              "i": 75,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "16",
-               "height": "16",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 76,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "m21 21-4.34-4.34"
-                },
-                "children": []
-               },
-               {
-                "i": 77,
-                "tag": "circle",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "cx": "11",
-                 "cy": "11",
-                 "r": "8"
-                },
-                "children": []
-               }
-              ]
-             }
-            ]
-           },
-           {
-            "i": 78,
-            "tag": "button",
-            "id": "running-new",
-            "cls": "acp-icon-btn",
-            "text": "",
-            "title": "New conversation in rail",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "New conversation in rail"
-            },
-            "children": [
-             {
-              "i": 79,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "16",
-               "height": "16",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 80,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M5 12h14"
-                },
-                "children": []
-               },
-               {
-                "i": 81,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M12 5v14"
-                },
-                "children": []
-               }
-              ]
-             }
-            ]
-           }
-          ]
-         },
-         {
-          "i": 82,
-          "tag": "div",
-          "id": "running-search-row",
-          "cls": "",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": true,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 83,
-            "tag": "input",
-            "id": "running-search-input",
-            "cls": "",
-            "text": "",
-            "title": "",
-            "placeholder": "Search title, agent or directory",
-            "hidden": false,
-            "tabIndex": null,
-            "type": "search",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "Search conversations"
-            },
-            "children": []
-           },
-           {
-            "i": 84,
-            "tag": "button",
-            "id": "running-search-close",
-            "cls": "",
-            "text": "Close search",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           }
-          ]
-         },
-         {
-          "i": 85,
-          "tag": "p",
-          "id": "running-search-status",
-          "cls": "",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {
-           "role": "status",
-           "aria-live": "polite"
-          },
-          "children": []
-         },
-         {
-          "i": 86,
-          "tag": "section",
-          "id": "running-search-results",
-          "cls": "",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": true,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {
-           "role": "list",
-           "aria-label": "Search results"
-          },
-          "children": []
-         },
-         {
-          "i": 87,
-          "tag": "div",
-          "id": "",
-          "cls": "region-body",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {
-           "role": "running-mount"
-          },
-          "attrs": {},
-          "children": []
-         }
-        ]
-       }
-      ]
-     },
-     {
-      "i": 88,
-      "tag": "div",
-      "id": "rail-resize",
-      "cls": "",
-      "text": "",
-      "title": "",
-      "placeholder": "",
-      "hidden": false,
-      "tabIndex": 0,
-      "type": null,
-      "dataset": {},
-      "attrs": {
-       "role": "separator",
-       "aria-orientation": "vertical",
-       "aria-label": "Resize left rail",
-       "aria-valuemin": "240",
-       "aria-valuemax": "1192",
-       "aria-valuenow": "300",
-       "aria-valuetext": "300 pixels"
-      },
-      "children": []
-     },
-     {
-      "i": 89,
-      "tag": "section",
-      "id": "chat-region",
-      "cls": "",
-      "text": "",
-      "title": "",
-      "placeholder": "",
-      "hidden": false,
-      "tabIndex": null,
-      "type": null,
-      "dataset": {
-       "region": "chat",
-       "display": "loading"
-      },
-      "attrs": {
-       "aria-labelledby": "chat-region-title"
-      },
-      "children": [
-       {
-        "i": 90,
-        "tag": "div",
-        "id": "chat-region-head",
-        "cls": "",
-        "text": "",
-        "title": "",
-        "placeholder": "",
-        "hidden": false,
-        "tabIndex": null,
-        "type": null,
-        "dataset": {},
-        "attrs": {},
-        "children": [
-         {
-          "i": 91,
-          "tag": "h2",
-          "id": "chat-region-title",
-          "cls": "",
-          "text": "Chat",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": []
-         },
-         {
-          "i": 92,
-          "tag": "span",
-          "id": "chat-state-chip",
-          "cls": "acp-chip chat-state-chip",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": true,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 93,
-            "tag": "span",
-            "id": "",
-            "cls": "acp-dot",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "aria-hidden": "true"
-            },
-            "children": []
-           },
-           {
-            "i": 94,
-            "tag": "span",
-            "id": "",
-            "cls": "chat-state-text",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           }
-          ]
-         },
-         {
-          "i": 95,
-          "tag": "p",
-          "id": "chat-subtitle",
-          "cls": "",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": true,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 96,
-            "tag": "span",
-            "id": "",
-            "cls": "chat-subtitle-agent",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           },
-           {
-            "i": 97,
-            "tag": "span",
-            "id": "",
-            "cls": "chat-subtitle-sep",
-            "text": "·",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "aria-hidden": "true"
-            },
-            "children": []
-           },
-           {
-            "i": 98,
-            "tag": "span",
-            "id": "",
-            "cls": "chat-subtitle-project",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {},
-            "children": []
-           }
-          ]
-         },
-         {
-          "i": 99,
-          "tag": "div",
-          "id": "chat-head-tools",
-          "cls": "",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 100,
-            "tag": "button",
-            "id": "files-toggle",
-            "cls": "acp-icon-btn",
-            "text": "",
-            "title": "Files",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "Files",
-             "aria-controls": "files-region",
-             "aria-expanded": "false"
-            },
-            "children": [
-             {
-              "i": 101,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "16",
-               "height": "16",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 102,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"
-                },
-                "children": []
-               },
-               {
-                "i": 103,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"
-                },
-                "children": []
-               },
-               {
-                "i": 104,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M3 5a2 2 0 0 0 2 2h3"
-                },
-                "children": []
-               },
-               {
-                "i": 105,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M3 3v13a2 2 0 0 0 2 2h3"
-                },
-                "children": []
-               }
-              ]
-             }
-            ]
-           },
-           {
-            "i": 106,
-            "tag": "button",
-            "id": "chat-view-toggle",
-            "cls": "acp-icon-btn",
-            "text": "",
-            "title": "View options",
-            "placeholder": "",
-            "hidden": true,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "View options",
-             "aria-controls": "chat-view-menu",
-             "aria-expanded": "false"
-            },
-            "children": [
-             {
-              "i": 107,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "16",
-               "height": "16",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 108,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
-                },
-                "children": []
-               },
-               {
-                "i": 109,
-                "tag": "circle",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "cx": "12",
-                 "cy": "12",
-                 "r": "3"
-                },
-                "children": []
-               }
-              ]
-             }
-            ]
-           },
-           {
-            "i": 110,
-            "tag": "div",
-            "id": "chat-view-menu",
-            "cls": "",
-            "text": "",
-            "title": "",
-            "placeholder": "",
-            "hidden": true,
-            "tabIndex": null,
-            "type": null,
-            "dataset": {},
-            "attrs": {
-             "role": "group",
-             "aria-label": "View options"
-            },
-            "children": [
-             {
-              "i": 111,
-              "tag": "div",
-              "id": "chat-view-menu-body",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {},
-              "children": []
-             }
-            ]
-           }
-          ]
-         },
-         {
-          "i": 112,
-          "tag": "div",
-          "id": "chat-actions",
-          "cls": "",
-          "text": "",
-          "title": "",
-          "placeholder": "",
-          "hidden": false,
-          "tabIndex": null,
-          "type": null,
-          "dataset": {},
-          "attrs": {},
-          "children": [
-           {
-            "i": 113,
-            "tag": "button",
-            "id": "stop-chat",
-            "cls": "",
-            "text": "End",
-            "title": "End conversation",
-            "placeholder": "",
-            "hidden": true,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "End conversation"
-            },
-            "children": [
-             {
-              "i": 114,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "14",
-               "height": "14",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 115,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M18 6 6 18"
-                },
-                "children": []
-               },
-               {
-                "i": 116,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "m6 6 12 12"
-                },
-                "children": []
-               }
-              ]
-             }
-            ]
-           },
-           {
-            "i": 117,
-            "tag": "button",
-            "id": "new-conversation",
-            "cls": "",
-            "text": "New",
-            "title": "New conversation",
-            "placeholder": "",
-            "hidden": false,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "New conversation"
-            },
-            "children": [
-             {
-              "i": 118,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "14",
-               "height": "14",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 119,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M5 12h14"
-                },
-                "children": []
-               },
-               {
-                "i": 120,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M12 5v14"
-                },
-                "children": []
-               }
-              ]
-             }
-            ]
-           },
-           {
-            "i": 121,
-            "tag": "button",
-            "id": "duplicate-tab",
-            "cls": "acp-icon-btn",
-            "text": "",
-            "title": "Duplicate tab",
-            "placeholder": "",
-            "hidden": true,
-            "tabIndex": null,
-            "type": "button",
-            "dataset": {},
-            "attrs": {
-             "aria-label": "Duplicate tab"
-            },
-            "children": [
-             {
-              "i": 122,
-              "tag": "svg",
-              "id": "",
-              "cls": "",
-              "text": "",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {
-               "viewBox": "0 0 24 24",
-               "width": "14",
-               "height": "14",
-               "fill": "none",
-               "stroke": "currentColor",
-               "stroke-width": "1.75",
-               "stroke-linecap": "round",
-               "stroke-linejoin": "round",
-               "aria-hidden": "true",
-               "focusable": "false",
-               "class": "acp-icon"
-              },
-              "children": [
-               {
-                "i": 123,
-                "tag": "rect",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "width": "14",
-                 "height": "14",
-                 "x": "8",
-                 "y": "8",
-                 "rx": "2",
-                 "ry": "2"
-                },
-                "children": []
-               },
-               {
-                "i": 124,
-                "tag": "path",
-                "id": "",
-                "cls": "",
-                "text": "",
-                "title": "",
-                "placeholder": "",
-                "hidden": false,
-                "tabIndex": null,
-                "type": null,
-                "dataset": {},
-                "attrs": {
-                 "d": "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
-                },
-                "children": []
-               }
-              ]
-             },
-             {
-              "i": 125,
-              "tag": "span",
-              "id": "",
-              "cls": "duplicate-label",
-              "text": "Duplicate",
-              "title": "",
-              "placeholder": "",
-              "hidden": false,
-              "tabIndex": null,
-              "type": null,
-              "dataset": {},
-              "attrs": {},
-              "children": []
-             }
-            ]
-           }
-          ]
-         },
-         {
-          "i": 126,
+          "i": 65,
           "tag": "button",
-          "id": "chat-head-more",
-          "cls": "acp-icon-btn",
+          "id": "strip-diagnostics",
+          "cls": "",
           "text": "",
-          "title": "Chat actions",
+          "title": "Diagnostics",
           "placeholder": "",
           "hidden": false,
           "tabIndex": null,
           "type": "button",
           "dataset": {},
           "attrs": {
-           "aria-label": "Chat actions",
-           "aria-haspopup": "menu",
-           "aria-controls": "chat-head-menu",
-           "aria-expanded": "false"
+           "aria-label": "Diagnostics"
           },
           "children": [
            {
-            "i": 127,
+            "i": 66,
             "tag": "svg",
             "id": "",
             "cls": "",
@@ -2457,7 +1312,90 @@
             },
             "children": [
              {
-              "i": 128,
+              "i": 67,
+              "tag": "path",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "d": "M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"
+              },
+              "children": []
+             }
+            ]
+           },
+           {
+            "i": 68,
+            "tag": "span",
+            "id": "strip-label",
+            "cls": "",
+            "text": "Diagnostics",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "aria-hidden": "true"
+            },
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 69,
+          "tag": "button",
+          "id": "strip-more",
+          "cls": "",
+          "text": "",
+          "title": "More",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": "button",
+          "dataset": {},
+          "attrs": {
+           "aria-label": "More",
+           "aria-haspopup": "menu",
+           "aria-controls": "strip-more-menu",
+           "aria-expanded": "false"
+          },
+          "children": [
+           {
+            "i": 70,
+            "tag": "svg",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "viewBox": "0 0 24 24",
+             "width": "16",
+             "height": "16",
+             "fill": "none",
+             "stroke": "currentColor",
+             "stroke-width": "1.75",
+             "stroke-linecap": "round",
+             "stroke-linejoin": "round",
+             "aria-hidden": "true",
+             "focusable": "false",
+             "class": "acp-icon"
+            },
+            "children": [
+             {
+              "i": 71,
               "tag": "circle",
               "id": "",
               "cls": "",
@@ -2476,7 +1414,7 @@
               "children": []
              },
              {
-              "i": 129,
+              "i": 72,
               "tag": "circle",
               "id": "",
               "cls": "",
@@ -2495,7 +1433,1249 @@
               "children": []
              },
              {
-              "i": 130,
+              "i": 73,
+              "tag": "circle",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "cx": "5",
+               "cy": "12",
+               "r": "1"
+              },
+              "children": []
+             }
+            ]
+           },
+           {
+            "i": 74,
+            "tag": "span",
+            "id": "strip-label",
+            "cls": "",
+            "text": "More",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "aria-hidden": "true"
+            },
+            "children": []
+           }
+          ]
+         }
+        ]
+       },
+       {
+        "i": 76,
+        "tag": "section",
+        "id": "agents-region",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": null,
+        "type": null,
+        "dataset": {
+         "region": "agents"
+        },
+        "attrs": {
+         "aria-labelledby": "agents-heading"
+        },
+        "children": [
+         {
+          "i": 77,
+          "tag": "div",
+          "id": "",
+          "cls": "region-head",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 78,
+            "tag": "h2",
+            "id": "agents-heading",
+            "cls": "",
+            "text": "Agents",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 79,
+          "tag": "div",
+          "id": "",
+          "cls": "region-body",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {
+           "role": "agents-mount"
+          },
+          "attrs": {},
+          "children": []
+         }
+        ]
+       },
+       {
+        "i": 80,
+        "tag": "div",
+        "id": "rail-split",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": 0,
+        "type": null,
+        "dataset": {},
+        "attrs": {
+         "role": "separator",
+         "aria-orientation": "horizontal",
+         "aria-label": "Resize agents and running agents",
+         "aria-valuemin": "160",
+         "aria-valuemax": "160",
+         "aria-valuenow": "6",
+         "aria-valuetext": "6 pixels"
+        },
+        "children": []
+       },
+       {
+        "i": 81,
+        "tag": "section",
+        "id": "running-region",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": null,
+        "type": null,
+        "dataset": {
+         "region": "running"
+        },
+        "attrs": {
+         "aria-labelledby": "running-heading"
+        },
+        "children": [
+         {
+          "i": 82,
+          "tag": "div",
+          "id": "",
+          "cls": "region-head",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 83,
+            "tag": "h2",
+            "id": "running-heading",
+            "cls": "",
+            "text": "Running agents",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           },
+           {
+            "i": 84,
+            "tag": "button",
+            "id": "running-search",
+            "cls": "acp-icon-btn",
+            "text": "",
+            "title": "Search conversations",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "Search conversations",
+             "aria-expanded": "false",
+             "aria-controls": "running-search-row"
+            },
+            "children": [
+             {
+              "i": 85,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "16",
+               "height": "16",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 86,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "m21 21-4.34-4.34"
+                },
+                "children": []
+               },
+               {
+                "i": 87,
+                "tag": "circle",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "cx": "11",
+                 "cy": "11",
+                 "r": "8"
+                },
+                "children": []
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "i": 88,
+            "tag": "button",
+            "id": "running-new",
+            "cls": "acp-icon-btn",
+            "text": "",
+            "title": "New conversation in rail",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "New conversation in rail"
+            },
+            "children": [
+             {
+              "i": 89,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "16",
+               "height": "16",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 90,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M5 12h14"
+                },
+                "children": []
+               },
+               {
+                "i": 91,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M12 5v14"
+                },
+                "children": []
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "i": 92,
+          "tag": "div",
+          "id": "running-search-row",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": true,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 93,
+            "tag": "input",
+            "id": "running-search-input",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "Search title, agent or directory",
+            "hidden": false,
+            "tabIndex": null,
+            "type": "search",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "Search conversations"
+            },
+            "children": []
+           },
+           {
+            "i": 94,
+            "tag": "button",
+            "id": "running-search-close",
+            "cls": "",
+            "text": "Close search",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 95,
+          "tag": "p",
+          "id": "running-search-status",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {
+           "role": "status",
+           "aria-live": "polite"
+          },
+          "children": []
+         },
+         {
+          "i": 96,
+          "tag": "section",
+          "id": "running-search-results",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": true,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {
+           "role": "list",
+           "aria-label": "Search results"
+          },
+          "children": []
+         },
+         {
+          "i": 97,
+          "tag": "div",
+          "id": "",
+          "cls": "region-body",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {
+           "role": "running-mount"
+          },
+          "attrs": {},
+          "children": []
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "i": 98,
+      "tag": "div",
+      "id": "rail-resize",
+      "cls": "",
+      "text": "",
+      "title": "",
+      "placeholder": "",
+      "hidden": false,
+      "tabIndex": 0,
+      "type": null,
+      "dataset": {},
+      "attrs": {
+       "role": "separator",
+       "aria-orientation": "vertical",
+       "aria-label": "Resize left rail",
+       "aria-valuemin": "240",
+       "aria-valuemax": "1192",
+       "aria-valuenow": "300",
+       "aria-valuetext": "300 pixels"
+      },
+      "children": []
+     },
+     {
+      "i": 99,
+      "tag": "section",
+      "id": "chat-region",
+      "cls": "",
+      "text": "",
+      "title": "",
+      "placeholder": "",
+      "hidden": false,
+      "tabIndex": null,
+      "type": null,
+      "dataset": {
+       "region": "chat",
+       "display": "loading"
+      },
+      "attrs": {
+       "aria-labelledby": "chat-region-title"
+      },
+      "children": [
+       {
+        "i": 100,
+        "tag": "div",
+        "id": "chat-region-head",
+        "cls": "",
+        "text": "",
+        "title": "",
+        "placeholder": "",
+        "hidden": false,
+        "tabIndex": null,
+        "type": null,
+        "dataset": {},
+        "attrs": {},
+        "children": [
+         {
+          "i": 101,
+          "tag": "h2",
+          "id": "chat-region-title",
+          "cls": "",
+          "text": "Chat",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": []
+         },
+         {
+          "i": 102,
+          "tag": "span",
+          "id": "chat-state-chip",
+          "cls": "acp-chip chat-state-chip",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": true,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 103,
+            "tag": "span",
+            "id": "",
+            "cls": "acp-dot",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "aria-hidden": "true"
+            },
+            "children": []
+           },
+           {
+            "i": 104,
+            "tag": "span",
+            "id": "",
+            "cls": "chat-state-text",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 105,
+          "tag": "p",
+          "id": "chat-subtitle",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": true,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 106,
+            "tag": "span",
+            "id": "",
+            "cls": "chat-subtitle-agent",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           },
+           {
+            "i": 107,
+            "tag": "span",
+            "id": "",
+            "cls": "chat-subtitle-sep",
+            "text": "·",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "aria-hidden": "true"
+            },
+            "children": []
+           },
+           {
+            "i": 108,
+            "tag": "span",
+            "id": "",
+            "cls": "chat-subtitle-project",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {},
+            "children": []
+           }
+          ]
+         },
+         {
+          "i": 109,
+          "tag": "div",
+          "id": "chat-head-tools",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 110,
+            "tag": "button",
+            "id": "files-toggle",
+            "cls": "acp-icon-btn",
+            "text": "",
+            "title": "Files",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "Files",
+             "aria-controls": "files-region",
+             "aria-expanded": "false"
+            },
+            "children": [
+             {
+              "i": 111,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "16",
+               "height": "16",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 112,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"
+                },
+                "children": []
+               },
+               {
+                "i": 113,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"
+                },
+                "children": []
+               },
+               {
+                "i": 114,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M3 5a2 2 0 0 0 2 2h3"
+                },
+                "children": []
+               },
+               {
+                "i": 115,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M3 3v13a2 2 0 0 0 2 2h3"
+                },
+                "children": []
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "i": 116,
+            "tag": "button",
+            "id": "chat-view-toggle",
+            "cls": "acp-icon-btn",
+            "text": "",
+            "title": "View options",
+            "placeholder": "",
+            "hidden": true,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "View options",
+             "aria-controls": "chat-view-menu",
+             "aria-expanded": "false"
+            },
+            "children": [
+             {
+              "i": 117,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "16",
+               "height": "16",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 118,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"
+                },
+                "children": []
+               },
+               {
+                "i": 119,
+                "tag": "circle",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "cx": "12",
+                 "cy": "12",
+                 "r": "3"
+                },
+                "children": []
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "i": 120,
+            "tag": "div",
+            "id": "chat-view-menu",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": true,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "role": "group",
+             "aria-label": "View options"
+            },
+            "children": [
+             {
+              "i": 121,
+              "tag": "div",
+              "id": "chat-view-menu-body",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {},
+              "children": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "i": 122,
+          "tag": "div",
+          "id": "chat-actions",
+          "cls": "",
+          "text": "",
+          "title": "",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": null,
+          "dataset": {},
+          "attrs": {},
+          "children": [
+           {
+            "i": 123,
+            "tag": "button",
+            "id": "stop-chat",
+            "cls": "",
+            "text": "End",
+            "title": "End conversation",
+            "placeholder": "",
+            "hidden": true,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "End conversation"
+            },
+            "children": [
+             {
+              "i": 124,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "14",
+               "height": "14",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 125,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M18 6 6 18"
+                },
+                "children": []
+               },
+               {
+                "i": 126,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "m6 6 12 12"
+                },
+                "children": []
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "i": 127,
+            "tag": "button",
+            "id": "new-conversation",
+            "cls": "",
+            "text": "New",
+            "title": "New conversation",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "New conversation"
+            },
+            "children": [
+             {
+              "i": 128,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "14",
+               "height": "14",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 129,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M5 12h14"
+                },
+                "children": []
+               },
+               {
+                "i": 130,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M12 5v14"
+                },
+                "children": []
+               }
+              ]
+             }
+            ]
+           },
+           {
+            "i": 131,
+            "tag": "button",
+            "id": "duplicate-tab",
+            "cls": "acp-icon-btn",
+            "text": "",
+            "title": "Duplicate tab",
+            "placeholder": "",
+            "hidden": true,
+            "tabIndex": null,
+            "type": "button",
+            "dataset": {},
+            "attrs": {
+             "aria-label": "Duplicate tab"
+            },
+            "children": [
+             {
+              "i": 132,
+              "tag": "svg",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "viewBox": "0 0 24 24",
+               "width": "14",
+               "height": "14",
+               "fill": "none",
+               "stroke": "currentColor",
+               "stroke-width": "1.75",
+               "stroke-linecap": "round",
+               "stroke-linejoin": "round",
+               "aria-hidden": "true",
+               "focusable": "false",
+               "class": "acp-icon"
+              },
+              "children": [
+               {
+                "i": 133,
+                "tag": "rect",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "width": "14",
+                 "height": "14",
+                 "x": "8",
+                 "y": "8",
+                 "rx": "2",
+                 "ry": "2"
+                },
+                "children": []
+               },
+               {
+                "i": 134,
+                "tag": "path",
+                "id": "",
+                "cls": "",
+                "text": "",
+                "title": "",
+                "placeholder": "",
+                "hidden": false,
+                "tabIndex": null,
+                "type": null,
+                "dataset": {},
+                "attrs": {
+                 "d": "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                },
+                "children": []
+               }
+              ]
+             },
+             {
+              "i": 135,
+              "tag": "span",
+              "id": "",
+              "cls": "duplicate-label",
+              "text": "Duplicate",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {},
+              "children": []
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "i": 136,
+          "tag": "button",
+          "id": "chat-head-more",
+          "cls": "acp-icon-btn",
+          "text": "",
+          "title": "Chat actions",
+          "placeholder": "",
+          "hidden": false,
+          "tabIndex": null,
+          "type": "button",
+          "dataset": {},
+          "attrs": {
+           "aria-label": "Chat actions",
+           "aria-haspopup": "menu",
+           "aria-controls": "chat-head-menu",
+           "aria-expanded": "false"
+          },
+          "children": [
+           {
+            "i": 137,
+            "tag": "svg",
+            "id": "",
+            "cls": "",
+            "text": "",
+            "title": "",
+            "placeholder": "",
+            "hidden": false,
+            "tabIndex": null,
+            "type": null,
+            "dataset": {},
+            "attrs": {
+             "viewBox": "0 0 24 24",
+             "width": "16",
+             "height": "16",
+             "fill": "none",
+             "stroke": "currentColor",
+             "stroke-width": "1.75",
+             "stroke-linecap": "round",
+             "stroke-linejoin": "round",
+             "aria-hidden": "true",
+             "focusable": "false",
+             "class": "acp-icon"
+            },
+            "children": [
+             {
+              "i": 138,
+              "tag": "circle",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "cx": "12",
+               "cy": "12",
+               "r": "1"
+              },
+              "children": []
+             },
+             {
+              "i": 139,
+              "tag": "circle",
+              "id": "",
+              "cls": "",
+              "text": "",
+              "title": "",
+              "placeholder": "",
+              "hidden": false,
+              "tabIndex": null,
+              "type": null,
+              "dataset": {},
+              "attrs": {
+               "cx": "19",
+               "cy": "12",
+               "r": "1"
+              },
+              "children": []
+             },
+             {
+              "i": 140,
               "tag": "circle",
               "id": "",
               "cls": "",
@@ -2520,7 +2700,7 @@
         ]
        },
        {
-        "i": 131,
+        "i": 141,
         "tag": "div",
         "id": "chat-body",
         "cls": "",
@@ -2534,7 +2714,7 @@
         "attrs": {},
         "children": [
          {
-          "i": 132,
+          "i": 142,
           "tag": "section",
           "id": "pending-requests",
           "cls": "",
@@ -2552,7 +2732,7 @@
           },
           "children": [
            {
-            "i": 133,
+            "i": 143,
             "tag": "h3",
             "id": "pending-requests-heading",
             "cls": "",
@@ -2567,7 +2747,7 @@
             "children": []
            },
            {
-            "i": 134,
+            "i": 144,
             "tag": "ul",
             "id": "pending-request-list",
             "cls": "",
@@ -2584,7 +2764,7 @@
             "children": []
            },
            {
-            "i": 135,
+            "i": 145,
             "tag": "p",
             "id": "pending-requests-overflow",
             "cls": "sr-only",
@@ -2601,7 +2781,7 @@
           ]
          },
          {
-          "i": 136,
+          "i": 146,
           "tag": "p",
           "id": "pending-requests-status",
           "cls": "sr-only",
@@ -2619,7 +2799,7 @@
           "children": []
          },
          {
-          "i": 137,
+          "i": 147,
           "tag": "section",
           "id": "delivery-notice",
           "cls": "",
@@ -2635,7 +2815,7 @@
           },
           "children": [
            {
-            "i": 138,
+            "i": 148,
             "tag": "h3",
             "id": "delivery-notice-heading",
             "cls": "",
@@ -2650,7 +2830,7 @@
             "children": []
            },
            {
-            "i": 139,
+            "i": 149,
             "tag": "p",
             "id": "delivery-notice-text",
             "cls": "",
@@ -2667,7 +2847,7 @@
           ]
          },
          {
-          "i": 140,
+          "i": 150,
           "tag": "section",
           "id": "rejected-work",
           "cls": "",
@@ -2685,7 +2865,7 @@
           },
           "children": [
            {
-            "i": 141,
+            "i": 151,
             "tag": "h3",
             "id": "rejected-work-heading",
             "cls": "",
@@ -2700,7 +2880,7 @@
             "children": []
            },
            {
-            "i": 142,
+            "i": 152,
             "tag": "ul",
             "id": "rejected-work-list",
             "cls": "",
@@ -2717,7 +2897,7 @@
             "children": []
            },
            {
-            "i": 143,
+            "i": 153,
             "tag": "p",
             "id": "rejected-work-overflow",
             "cls": "sr-only",
@@ -2734,7 +2914,7 @@
           ]
          },
          {
-          "i": 144,
+          "i": 154,
           "tag": "p",
           "id": "resume-ended",
           "cls": "",
@@ -2749,7 +2929,7 @@
           "children": []
          },
          {
-          "i": 145,
+          "i": 155,
           "tag": "section",
           "id": "failed-work",
           "cls": "",
@@ -2768,7 +2948,7 @@
           },
           "children": [
            {
-            "i": 146,
+            "i": 156,
             "tag": "h3",
             "id": "failed-work-heading",
             "cls": "",
@@ -2783,7 +2963,7 @@
             "children": []
            },
            {
-            "i": 147,
+            "i": 157,
             "tag": "ul",
             "id": "failed-work-list",
             "cls": "",
@@ -2800,7 +2980,7 @@
             "children": []
            },
            {
-            "i": 148,
+            "i": 158,
             "tag": "p",
             "id": "failed-work-overflow",
             "cls": "sr-only",
@@ -2817,7 +2997,7 @@
           ]
          },
          {
-          "i": 149,
+          "i": 159,
           "tag": "p",
           "id": "failed-work-status",
           "cls": "sr-only",
@@ -2835,7 +3015,7 @@
           "children": []
          },
          {
-          "i": 150,
+          "i": 160,
           "tag": "div",
           "id": "chat-mount",
           "cls": "",
@@ -2852,7 +3032,7 @@
           "children": []
          },
          {
-          "i": 151,
+          "i": 161,
           "tag": "div",
           "id": "",
           "cls": "",
@@ -2869,7 +3049,7 @@
           "children": []
          },
          {
-          "i": 152,
+          "i": 162,
           "tag": "section",
           "id": "",
           "cls": "",
@@ -2886,7 +3066,7 @@
           "children": []
          },
          {
-          "i": 153,
+          "i": 163,
           "tag": "section",
           "id": "",
           "cls": "login-surface",
@@ -2907,7 +3087,7 @@
       ]
      },
      {
-      "i": 154,
+      "i": 164,
       "tag": "div",
       "id": "files-resize",
       "cls": "",
@@ -2930,7 +3110,7 @@
       "children": []
      },
      {
-      "i": 155,
+      "i": 165,
       "tag": "section",
       "id": "files-region",
       "cls": "",
@@ -2952,7 +3132,7 @@
     ]
    },
    {
-    "i": 156,
+    "i": 166,
     "tag": "div",
     "id": "shell-scrim",
     "cls": "",
@@ -2967,7 +3147,7 @@
     "children": []
    },
    {
-    "i": 157,
+    "i": 167,
     "tag": "aside",
     "id": "shell-drawer",
     "cls": "",
@@ -2985,7 +3165,7 @@
     "children": []
    },
    {
-    "i": 164,
+    "i": 174,
     "tag": "div",
     "id": "",
     "cls": "mbar",
@@ -3001,7 +3181,7 @@
     "attrs": {},
     "children": [
      {
-      "i": 165,
+      "i": 175,
       "tag": "button",
       "id": "",
       "cls": "mbar-counts",
@@ -3020,7 +3200,7 @@
       },
       "children": [
        {
-        "i": 166,
+        "i": 176,
         "tag": "span",
         "id": "",
         "cls": "mbar-count",
@@ -3036,7 +3216,7 @@
         "attrs": {},
         "children": [
          {
-          "i": 168,
+          "i": 178,
           "tag": "svg",
           "id": "",
           "cls": "",
@@ -3062,7 +3242,7 @@
           },
           "children": [
            {
-            "i": 169,
+            "i": 179,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -3081,7 +3261,7 @@
             "children": []
            },
            {
-            "i": 170,
+            "i": 180,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -3098,7 +3278,7 @@
             "children": []
            },
            {
-            "i": 171,
+            "i": 181,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -3117,7 +3297,7 @@
           ]
          },
          {
-          "i": 167,
+          "i": 177,
           "tag": "span",
           "id": "",
           "cls": "",
@@ -3134,7 +3314,7 @@
         ]
        },
        {
-        "i": 172,
+        "i": 182,
         "tag": "span",
         "id": "",
         "cls": "mbar-count",
@@ -3150,7 +3330,7 @@
         "attrs": {},
         "children": [
          {
-          "i": 174,
+          "i": 184,
           "tag": "svg",
           "id": "",
           "cls": "",
@@ -3176,7 +3356,7 @@
           },
           "children": [
            {
-            "i": 175,
+            "i": 185,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -3193,7 +3373,7 @@
             "children": []
            },
            {
-            "i": 176,
+            "i": 186,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -3210,7 +3390,7 @@
             "children": []
            },
            {
-            "i": 177,
+            "i": 187,
             "tag": "path",
             "id": "",
             "cls": "",
@@ -3229,7 +3409,7 @@
           ]
          },
          {
-          "i": 173,
+          "i": 183,
           "tag": "span",
           "id": "",
           "cls": "",
@@ -3246,7 +3426,7 @@
         ]
        },
        {
-        "i": 178,
+        "i": 188,
         "tag": "span",
         "id": "",
         "cls": "mbar-count",
@@ -3262,7 +3442,7 @@
         "attrs": {},
         "children": [
          {
-          "i": 180,
+          "i": 190,
           "tag": "svg",
           "id": "",
           "cls": "",
@@ -3288,7 +3468,7 @@
           },
           "children": [
            {
-            "i": 181,
+            "i": 191,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -3307,7 +3487,7 @@
             "children": []
            },
            {
-            "i": 182,
+            "i": 192,
             "tag": "circle",
             "id": "",
             "cls": "",
@@ -3328,7 +3508,7 @@
           ]
          },
          {
-          "i": 179,
+          "i": 189,
           "tag": "span",
           "id": "",
           "cls": "",
@@ -3347,7 +3527,7 @@
       ]
      },
      {
-      "i": 183,
+      "i": 193,
       "tag": "div",
       "id": "",
       "cls": "mbar-line",
@@ -3361,7 +3541,7 @@
       "attrs": {},
       "children": [
        {
-        "i": 198,
+        "i": 208,
         "tag": "span",
         "id": "",
         "cls": "mbar-text mbar-quiet",
@@ -3378,7 +3558,7 @@
       ]
      },
      {
-      "i": 184,
+      "i": 194,
       "tag": "button",
       "id": "",
       "cls": "mbar-toggle",
@@ -3397,7 +3577,7 @@
       },
       "children": [
        {
-        "i": 185,
+        "i": 195,
         "tag": "svg",
         "id": "",
         "cls": "",
@@ -3423,7 +3603,7 @@
         },
         "children": [
          {
-          "i": 186,
+          "i": 196,
           "tag": "path",
           "id": "",
           "cls": "",
@@ -3444,7 +3624,7 @@
       ]
      },
      {
-      "i": 187,
+      "i": 197,
       "tag": "div",
       "id": "mbar-1",
       "cls": "mbar-list",
@@ -3463,7 +3643,7 @@
       },
       "children": [
        {
-        "i": 188,
+        "i": 198,
         "tag": "div",
         "id": "",
         "cls": "mbar-tabs",
@@ -3479,7 +3659,7 @@
         },
         "children": [
          {
-          "i": 189,
+          "i": 199,
           "tag": "button",
           "id": "",
           "cls": "mbar-tab",
@@ -3499,7 +3679,7 @@
           "children": []
          },
          {
-          "i": 190,
+          "i": 200,
           "tag": "button",
           "id": "",
           "cls": "mbar-tab",
@@ -3521,7 +3701,7 @@
         ]
        },
        {
-        "i": 191,
+        "i": 201,
         "tag": "ul",
         "id": "",
         "cls": "mbar-entries",
@@ -3535,7 +3715,7 @@
         "attrs": {},
         "children": [
          {
-          "i": 199,
+          "i": 209,
           "tag": "li",
           "id": "",
           "cls": "mbar-entry",
@@ -3549,7 +3729,7 @@
           "attrs": {},
           "children": [
            {
-            "i": 200,
+            "i": 210,
             "tag": "div",
             "id": "",
             "cls": "mbar-entry-head",
@@ -3563,7 +3743,7 @@
             "attrs": {},
             "children": [
              {
-              "i": 201,
+              "i": 211,
               "tag": "span",
               "id": "",
               "cls": "mbar-text mbar-quiet",
@@ -3586,7 +3766,7 @@
       ]
      },
      {
-      "i": 192,
+      "i": 202,
       "tag": "p",
       "id": "",
       "cls": "sr-only",
@@ -3604,7 +3784,7 @@
       "children": []
      },
      {
-      "i": 193,
+      "i": 203,
       "tag": "p",
       "id": "",
       "cls": "sr-only",

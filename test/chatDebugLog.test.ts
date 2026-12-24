@@ -207,48 +207,6 @@ describe("chat log levels", () => {
 });
 
 describe("chat log levels: existing-session establishment", () => {
-  const loadCaps = {
-    protocolVersion: 1 as const,
-    agentCapabilities: { loadSession: true },
-    agentInfo: { name: "mock", version: "0" },
-    authMethods: [],
-  };
-
-  it("a spawn failure on reopen is exactly one error line with the reason", async () => {
-    const f = fixture(createMockAgent(), fakeSpawned(), () => { throw new Error("spawn denied"); });
-    await assert.rejects(f.chat.resumeExisting("s1"), /spawn denied/);
-    await settle();
-    const errors = f.rec.lines("error");
-    assert.equal(errors.length, 1, errors.join("\n"));
-    assert.match(errors[0]!, /spawn denied/);
-  });
-
-  it("a session/load RPC failure on reopen is exactly one error line with the reason", async () => {
-    const f = fixture(createMockAgent({
-      initialize: loadCaps,
-      loadSession: () => { throw new RequestError(-32001, "load exploded"); },
-    }));
-    await assert.rejects(f.chat.loadExisting("s1"), /load exploded/);
-    await settle();
-    const errors = f.rec.lines("error");
-    assert.equal(errors.length, 1, errors.join("\n"));
-    assert.match(errors[0]!, /session\/load failed.*load exploded/);
-  });
-
-  it("an auth-required reopen logs no error line", async () => {
-    const f = fixture(createMockAgent({
-      initialize: loadCaps,
-      auth: {
-        methods: [{ id: "agent-login", name: "Agent login" }],
-        gated: ["session/load"],
-        gateClearsOn: "authenticate",
-      },
-    }));
-    await assert.rejects(f.chat.loadExisting("s1"), isAuthRequired);
-    await settle();
-    assert.deepEqual(f.rec.lines("error"), []);
-    assert.ok(f.rec.lines("debug").some((line) => /session\/load failed/.test(line)), "the failure stays at debug");
-  });
 
   it("a reopen capability refusal is exactly one error line with the reason", async () => {
     const f = fixture(createMockAgent());

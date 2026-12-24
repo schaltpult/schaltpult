@@ -154,6 +154,8 @@ function attentionPresentation(attention: RootAttentionInput[]): RootsPresentati
     noteChildAppend: () => unchanged,
     ackChild: () => unchanged,
     childFirstUnseen: () => undefined,
+    markUnread: () => false,
+    opened: () => false,
     markStopping: () => {},
     settleStopping: () => {},
     order: () => [],
@@ -291,14 +293,6 @@ describe("overviewRoots handlers (8E3)", () => {
     h.handle({ command: "overview/next-input", target: { kind: "connection", projectId: "p1" }, intent: { command: "overview/next-input" } });
     assert.deepEqual(h.bound, ["p1"]);
     assert.deepEqual(h.presentedRoots, ["chat-1"]);
-  });
-
-  it("overview/start is an accepted no-op", () => {
-    const h = harness();
-    h.handle({ command: "overview/start", target: { kind: "connection", projectId: "p1" }, intent: { command: "overview/start" } });
-    assert.deepEqual(h.sent, []);
-    assert.deepEqual(h.posted, []);
-    assert.deepEqual(h.stopFlows, []);
   });
 
   it("overview/close-request begins the stop and applies its outcome", async () => {

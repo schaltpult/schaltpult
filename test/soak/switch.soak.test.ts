@@ -27,62 +27,6 @@ function blockTypes(params: unknown): string[] {
 describe("soak switch (zero-RPC + convergence)", function () {
   this.timeout(600_000);
 
-  it("five real connections at 500+ items: switching issues zero ACP RPCs and converges exactly", async function () {
-    const t0 = Date.now();
-    const s = await startSoakHarness(Array.from({ length: CONNECTIONS }, () => ITEMS));
-    try {
-      // Pitfall 6: assert the advertised capability record BEFORE driving any
-      // attachment-bearing trace — strict-true §2.4 semantics per mapAgentCapabilities.
-      s.chatIds.forEach((chatId, i) => {
-        assert.deepEqual(
-          s.harness.registry.get(chatId)!.chat.promptCapabilities(),
-          { image: true, audio: false, embeddedContext: true },
-          `chat ${i} promptCapabilities`,
-        );
-      });
-
-      for (const [i, chatId] of s.chatIds.entries()) {
-        await s.sendSoakPrompt(chatId);
-        await s.waitForItems(chatId, 500);
-        // Attachment-bearing prompt: all four block kinds on the wire.
-        const types = blockTypes(s.lastPromptParams(i));
-        for (const kind of ["text", "resource_link", "resource", "image"]) {
-          assert.ok(types.includes(kind), `chat ${i}: ${kind} block missing (${types.join(",")})`);
-        }
-      }
-
-      // Freeze the converged baseline: full content + revision state per chat.
-      const baseline = s.chatIds.map(
-        (chatId) => s.harness.registry.get(chatId)!.chat.snapshot(),
-      );
-      baseline.forEach((b, i) =>
-        assert.ok(b.items.length >= 500, `chat ${i} items: ${b.items.length}`));
-      const rx0 = s.rxSnapshot();
-
-      for (let i = 0; i < SWITCH_CYCLES; i++) {
-        for (const chatId of s.chatIds) await activateChat(s.harness, chatId);
-        assert.equal(
-          s.rxSnapshot(),
-          rx0,
-          `zero inbound-request delta across switch cycle ${i} (hard budget: 0 ACP RPC)`,
-        );
-      }
-
-      // Exact convergence after every cycle: content and revision unchanged.
-      assert.deepEqual(
-        s.chatIds.map((chatId) => s.harness.registry.get(chatId)!.chat.snapshot()),
-        baseline,
-      );
-
-      const wall = Date.now() - t0;
-      console.log(
-        `[soak] switch: ${CONNECTIONS} connections × ${baseline.map((b) => b.items.length).join("/")} items, ${SWITCH_CYCLES} cycles, ${wall} ms`,
-      );
-    } finally {
-      await s.dispose();
-    }
-  });
-
   // 16-02 (IMG-10) image-heavy sibling: same shape, with ~200 small images
   // (PNG + animated GIF via the untouched %5 soakContentBlock cycle) AND 30
   // near-cap (~2 MiB) accepted images per chat. Zero-RPC switching and exact

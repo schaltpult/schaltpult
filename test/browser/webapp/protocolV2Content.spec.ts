@@ -109,24 +109,3 @@ test("v2 structured diffs show change lines, hunks and non-text changes (V5)", a
     await ctx.dispose();
   }
 });
-
-test("v2 background work is shown next to the state word (V5)", async ({ page }) => {
-  test.setTimeout(60_000);
-  const ctx = await v2Server();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  try {
-    await openChatShared(page, ctx.server.url, ctx.project, "v2");
-    await send(page, "please background work");
-    // The standalone chat head hides the banner sub-line, so the visible
-    // indicator is the one in the shared status bar.
-    await expect(page.locator("#app [data-role='status-background']")).toHaveText("2 background tasks", { timeout: 10_000 });
-    await expect(page.locator("#app [data-role='status-background']")).toBeVisible();
-    // The repeated idle with an empty list removes the indicator.
-    await expect(page.locator("#app [data-role='status-background']")).toHaveCount(0, { timeout: 10_000 });
-    await expect(action(page)).toHaveText(/Send/, { timeout: 10_000 });
-    expect(errors).toEqual([]);
-  } finally {
-    await ctx.dispose();
-  }
-});

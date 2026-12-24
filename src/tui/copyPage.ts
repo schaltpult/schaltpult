@@ -1,6 +1,7 @@
 // What can be copied from the displayed transcript, newest first.
 
 import type { TimelineItem, ToolItem } from "../timeline/types.js";
+import { QUOTE_COPY } from "../presentation/messageParts.js";
 import type { MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine } from "./sanitize.js";
 
@@ -53,6 +54,33 @@ export function copyPage(items: () => readonly TimelineItem[], copy: (text: stri
       }
       if (item.type === "tool") return toolTexts(item).map(part => entry(`${item.id}:${part.id}`, `${part.name} of a tool`, part.text, item.title));
       return [];
+    }),
+  };
+}
+
+/** The parts of an answer between blank lines; a code block stays whole. */
+export function paragraphs(markdown: string): string[] {
+  const parts: string[][] = [[]];
+  let fence = "";
+  for (const line of markdown.split(/\r?\n/)) {
+    const mark = /^[ \t]*(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
+    if (fence === "" && line.trim() === "") { parts.push([]); continue; }
+    if (fence === "") fence = mark;
+    else if (mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = "";
+    parts[parts.length - 1]!.push(line);
+  }
+  return parts.map(lines => lines.join("\n")).filter(text => text.trim() !== "");
+}
+
+/** Without a mouse selection of its own, the terminal offers whole answers and their paragraphs. */
+export function quotePage(items: () => readonly TimelineItem[], quote: (text: string) => void): MenuPage {
+  return {
+    title: QUOTE_COPY.action, empty: "There is no answer yet.",
+    entries: () => [...items()].reverse().flatMap((item): MenuEntry[] => {
+      if (item.type !== "agent" || item.text.trim() === "") return [];
+      const parts = paragraphs(item.text);
+      const entry = (id: string, what: string, text: string): MenuEntry => ({ id, label: `${what}: ${cleanLine(text.trim()).slice(0, 200)}`, run: () => quote(text) });
+      return [entry(item.id, "Answer", item.text), ...(parts.length < 2 ? [] : parts.map((text, index) => entry(`${item.id}:${index}`, "  Part", text)))];
     }),
   };
 }

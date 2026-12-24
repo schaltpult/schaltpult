@@ -9,6 +9,7 @@ import {
   type ClientApp,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import { agentStdio, type TrafficTap } from "../../connection/transport.js";
+import { observePermissionRequests } from "../../connection/rawPermissionRequests.js";
 import type { AgentRequestEvents, AgentRequestPort } from "../../connection/agentRequestTypes.js";
 import type { AcpPeer } from "../peer.js";
 import { registerV2ClientHandlers } from "./handlers.js";
@@ -38,10 +39,11 @@ export type V2ConnectResult = {
 
 export function connectV2Agent(options: V2ConnectOptions): V2ConnectResult {
   const { writable, readable } = agentStdio(options.child, options.tap);
-  const observed = observeInitializeExchange(ndJsonStream(writable, readable));
+  const requests = observePermissionRequests(ndJsonStream(writable, readable));
+  const observed = observeInitializeExchange(requests.stream);
   let app: ClientApp = client({ name: options.clientName });
   if (options.hooks !== undefined) {
-    app = registerV2ClientHandlers(app, options.hooks, { log: options.log }, options.events);
+    app = registerV2ClientHandlers(app, options.hooks, { log: options.log }, options.events, requests.take);
   }
   const conn = app.connect(observed.stream);
   return {

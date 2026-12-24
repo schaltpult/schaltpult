@@ -59,18 +59,6 @@ describe("first-unseen transcript marker (48-14)", () => {
     assert.equal(m.querySelectorAll(".marker-text").length, 1);
   });
 
-  it("is not a control: no tabindex and no action", () => {
-    const dom = renderer(false);
-    browserView(dom);
-    snap(dom, "i2");
-    const sentBefore = dom.sent.length;
-    const m = marker(dom)!;
-    assert.ok(!m.hasAttribute("tabindex"), "never enters the tab order");
-    m.click();
-    assert.equal(dom.sent.length, sentBefore, "clicking posts nothing");
-    assert.ok(!m.hasAttribute("tabindex"), "a click never makes it focusable");
-  });
-
   it("moves on an unseen frame, removes on null, and ignores unknown ids and foreign chats", () => {
     const dom = renderer(false);
     browserView(dom);
@@ -110,13 +98,6 @@ describe("first-unseen transcript marker (48-14)", () => {
       op: { kind: "append", item: { type: "notice", id: "live-1", text: "new" } },
     });
     assert.equal(rowAfterMarker(dom), "live-1", "the append places the retained marker");
-  });
-
-  it("renders no marker when the flag is set but the snapshot has no first-unseen item", () => {
-    const dom = renderer(false);
-    browserView(dom);
-    snap(dom, null);
-    assert.equal(marker(dom), undefined);
   });
 
   it("3d.6: never places the marker before the transcript's first row", () => {

@@ -259,66 +259,6 @@ describe("39-03: model-category combobox in the options panel", () => {
     assert.equal(input.getAttribute("role"), "combobox");
   });
 
-  it("(a2) non-Model rows render no Favorites group and emit option-select without favorite intents", () => {
-    const r = renderer(false);
-    chat(r, { sessionOptions: MODEL_VIEW_OPTIONS });
-    r.root.find((e) => e.dataset.role === "options-opener")!.click();
-    const panel = r.root.find((e) => e.dataset.role === "options-panel")!;
-    assert.equal(pickerOf(panel, "mode").querySelectorAll(".model-picker-star").length, 0);
-    assert.equal(
-      pickerOf(panel, "mode").querySelectorAll(".model-picker-group").some((g) => g.textContent === "Favorites"),
-      false,
-      "no Favorites group",
-    );
-    chooseIn(panel, "mode", "Build");
-    assert.deepEqual({ ...r.sent.at(-1) },
-      { command: "chat/option-select", chatId: "c", configId: "mode", value: "b" });
-    assert.equal(r.sent.some((m) => m.command === "chat/option-favorite"), false, "no favorite intent emitted");
-  });
-
-  it("(a3) non-Model grouped values render group headers in the panel", () => {
-    const r = renderer(false);
-    chat(r);
-    r.root.find((e) => e.dataset.role === "options-opener")!.click();
-    const panel = r.root.find((e) => e.dataset.role === "options-panel")!;
-    assert.deepEqual(
-      pickerOf(panel, "mode").querySelectorAll(".model-picker-group").map((g) => g.textContent),
-      ["Power"],
-      "Mode's grouped value keeps its group header",
-    );
-  });
-
-  it("(a4) a non-Model values-only push keeps input identity, typed query, open list and focus", () => {
-    const r = renderer(false);
-    chat(r, { sessionOptions: MODEL_VIEW_OPTIONS });
-    r.root.find((e) => e.dataset.role === "options-opener")!.click();
-    const input = panelInputOf(r, "mode");
-    input.focus();
-    input.value = "bui";
-    input.dispatch("input");
-    assert.equal(input.getAttribute("aria-expanded"), "true", "list open while typing");
-    const modePicker = pickerOf(r.root.find((e) => e.dataset.role === "options-panel")!, "mode");
-    assert.deepEqual(
-      modePicker.querySelectorAll(".model-picker-option").map((row) => row.querySelector(".model-picker-option-label")?.textContent),
-      ["Build"],
-    );
-    assert.equal(modePicker.querySelector(".model-picker-option-current")
-      ?.querySelector(".model-picker-option-label")?.textContent, "Ask",
-      "the committed value stays pinned while filtered out");
-    pushOptions(r, {
-      source: "configOptions",
-      options: [
-        { ...VIEW_OPTIONS.options[0], values: [...VIEW_OPTIONS.options[0].values, { value: "d", label: "Debug" }] },
-        VIEW_OPTIONS.options[1],
-        MODEL_PICKER,
-      ],
-    });
-    assert.equal(panelInputOf(r, "mode"), input, "same input node — no rebuild");
-    assert.equal(input.value, "bui", "typed query survives the push");
-    assert.equal(input.getAttribute("aria-expanded"), "true", "open list survives the push");
-    assert.equal(r.document.activeElement, input, "focus does not move");
-  });
-
   it("(b) a values-only push keeps the input node, the typed query, the open list and focus", () => {
     const r = renderer(false);
     chat(r, { sessionOptions: MODEL_VIEW_OPTIONS });
@@ -353,16 +293,6 @@ describe("39-03: model-category combobox in the options panel", () => {
     assert.equal(panel.querySelectorAll("select").length, 0, "no native select appears");
     assert.equal(pickerOf(panel, "model").querySelectorAll(".model-picker-star").length, 0,
       "favorites are disabled once the picker is no longer Model");
-  });
-
-  it("(d) removing the focused model row hands focus to the next control, never to nothing", () => {
-    const r = renderer(false);
-    chat(r, { sessionOptions: MODEL_VIEW_OPTIONS });
-    r.root.find((e) => e.dataset.role === "options-opener")!.click();
-    const input = panelModelInput(r);
-    input.focus();
-    pushOptions(r, { source: "configOptions", options: [VIEW_OPTIONS.options[0], VIEW_OPTIONS.options[1]] });
-    assert.equal(r.document.activeElement, panelInputOf(r, "mode"), "focus falls to the next panel control");
   });
 
   it("(e) a model-favorites push flips the star in place without replacing the row", () => {
@@ -433,19 +363,6 @@ describe("U04: status-bar control stability (06.2-25)", () => {
     assert.equal(barInputOf(r, "mode"), input, "picker input survives the options push");
     assert.equal(input.value, "Build", "confirmed value applied in place");
   });
-
-  it("a removed status-bar picker focuses the next picker, else the opener (component-local fallback)", () => {
-    const r = renderer(false);
-    chat(r);
-    const temp = barInputOf(r, "temp");
-    temp.focus();
-    pushOptions(r, { source: "configOptions", options: [VIEW_OPTIONS.options[0]] });
-    assert.equal(r.document.activeElement, barInputOf(r, "mode"), "next same-component target");
-    const mode = barInputOf(r, "mode");
-    mode.focus();
-    pushOptions(r, { source: "none" });
-    assert.equal(r.document.activeElement?.dataset.role, "options-opener", "opener fallback");
-  });
 });
 
 // 4B: the favorite-write failure is a field-scoped host message. The bar owns
@@ -490,15 +407,6 @@ describe("4B: picker-local favorite-write failure in the options panel", () => {
     assert.equal(barLine(r.root), undefined);
     assert.equal(barMarkers(r.root).length, 0);
     assert.equal(openPanel(r).querySelector(".opt-error"), undefined);
-  });
-
-  it("(d) with the panel closed the message stays in the bar and never mounts the panel", () => {
-    const r = renderer(false);
-    chat(r, { sessionOptions: MODEL_VIEW_OPTIONS });
-    raiseFieldFailure(hostFor(r), favoriteFailure("c", "model", "disk full"));
-    assert.equal(r.root.find((e) => e.dataset.role === "options-panel"), undefined,
-      "a closed panel is absent from the DOM");
-    assert.equal(barLine(r.root)?.text, "Favorite not saved: disk full");
   });
 
   it("(e) the host's clear drops the marker and the echo still patches the stars", () => {

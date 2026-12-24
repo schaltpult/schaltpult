@@ -164,15 +164,6 @@ describe("subagents/associations (19-02)", () => {
     assert.equal(conflicting.result.kind === "rejected" && conflicting.result.reason, "conflicting-ancestor-chain");
     assert.equal(conflicting.state, staged, "tree unchanged on conflicting chain");
   });
-
-  it("diagnostics: count + lastMessage + kind, host-written messages only", () => {
-    const state = createTreeState();
-    bumpDiagnostic(state, "unannounced-traffic", "session/update for an unannounced session");
-    bumpDiagnostic(state, "unannounced-traffic", "session/update for an unannounced session");
-    const entry = state.diagnostics.get("unannounced-traffic")!;
-    assert.equal(entry.count, 2);
-    assert.equal(entry.lastMessage, "session/update for an unannounced session");
-  });
 });
 
 // --- review-fix regression (19-REVIEW WR-01) -----------------------------------

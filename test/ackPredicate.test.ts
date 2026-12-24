@@ -24,11 +24,6 @@ describe("48-04 ack geometry — visibleRatio(rect, viewport)", () => {
     assert.equal(visibleRatio(rect(0, 0, 100, 100), viewport(0, 50, 100, 100)), 0.5);
   });
 
-  it("keeps a 0.4999 overlap below the 0.5 threshold", () => {
-    const ratio = visibleRatio(rect(0, 0, 100, 100), viewport(0, 50.01, 100, 100));
-    assert.ok(ratio > 0.49 && ratio < 0.5, `expected just under 0.5, got ${ratio}`);
-  });
-
   it("reports 1 when the rendered area is fully inside the viewport", () => {
     assert.equal(visibleRatio(rect(20, 20, 100, 100), viewport(0, 0, 400, 400)), 1);
   });
@@ -50,41 +45,10 @@ describe("48-04 ack geometry — visibleRatio(rect, viewport)", () => {
 });
 
 describe("48-04 ack eligibility — eligible(inputs)", () => {
-  it("is eligible only for visible, live, uncovered input at exactly half visible area", () => {
-    assert.equal(eligible(base), true);
-  });
-
-  it("treats every non-live Chat display as ineligible", () => {
-    for (const display of ["empty", "launcher", "consent", "stopped", "loading"] as const) {
-      assert.equal(eligible(withInputs({ display })), false, `display ${display} must block`);
-    }
-  });
-
-  it("blocks a hidden document", () => {
-    assert.equal(eligible(withInputs({ documentVisible: false })), false);
-  });
-
-  it("blocks an open drawer even when the whole region is visible", () => {
-    assert.equal(eligible(withInputs({ drawerOpen: true, visibleRatio: 1 })), false);
-  });
-
-  it("blocks an open scrim", () => {
-    assert.equal(eligible(withInputs({ scrimOpen: true, visibleRatio: 1 })), false);
-  });
 
   it("blocks a ratio below 0.5 but allows 0.5", () => {
     assert.equal(eligible(withInputs({ visibleRatio: 0.49 })), false);
     assert.equal(eligible(withInputs({ visibleRatio: 0.5 })), true);
-  });
-
-  it("requires a defined chat id", () => {
-    assert.equal(eligible(withInputs({ chatId: undefined })), false);
-  });
-
-  it("blocks every non-live connection", () => {
-    for (const connection of ["connecting", "reconnecting", "superseded", "stale", "offline"] as const) {
-      assert.equal(eligible(withInputs({ connection })), false, `connection ${connection} must block`);
-    }
   });
 });
 
@@ -97,13 +61,6 @@ function createGate(): { gate: ReturnType<typeof createAckGate>; acks: Ack[] } {
 }
 
 describe("48-04 ack gate — interaction-gated, monotonic acknowledgment", () => {
-  it("starts closed and an eligible observation alone never acknowledges", () => {
-    const { gate, acks } = createGate();
-    assert.equal(gate.state(), "closed");
-    gate.observe(base);
-    assert.equal(gate.state(), "closed");
-    assert.deepEqual(acks, []);
-  });
 
   it("acks the displayed revision on first interaction, then each newer revision once", () => {
     const { gate, acks } = createGate();

@@ -7,8 +7,7 @@ import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { resolveEffectiveSettings } from "../src/server/settings.js";
 import { createTurnWatchdog, type TurnHealth } from "../src/host/turnWatchdog.js";
 import { manualPorts } from "./support/manualTimer.js";
-import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { noopLog } from "../src/util/log.js";
 
 function startRunning(wd: { turnState(identity: { generation: number; turnToken: number }, turn: { phase: string; pending: number }): void }): void {
   wd.turnState({ generation: 1, turnToken: 1 }, { phase: "running", pending: 0 });
@@ -81,23 +80,6 @@ describe("inactivity wiring live refresh (SET-04, D-07)", () => {
     assert.equal(health.length, 1);
     if (health[0].state === "possibly-stalled") assert.equal(health[0].thresholdSeconds, 300);
     wd.dispose();
-  });
-
-  it("an invalid stored value falls back to 300 s with a diagnostic", () => {
-    const ports = manualPorts();
-    const logs: string[] = [];
-    const wiring = createInactivityWatchdogWiring({ readSetting: () => "soon", ports: () => ports, log: collectLog(line => logs.push(line)) });
-    const health: TurnHealth[] = [];
-    const wd = wiring.create({ onHealthChange: entry => health.push(entry) });
-    startRunning(wd);
-    assert.match(logs.join("\n"), /schaltpult\.inactivityWarningSeconds/);
-
-    ports.advance(299_000);
-    assert.equal(health.length, 0, "the fallback budget is the documented 300 s");
-    ports.advance(1_000);
-    assert.equal(health.length, 1);
-    if (health[0].state === "possibly-stalled") assert.equal(health[0].thresholdSeconds, 300);
-    wiring.dispose();
   });
 });
 

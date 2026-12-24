@@ -15,6 +15,9 @@ export type ShutdownCtx = {
   readonly optionsCache: { flush(): Promise<unknown> };
   readonly modelFavorites: { flush(): Promise<unknown> };
   readonly promptHistory: { flush(): Promise<unknown> };
+  readonly unsent: { close(): Promise<unknown>; flush(): Promise<unknown> };
+  readonly savedPrompts: { flush(): Promise<unknown> };
+  readonly permissionRules: { flush(): Promise<unknown> };
   readonly commandsCache: { flush(): Promise<unknown> };
   readonly consent: { flush(): Promise<unknown> };
   readonly panel: { flushMessageDismissals(): Promise<unknown> };
@@ -31,7 +34,7 @@ export function resetShutdownCompletion(): void {
 
 export function createShutdown(ctx: ShutdownCtx): () => Promise<void> {
   const {
-    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory,
+    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory, unsent, savedPrompts, permissionRules,
     commandsCache, consent, panel, log,
   } = ctx;
   return () => {
@@ -42,6 +45,8 @@ export function createShutdown(ctx: ShutdownCtx): () => Promise<void> {
     shutdownCompletion = new Promise<void>((resolve) => {
       resolveCompletion = resolve;
     });
+    // First: closing the chats empties their queues and drafts.
+    const unsentSaved = unsent.close();
     // Ordinary retirement starts synchronously for EVERY acquired
     // owner — including owners already detached from the chat/discovery maps
     // and owners whose retirement is waiting on an optional close RPC.
@@ -71,6 +76,9 @@ export function createShutdown(ctx: ShutdownCtx): () => Promise<void> {
       optionsCache.flush(),
       modelFavorites.flush(),
       promptHistory.flush(),
+      unsentSaved.then(() => unsent.flush()),
+      savedPrompts.flush(),
+      permissionRules.flush(),
       commandsCache.flush(),
       consent.flush(),
       panel.flushMessageDismissals(),

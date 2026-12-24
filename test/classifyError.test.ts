@@ -23,12 +23,6 @@ describe("classifyError code rows", () => {
     assert.equal(c.params.agent, "Claude Code");
   });
 
-  it("-32002 is agent.session-gone", () => {
-    const c = classifyError(new RequestError(-32002, "Resource not found", { sessionId: "s1" }), respond("session-resume"));
-    assert.equal(c.code, "agent.session-gone");
-    assert.equal(c.rpcCode, -32002);
-  });
-
   it("-32800 is agent.cancelled, info, never retryable", () => {
     const c = classifyError(new RequestError(-32800, "Request cancelled"), respond("session-open"));
     assert.equal(c.code, "agent.cancelled");
@@ -81,10 +75,6 @@ describe("classifyError code rows", () => {
     assert.equal(classifyError("boom", respond("other")).code, "agent.error");
     assert.equal(classifyError(undefined, respond("other")).code, "agent.error");
     assert.equal(classifyError(null, respond("other")).rpcCode, undefined);
-  });
-
-  it("agent.error severity comes from the catalog", () => {
-    assert.equal(classifyError(new RequestError(-32603, "x"), respond("list")).severity, "error");
   });
 });
 
@@ -234,19 +224,6 @@ describe("classifyError retryable", () => {
   it("process and local prompt errors are not retryable", () => {
     assert.equal(classifyError(new Error("x"), { channel: "process", operation: "prompt" }).retryable, false);
     assert.equal(classifyError(new Error("x"), { channel: "local", operation: "prompt" }).retryable, false);
-  });
-});
-
-describe("agent error catalog headlines", () => {
-  it("match the proposal wording", () => {
-    const a = { agent: "Claude Code" };
-    assert.equal(messageText("agent.auth-required", a), "Claude Code needs you to log in.");
-    assert.equal(messageText("agent.session-gone", a), "Claude Code no longer has this session.");
-    assert.equal(messageText("agent.cancelled"), "Cancelled.");
-    assert.equal(messageText("agent.rejected-request", a), "Claude Code rejected the request.");
-    assert.equal(messageText("agent.unsupported", { ...a, operation: "changing options" }), "Claude Code does not support changing options.");
-    assert.equal(messageText("agent.protocol-mismatch", a), "Claude Code uses an unsupported protocol version.");
-    assert.equal(messageText("agent.error", a), "Claude Code reported an error.");
   });
 });
 

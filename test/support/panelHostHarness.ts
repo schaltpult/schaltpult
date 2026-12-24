@@ -183,6 +183,8 @@ export function loadHostPanel(
     cachedCommands?: (agentName: string) => import("../../src/domain/acpProjection.js").SlashCommandView[] | undefined;
     /** 39-02: the panel's agent-scoped model favorites store (default absent). */
     modelFavorites?: import("../../src/chat/modelFavorites.js").ModelFavoritesStore;
+    /** The "always allow" rules; `raw` stands for the frame observer of a real stream. */
+    permissionRules?: { rules: import("../../src/chat/permissionRules.js").PermissionRules; raw(): unknown };
     /** 06-04 (HIST-07): the aggregate's capture seam (create/load/resume). */
     onSessionOptions?: (view: import("../../src/domain/acpProjection.js").SessionOptionsView) => void;
     /** Quick 261007-jom: the aggregate's commands capture seam. */
@@ -511,6 +513,7 @@ export function loadHostPanel(
           spawned.push(tools);
           slot.tools = tools;
           const baseDeps = {
+            ...(opts?.permissionRules === undefined ? {} : { permissionRules: opts.permissionRules.rules.forChat("workspace", "demo-agent") }),
             spawnAgent: () => ({
               child: {} as ChildProcess,
               mechanism: "posix" as const,
@@ -536,6 +539,8 @@ export function loadHostPanel(
               const app = registerAgentRequestHandlers(
                 registerSessionUpdateListener(client({ name: "handshake-fixture" }), hooks),
                 hooks,
+                {},
+                opts?.permissionRules?.raw,
               );
               const conn = app.connect(mock.app);
               return testV1Connection(conn);
@@ -624,6 +629,7 @@ export function loadHostPanel(
         cachedOptions: opts?.cachedOptions,
         cachedCommands: opts?.cachedCommands,
         modelFavorites: opts?.modelFavorites,
+        savePermissionRule: (draft: import("../../src/chat/permissionRules.js").PermissionRuleDraft) => opts!.permissionRules!.rules.add("workspace", draft),
         setTurnInProgress: (on: boolean) => {
           turnKeys.push(on);
         },

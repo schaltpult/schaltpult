@@ -90,7 +90,7 @@ test("at 390 the bottom tab bar replaces the rail and the chat owns the viewport
     await page.locator("#strip-more").click();
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Agent management", "Diagnostics"]);
+    await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Agent management", "Diagnostics", "Keyboard shortcuts"]);
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await page.locator("#strip-more").click();

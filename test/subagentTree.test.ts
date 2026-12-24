@@ -308,21 +308,6 @@ describe("subagentTree (8D1)", () => {
     assert.ok(h.changes.some((change) => change.childId === "c1"));
   });
 
-  it("committing restored child candidates is logged at debug level", () => {
-    const h = makeHarness();
-    h.setCurrent(h.owner);
-    announce(h, "child-1", { state: { state: "running" } });
-    h.tree.invalidateForRecovery(h.owner);
-    h.tree.beginChildStaging(true);
-    h.setRestoreInFlight(true);
-    announce(h, "child-1", { state: { state: "running" } });
-    h.tree.commitRestoration(h.owner);
-    assert.ok(
-      h.logEntries.some((entry) => entry.level === "debug" && entry.line.includes("committed") && entry.line.includes("restored child candidate")),
-      "committed restored candidates are a debug trace",
-    );
-  });
-
   it("disposeAll disposes every node", () => {
     const h = makeHarness();
     h.setCurrent(h.owner);

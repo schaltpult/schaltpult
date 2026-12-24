@@ -25,7 +25,7 @@ import {
   capturedRefusedKey,
 } from "../messages/refusalMessages.js";
 import { deliveryStatusKey, raiseDeliveryNotAccepted } from "../messages/deliveryMessages.js";
-import { validateRelPath } from "./filesPath.js";
+import { validateRelPath } from "../files/filesPath.js";
 import { openSessionOutcomeEffects } from "../sessionTree/openSession.js";
 import { newSessionStaleNotice } from "../application/chatCommands.js";
 

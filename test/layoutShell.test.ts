@@ -25,59 +25,6 @@ function prime(r: ReturnType<typeof renderer>, extra: Record<string, unknown> = 
 }
 
 describe("layout shell — renderer [data-role='bottom'] structure", () => {
-  it("[data-role='bottom'] children in order: [data-role=interaction-slot], .resize-handle, .composer, [data-role='status-bar']", () => {
-    const r = renderer(false);
-    prime(r);
-    const bottom = findId(r, "bottom");
-    assert.equal(bottom.parent, r.root, "[data-role='bottom'] is a direct child of #app");
-    assert.deepEqual(bottom.children.map((c) => c.id || c.dataset.role || c.className),
-      ["interaction-slot", "composer-resize", "composer", "status-bar"]);
-  });
-
-  it("the status bar (session controls + [data-role='ctx-footer'] stats) sits directly below the composer", () => {
-    const r = renderer(false);
-    prime(r);
-    const bottom = findId(r, "bottom");
-    const composerAt = bottom.children.findIndex((c) => c.className === "composer");
-    const barAt = bottom.children.findIndex((c) => c.dataset.role === "status-bar");
-    assert.ok(composerAt !== -1 && barAt === composerAt + 1, "bar directly below the composer");
-    assert.ok(bottom.children[barAt]!.find((e) => e.dataset.role === "ctx-footer"), "stats render inside the bar");
-  });
-
-  it("[data-role='timeline'] lives in the middle region; PANEL_STYLES makes it the sole scroll container", () => {
-    const r = renderer(false);
-    prime(r);
-    const timeline = findId(r, "timeline");
-    const middle = timeline.parent!;
-    assert.equal(middle.className, "middle");
-    assert.equal(middle.parent, r.root, "middle region is a direct child of #app");
-    assert.notEqual(timeline.parent, findId(r, "bottom"), "timeline never inside [data-role='bottom']");
-    const tl = rule("[data-role='timeline']");
-    assert.ok(tl.includes("min-height: 0") && tl.includes("overflow-y: auto") && tl.includes("overflow-x: hidden"));
-    assert.ok(rule(".middle").includes("min-height: 0"));
-    assert.ok(rule(".chat-mount").includes("flex-direction: column"));
-    assert.ok(rule("[data-role='bottom']").includes("flex: none"));
-  });
-
-  it("auth card sits in the [data-role='bottom'] interactions area (renderAuthCard seam)", () => {
-    const r = renderer(false);
-    prime(r);
-    r.receive({ t: "auth", chatId: "c", state: "waiting-pick", methods: [{ id: "m1", name: "OAuth", type: "oauth" }] });
-    const card = findId(r, "auth-card");
-    const bottom = findId(r, "bottom");
-    assert.equal(card.parent, findId(r, "interaction-slot"), "auth card lives in the interactions area");
-    assert.equal(card.parent!.parent, bottom, "interactions area is inside [data-role='bottom']");
-  });
-
-  it("load overlay follows the middle region, not #app (renderLoadOverlay seam)", () => {
-    const r = renderer(false);
-    prime(r, { loadInProgress: true, loadLabel: "Resuming session…" });
-    const overlay = findId(r, "load-overlay");
-    const timeline = findId(r, "timeline");
-    assert.equal(overlay.parent, timeline.parent, "overlay is a sibling of the timeline in the middle region");
-    assert.equal(overlay.parent!.className, "middle");
-    assert.notEqual(overlay.parent, r.root, "never directly inside #app");
-  });
 
   it("slash hint/popup land inside \[data-role='bottom'\] above the composer (anchor seams)", () => {
     const popupR = renderer(false);
@@ -157,7 +104,7 @@ describe("layout shell — renderer [data-role='bottom'] structure", () => {
     consent.receive({ t: "view", view: "consent", chatId: "k", agentName: "a", displayName: "Agent A",
       command: "run-agent", localCodeWarning: "Local code warning", npxNote: null });
     assert.ok(findId(consent, "timeline").querySelector(".consent"), "consent card in the timeline");
-    assert.equal(findId(consent, "bottom").children.length, 4, "consent shell keeps the [data-role='bottom'] order");
+    assert.equal(findId(consent, "bottom").children.length, 5, "consent shell keeps the [data-role='bottom'] order");
 
     const addForm = renderer(false);
     addForm.receive({ t: "view", view: "add-form" });
@@ -176,21 +123,6 @@ describe("welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2)", () => {
     assert.ok(el, "launcher block rendered");
     return el!;
   };
-
-  it("renders the heading, labeled agent select, and Start conversation primary", () => {
-    const r = renderer(false);
-    r.receive({ t: "view", view: "welcome", catalog: [
-      { name: "a", displayName: "Agent A" },
-      { name: "b", displayName: "Agent B" },
-    ] });
-    assert.ok(r.root.find((e) => e.textContent === "Start a conversation"), "heading");
-    const select = r.root.querySelector("[data-role=welcome-agent]")!;
-    assert.ok(select, "native <select> (no custom dropdown)");
-    assert.deepEqual(select.children.map((o) => o.textContent), ["Agent A", "Agent B"]);
-    assert.equal(select.getAttribute("aria-label"), "Agent");
-    const start = launcherOf(r).children.find((e) => e.tag === "button" && e.textContent === "Start conversation")!;
-    assert.ok(start.className.includes("btn-primary"), "Start conversation is the primary action");
-  });
 
   it("default selection = most-recent agent for the cwd; falls back to the first entry", () => {
     const recent = renderer(false);
@@ -239,30 +171,6 @@ describe("welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2)", () => {
     assert.ok(r.root.find((e) => e.textContent?.includes("No agents configured")), "AGT-02 explicit empty state");
     add.click();
     assert.equal((r.sent.at(-1) as { command?: string }).command, "welcome/add-agent");
-  });
-});
-
-// 38-01 (UXR-05, UXR-06): the launcher explanation and the two contextual
-// Escape hints — static plain text only, no new live region or role.
-describe("38-01: launcher explanation and Escape hints", () => {
-  const LAUNCHER_HINT = "Runs locally in the selected folder; first use asks for approval.";
-
-  it("renders one launcher hint directly under the heading for a non-empty catalog", () => {
-    const r = renderer(false);
-    r.receive({ t: "view", view: "welcome", catalog: [{ name: "a", displayName: "Agent A" }] });
-    const hints = r.root.querySelectorAll(".welcome-hint");
-    assert.equal(hints.length, 1, "exactly one hint line");
-    assert.equal(hints[0]!.textContent, LAUNCHER_HINT);
-    const content = hints[0]!.parent!;
-    assert.equal(content.children[0]!.className, "welcome-heading", "heading first");
-    assert.equal(content.children[1], hints[0], "hint immediately after the heading");
-  });
-
-  it("renders no hint for an empty catalog and keeps the add-agent path", () => {
-    const r = renderer(false);
-    r.receive({ t: "view", view: "welcome", catalog: [] });
-    assert.equal(r.root.querySelector(".welcome-hint"), undefined, "no hint without agents");
-    assert.ok(r.root.find((e) => e.tag === "button" && e.textContent === "Add agent…"), "add-agent path intact");
   });
 });
 

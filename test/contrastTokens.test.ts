@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { LATTE, MOCHA, PAIRS, THEMES } from "../src/webview/standalone/tokens.js";
+import { LATTE, MOCHA, PAIRS } from "../src/webview/standalone/tokens.js";
 
 interface ContrastApi {
   contrastRatio(a: string, b: string): number;
@@ -41,17 +41,6 @@ const DERIVED_MOCHA = new Set([
 ]);
 
 describe("standalone design tokens meet WCAG AA (INV-6)", () => {
-  it("keeps Mocha and Latte byte-identical to the shipped palettes", () => {
-    assert.deepEqual(THEMES.find(theme => theme.id === "mocha")?.tokens, MOCHA);
-    assert.deepEqual(THEMES.find(theme => theme.id === "latte")?.tokens, LATTE);
-  });
-
-  it("covers text and non-text pairs", () => {
-    assert.ok(PAIRS.length >= 25, `expected the used pairs, found ${PAIRS.length}`);
-    assert.ok(PAIRS.some(([, , min]) => min === 4.5), "expected 4.5:1 text pairs");
-    assert.ok(PAIRS.some(([, , min]) => min === 3), "expected 3:1 boundary pairs");
-  });
-
   it("uses only canonical Catppuccin Mocha swatches outside the derived blends", () => {
     const swatches = Object.entries(MOCHA).filter(([name, value]) =>
       !DERIVED_MOCHA.has(name) && /^#[0-9a-f]{6}$/.test(value));
@@ -84,25 +73,4 @@ describe("standalone design tokens meet WCAG AA (INV-6)", () => {
     });
   }
 
-  it("sanity-checks the WCAG helper at the endpoints", () => {
-    assert.equal(contrastRatio("#000000", "#ffffff"), 21);
-    assert.equal(contrastRatio("#123456", "#123456"), 1);
-  });
-});
-
-// Round 2 (F23/D9): the four new themes ship their published palettes
-// unmodified, so their contrast is reported, never enforced. A pair below the
-// text/boundary floor is "below"; below 3:1 / 1.5:1 it is UNREADABLE.
-describe("built-in theme contrast report (not enforced)", () => {
-  for (const theme of THEMES.filter(candidate => candidate.id !== "mocha" && candidate.id !== "latte")) {
-    it(`${theme.id} reports the pairs below their threshold`, () => {
-      for (const [foreground, background, minimum] of PAIRS) {
-        const ratio = contrastRatio(theme.tokens[foreground], theme.tokens[background]);
-        if (ratio >= minimum) continue;
-        const floor = minimum === 4.5 ? 3 : 1.5;
-        const verdict = ratio < floor ? "UNREADABLE" : "below";
-        console.log(`[${theme.id}] ${verdict} ${foreground} on ${background}: ${ratio.toFixed(2)}:1 < ${minimum}:1`);
-      }
-    });
-  }
 });

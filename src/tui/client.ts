@@ -43,6 +43,8 @@ import { messageText } from "../messages/catalog.js";
 import { createFailedWork, type FailedWork } from "./failedWork.js";
 import type { ServerLink } from "./nodePorts.js";
 import type { EarlierPrompts } from "./promptList.js";
+import type { SavedPromptsRequest } from "../chat/savedPrompts.js";
+import type { PermissionRulesAnswer, SavedPromptsAnswer } from "../wire/protocol.js";
 import { createUnreadLine } from "./unreadLine.js";
 
 export type Project = { projectId: string; canonicalDir: string };
@@ -123,8 +125,16 @@ export type TuiClient = {
   readFile(path: string): Promise<ProjectFile>;
   /** What the user sent in this project; undefined without an open chat. */
   earlierPrompts(): Promise<EarlierPrompts | undefined>;
-  /** Let the server save sent messages, or remove the saved ones and stop. */
-  savePrompts(on: boolean): void;
+  /** Read or change the saved prompts; undefined when the connection is lost. */
+  savedPrompts(request: SavedPromptsRequest): Promise<SavedPromptsAnswer | undefined>;
+  /** Read this project's "always allow" rules, or remove one; undefined when the connection is lost. */
+  permissionRules(removeId?: string): Promise<PermissionRulesAnswer | undefined>;
+  /** Let the server save sent or unsent messages, or remove the saved ones and stop. */
+  saveMessages(setting: MessageSetting, on: boolean): void;
+  /** Does the server save drafts and queues? False until it said so. */
+  keepsUnsent(): boolean;
+  /** The whole text of a waiting message; undefined when it is gone. */
+  queuedText(id: string): Promise<string | undefined>;
   /** The first row that arrived while the user did not look. */
   unreadRow(): string | undefined;
   openChild(chatId: string, childId: string): void;
@@ -160,7 +170,7 @@ export type TuiClient = {
   dispose(): Promise<void>;
 };
 
-const PROMPT_SETTING = "promptHistory";
+export type MessageSetting = "promptHistory" | "keepUnsent";
 /** Long enough for pi-tui to have written the frame that shows a revision. */
 const PAINT_MS = 50;
 /** Commands this client sends by itself; they never speak while offline. */
@@ -506,23 +516,74 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     });
   }
 
+  let savedWaiting: ((answer: SavedPromptsAnswer | undefined) => void)[] = [];
+  const settleSaved = (answer: SavedPromptsAnswer | undefined): void => {
+    const waiting = savedWaiting;
+    savedWaiting = [];
+    for (const settle of waiting) settle(answer);
+  };
+  let textsWaiting: { id: string; resolve(text: string | undefined): void }[] = [];
+  /** Without a frame: none will come any more. */
+  const settleTexts = (frame?: Extract<HostMessage, { t: "queued-prompt-text" }>): void => {
+    const answered = textsWaiting.filter(entry => frame === undefined || entry.id === frame.id);
+    textsWaiting = textsWaiting.filter(entry => !answered.includes(entry));
+    for (const { resolve } of answered) resolve(frame?.status === "present" ? frame.text : undefined);
+  };
+  const textFrames = framesOf<Extract<HostMessage, { t: "queued-prompt-text" }>>("late", settleTexts, ["queued-prompt-text"]);
+  function queuedText(id: string): Promise<string | undefined> {
+    if (feed.surface() !== "chat" || connectionState() !== "live") return Promise.resolve(undefined);
+    return new Promise(resolve => {
+      textsWaiting.push({ id, resolve });
+      commands.postToHost({ command: "chat/queue-show", chatId: session.currentChatId, id });
+    });
+  }
+
+  const savedFrames = framesOf<Extract<HostMessage, { t: "saved-prompts" }>>("late", settleSaved, ["saved-prompts"]);
+
+  function savedPrompts(request: SavedPromptsRequest): Promise<SavedPromptsAnswer | undefined> {
+    if (feed.surface() !== "chat" || connectionState() !== "live") return Promise.resolve(undefined);
+    return new Promise(resolve => {
+      savedWaiting.push(resolve);
+      commands.postToHost({ ...request, chatId: session.currentChatId });
+    });
+  }
+
+  let rulesWaiting: ((answer: PermissionRulesAnswer | undefined) => void)[] = [];
+  const settleRules = (answer: PermissionRulesAnswer | undefined): void => {
+    const waiting = rulesWaiting;
+    rulesWaiting = [];
+    for (const settle of waiting) settle(answer);
+  };
+  const rulesFrames = framesOf<Extract<HostMessage, { t: "permission-rules" }>>("late", settleRules, ["permission-rules"]);
+  function permissionRules(removeId?: string): Promise<PermissionRulesAnswer | undefined> {
+    if (connectionState() !== "live") return Promise.resolve(undefined);
+    return new Promise(resolve => {
+      rulesWaiting.push(resolve);
+      commands.postToHost(removeId === undefined ? { command: "settings/permission-rules" } : { command: "settings/permission-rule-remove", id: removeId });
+    });
+  }
+
   /** The wanted value of the setting, until the server said which one it replaces. */
-  let promptMode: PromptHistoryMode | undefined;
+  let wanted: { key: MessageSetting; value: PromptHistoryMode } | undefined;
+  let keepsUnsent = false;
+  let settingsAsked = false;
   type SettingsFrame = { t: string; key?: unknown; settings?: unknown; reason?: unknown };
   const settingsFrames = framesOf<SettingsFrame>("late", frame => {
-    if (frame.t === "settings/management") {
-      if (promptMode === undefined) return;
-      const value = promptMode;
-      promptMode = undefined;
-      const layers = fieldsOf(fieldsOf(fieldsOf(frame.settings).promptHistory).layers);
+    if (frame.t === "settings/management" || frame.t === "settings/effective") {
+      const unsent = fieldsOf(fieldsOf(frame.settings).keepUnsent).value;
+      if (unsent !== undefined) keepsUnsent = unsent === "save";
+      if (wanted === undefined || frame.t !== "settings/management") return;
+      const { key, value } = wanted;
+      wanted = undefined;
+      const layers = fieldsOf(fieldsOf(fieldsOf(frame.settings)[key]).layers);
       // The project's own value counts before the general one.
       const scope = layers.project === undefined ? "global" : "project";
-      commands.postToHost({ command: "settings/save", scope, key: PROMPT_SETTING, value, expectedRevision: fieldsOf(layers[scope]).revision ?? null });
-    } else if (frame.key === PROMPT_SETTING) {
+      commands.postToHost({ command: "settings/save", scope, key, value, expectedRevision: fieldsOf(layers[scope]).revision ?? null });
+    } else if (frame.key === "promptHistory" || frame.key === "keepUnsent") {
       if (frame.t === "settings/rejected") options.tell(`The setting was not changed: ${String(frame.reason)}.`);
       else options.tell("The setting is changed.");
     }
-  }, ["settings/management", "settings/saved", "settings/rejected"]);
+  }, ["settings/management", "settings/effective", "settings/saved", "settings/rejected"]);
 
   type ResetFrame = Extract<HostMessage, { t: "app/reset-done" | "app/reset-refused" }>;
   const resetFrames = framesOf<ResetFrame>("early", frame => {
@@ -550,11 +611,15 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       agentProjects.disconnected();
       for (const [path, wait] of fileRequests) { fileRequests.delete(path); wait.settle(undefined); }
       settlePrompts(undefined);
-      promptMode = undefined;
+      settleSaved(undefined);
+      settleRules(undefined);
+      settleTexts();
+      wanted = undefined;
+      settingsAsked = false;
       if (starting) startFailed(messageText("launch.connection-lost"));
     },
     onDisconnected: noop,
-    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...settingsFrames]),
+    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...rulesFrames, ...textFrames, ...settingsFrames]),
     agentsListeners: { emit: snapshot => agentProjects.receiveOwn(snapshot) },
     overviewListeners: {
       emit: () => {
@@ -562,6 +627,10 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
         // list is the whole screen, so it completes the connection; without
         // this a later loss would not be retried.
         if (!mounted) connection.reconnect?.installed();
+        if (!settingsAsked) {
+          settingsAsked = true;
+          commands.postToHost({ command: "settings/read" });
+        }
         changed();
       },
     },
@@ -655,9 +724,13 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     listFiles,
     readFile,
     earlierPrompts,
-    savePrompts(on) {
+    savedPrompts,
+    permissionRules,
+    keepsUnsent: () => keepsUnsent,
+    queuedText,
+    saveMessages(key, on) {
       if (connectionState() !== "live") return options.tell("Not connected to the server. The setting was not changed.");
-      promptMode = on ? "save" : "off";
+      wanted = { key, value: on ? "save" : "off" };
       commands.postToHost({ command: "settings/read" });
     },
     unreadRow: unread.row,

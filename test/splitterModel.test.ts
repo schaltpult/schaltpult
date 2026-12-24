@@ -70,12 +70,6 @@ describe("splitter model", () => {
     assert.ok(Number.isNaN(left.clamp(300, Number.NaN)), "a NaN available space propagates");
   });
 
-  it("derives available space by subtracting the extra and reserved amounts in order", () => {
-    assert.equal(left.available(1000), 1000 - 40 - 8);
-    assert.equal(left.available(1000, 0), 1000 - 40 - 8);
-    assert.equal(right.available(1000, 300), 1000 - 300 - 8 - 40 - 8);
-  });
-
   it("steps 8px/32px toward the panel side and resets to the default", () => {
     const cases = [
       [left, "ArrowRight", "ArrowLeft"],

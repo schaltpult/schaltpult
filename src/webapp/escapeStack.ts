@@ -4,12 +4,12 @@
 // local handlers, which stop propagation before this stack (UI-SPEC §16.4).
 // A consumed Escape never becomes a chat/cancel-turn or stop intent.
 
-export type LocalSurface = "palette" | "messages" | "menu" | "rename" | "confirm" | "search" | "drawer" | "inline-decision" | "launcher";
+export type LocalSurface = "palette" | "shortcuts" | "messages" | "menu" | "rename" | "confirm" | "search" | "drawer" | "inline-decision" | "launcher";
 
 /** Fixed precedence, highest first. The command palette is a modal over every
  * other local surface, so it is the first Escape to be consumed; the message
  * list is an overlay on the window's bottom edge and closes before the rest. */
-const PRECEDENCE: readonly LocalSurface[] = ["palette", "messages", "menu", "rename", "confirm", "search", "drawer", "inline-decision", "launcher"];
+const PRECEDENCE: readonly LocalSurface[] = ["palette", "shortcuts", "messages", "menu", "rename", "confirm", "search", "drawer", "inline-decision", "launcher"];
 
 export type EscapeStack = {
   open(surface: LocalSurface): void;

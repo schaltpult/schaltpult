@@ -24,12 +24,14 @@ import { chatMenu, type Dialog, type MenuEntry, type MenuHost, type MenuPage } f
 import { agentPaneEntries, historyPage } from "./agentRows.js";
 import { openKeptTexts, type KeptTexts } from "./keptText.js";
 import { editText } from "./messageFile.js";
-import { promptList } from "./promptList.js";
+import { ownPromptList, promptList } from "./promptList.js";
 import { openViewSettings, type LastPlace, type ViewSettingsStore } from "./viewSettings.js";
 import { messageText } from "../messages/catalog.js";
 import { programStatus, statusCards } from "./programStatus.js";
-import { LinesView } from "./views/linesView.js";
-import { noteLines, shownFile } from "./changesPage.js";
+import { LinesView, type Pickable } from "./views/linesView.js";
+import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
+import { notePlace, REVIEW_NOTE_COPY, type ReviewNotes } from "../presentation/reviewNotes.js";
+import { chosenLines, noteLines, shownFile, type ShownFile } from "./changesPage.js";
 import { FileView } from "./views/fileView.js";
 import { createPrompts } from "./prompts.js";
 import { type ResetResult, createTuiClient, type Project, type TuiClient } from "./client.js";
@@ -137,9 +139,16 @@ export function createApp(options: AppOptions): App {
   };
 
   let reported = "";
+  /** The number of waiting chats in the title of the terminal. */
+  let titled = 0;
   /** pi-tui sends it only to terminals that know the protocol, and clears it on exit. */
   function reportStatus(): void {
     const status = programStatus(chat === undefined ? [] : statusCards(groupsOf(chat.client)));
+    const waiting = chat === undefined ? 0 : groupsOf(chat.client).waiting;
+    if (waiting !== titled) {
+      titled = waiting;
+      terminal.setTitle(waiting === 0 ? "Schaltpult" : `(${waiting}) Schaltpult`);
+    }
     const key = `${status.state} ${status.message ?? ""}`;
     if (key === reported) return;
     reported = key;
@@ -179,6 +188,14 @@ export function createApp(options: AppOptions): App {
   let hintTimer: unknown;
   const openedProjects = new Set<string>();
   const collapsedProjects = new Set<string>();
+  /** Comments and dismissed notices, per server and project. */
+  const memories = new Map<string, ChatMemory>();
+  function memoryOf(client: TuiClient): ChatMemory {
+    const key = JSON.stringify([link?.origin, client.project.projectId]);
+    const memory = memories.get(key) ?? createChatMemory();
+    memories.set(key, memory);
+    return memory;
+  }
   /** The Agents pane of the last client, per server. */
   const agentPanes = new Map<string, { readonly memory: AgentsMemory; place?: ListPlace }>();
   function agentPaneOf(at: ServerLink): { readonly memory: AgentsMemory; place?: ListPlace } {
@@ -558,9 +575,20 @@ export function createApp(options: AppOptions): App {
     const composer = new ComposerView({
       theme, keys, tui, feed: client.feed,
       command: client.command,
+      notice: () => {
+        const { currentChatId, currentUsage, availableCommands } = client.feed.model.session;
+        const notice = memoryOf(client).contextNotices.of(currentChatId, currentUsage, availableCommands);
+        return notice === undefined ? undefined : `${notice.text} (${keys.name("menu")}: what to do)`;
+      },
       listFiles: client.listFiles,
       focus: () => tui.setFocus(composer),
       tell: text => tell(text, LONG_HINT_MS),
+      // It is in the box again: the copy kept here would be the same text twice.
+      received: text => {
+        const { canonicalDir } = client.project;
+        const copy = kept?.list(canonicalDir).find(entry => entry.text === text);
+        if (copy !== undefined) kept?.remove(copy.id);
+      },
     });
     holder.composer = composer;
     const prompts = createPrompts(client, theme);
@@ -671,8 +699,12 @@ export function createApp(options: AppOptions): App {
       // The server keeps a draft for this client, but it can end before the return.
       const { client, composer } = chat;
       for (const { chatId, text } of composer.unsentTexts()) {
-        const title = client.cards().find(card => card.chatId === chatId)?.title ?? "Chat";
-        kept?.keep({ project: client.project.canonicalDir, title, text });
+        const card = client.cards().find(entry => entry.chatId === chatId);
+        // The server saves it with the chat. One that keeps running does not
+        // offer it to the next client, so only the own server's word counts.
+        const saved = own && card !== undefined && client.keepsUnsent() && client.connection() === "live" && text.length <= MESSAGE_CAP;
+        const title = card?.title ?? "Chat";
+        if (!saved) kept?.keep({ project: client.project.canonicalDir, title, text });
         // Text typed without a connection never reached the server, and of a very
         // long one the server has only the beginning.
         if (client.connection() === "live" && text.length <= MESSAGE_CAP) carried = [...carried, { project: client.project.canonicalDir, chatId, text }];
@@ -780,6 +812,17 @@ export function createApp(options: AppOptions): App {
       search.show(found);
       render();
     });
+  }
+
+  function openOwnMessages(client: TuiClient, screen: ChatScreen): void {
+    const { surface, transcript } = client.feed;
+    if (surface() !== "chat" && surface() !== "child") return tell("Open a chat first.");
+    openList("find", "Enter: go to it  Esc: close", ownPromptList(theme, transcript.items(), () => Math.max(3, terminal.rows - 6), scrollbars, id => {
+      closeOverlay();
+      settleFocus();
+      if (!screen.goTo(id)) tell("This message is no longer there.");
+      render();
+    }));
   }
 
   function writeInEditor(composer: ComposerView): void {
@@ -923,14 +966,24 @@ export function createApp(options: AppOptions): App {
         }).catch((error: unknown) => tell(`The clipboard could not be read: ${cleanLine(errorMessage(error))}.`, LONG_HINT_MS));
       },
       viewFile: path => openFile(client, path, under ?? []),
+      memory: () => memoryOf(client),
+      message: () => composer.text(),
+      append: part => composer.append(part),
+      runCommand: name => composer.runCommand(name),
+      sendLater: at => composer.send("queue", at),
+      newChat: openAgents,
       viewChanges: path => openChanges(client, path, under ?? []),
       keptTexts: () => kept?.list(canonicalDir) ?? [],
       removeKeptText: id => kept?.remove(id),
       insert: text => composer.insert(text),
       keys,
       searchPrompts: () => openPromptSearch(client, composer),
-      ...(options.editFile === undefined ? {} : { writeInEditor: () => writeInEditor(composer) }),
+      ...(options.editFile === undefined ? {} : {
+        writeInEditor: () => writeInEditor(composer),
+        editText: (text, done) => run(() => inEditor(async () => { done(await editText(text, options.editFile!)); })),
+      }),
       jump: step => { if (chat !== undefined) jump(chat.screen, step); },
+      ownMessages: () => { if (chat !== undefined) openOwnMessages(client, chat.screen); },
       saveNew,
       newFilePath,
       view: () => view?.current() ?? { agentsHidden: false },
@@ -957,17 +1010,44 @@ export function createApp(options: AppOptions): App {
 
   /** All edits of one changed file; n and p go to its neighbours. */
   function openChanges(client: TuiClient, path: string, pages: readonly MenuPage[], step = 0): void {
-    const file = shownFile(client, theme, path, step);
+    const notes = memoryOf(client).reviewNotes(client.feed.model.session.currentChatId);
+    const file = shownFile(client, theme, path, notes, step);
     if (file === undefined) return tell(step > 0 ? "This is the last file." : step < 0 ? "This is the first file." : "This file has no changes any more.");
     closeOverlay();
+    let picks: readonly Pickable[] = [];
+    const now = (): ShownFile => shownFile(client, theme, file.path, notes) ?? file;
     const view = new LinesView({
       theme, scrollbars, height: () => Math.max(3, terminal.rows - 6),
-      lines: width => (shownFile(client, theme, file.path) ?? file).lines(width),
+      lines: width => { const drawn = now().draw(width); ({ picks } = drawn); return drawn.lines; },
+      picker: {
+        picks: () => picks,
+        onPick: (first, last) => { askComment(client, now(), first, last, notes, pages); render(); },
+      },
       onKey: data => { if (data === "n") openChanges(client, file.path, pages, 1); else if (data === "p") openChanges(client, file.path, pages, -1); },
     });
     under = pages;
-    overlay = { kind: "file", handle: tui.showOverlay(new BoxedOverlay(theme, `${file.title}  n/p: next, previous file  Esc: back`, view), { width: "95%", maxHeight: "95%", visible: () => !tooSmall() }) };
+    overlay = { kind: "file", handle: tui.showOverlay(new BoxedOverlay(theme, `${file.title}  Up/Down, Enter: comment on a line  Shift+Up/Down: on several  n/p: next, previous file  Esc: back`, view), { width: "95%", maxHeight: "95%", visible: () => !tooSmall() }) };
     render();
+  }
+
+  /** A comment on lines of a changed file; afterwards the file is shown again. */
+  function askComment(client: TuiClient, file: ShownFile, first: number, last: number, notes: ReviewNotes, pages: readonly MenuPage[]): void {
+    const place = { path: file.path, lines: chosenLines(file, first, last) };
+    if (place.lines.length === 0) return;
+    const before = notes.draft();
+    let text = before !== undefined && notePlace(before) === notePlace(place) ? before.text : "";
+    const shown = text;
+    const back = (): void => { notes.setDraft(undefined); openChanges(client, file.path, pages); };
+    openDialog(() => ({
+      key: "comment", title: `Comment on ${cleanLine(notePlace(place))}`,
+      rows: [
+        ...place.lines.slice(0, 5).map(line => ({ kind: "text" as const, text: theme.dim(cleanLine(`${line.op} ${line.text}`)) })),
+        ...(place.lines.length > 5 ? [{ kind: "text" as const, text: theme.dim(`… ${place.lines.length - 5} more lines`) }] : []),
+        { kind: "input", id: "comment", value: cleanLine(shown), set: next => { text = next; notes.setDraft({ ...place, text }); } },
+        { kind: "choice", label: REVIEW_NOTE_COPY.save, run: () => { notes.add({ ...place, text }); back(); } },
+        { kind: "choice", label: REVIEW_NOTE_COPY.cancel, run: back },
+      ],
+    }), pages);
   }
 
   /** From this computer's desktop, or else from the terminal, wherever that runs. */
@@ -1088,6 +1168,7 @@ export function createApp(options: AppOptions): App {
         return true;
       }
       case "earlierMessages": closeOverlay(); openPromptSearch(client, composer); return true;
+      case "ownMessages": closeOverlay(); openOwnMessages(client, screen); return true;
       case "newChat": closeOverlay(); openAgents(); return true;
       case "menu": {
         const wasMenu = overlay?.kind === "menu";

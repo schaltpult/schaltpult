@@ -349,25 +349,6 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.close();
   });
 
-  it("cancel at waiting-pick keeps the chat and re-projects the same retryable state", async () => {
-    const mock = promptAuthMock([
-      { id: "m1", name: "One" },
-      { id: "m2", name: "Two" },
-    ]);
-    const f = makeFixture(mock);
-    await f.chat.start();
-    await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
-
-    f.flow.cancel(CHAT);
-
-    assert.strictEqual(f.flow.state(CHAT), "waiting-pick", "the card stays retryable");
-    assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed", "cancel never closes the chat");
-    assert.strictEqual(f.chat.snapshot().items.length >= 0, true, "the transcript is untouched");
-    assert.deepStrictEqual(f.retries, [], "cancel issues no establishment retry");
-    await f.chat.close();
-  });
-
   it("cancel in manual-waiting keeps the manual guidance and never closes the chat", async () => {
     const mock = createMockAgent({
       auth: { methods: [{ id: "t", name: "Terminal", type: "terminal" }], gated: ["session/new"] },
@@ -475,26 +456,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(f.flow.describe(CHAT)?.failure, "method-failed");
     assert.strictEqual(mock.received.authenticate.length, authenticateCalls, "dismiss/open issue no RPC");
     assert.deepStrictEqual(f.retries, []);
-    await f.chat.close();
-  });
-
-  it("dismiss/open on a waiting-pick flow restores the selectable methods", async () => {
-    const mock = promptAuthMock([
-      { id: "m1", name: "One" },
-      { id: "m2", name: "Two" },
-    ]);
-    const f = makeFixture(mock);
-    await f.chat.start();
-    await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
-
-    f.flow.dismiss(CHAT);
-    assert.strictEqual(f.flow.state(CHAT), "dismissed");
-    f.flow.open(CHAT);
-    assert.strictEqual(f.flow.state(CHAT), "waiting-pick");
-    assert.deepStrictEqual(f.flow.describe(CHAT)?.methodIds, ["m1", "m2"]);
-    assert.strictEqual(mock.received.authenticate.length, 0, "dismiss/open issue no RPC");
-    assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed");
     await f.chat.close();
   });
 

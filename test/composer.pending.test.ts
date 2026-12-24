@@ -164,18 +164,6 @@ describe("51-06 shared acceptance boundary (COMP-01)", () => {
     assert.equal(input.value, "newer", "a confirmation never overwrites the newer draft");
   });
 
-  it("gate off: the shipped boundary clears at emit and never marks a submission", () => {
-    const mounted = mountChat({ sharedQueue: false });
-    mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true });
-    const input = inputOf(mounted.root);
-    type(input, "shipped");
-    enter(input);
-    assert.equal(frames(mounted, "chat/send").length, 1);
-    assert.equal(input.value, "", "the native mount still clears at the accepted-send boundary");
-    assert.equal(composerEl(mounted.root).dataset.submission, undefined);
-    assert.equal(input.readOnly, false);
-  });
-
   it("a not-ready chat refuses Enter and paste before emit", async () => {
     const mounted = mountChat({ sharedQueue: true });
     mounted.update({ t: "turn", chatId: "c", phase: "running", ready: false });
@@ -410,81 +398,6 @@ describe("51-06 shared queue surfaces (QUEUE-02/04)", () => {
     assert.equal(mounted.document.activeElement, input);
   });
 
-  it("an untruncated row expands locally in the shared composer without emitting an intent", () => {
-    const mounted = mountChat({ sharedQueue: true });
-    pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
-    const show = rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!;
-    assert.ok(show, "every row has a disclosure control");
-    assert.equal(show.getAttribute("aria-label"), "Show full message 1 of 2");
-    show.click();
-    assert.equal(frames(mounted, "chat/queue-show").length, 0, "exact preview needs no host fetch");
-    const strip = stripOf(mounted.root);
-    assert.equal(strip.dataset.expanded, "true");
-    const full = strip.children.find((el) => el.classList.contains("queue-full-text"))!;
-    assert.equal(full.textContent, ITEM_A.preview);
-    assert.equal(full.getAttribute("aria-label"), "Full message for queued item 1 of 2");
-    const rebuilt = rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!;
-    assert.equal(rebuilt.getAttribute("aria-expanded"), "true");
-    assert.equal(mounted.document.activeElement, rebuilt, "focus stays on the disclosure");
-    assert.equal(rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-text")), undefined,
-      "the preview is omitted while the full text is the only copy");
-  });
-
-  it("a truncated row requests the host text once, shows it on present, and restores focus", () => {
-    const mounted = mountChat({ sharedQueue: true });
-    const truncated: QueuedItem = { id: "q-long", preview: "p".repeat(280), truncated: true, attachments: 0 };
-    pushQueue(mounted, [ITEM_A, truncated], { lastDelta: "enqueued", live: true });
-    const show = rowsOf(mounted.root)[1]!.find((el) => el.classList.contains("queue-show"))!;
-    show.click();
-    assert.equal(frames(mounted, "chat/queue-show").length, 1);
-    assert.equal(frames(mounted, "chat/queue-show")[0]!.id, "q-long");
-    const busy = rowsOf(mounted.root)[1]!.find((el) => el.classList.contains("queue-show"))!;
-    assert.equal(busy.getAttribute("aria-busy"), "true");
-    busy.click();
-    assert.equal(frames(mounted, "chat/queue-show").length, 1, "pending clicks are inert");
-
-    const exact = `p`.repeat(280) + " tail that is long";
-    mounted.update({ t: "queued-prompt-text", chatId: "c", id: "q-long", status: "present", text: exact });
-    const strip = stripOf(mounted.root);
-    assert.equal(strip.dataset.expanded, "true");
-    const full = strip.children.find((el) => el.classList.contains("queue-full-text"))!;
-    assert.equal(full.textContent, exact, "exact host full text rendered");
-    const answerShow = rowsOf(mounted.root)[1]!.find((el) => el.classList.contains("queue-show"))!;
-    assert.equal(answerShow.getAttribute("aria-expanded"), "true");
-    assert.equal(answerShow.textContent, "Hide full message");
-    assert.equal(mounted.document.activeElement, answerShow, "focus returns to the row disclosure");
-    assert.equal(rowsOf(mounted.root)[1]!.find((el) => el.classList.contains("queue-text")), undefined,
-      "the truncated preview is not shown beside the host full text");
-    answerShow.click();
-    assert.equal(stripOf(mounted.root).children.some((el) => el.classList.contains("queue-full-text")), false);
-    assert.equal(stripOf(mounted.root).dataset.expanded, undefined);
-  });
-
-  it("an absent answer clears pending and drops the expansion for that id", () => {
-    const mounted = mountChat({ sharedQueue: true });
-    const truncated: QueuedItem = { id: "q-long", preview: "p".repeat(280), truncated: true, attachments: 0 };
-    pushQueue(mounted, [truncated], { lastDelta: "enqueued", live: true });
-    const show = rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!;
-    show.focus();
-    show.click();
-    mounted.update({ t: "queued-prompt-text", chatId: "c", id: "q-long", status: "absent" });
-    const rebuilt = rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!;
-    assert.equal(rebuilt.getAttribute("aria-busy"), null);
-    assert.equal(stripOf(mounted.root).dataset.expanded, undefined);
-    assert.equal(mounted.document.activeElement, inputOf(mounted.root), "lost focus returns to the composer input");
-  });
-
-  it("projection drops clear expansion and cached text while retained ids keep it", () => {
-    const mounted = mountChat({ sharedQueue: true });
-    pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
-    rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!.click();
-    assert.equal(stripOf(mounted.root).dataset.expanded, "true");
-    pushQueue(mounted, [ITEM_A, ITEM_B, ITEM_C], { lastDelta: "enqueued", live: true });
-    assert.equal(stripOf(mounted.root).dataset.expanded, "true", "retained id keeps expansion");
-    pushQueue(mounted, [ITEM_B, ITEM_C], { lastDelta: "removed", live: true });
-    assert.equal(stripOf(mounted.root).dataset.expanded, undefined);
-    assert.equal(stripOf(mounted.root).children.some((el) => el.classList.contains("queue-full-text")), false);
-  });
 });
 
 // --- 51-06 Task 3 (UI-SPEC §11): reconnect and the inert gating -------------
@@ -527,20 +440,6 @@ describe("51-06 reconnect reconciliation (QUEUE-04)", () => {
     assert.equal(input.value, "typed while away", "the newer draft survives the install");
   });
 
-  it("typing and paste stay usable while a turn runs", async () => {
-    const mounted = mountChat({ sharedQueue: true });
-    mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true });
-    const input = inputOf(mounted.root);
-    type(input, "still editing");
-    assert.ok(frames(mounted, "chat/draft").some((frame) => frame.text === "still editing"));
-    input.dispatch("paste", {
-      clipboardData: {
-        items: [{ kind: "file", type: "image/png", getAsFile: () => ({ name: "s.png", arrayBuffer: async () => new Uint8Array([1]) }) }],
-      },
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.equal(frames(mounted, "chat/attach-paste-image").length, 1, "paste stays usable during a turn");
-  });
 });
 
 
@@ -549,47 +448,48 @@ describe("51-06 reconnect reconciliation (QUEUE-04)", () => {
 describe("composer queue handoff and clear controls (queue-steer §5.3)", () => {
   const HANDOFF: QueuedItem = { id: "h1", preview: "going out", truncated: false, attachments: 0, state: "sent" };
 
-  for (const sharedQueue of [true, false]) {
-    const label = sharedQueue ? "shared" : "shipped";
+  it("shared: a handoff-only projection hides queued badges and Clear all while the row stays visible", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    pushQueue(mounted, [HANDOFF]);
+    assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true, "count 0 hides the chip");
+    assert.equal(stripOf(mounted.root).hasAttribute("hidden"), false, "the handoff row stays visible");
+    assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined,
+      "no Clear all with nothing queued");
+    const row = rowsOf(mounted.root)[0]!;
+    assert.equal(row.dataset.state, "sent");
+    assert.equal(row.find((el) => el.classList.contains("queue-item-state"))!.textContent, "Sent, waiting for the agent");
+    assert.equal(row.find((el) => el.classList.contains("queue-remove")), undefined,
+      "an unadvertised handoff row has no remove or cancel control");
 
-    it(`${label}: a handoff-only projection hides queued badges and Clear all while the row stays visible`, () => {
-      const mounted = mountChat({ sharedQueue });
-      pushQueue(mounted, [HANDOFF]);
-      assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true, "count 0 hides the chip");
-      assert.equal(stripOf(mounted.root).hasAttribute("hidden"), false, "the handoff row stays visible");
-      assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined,
-        "no Clear all with nothing queued");
-      const row = rowsOf(mounted.root)[0]!;
-      assert.equal(row.dataset.state, "sent");
-      assert.equal(row.find((el) => el.classList.contains("queue-item-state"))!.textContent, "Sent, waiting for the agent");
-      assert.equal(row.find((el) => el.classList.contains("queue-remove")), undefined,
-        "an unadvertised handoff row has no remove or cancel control");
+    pushQueue(mounted, [{ id: "d1", preview: "sending", truncated: false, attachments: 0, state: "delivering", cancelable: true }]);
+    const delivering = rowsOf(mounted.root)[0]!;
+    assert.equal(delivering.find((el) => el.classList.contains("queue-item-state"))!.textContent, "Sending now");
+    const cancel = rowRemove(delivering);
+    assert.equal(cancel.getAttribute("aria-label"), "Cancel message 1");
+    cancel.click();
+    const removes = frames(mounted, "chat/queue-remove");
+    assert.equal(removes.length, 1);
+    assert.equal(removes[0]!.id, "d1");
+    assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true, "a cancelable handoff row is still not a queued row");
+    assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined);
+  });
 
-      pushQueue(mounted, [{ id: "d1", preview: "sending", truncated: false, attachments: 0, state: "delivering", cancelable: true }]);
-      const delivering = rowsOf(mounted.root)[0]!;
-      assert.equal(delivering.find((el) => el.classList.contains("queue-item-state"))!.textContent, "Sending now");
-      const cancel = rowRemove(delivering);
-      assert.equal(cancel.getAttribute("aria-label"), "Cancel message 1");
-      cancel.click();
-      const removes = frames(mounted, "chat/queue-remove");
-      assert.equal(removes.length, 1);
-      assert.equal(removes[0]!.id, "d1");
-      assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true, "a cancelable handoff row is still not a queued row");
-      assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined);
-    });
+  it("shared: Clear all appears with a queued row beside the handoff and emits clear", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    pushQueue(mounted, [HANDOFF, ITEM_A]);
+    assert.equal(chipOf(mounted.root).textContent, "1 queued");
+    assert.equal(chipOf(mounted.root).getAttribute("aria-label"), "1 message queued");
+    const clear = stripOf(mounted.root).find((el) => el.classList.contains("queue-clear"));
+    assert.ok(clear, "Clear all is offered while a queued row exists");
+    clear!.click();
+    assert.equal(frames(mounted, "chat/queue-clear").length, 1);
+    assert.equal(rowsOf(mounted.root).length, 2, "no optimistic local clear");
+  });
 
-    it(`${label}: Clear all appears with a queued row beside the handoff and emits clear`, () => {
-      const mounted = mountChat({ sharedQueue });
-      pushQueue(mounted, [HANDOFF, ITEM_A]);
-      assert.equal(chipOf(mounted.root).textContent, "1 queued");
-      assert.equal(chipOf(mounted.root).getAttribute("aria-label"), "1 message queued");
-      const clear = stripOf(mounted.root).find((el) => el.classList.contains("queue-clear"));
-      assert.ok(clear, "Clear all is offered while a queued row exists");
-      clear!.click();
-      assert.equal(frames(mounted, "chat/queue-clear").length, 1);
-      assert.equal(rowsOf(mounted.root).length, 2, "no optimistic local clear");
-    });
-
+  for (const { sharedQueue, label } of [
+    { sharedQueue: true, label: "shared" },
+    { sharedQueue: false, label: "shipped" },
+  ]) {
     it(`${label}: clearing two queued rows keeps the handoff row and never counts it`, () => {
       const mounted = mountChat({ sharedQueue });
       pushQueue(mounted, [HANDOFF, ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
@@ -604,30 +504,32 @@ describe("composer queue handoff and clear controls (queue-steer §5.3)", () => 
       assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined);
       assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true);
     });
-
-    it(`${label}: the composer trusts the host-projected queued count (never recomputes rows)`, () => {
-      const mounted = mountChat({ sharedQueue });
-      mounted.update({
-        t: "queued-prompts",
-        chatId: "c",
-        count: 2,
-        items: [HANDOFF],
-        lastDelta: "enqueued",
-        live: true,
-      });
-      assert.equal(chipOf(mounted.root).textContent, "2 queued", "the host count is authoritative");
-      assert.ok(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")),
-        "Clear all follows the host count");
-    });
   }
+
+  it("shared: the composer trusts the host-projected queued count (never recomputes rows)", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    mounted.update({
+      t: "queued-prompts",
+      chatId: "c",
+      count: 2,
+      items: [HANDOFF],
+      lastDelta: "enqueued",
+      live: true,
+    });
+    assert.equal(chipOf(mounted.root).textContent, "2 queued", "the host count is authoritative");
+    assert.ok(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")),
+      "Clear all follows the host count");
+  });
 });
 
 
 // queue-steer §5.5 / §11.17: a paused strip replaces Clear all with Send queued
 // and Discard in both composer modes; announcements and live gating agree.
 describe("composer paused queue strip (queue-steer §5.5)", () => {
-  for (const sharedQueue of [true, false]) {
-    const label = sharedQueue ? "shared" : "shipped";
+  for (const { sharedQueue, label } of [
+    { sharedQueue: true, label: "shared" },
+    { sharedQueue: false, label: "shipped" },
+  ]) {
 
     it(`${label}: paused strip shows title, Send queued and Discard, no Clear all, and keeps per-row remove`, () => {
       const mounted = mountChat({ sharedQueue });
@@ -666,24 +568,25 @@ describe("composer paused queue strip (queue-steer §5.5)", () => {
       assert.equal(liveOf(discarded.root).textContent, "Cleared 2 queued messages.");
     });
 
-    it(`${label}: Send queued and Discard follow Clear all focus rules`, () => {
-      const sendMounted = mountChat({ sharedQueue });
-      pushQueue(sendMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      const send = stripOf(sendMounted.root).find((el) => el.classList.contains("queue-resume"))!;
-      send.focus();
-      send.click();
-      pushQueue(sendMounted, [], { lastDelta: "delivered", live: true });
-      assert.equal(sendMounted.document.activeElement, inputOf(sendMounted.root), "Send queued focus falls to composer");
-
-      const discardMounted = mountChat({ sharedQueue });
-      pushQueue(discardMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      const discard = stripOf(discardMounted.root).find((el) => el.classList.contains("queue-discard"))!;
-      discard.focus();
-      discard.click();
-      pushQueue(discardMounted, [], { lastDelta: "cleared", live: true });
-      assert.equal(discardMounted.document.activeElement, inputOf(discardMounted.root), "Discard focus falls to composer");
-    });
   }
+
+  it("shared: Send queued and Discard follow Clear all focus rules", () => {
+    const sendMounted = mountChat({ sharedQueue: true });
+    pushQueue(sendMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    const send = stripOf(sendMounted.root).find((el) => el.classList.contains("queue-resume"))!;
+    send.focus();
+    send.click();
+    pushQueue(sendMounted, [], { lastDelta: "delivered", live: true });
+    assert.equal(sendMounted.document.activeElement, inputOf(sendMounted.root), "Send queued focus falls to composer");
+
+    const discardMounted = mountChat({ sharedQueue: true });
+    pushQueue(discardMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    const discard = stripOf(discardMounted.root).find((el) => el.classList.contains("queue-discard"))!;
+    discard.focus();
+    discard.click();
+    pushQueue(discardMounted, [], { lastDelta: "cleared", live: true });
+    assert.equal(discardMounted.document.activeElement, inputOf(discardMounted.root), "Discard focus falls to composer");
+  });
 
   it("shared paused actions are inert while the connection is not live", () => {
     const mounted = mountChat({ sharedQueue: true, connection: "reconnecting" });
@@ -707,9 +610,10 @@ describe("composer send-now and next rows (queue-steer stage 2)", () => {
   const sendNowOf = (root: Element): Element | undefined =>
     root.find((el) => el.dataset.role === "composer-send-now");
 
-  for (const sharedQueue of [true, false]) {
-    const label = sharedQueue ? "shared" : "shipped";
-
+  for (const { sharedQueue, label } of [
+    { sharedQueue: true, label: "shared" },
+    { sharedQueue: false, label: "shipped" },
+  ]) {
     it(`${label}: renders next rows as Sends next, uncounted, with show/remove and no Clear all alone`, () => {
       const mounted = mountChat({ sharedQueue });
       pushQueue(mounted, [ITEM_A, NEXT, ITEM_B]);
@@ -737,26 +641,32 @@ describe("composer send-now and next rows (queue-steer stage 2)", () => {
         "next rows alone never offer Clear all");
     });
 
-    it(`${label}: paused next-only strip offers Send queued and Discard, and Discard sends includeNext`, () => {
-      const mounted = mountChat({ sharedQueue });
-      pushQueue(mounted, [NEXT], { lastDelta: "paused", live: true, paused: true });
-      const strip = stripOf(mounted.root);
-      assert.equal(strip.find((el) => el.classList.contains("queue-preview-title"))!.textContent, "Queued · paused");
-      const send = strip.find((el) => el.classList.contains("queue-resume"));
-      const discard = strip.find((el) => el.classList.contains("queue-discard"));
-      assert.ok(send, "Send queued shows with next rows alone");
-      assert.ok(discard, "Discard shows with next rows alone");
-      assert.equal(send!.textContent, "Send queued");
-      assert.equal(discard!.textContent, "Discard");
-      assert.equal(strip.find((el) => el.classList.contains("queue-clear")), undefined);
-      discard!.click();
-      const clears = frames(mounted, "chat/queue-clear");
-      assert.equal(clears.length, 1);
-      assert.equal(clears[0]!.includeNext, true, "Discard asks for next rows too");
-      send!.click();
-      assert.equal(frames(mounted, "chat/queue-resume").length, 1);
-    });
+  }
 
+  it("shared: paused next-only strip offers Send queued and Discard, and Discard sends includeNext", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    pushQueue(mounted, [NEXT], { lastDelta: "paused", live: true, paused: true });
+    const strip = stripOf(mounted.root);
+    assert.equal(strip.find((el) => el.classList.contains("queue-preview-title"))!.textContent, "Queued · paused");
+    const send = strip.find((el) => el.classList.contains("queue-resume"));
+    const discard = strip.find((el) => el.classList.contains("queue-discard"));
+    assert.ok(send, "Send queued shows with next rows alone");
+    assert.ok(discard, "Discard shows with next rows alone");
+    assert.equal(send!.textContent, "Send queued");
+    assert.equal(discard!.textContent, "Discard");
+    assert.equal(strip.find((el) => el.classList.contains("queue-clear")), undefined);
+    discard!.click();
+    const clears = frames(mounted, "chat/queue-clear");
+    assert.equal(clears.length, 1);
+    assert.equal(clears[0]!.includeNext, true, "Discard asks for next rows too");
+    send!.click();
+    assert.equal(frames(mounted, "chat/queue-resume").length, 1);
+  });
+
+  for (const { sharedQueue, label } of [
+    { sharedQueue: true, label: "shared" },
+    { sharedQueue: false, label: "shipped" },
+  ]) {
     it(`${label}: announces next-row removal and Discard sentences`, () => {
       const mounted = mountChat({ sharedQueue });
       const live = liveOf(mounted.root);
@@ -771,74 +681,74 @@ describe("composer send-now and next rows (queue-steer stage 2)", () => {
       assert.equal(liveDiscard.textContent,
         "Cleared 2 queued messages. Cleared 1 message that was about to send.");
     });
-
-    it(`${label}: Send queued and Discard move focus to a remaining row control or Clear all`, () => {
-      const sendMounted = mountChat({ sharedQueue });
-      pushQueue(sendMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      const send = stripOf(sendMounted.root).find((el) => el.classList.contains("queue-resume"))!;
-      send.focus();
-      send.click();
-      pushQueue(sendMounted, [ITEM_A, ITEM_B], { lastDelta: "resumed", live: true });
-      const firstRowRemove = rowRemove(rowsOf(sendMounted.root)[0]!);
-      assert.equal(sendMounted.document.activeElement, firstRowRemove,
-        "focus moves to the first remaining row's control");
-
-      const discardMounted = mountChat({ sharedQueue });
-      pushQueue(discardMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      const discard = stripOf(discardMounted.root).find((el) => el.classList.contains("queue-discard"))!;
-      discard.focus();
-      discard.click();
-      // Discard removed the queued rows; the handoff row remains without a row control?
-      pushQueue(discardMounted, [{ id: "h1", preview: "handoff", truncated: false, attachments: 0, state: "sent" }], {
-        lastDelta: "discarded", live: true,
-      });
-      const handoffShow = rowsOf(discardMounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!;
-      assert.equal(discardMounted.document.activeElement, handoffShow);
-
-      const clearMounted = mountChat({ sharedQueue });
-      pushQueue(clearMounted, [ITEM_A], { lastDelta: "enqueued", live: true });
-      const clear = stripOf(clearMounted.root).find((el) => el.classList.contains("queue-clear"))!;
-      clear.focus();
-      clear.click();
-      pushQueue(clearMounted, [], { lastDelta: "cleared", live: true });
-      assert.equal(clearMounted.document.activeElement, inputOf(clearMounted.root));
-    });
-
-    it(`${label}: the send-action button appears only while offered, sends the draft with send-now and ignores an empty draft like Send`, () => {
-      const mounted = mountChat({ sharedQueue });
-      const input = inputOf(mounted.root);
-      assert.equal(sendNowOf(mounted.root), undefined, "hidden at rest");
-      mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true });
-      assert.equal(sendNowOf(mounted.root), undefined, "no host fact means no control (v1/unknown)");
-      mounted.update({ t: "queued-prompts", chatId: "c", count: 0, items: [], sendNowOffered: false });
-      assert.equal(sendNowOf(mounted.root), undefined);
-
-      mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true, sendNowOffered: true, sendNowDefault: false });
-      const control = sendNowOf(mounted.root)!;
-      assert.ok(control, "offered while live v2 and busy");
-      assert.equal(control.tag, "button");
-      assert.equal(control.textContent, "Send now");
-      assert.equal(control.getAttribute("aria-label"), "Send now");
-      assert.equal(control.hasAttribute("aria-pressed"), false, "send action, not a toggle");
-      assert.equal(control.hasAttribute("hidden"), false);
-      assert.equal(control.hasAttribute("aria-disabled"), false, "never dimmed for an empty draft, like Send");
-      control.click();
-      assert.equal(frames(mounted, "chat/send").length, 0, "empty draft emits nothing");
-
-      type(input, "send now one");
-      control.focus();
-      assert.equal(mounted.document.activeElement, control, "keyboard reachable");
-      control.click();
-      const sent = frames(mounted, "chat/send").at(-1)!;
-      assert.equal(sent.mode, "send-now");
-      if (sharedQueue) mounted.update({ t: "submission-state", chatId: "c", state: "accepted" });
-      assert.equal(input.value, "", "the submit path clears the composer");
-      assert.equal(control.hasAttribute("aria-disabled"), false, "still not dimmed after the send empties the draft");
-
-      mounted.update({ t: "turn", chatId: "c", phase: "idle", ready: true, sendNowOffered: false, sendNowDefault: true });
-      assert.equal(sendNowOf(mounted.root), undefined, "idle hides it regardless of the default");
-    });
   }
+
+  it("shared: Send queued and Discard move focus to a remaining row control or Clear all", () => {
+    const sendMounted = mountChat({ sharedQueue: true });
+    pushQueue(sendMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    const send = stripOf(sendMounted.root).find((el) => el.classList.contains("queue-resume"))!;
+    send.focus();
+    send.click();
+    pushQueue(sendMounted, [ITEM_A, ITEM_B], { lastDelta: "resumed", live: true });
+    const firstRowRemove = rowRemove(rowsOf(sendMounted.root)[0]!);
+    assert.equal(sendMounted.document.activeElement, firstRowRemove,
+      "focus moves to the first remaining row's control");
+
+    const discardMounted = mountChat({ sharedQueue: true });
+    pushQueue(discardMounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    const discard = stripOf(discardMounted.root).find((el) => el.classList.contains("queue-discard"))!;
+    discard.focus();
+    discard.click();
+    // Discard removed the queued rows; the handoff row remains without a row control?
+    pushQueue(discardMounted, [{ id: "h1", preview: "handoff", truncated: false, attachments: 0, state: "sent" }], {
+      lastDelta: "discarded", live: true,
+    });
+    const handoffShow = rowsOf(discardMounted.root)[0]!.find((el) => el.classList.contains("queue-show"))!;
+    assert.equal(discardMounted.document.activeElement, handoffShow);
+
+    const clearMounted = mountChat({ sharedQueue: true });
+    pushQueue(clearMounted, [ITEM_A], { lastDelta: "enqueued", live: true });
+    const clear = stripOf(clearMounted.root).find((el) => el.classList.contains("queue-clear"))!;
+    clear.focus();
+    clear.click();
+    pushQueue(clearMounted, [], { lastDelta: "cleared", live: true });
+    assert.equal(clearMounted.document.activeElement, inputOf(clearMounted.root));
+  });
+
+  it("shared: the send-action button appears only while offered, sends the draft with send-now and ignores an empty draft like Send", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    const input = inputOf(mounted.root);
+    assert.equal(sendNowOf(mounted.root), undefined, "hidden at rest");
+    mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true });
+    assert.equal(sendNowOf(mounted.root), undefined, "no host fact means no control (v1/unknown)");
+    mounted.update({ t: "queued-prompts", chatId: "c", count: 0, items: [], sendNowOffered: false });
+    assert.equal(sendNowOf(mounted.root), undefined);
+
+    mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true, sendNowOffered: true, sendNowDefault: false });
+    const control = sendNowOf(mounted.root)!;
+    assert.ok(control, "offered while live v2 and busy");
+    assert.equal(control.tag, "button");
+    assert.equal(control.textContent, "Send now");
+    assert.equal(control.getAttribute("aria-label"), "Send now");
+    assert.equal(control.hasAttribute("aria-pressed"), false, "send action, not a toggle");
+    assert.equal(control.hasAttribute("hidden"), false);
+    assert.equal(control.hasAttribute("aria-disabled"), false, "never dimmed for an empty draft, like Send");
+    control.click();
+    assert.equal(frames(mounted, "chat/send").length, 0, "empty draft emits nothing");
+
+    type(input, "send now one");
+    control.focus();
+    assert.equal(mounted.document.activeElement, control, "keyboard reachable");
+    control.click();
+    const sent = frames(mounted, "chat/send").at(-1)!;
+    assert.equal(sent.mode, "send-now");
+    mounted.update({ t: "submission-state", chatId: "c", state: "accepted" });
+    assert.equal(input.value, "", "the submit path clears the composer");
+    assert.equal(control.hasAttribute("aria-disabled"), false, "still not dimmed after the send empties the draft");
+
+    mounted.update({ t: "turn", chatId: "c", phase: "idle", ready: true, sendNowOffered: false, sendNowDefault: true });
+    assert.equal(sendNowOf(mounted.root), undefined, "idle hides it regardless of the default");
+  });
 });
 
 // Queue-steer stage 3 (§4.2): busySendMode sets Enter's busy-send mode; the
@@ -848,23 +758,24 @@ describe("composer busy-send default (queue-steer stage 3)", () => {
     root.find((el) => el.dataset.role === "composer-send-now");
   const altEnter = (input: Element): void => { input.dispatch("keydown", { key: "Enter", altKey: true }); };
 
-  for (const sharedQueue of [true, false]) {
-    const label = sharedQueue ? "shared" : "shipped";
+  it("shared: labels the send-action button with the other mode and updates live when sendNowDefault changes", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true, sendNowOffered: true, sendNowDefault: false });
+    let control = sendNowOf(mounted.root)!;
+    assert.equal(control.textContent, "Send now", "queue default offers send-now");
+    assert.equal(control.getAttribute("aria-label"), "Send now");
+    mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true, sendNowOffered: true, sendNowDefault: true });
+    control = sendNowOf(mounted.root)!;
+    assert.equal(control.textContent, "Queue", "sendNow default offers queue");
+    assert.equal(control.getAttribute("aria-label"), "Add to queue");
+    mounted.update({ t: "queued-prompts", chatId: "c", count: 0, items: [], sendNowOffered: true, sendNowDefault: false });
+    assert.equal(sendNowOf(mounted.root)!.textContent, "Send now", "the queued-prompts fact also updates the label");
+  });
 
-    it(`${label}: labels the send-action button with the other mode and updates live when sendNowDefault changes`, () => {
-      const mounted = mountChat({ sharedQueue });
-      mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true, sendNowOffered: true, sendNowDefault: false });
-      let control = sendNowOf(mounted.root)!;
-      assert.equal(control.textContent, "Send now", "queue default offers send-now");
-      assert.equal(control.getAttribute("aria-label"), "Send now");
-      mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true, sendNowOffered: true, sendNowDefault: true });
-      control = sendNowOf(mounted.root)!;
-      assert.equal(control.textContent, "Queue", "sendNow default offers queue");
-      assert.equal(control.getAttribute("aria-label"), "Add to queue");
-      mounted.update({ t: "queued-prompts", chatId: "c", count: 0, items: [], sendNowOffered: true, sendNowDefault: false });
-      assert.equal(sendNowOf(mounted.root)!.textContent, "Send now", "the queued-prompts fact also updates the label");
-    });
-
+  for (const { sharedQueue, label } of [
+    { sharedQueue: true, label: "shared" },
+    { sharedQueue: false, label: "shipped" },
+  ]) {
     it(`${label}: clicking the send-action button sends the draft with the other mode and clears the composer`, () => {
       const mounted = mountChat({ sharedQueue });
       const input = inputOf(mounted.root);

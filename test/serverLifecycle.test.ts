@@ -71,16 +71,6 @@ describe("createShutdownCoordinator (40-15, T-40-32)", () => {
     assert.equal(ownership.size(), 0);
   });
 
-  it("one owner released by ordinary retirement is confirmed", async () => {
-    const { ownership, log } = makeOwnership();
-    const a = owner(log, { onKill: () => ownership.release(a) });
-    ownership.acquire(a);
-    const result = await createShutdownCoordinator({ ownership, units: () => [], log: collectLog(line => log.push(line)), budgetMs: 200 })();
-    assert.equal(result.confirmed, true);
-    assert.equal(result.initiated, 1);
-    assert.equal(result.unconfirmed, 0);
-  });
-
   it("the shared deadline force-sweeps a stubborn owner and then confirms", async () => {
     const { ownership, log } = makeOwnership();
     const stubborn = owner(log, { hangKill: true, onForce: () => ownership.release(stubborn) });

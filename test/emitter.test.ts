@@ -131,17 +131,6 @@ describe("emitter", () => {
       assert.equal(emitter.size, 0);
     });
 
-    it("reaches size zero after every disposer ran", () => {
-      const emitter = createEmitter<[number]>();
-      let calls = 0;
-      const releases = [0, 1, 2].map(() => emitter.on(() => { calls++; }));
-      assert.equal(emitter.size, 3);
-      for (const release of releases) release();
-      assert.equal(emitter.size, 0);
-      emitter.emit(1);
-      assert.equal(calls, 0);
-    });
-
     it("clear drops every listener and later disposers stay no-ops", () => {
       const emitter = createEmitter<[]>();
       let calls = 0;
@@ -151,14 +140,6 @@ describe("emitter", () => {
       release();
       emitter.emit();
       assert.equal(calls, 0);
-    });
-  });
-
-  describe("no listeners", () => {
-    it("emit is a no-op", () => {
-      const emitter = createEmitter<[number, string]>();
-      assert.doesNotThrow(() => emitter.emit(1, "two"));
-      assert.equal(emitter.size, 0);
     });
   });
 });

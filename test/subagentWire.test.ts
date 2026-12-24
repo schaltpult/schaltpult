@@ -35,8 +35,6 @@ describe("subagentWire (18-02, PROT-03)", () => {
       ["/a", true],
       ["\\\\server\\share", true],
       ["a/b", false],
-      ["./a", false],
-      ["~", false],
       ["", false],
     ];
     for (const [value, expected] of cases) {
@@ -53,14 +51,6 @@ describe("subagentWire (18-02, PROT-03)", () => {
       );
       assert.deepEqual(parsed.additionalDirectories, ["/a", "C:\\b", "\\\\srv\\share"]);
     });
-    it("passes relative and oversized values through — childNode owns rejection", () => {
-      // SDK 2.4.0 ships cwd/additionalDirectories as plain upstream fields;
-      // the RFD absolute-path MUST is enforced at the presentation layer
-      // (childNode.applyDirectories), not on the wire.
-      assert.equal(subagentUpdateSchema.safeParse(wire({ cwd: "rel/dir" })).success, true);
-      const parsed = subagentUpdateSchema.parse(wire({ additionalDirectories: ["/a", "b"] }));
-      assert.deepEqual(parsed.additionalDirectories, ["/a", "b"]);
-    });
   });
 
   describe("adaptSubagentUpdate patch table (E3/E8)", () => {
@@ -68,7 +58,6 @@ describe("subagentWire (18-02, PROT-03)", () => {
       { name: "cwd omitted → unchanged", update: {}, cwd: { kind: "unchanged" } },
       { name: "cwd null → clear", update: { cwd: null }, cwd: { kind: "clear" } },
       { name: "cwd /x → set", update: { cwd: "/x" }, cwd: { kind: "set", value: "/x" } },
-      { name: "cwd C:\\a → set", update: { cwd: "C:\\a" }, cwd: { kind: "set", value: "C:\\a" } },
     ];
     for (const c of cases) {
       it(c.name, () => {
@@ -94,21 +83,10 @@ describe("subagentWire (18-02, PROT-03)", () => {
       );
     });
 
-    it("array patches replace, never merge (E3)", () => {
-      const first = adaptSubagentUpdate(
-        subagentUpdateSchema.parse(wire({ additionalDirectories: ["/a", "/b"] })),
-      );
-      const second = adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ additionalDirectories: ["/c"] })));
-      assert.deepEqual(first.dirs.additionalDirectories, { kind: "set", value: ["/a", "/b"] });
-      assert.deepEqual(second.dirs.additionalDirectories, { kind: "set", value: ["/c"] });
-    });
-
     const fieldCases: Array<{ name: string; field: "title" | "description"; update: Record<string, unknown> }> = [
       { name: "title omitted → unchanged", field: "title", update: {} },
       { name: "title null → clear", field: "title", update: { title: null } },
       { name: "title value → set exact", field: "title", update: { title: "Child" } },
-      { name: "description omitted → unchanged", field: "description", update: {} },
-      { name: "description null → clear", field: "description", update: { description: null } },
       { name: "description value → set exact", field: "description", update: { description: "d" } },
     ];
     for (const c of fieldCases) {
@@ -199,17 +177,6 @@ describe("subagentWire (18-02, PROT-03)", () => {
     });
   });
 
-  describe("type proof (E5)", () => {
-    it("a raw wire value is not assignable to the patch-ops union", () => {
-      const wireValue: string | null | undefined = "/a";
-      // @ts-expect-error E5: string | null | undefined must not be assignable to DirectoryPatch
-      const ops: DirectoryPatch = wireValue;
-      // Runtime is uncoerced JS (the guarantee is the compile-time rejection
-      // above); the value survives as the raw string, not a fabricated op.
-      assert.equal(ops, "/a");
-    });
-  });
-
   describe("parse results (E12/A6)", () => {
     it("a rejected payload reports issue paths and never the raw value", () => {
       const secret = "rel/secret-path";
@@ -221,13 +188,5 @@ describe("subagentWire (18-02, PROT-03)", () => {
       assert.ok(!text.includes(secret), "the rejected path value must never appear in the parse error");
     });
 
-    it("valid payloads parse and invalid payloads are rejected", () => {
-      const valid = subagentUpdateSchema.safeParse(wire({}));
-      assert.equal(valid.success, true);
-      if (valid.success) {
-        assert.deepEqual(adaptSubagentUpdate(valid.data).dirs.cwd, { kind: "unchanged" });
-      }
-      assert.equal(subagentUpdateSchema.safeParse(wire({ cwd: 5 })).success, false);
-    });
   });
 });

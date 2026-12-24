@@ -8,6 +8,8 @@ import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
 import { mountDiffRow, type DiffSurface } from "./toolDiff.js";
 import type { ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
+import { insertNotesLabel, REVIEW_NOTE_COPY, reviewNotesText, type ReviewNotes } from "../presentation/reviewNotes.js";
+import { createReviewComments } from "./reviewComments.js";
 import { createWaitingBanner, type WaitingBanner } from "./waitingBanner.js";
 
 /** More files than this start folded. */
@@ -21,6 +23,12 @@ export type ReviewPanelEnv = {
   directory: string | undefined;
   /** For the diff rows; `emit` carries only "Review diff". */
   row: ToolRowEnv;
+  /** Comments on lines, for the message box; absent where there is none. */
+  comments?: {
+    readonly notes: ReviewNotes;
+    /** Put the text into the message box; false when it cannot take it. */
+    insert(text: string): boolean;
+  };
   /** The panel covers this and takes it out of the tab order. */
   transcript: HTMLElement;
   /** Where the focus goes when the panel closes. */
@@ -44,10 +52,30 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
   let root: HTMLElement | undefined;
   let waiting = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let refs: { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement } | undefined;
+  let refs: { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement; insert: HTMLElement; problem: HTMLElement } | undefined;
   /** What the user chose, by file; it outlives closing the panel. */
   const choices = new Map<string, boolean>();
   let sections = new Map<string, Section>();
+  const comments = env.comments === undefined ? undefined : createReviewComments(env.comments.notes, syncComments);
+
+  function syncComments(): void {
+    if (refs === undefined) return;
+    const count = env.comments?.notes.list().length ?? 0;
+    refs.insert.hidden = count === 0;
+    refs.insert.textContent = insertNotesLabel(count);
+    refs.problem.hidden = true;
+  }
+
+  function insertComments(): void {
+    if (env.comments === undefined || refs === undefined) return;
+    const { notes, insert } = env.comments;
+    if (!insert(reviewNotesText(notes.list()))) {
+      refs.problem.hidden = false;
+      return;
+    }
+    notes.clear();
+    close();
+  }
 
   /** Hidden without a counted line: a deleted or binary file has no kept diff. */
   function counts({ added, removed }: { added: number; removed: number }): HTMLElement {
@@ -119,6 +147,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       if (!next || mounted) return;
       mounted = true;
       for (const edit of file.edits) body.append(editNode(edit));
+      comments?.attach(file.shownPath, body);
     };
     toggle.addEventListener("click", () => {
       const next = body.hidden !== false;
@@ -155,6 +184,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     for (const [path, old] of sections) if (!next.has(path)) old.root.remove();
     sections = next;
     refs.list.dataset.empty = String(review.files.length === 0);
+    syncComments();
   }
 
   function build(): HTMLElement {
@@ -172,24 +202,32 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     back.dataset.role = "review-back";
     back.textContent = REVIEW_COPY.back;
     back.addEventListener("click", close);
-    head.append(title, summary, back);
+    const insert = h("button", "btn-primary review-insert");
+    insert.type = "button";
+    insert.dataset.role = "review-insert";
+    insert.addEventListener("click", insertComments);
+    head.append(title, summary, insert, back);
+    const problem = h("p", "review-note review-problem");
+    problem.setAttribute("role", "alert");
+    problem.textContent = REVIEW_NOTE_COPY.full;
+    problem.hidden = true;
     const banner = createWaitingBanner(waiting);
     const scope = h("p", "review-note");
-    scope.textContent = REVIEW_COPY.scope;
+    scope.textContent = comments === undefined ? REVIEW_COPY.scope : `${REVIEW_COPY.scope} ${REVIEW_NOTE_COPY.hint}`;
     const failed = h("p", "review-note");
     const list = h("div", "review-files");
     const empty = h("p", "review-empty");
     empty.textContent = REVIEW_COPY.empty;
     const scroller = h("div", "review-scroll");
     scroller.append(scope, failed, empty, list);
-    el.append(head, banner.el, scroller);
+    el.append(head, banner.el, problem, scroller);
     el.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation(); // not also the shell's Escape
       close();
     });
-    refs = { summary, banner, list, failed };
+    refs = { summary, banner, list, failed, insert, problem };
     return el;
   }
 

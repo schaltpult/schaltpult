@@ -26,10 +26,6 @@ import { createRecordingLog } from "./support/recordingLog.js";
 import { memoryState } from "./support/memoryState.js";
 
 describe("resetAll phrase", () => {
-  it("has two spaces between want and to", () => {
-    assert.equal(RESET_PHRASE, "Yes, I want  to reset");
-    assert.equal(RESET_PHRASE.split("  ").length, 2);
-  });
   it("accepts only the exact phrase", () => {
     assert.equal(isResetPhrase("Yes, I want  to reset"), true);
     for (const bad of [

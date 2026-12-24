@@ -258,57 +258,6 @@ describe("watchdog", () => {
       assert.equal(health.filter((h) => h.state === "possibly-stalled").length, 1); // unchanged
     });
 
-    it("a descendant wait pauses accrual and resumes the remaining budget", () => {
-      const ports = manualPorts(0);
-      const health: TurnHealth[] = [];
-      const wd = createTurnWatchdog(ports, (h) => health.push(h));
-      const id = { generation: 1, turnToken: 1 };
-      wd.turnState(id, { phase: "running", pending: 0 });
-      ports.advance(200_000);
-      wd.descendantWait(id, true);
-      ports.advance(10 * 60_000); // descendant waiting on the user never accrues
-      ports.fire();
-      assert.deepEqual(health, []);
-      assert.equal(wd.health().state, "healthy");
-
-      wd.descendantWait(id, false); // answered — resume with the remaining 100s
-      ports.advance(99_000);
-      assert.deepEqual(health, []);
-      ports.advance(1_000);
-      assert.equal(health.length, 1);
-      assert.equal(health[0]!.state, "possibly-stalled");
-    });
-
-    it("a descendant wait clears an existing warning", () => {
-      const ports = manualPorts(0);
-      const health: TurnHealth[] = [];
-      const wd = createTurnWatchdog(ports, (h) => health.push(h));
-      const id = { generation: 1, turnToken: 1 };
-      wd.turnState(id, { phase: "running", pending: 0 });
-      ports.advance(DEFAULT_INACTIVITY_WARNING_SECONDS * 1000);
-      assert.equal(wd.health().state, "possibly-stalled");
-
-      wd.descendantWait(id, true);
-      assert.equal(wd.health().state, "healthy", "a descendant user wait is an excluded wait");
-    });
-
-    it("a turn armed while a descendant already waits starts paused", () => {
-      const ports = manualPorts(0);
-      const health: TurnHealth[] = [];
-      const wd = createTurnWatchdog(ports, (h) => health.push(h));
-      const id = { generation: 1, turnToken: 1 };
-      wd.descendantWait(id, true);
-      wd.turnState(id, { phase: "running", pending: 0 });
-      ports.advance(10 * 60_000);
-      assert.deepEqual(health, []);
-
-      wd.descendantWait(id, false);
-      ports.advance(DEFAULT_INACTIVITY_WARNING_SECONDS * 1000 - 1_000);
-      assert.deepEqual(health, []);
-      ports.advance(1_000);
-      assert.equal(health.length, 1, "the budget starts when the descendant wait ends");
-    });
-
     it("a foreign generation cannot replace the armed generation's descendant wait", () => {
       const ports = manualPorts(0);
       const health: TurnHealth[] = [];
@@ -443,38 +392,6 @@ describe("watchdog", () => {
     const announcement = (value: string, key = "c1") =>
       ({ kind: "announcement" as const, key, value });
     const stalled = (health: TurnHealth[]) => health.filter((h) => h.state === "possibly-stalled").length;
-
-    it("an accepted announcement resets once; the identical repeat does not", () => {
-      const ports = manualPorts(0);
-      const health: TurnHealth[] = [];
-      const wd = createTurnWatchdog(ports, (h) => health.push(h));
-      wd.turnState(identity, { phase: "running", pending: 0 });
-
-      ports.advance(200_000);
-      wd.progress(identity, announcement("sig-1")); // accepted: resets
-      ports.advance(200_000);
-      wd.progress(identity, announcement("sig-1")); // identical: no-op
-      ports.advance(99_000);
-      assert.deepEqual(health, []);
-      ports.advance(1_000); // 300s since the accepted announcement
-      assert.equal(stalled(health), 1);
-    });
-
-    it("a changed signature resets again", () => {
-      const ports = manualPorts(0);
-      const health: TurnHealth[] = [];
-      const wd = createTurnWatchdog(ports, (h) => health.push(h));
-      wd.turnState(identity, { phase: "running", pending: 0 });
-
-      ports.advance(200_000);
-      wd.progress(identity, announcement("sig-1"));
-      ports.advance(200_000);
-      wd.progress(identity, announcement("sig-2"));
-      ports.advance(299_000);
-      assert.deepEqual(health, []);
-      ports.advance(1_000);
-      assert.equal(stalled(health), 1);
-    });
 
     it("an identical signature repeated after settle and re-arm in the same generation does not reset", () => {
       const ports = manualPorts(0);

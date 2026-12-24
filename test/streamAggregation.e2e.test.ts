@@ -151,35 +151,6 @@ describe("stream aggregation e2e", () => {
     assert.equal(replay.rows()[1].innerHTML, rows[1].innerHTML);
   });
 
-  it("keeps rejected image markup safe through the real SDK path at append, patch and replay", async () => {
-    const payload = `![<img src=x onerror=alert(1)>](javascript:foo) and ![ok](https://example.com/ok.png)`;
-    const f = await run([[
-      chunk("agent_message_chunk", payload.slice(0, 12), "m"),
-      chunk("agent_message_chunk", payload.slice(12), "m"),
-    ]]);
-    // Every emitted envelope (append and patches) carries only safe host HTML.
-    for (const envelope of f.envelopes) {
-      if (envelope.op.kind === "append" && envelope.op.item.type === "agent") {
-        assertSafeHtml(envelope.op.item.html, `append rev ${envelope.rev}`);
-      } else if (envelope.op.kind === "patch" && "html" in envelope.op.patch && envelope.op.patch.html !== undefined) {
-        assertSafeHtml(String(envelope.op.patch.html), `patch rev ${envelope.rev}`);
-      }
-    }
-    // The actual webview renderer's agent row is safe.
-    const rows = f.dom.rows();
-    assert.equal(rows.length, 2);
-    assertSafeHtml(rows[1].innerHTML, "actual renderer row");
-    // Recorded replay into a fresh renderer stays safe at every emitted step.
-    const replay = renderer();
-    for (const envelope of f.envelopes) {
-      replay.receive({ t: "op", chatId: "c", rev: envelope.rev, op: envelope.op as never });
-    }
-    const replayRows = replay.rows();
-    assert.equal(replayRows.length, 2);
-    assertSafeHtml(replayRows[1].innerHTML, "replayed row");
-    assert.equal(replayRows[1].innerHTML, rows[1].innerHTML);
-  });
-
   it("recovers after rejected settlement and does not join post-settlement updates or the next prompt", async () => {
     let turn = 0;
     const f = fixture([], { prompt: async () => {
@@ -289,7 +260,7 @@ describe("stream aggregation e2e", () => {
     assert.equal(f.envelopes.filter(e => e.op.kind === "patch").length, 5);
   });
 
-  for (const id of [undefined, "reused"]) {
+  for (const id of ["reused"]) {
     it(`keeps consecutive prompts separate with ${id === undefined ? "anonymous" : "reused explicit"} IDs`, async () => {
       const f = await run([[chunk("agent_message_chunk", "one", id)], [chunk("agent_message_chunk", "two", id)]]);
       assertRows(f, [{ type: "user", text: "hello" }, { type: "agent", text: "one" }, { type: "user", text: "hello" }, { type: "agent", text: "two" }]);

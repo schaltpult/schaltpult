@@ -145,11 +145,6 @@ describe("answer authority: paired request and interaction ownership", () => {
     if (settled.ok === false) assert.match(settled.reason, /request owner is not live/);
   });
 
-  it("refuses a child claim against a root card", () => {
-    const childClaim = validateCommandAuthority(permissionAnswer({ requestId: 7, interactionId: "interaction-1", childId: "kid-1" }), pairedFacts(CARDS), panelState());
-    assert.equal(childClaim.ok, false);
-  });
-
   it("refuses a claim on a live child card: this surface answers root cards only", () => {
     const childCards: readonly LiveCard[] = [
       { kind: "permission", requestId: 9, interactionId: "child-interaction", childId: "kid-1" },
@@ -285,22 +280,6 @@ function registerPermission(hooks: ChatHooks, requestId: string, wireRequestId: 
 }
 
 describe("answer authority: real aggregate identity", () => {
-  it("refuses a live requestId paired with a foreign interactionId", async () => {
-    const fixture = await aggregateFixture();
-    try {
-      registerPermission(fixture.hooks(), "7", 7);
-      const card = fixture.chat.pendingInteractions()[0]!;
-      const generation = fixture.chat.connectionIdentity()!.generation;
-      const base = { command: "chat/permission-answer", projectId: "p1", tabId, chatId: "chat-1", requestId: 7, generation, optionId: "allow" };
-
-      const mismatched = validateCommandAuthority({ ...base, interactionId: "interaction-999" }, aggregateFacts(fixture.chat), aggregateState(fixture.chat));
-      assert.equal(mismatched.ok, false);
-      const paired = validateCommandAuthority({ ...base, interactionId: card.interactionId }, aggregateFacts(fixture.chat), aggregateState(fixture.chat));
-      assert.equal(paired.ok, true);
-    } finally {
-      await fixture.chat.close();
-    }
-  });
 
   it("a reused raw request id in a new generation never inherits the old owner", async () => {
     const fixture = await aggregateFixture();

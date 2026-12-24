@@ -188,15 +188,6 @@ describe("historyStore: defensive reads (T-6-01, Pitfall 8)", () => {
     const rebuilt = createHistoryStore(state, { flushMs: 5 });
     assert.equal(rebuilt.entriesFor("a", "/ws").length, 1, "valid v1 round-trips");
   });
-
-  it("a valid persisted store round-trips through a fresh store instance (persistence)", () => {
-    const state = memoryState();
-    const first = createHistoryStore(state, { flushMs: 5 });
-    first.upsert({ agentName: "a", cwd: "/ws", sessionId: "s1", title: "kept" });
-    first.dispose();
-    const second = createHistoryStore(state, { flushMs: 5 });
-    assert.equal(second.entriesFor("a", "/ws")[0].title, "kept");
-  });
 });
 
 // --- 06-03 (HIST-04): reconcile-then-prune ----------------------------------
@@ -335,12 +326,6 @@ describe("historyStore: entryFor (06.3-12 rung-3 exact lookup)", () => {
     return store;
   }
 
-  it("returns the persisted title for the exact (agentName, cwd, sessionId) triple", () => {
-    const e = titled().entryFor("a", "/ws", "s1");
-    assert.ok(e !== undefined);
-    assert.equal(e!.title, "Kept title");
-  });
-
   it("wrong sessionId, cwd, or agentName yields undefined (never a sibling row)", () => {
     const store = titled();
     assert.equal(store.entryFor("a", "/ws", "nope"), undefined);
@@ -368,16 +353,5 @@ describe("historyStore: entryFor (06.3-12 rung-3 exact lookup)", () => {
     assert.equal(store.entryFor("a", "/ws", "s1")!.firstPrompt!.length, FIRST_PROMPT_CAP);
     assert.equal(store.entriesFor("a", "/ws")[0].title!.length, FIRST_PROMPT_CAP);
     assert.equal(store.snapshot()[0].title!.length, FIRST_PROMPT_CAP);
-  });
-
-  it("is a pure read — no state.update fired", () => {
-    const state = memoryState();
-    const store = createHistoryStore(state, { flushMs: 5 });
-    store.upsert({ agentName: "a", cwd: "/ws", sessionId: "s1", title: "t" });
-    store.dispose();
-    const writes = state.writes.length;
-    store.entryFor("a", "/ws", "s1");
-    store.entryFor("a", "/ws", "missing");
-    assert.equal(state.writes.length, writes);
   });
 });

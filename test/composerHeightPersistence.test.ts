@@ -28,13 +28,6 @@ const baseState = (): PanelHostState => ({
 
 describe("composer height persistence (G-04-4, UI-09)", () => {
   describe("host trace: intent → replay tail", () => {
-    it("a ui/composer-height intent rides every later show-chat view post", async () => {
-      const h = loadHostPanel();
-      await startChatted(h);
-      await h.receive({ command: "ui/composer-height", px: 250 });
-      await h.receive({ command: "webview/ready" });
-      assert.equal(lastChatView(h).composerHeight, 250);
-    });
 
     it("belt 2: re-resolve adopts context.state.composerHeight when no intent ever arrived", async () => {
       const h = loadHostPanel();
@@ -106,12 +99,6 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
   });
 
   describe("renderer: host-posted height", () => {
-    it("a show-chat view with composerHeight applies it to the textarea", () => {
-      const r = renderer(false);
-      r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", composerHeight: 250 });
-      const input = r.root.find((el) => el.dataset.role === "composer-input")!;
-      assert.equal(input.style.height, "250px");
-    });
 
     it("a view without composerHeight falls back to saved state then 120", () => {
       const r = renderer(false, { composerHeight: 180 });

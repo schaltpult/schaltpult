@@ -1,0 +1,76 @@
+// "Send later" at the message box, and a scheduled row in the queue area.
+
+import assert from "node:assert/strict";
+import { renderer, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+
+type Renderer = ReturnType<typeof renderer>;
+const role = (r: Renderer, name: string): FakeElement | undefined => r.root.find(e => e.dataset.role === name);
+const button = (r: Renderer, className: string): FakeElement => r.root.find(e => e.classList.contains(className))!;
+
+function open(): Renderer {
+  const r = renderer(false);
+  r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent", sessionOptions: { source: "none" } } as never);
+  r.receive({ t: "turn", chatId: "c", phase: "idle", ready: true } as never);
+  return r;
+}
+const push = (r: Renderer, items: unknown[], count = 0, lastDelta?: string): void =>
+  r.receive({ t: "queued-prompts", chatId: "c", count, items, ...(lastDelta === undefined ? {} : { lastDelta }) } as never);
+const later = (extra: Record<string, unknown> = {}) => ({ id: "q-1", preview: "later text", truncated: false, attachments: 0, state: "scheduled", sendAt: Date.now() + 3_600_000, ...extra });
+
+describe("composer: send later", () => {
+  it("sends the message with an absolute time", () => {
+    const r = open();
+    const input = role(r, "composer-input")!;
+    role(r, "composer-later")!.click();
+    role(r, "send-later-form")!.dispatch("submit");
+    assert.match(textOf(role(r, "send-later-problem")!), /Write a message first/);
+    input.value = "do it later";
+    input.dispatch("input");
+    role(r, "send-later-amount")!.value = "20";
+    const before = Date.now();
+    role(r, "send-later-form")!.dispatch("submit");
+    const sent = r.sent.filter(m => m.command === "chat/send");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.text, "do it later");
+    assert.ok(Math.abs((sent[0]!.sendAt as number) - before - 20 * 60_000) < 2_000);
+    assert.equal(role(r, "send-later-form"), undefined, "the form closes");
+  });
+
+  it("shows a scheduled row apart from the queue, with its actions", () => {
+    const r = open();
+    push(r, [{ id: "q-0", preview: "queued", truncated: false, attachments: 0, missingAttachments: 1 }, later()], 1, "scheduled");
+    const strip = role(r, "queue-preview")!;
+    assert.match(textOf(strip), /1 attachment is missing after the restart/);
+    assert.match(textOf(strip), /Scheduledlater textSends (today|tomorrow) at \d\d:\d\d/);
+    assert.equal(role(r, "queue-live")!.textContent, "Scheduled a message.");
+    button(r, "queue-send").click();
+    assert.deepEqual(r.sent.filter(m => m.command === "chat/queue-send").map(m => m.id), ["q-1"]);
+  });
+
+  it("edits the text; the time stays, and a push does not take the typed text away", () => {
+    const r = open();
+    push(r, [later({ held: "restart" })]);
+    assert.match(textOf(role(r, "queue-preview")!), /Not sent after the restart/);
+    button(r, "queue-edit").click();
+    const text = role(r, "send-later-text")!;
+    assert.equal(text.value, "later text");
+    text.value = "better text";
+    push(r, [{ id: "q-2", preview: "queued", truncated: false, attachments: 0 }, later({ held: "restart" })], 1);
+    assert.equal(role(r, "send-later-text")!.value, "better text");
+    role(r, "send-later-form")!.dispatch("submit");
+    const [update] = r.sent.filter(m => m.command === "chat/queue-update");
+    assert.equal(update!.text, "better text");
+    assert.equal(update!.sendAt, undefined);
+    assert.equal(role(r, "send-later-form"), undefined);
+  });
+
+  it("opens the editor on the whole text of a long message", () => {
+    const r = open();
+    push(r, [later({ truncated: true, preview: "beg" })]);
+    button(r, "queue-edit").click();
+    assert.equal(role(r, "send-later-text"), undefined);
+    assert.equal(r.sent.filter(m => m.command === "chat/queue-show").length, 1);
+    r.receive({ t: "queued-prompt-text", chatId: "c", id: "q-1", status: "present", text: "beginning and end" } as never);
+    assert.equal(role(r, "send-later-text")!.value, "beginning and end");
+  });
+});

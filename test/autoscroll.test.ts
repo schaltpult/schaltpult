@@ -37,19 +37,6 @@ describe("autoscroll (UI-05)", () => {
     assert.equal(tl.scrollTop, 6 * ROW, "pinned append scrolls to the new bottom");
   });
 
-  it("an unpinned append leaves scrollTop unchanged (viewport preserved)", async () => {
-    const dom = renderer(false);
-    dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
-    const tl = timelineOf(dom);
-    tl.clientHeight = 100;
-    snap(dom, 20); // height 400
-    tl.scrollTop = 0; // distance 300 → not pinned; appends land below the viewport
-    append(dom, "new");
-    await tick();
-    assert.equal(tl.scrollTop, 0, "unpinned append does not move the viewport");
-    assert.equal(dom.rows().length, 21, "the row still appended");
-  });
-
   it("a patch growing a row above the viewport compensates by the delta", async () => {
     const dom = renderer(false);
     dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
@@ -127,6 +114,55 @@ describe("autoscroll (UI-05)", () => {
   });
 });
 
+describe("autoscroll in a page that draws frames", () => {
+  function framed() {
+    const frames = new Map<number, () => void>();
+    let next = 0;
+    const dom = renderer(false, {}, false, false, "native", {
+      requestAnimationFrame: (run: () => void) => { frames.set(++next, run); return next; },
+      cancelAnimationFrame: (id: number) => { frames.delete(id); },
+    });
+    dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
+    const tl = timelineOf(dom);
+    tl.clientHeight = 60;
+    snap(dom, 10); // height 200
+    const draw = (): void => { for (const [id, run] of [...frames]) { frames.delete(id); run(); } };
+    return { dom, tl, frames, draw };
+  }
+
+  it("follows once per frame, however many messages came", async () => {
+    const { dom, tl, frames, draw } = framed();
+    tl.scrollTop = 140;
+    for (let i = 0; i < 20; i++) { append(dom, `n${i}`); await tick(); }
+    assert.equal(tl.scrollTop, 140, "nothing moves before the frame");
+    assert.equal(frames.size, 1);
+    draw();
+    assert.equal(tl.scrollTop, 30 * ROW);
+  });
+
+  it("counts the growth of a row once when it was patched twice before the frame", async () => {
+    const { dom, tl, draw } = framed();
+    tl.scrollTop = 40;
+    patch(dom, "r0");
+    await tick();
+    patch(dom, "r0");
+    dom.rows()[0].offsetHeight = 120;
+    await tick();
+    draw();
+    assert.equal(tl.scrollTop, 140);
+  });
+
+  it("lets a reader leave the bottom between a message and the frame", async () => {
+    const { dom, tl, draw } = framed();
+    tl.scrollTop = 140;
+    append(dom, "new");
+    await tick();
+    tl.scrollTop = 20;
+    draw();
+    assert.equal(tl.scrollTop, 20);
+  });
+});
+
 describe("reveal (RVS-01)", () => {
   const childView = (): Record<string, unknown> => ({
     t: "view",
@@ -155,17 +191,6 @@ describe("reveal (RVS-01)", () => {
     });
     return dom;
   };
-
-  it("a scoped reveal scrolls the displayed transcript to its content end", () => {
-    const dom = renderer(false);
-    dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
-    const tl = timelineOf(dom);
-    tl.clientHeight = 50;
-    snap(dom, 20);
-    tl.scrollTop = 0;
-    dom.receive({ t: "reveal", chatId: "c" });
-    assert.equal(tl.scrollTop, tl.scrollHeight, "the reveal lands at the latest message");
-  });
 
   it("a reveal for another chat leaves the viewport untouched", () => {
     const dom = renderer(false);

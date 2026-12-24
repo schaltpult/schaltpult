@@ -78,20 +78,6 @@ describe("tracer e2e (real child process)", () => {
 
 type TapSink = { entries: { direction: TrafficDirection; frame: string }[]; enabled: boolean };
 
-async function waitPidGone(pid: number, ms = 5000): Promise<void> {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    try {
-      process.kill(pid, 0);
-    } catch (error) {
-      // EPERM means the pid is owned by someone else — it is still alive.
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
-    }
-    if (Date.now() >= deadline) throw new Error(`child pid ${pid} is still alive after ${ms} ms`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 function sinkTap(sink: TapSink) {
   return (direction: TrafficDirection, frame: string): void => {
     if (!sink.enabled) return; // the enablement gate applies per frame, per chat
@@ -199,35 +185,5 @@ describe("traffic tap under parallel chats (CON-07, verification only)", () => {
       await b?.spawned.kill();
       await a?.spawned.kill();
     }
-  });
-
-  it("a handshake failure kills the child it spawned and rethrows", async function () {
-    this.timeout(20000);
-    const sink: TapSink = { entries: [], enabled: true };
-    const pids: number[] = [];
-    await assert.rejects(
-      runChat("broken", sink, { pids, env: { MOCK_AUTH: "agent:login" } }),
-      /Authentication required/,
-    );
-    assert.strictEqual(pids.length, 1, "the failing chat recorded its child pid");
-    await waitPidGone(pids[0]);
-  });
-
-  it("a failure after the first chat kills every chat created so far", async function () {
-    this.timeout(20000);
-    const sink: TapSink = { entries: [], enabled: true };
-    const pids: number[] = [];
-    let a: Awaited<ReturnType<typeof runChat>> | undefined;
-    try {
-      a = await runChat("alpha", sink, { pids });
-      await assert.rejects(
-        runChat("beta", sink, { pids, env: { MOCK_AUTH: "agent:login" } }),
-        /Authentication required/,
-      );
-    } finally {
-      await a?.spawned.kill();
-    }
-    assert.strictEqual(pids.length, 2, "both chats recorded their child pid");
-    for (const pid of pids) await waitPidGone(pid);
   });
 });

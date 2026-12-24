@@ -169,7 +169,7 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       if (recents !== undefined) start.append(recents);
       start.append(openFolderForm(), manageProjectsButton());
       state = {
-        icon: "folder",
+        icon: "brand",
         title: "No project selected",
         body: "Open a saved project or enter an absolute path.",
         extra: start,

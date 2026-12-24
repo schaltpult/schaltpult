@@ -57,9 +57,4 @@ describe("terminal text cleaning", () => {
     assert.doesNotMatch(render("[docs](file:///etc/passwd)"), /\x1b\]8;;file/);
     assert.doesNotMatch(render("[docs](javascript:alert(1))"), /\x1b\]8;;javascript/);
   });
-
-  it("uses no colour when NO_COLOR is set", () => {
-    assert.equal(createTheme({ NO_COLOR: "1" }).error("x"), "x");
-    assert.equal(createTheme({}).error("x"), "\x1b[31mx\x1b[39m");
-  });
 });

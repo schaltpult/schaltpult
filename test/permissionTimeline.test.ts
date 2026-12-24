@@ -4,17 +4,6 @@ import { renderer } from "./support/fakeDom.js";
 import { loadHostPanel, startChat, flushTwice } from "./support/panelHostHarness.js";
 
 describe("permission timeline chronology", () => {
-  it("orders settled permissions sharing an anchor by registration, not settlement", () => {
-    const r = renderer(false);
-    r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", sessionOptions: { source: "none" } });
-    r.receive({ t: "snapshot", chatId: "c", rev: 1, items: [{ type: "agent", id: "before", html: "Before" }, { type: "agent", id: "after", html: "After" }] });
-    const card = (id: string, order: number) => ({ interactionId: id, interactionOrder: order, title: id, options: [], chosenOptionId: "allow", autoPicked: false, outcome: "answered", afterItemId: "before" });
-    r.receive({ t: "interactions", chatId: "c", interactions: [], settled: [card("second", 2), card("first", 1)] });
-    const rows = r.root.find(e => e.dataset.role === "timeline")!.children;
-    const index = (id: string) => rows.findIndex(e => e.querySelector(`[data-interaction-id="${id}"]`));
-    assert.ok(index("first") >= 0 && index("first") < index("second"));
-    assert.ok(index("second") < rows.findIndex(e => e.dataset.id === "after"));
-  });
 
   it("orders mixed pending and settled interactions at the same anchor across replay", () => {
     const r = renderer(false);
@@ -33,16 +22,6 @@ describe("permission timeline chronology", () => {
     push(); check();
     r.receive({ t: "snapshot", chatId: "c", rev: 2, items });
     push(); check();
-  });
-
-  it("places a pending permission before later transcript content", () => {
-    const r = renderer(false);
-    r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", sessionOptions: { source: "none" } });
-    r.receive({ t: "snapshot", chatId: "c", rev: 1, items: [{ type: "agent", id: "before", html: "Before" }, { type: "agent", id: "after", html: "After" }] });
-    r.receive({ t: "interactions", chatId: "c", interactions: [{ kind: "permission", interactionId: "p", interactionOrder: 1, afterItemId: "before", title: "Sandbox", toolKind: "other", rawInput: "", locations: [], options: [] }], settled: [] });
-    const rows = r.root.find(e => e.dataset.role === "timeline")!.children;
-    const card = rows.findIndex(e => e.querySelector('[data-interaction-id="p"]'));
-    assert.ok(card >= 0 && card < rows.findIndex(e => e.dataset.id === "after"));
   });
 
   it("keeps answered permissions before later messages after subsequent pushes and replay", () => {

@@ -581,8 +581,14 @@ export const NATIVE_PRESENTATION: Readonly<Record<string, Record<string, unknown
  * requires ./statusBar — relative imports are loaded into the SAME context so
  * the ambient `document` is identical for every module (a plain require would
  * run them outside the sandbox). */
+/** Real-browser parity; a waiting timer never holds the test process. */
+const TIMERS = {
+  setTimeout: (run: () => void, ms?: number) => { const timer = setTimeout(run, ms); timer.unref(); return timer; },
+  clearTimeout: (timer?: NodeJS.Timeout) => clearTimeout(timer),
+};
+
 export function loadWebviewModule(
-  context: Record<string, unknown>,
+  suppliedContext: Record<string, unknown>,
   file = join(__dirname, "..", "..", "src", "vscode", "main.js"),
   /** Replacement exports for modules by resolved path suffix (test seam). */
   overrides: Readonly<Record<string, Record<string, unknown>>> = {},
@@ -591,6 +597,7 @@ export function loadWebviewModule(
   // initial exports) so a module that reassigns module.exports is still cached
   // and re-requires return the final object. Resolution is relative to the
   // IMPORTING file, matching CommonJS semantics for nested requires.
+  const context = { ...TIMERS, ...suppliedContext };
   const loaded = new Map<string, { exports: Record<string, unknown> }>();
   const ctxRequire = (id: string, importer: string): unknown => {
     if (!id.startsWith(".")) return require(id);
@@ -623,6 +630,8 @@ export function renderer(
    * presentation so the tests of the legacy renderer branches keep running until those
    * branches are deleted; pass "refreshed" to boot the entry exactly as shipped. */
   presentation: "native" | "refreshed" = "native",
+  /** Further globals of the page, such as frames the test draws itself. */
+  globals: Record<string, unknown> = {},
 ): {
   receive: (data: unknown) => void;
   rows: () => Element[];
@@ -645,6 +654,7 @@ export function renderer(
   const motion = { media: mediaMatches, bodyClass: reduceMotionBodyClass };
   let receive!: (event: { data: unknown }) => void;
   const moduleContext: Record<string, unknown> = {
+    ...globals,
     // Real-DOM parity: `x instanceof HTMLElement` must not throw in the VM
     // (56-13 form focus). Harness elements are the node type.
     HTMLElement: Element,

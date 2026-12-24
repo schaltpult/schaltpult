@@ -64,6 +64,8 @@ function loadExtension(): ExtensionModule {
   const vscodeApi: Record<string, unknown> = {
     EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       registerFileSystemProvider: noop,
       onDidCloseTextDocument: noop,

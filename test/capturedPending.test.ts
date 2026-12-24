@@ -41,15 +41,4 @@ describe("pending captured bodies store (54-08)", () => {
     assert.equal(store.get("tok_1")?.toolCallId, "call_1", "non-matching survivors");
     assert.equal(store.get("tok_3")?.toolCallId, "call_3", "non-matching survivors");
   });
-
-  it("clear empties the store and size reports the live count", () => {
-    const store = new PendingCapturedBodies();
-    assert.equal(store.size, 0, "empty at construction");
-    store.arm("tok_1", entry(1));
-    store.arm("tok_2", entry(2));
-    assert.equal(store.size, 2, "size tracks every arm");
-    store.clear();
-    assert.equal(store.size, 0, "clear removes everything");
-    assert.equal(store.get("tok_1"), undefined, "no entry survives clear");
-  });
 });

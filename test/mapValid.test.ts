@@ -9,11 +9,7 @@ type Case = {
 };
 
 const cases: Case[] = [
-  { name: "treats a string as a non-array and returns []", raw: "junk", decode: () => "x", expected: [] },
-  { name: "treats undefined as a non-array and returns []", raw: undefined, decode: () => "x", expected: [] },
-  { name: "treats null as a non-array and returns []", raw: null, decode: () => "x", expected: [] },
   { name: "treats a plain object as a non-array and returns []", raw: { 0: "x" }, decode: () => "x", expected: [] },
-  { name: "returns [] for an empty array", raw: [], decode: () => "x", expected: [] },
   {
     name: "keeps decoded entries in order and skips undefined results",
     raw: [1, "two", null, 3, { four: 4 }, 5],

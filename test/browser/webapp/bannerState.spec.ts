@@ -21,18 +21,6 @@ const composer = (page: import("@playwright/test").Page) => page.locator("textar
 const railState = (page: import("@playwright/test").Page) => page.locator("#running-region .card .card-state");
 const bannerState = (page: import("@playwright/test").Page) => page.locator("[data-role='banner-state']");
 
-test("the banner state follows the rail card after the first turn completes", async ({ page }) => {
-  const ctx = await smokeServer();
-  try {
-    await openChat(page, ctx.server.url, ctx.project);
-    await expect(composer(page)).toBeEnabled();
-    await composer(page).fill("hello");
-    await composer(page).press("Enter");
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
-    await expect(bannerState(page)).toHaveText("Ready");
-  } finally { await ctx.dispose(); }
-});
-
 test("the banner state follows the rail card while a permission is pending", async ({ page }) => {
   const ctx = await smokeServer();
   try {

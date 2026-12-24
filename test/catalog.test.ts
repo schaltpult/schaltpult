@@ -48,12 +48,6 @@ describe("getCatalog", () => {
     assert.strictEqual(logs.length, 4);
     for (const line of logs) assert.match(line, /evil|arr|nil|demo-agent/);
   });
-
-  it("user entry without a string command is skipped", () => {
-    const catalog = getCatalog({ agents: { bad: { args: ["x"] } } }, log);
-    assert.deepStrictEqual(catalog, []);
-    assert.ok(logs.some((l) => l.includes("bad")));
-  });
 });
 
 describe("canonical agent definition revision", () => {

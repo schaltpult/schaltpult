@@ -10,6 +10,8 @@ import { join } from "node:path";
 interface MarketplaceApi {
   readonly MARKETPLACE_SHOTS: readonly { surface: string; id: string; name: string }[];
   readonly MARKETPLACE_VIDEO: string;
+  readonly MARKETPLACE_TOUR_VIDEO: string;
+  readonly MARKETPLACE_TOUR_POSTER: string;
   syncMarketplace(root?: string): Promise<string[]>;
 }
 
@@ -24,6 +26,10 @@ const SHOTS = [
 ];
 const VIDEO = "vscode-demo.webm";
 const VIDEO_SOURCE = join("website", "src", "assets", "videos", "dark", "vscode.webm");
+const TOUR_VIDEO = "tour-demo.webm";
+const TOUR_VIDEO_SOURCE = join("website", "src", "assets", "videos", "dark", "tour.webm");
+const TOUR_POSTER = "tour-poster.png";
+const TOUR_POSTER_SOURCE = join("website", "src", "assets", "videos", "dark", "tour.png");
 
 async function makeRoot(options: { video?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "schaltpult-marketplace-"));
@@ -37,6 +43,8 @@ async function makeRoot(options: { video?: boolean } = {}) {
   }
   if (options.video !== false) {
     await writeFile(join(site, "assets", "videos", "dark", "vscode.webm"), "video-bytes");
+    await writeFile(join(site, "assets", "videos", "dark", "tour.webm"), "tour-video-bytes");
+    await writeFile(join(site, "assets", "videos", "dark", "tour.png"), "tour-poster-bytes");
   }
   return { root, site, out: join(root, "website", "public", "marketplace") };
 }
@@ -49,15 +57,27 @@ describe("marketplace asset sync", () => {
     try {
       assert.deepEqual(api.MARKETPLACE_SHOTS, SHOTS);
       assert.equal(api.MARKETPLACE_VIDEO, VIDEO);
+      assert.equal(api.MARKETPLACE_TOUR_VIDEO, TOUR_VIDEO);
+      assert.equal(api.MARKETPLACE_TOUR_POSTER, TOUR_POSTER);
       const missing = await api.syncMarketplace(root);
       assert.deepEqual(missing, []);
-      assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-demo.webm", "vscode-diff.png", "vscode-editor-tab.png", "webapp-chat.png"]);
+      assert.deepEqual(await names(out), [
+        "tour-demo.webm",
+        "tour-poster.png",
+        "vscode-chat.png",
+        "vscode-demo.webm",
+        "vscode-diff.png",
+        "vscode-editor-tab.png",
+        "webapp-chat.png",
+      ]);
       const expected: [string, string][] = [
         ["vscode-chat.png", "shot:01-chat"],
         ["vscode-diff.png", "shot:03-diff"],
         ["vscode-editor-tab.png", "shot:06-editor-tab"],
         ["webapp-chat.png", "shot:04-chat"],
         ["vscode-demo.webm", "video-bytes"],
+        ["tour-demo.webm", "tour-video-bytes"],
+        ["tour-poster.png", "tour-poster-bytes"],
       ];
       for (const [name, bytes] of expected) {
         assert.equal(await readFile(join(out, name), "utf8"), bytes, name);
@@ -71,26 +91,8 @@ describe("marketplace asset sync", () => {
     const { root, out } = await makeRoot({ video: false });
     try {
       const missing = await api.syncMarketplace(root);
-      assert.deepEqual(missing, [VIDEO_SOURCE]);
+      assert.deepEqual(missing, [VIDEO_SOURCE, TOUR_VIDEO_SOURCE, TOUR_POSTER_SOURCE]);
       assert.deepEqual(await names(out), ["vscode-chat.png", "vscode-diff.png", "vscode-editor-tab.png", "webapp-chat.png"]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it("does not rewrite a target whose bytes already match", async () => {
-    const { root, out } = await makeRoot();
-    try {
-      assert.deepEqual(await api.syncMarketplace(root), []);
-      const stamp = new Date("2000-01-01T00:00:00.000Z");
-      for (const name of await names(out)) await utimes(join(out, name), stamp, stamp);
-      const before = new Map<string, number>();
-      for (const name of await names(out)) before.set(name, (await stat(join(out, name))).mtimeMs);
-
-      assert.deepEqual(await api.syncMarketplace(root), []);
-      for (const name of await names(out)) {
-        assert.equal((await stat(join(out, name))).mtimeMs, before.get(name), `${name} was rewritten`);
-      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }

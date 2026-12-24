@@ -4,6 +4,8 @@
 import { isLivePhase } from "../client/chatModel.js";
 import { buildOptionsPanel } from "../presentation/sessionOptions.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
+import { missingAttachmentsText, parseWhen, scheduledText, SEND_LATER_COPY } from "../presentation/sendLater.js";
+import type { QueuedPromptView } from "../wire/protocol.js";
 import { FORK_COPY, REWIND_COPY } from "../presentation/rowActionCopy.js";
 import { WEB_RESET_COPY } from "../presentation/standaloneResetCopy.js";
 import { getOwnValue } from "../storage/dictionary.js";
@@ -12,7 +14,14 @@ import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { DISPLAY_MODE_KINDS, MODE_CYCLE, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
 import { reviewSummary, REVIEW_COPY } from "../presentation/changeReview.js";
 import { changesPage, chatReview } from "./changesPage.js";
-import { copyPage } from "./copyPage.js";
+import { permissionRulesPage } from "./permissionRulesPage.js";
+import { PERMISSION_RULE_COPY } from "../presentation/permissionRulesView.js";
+import { savedPromptsPage } from "./savedPromptsPage.js";
+import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
+import { CONTEXT_NOTICE_COPY } from "../presentation/contextNotice.js";
+import { QUOTE_COPY, quoted } from "../presentation/messageParts.js";
+import type { ChatMemory } from "../presentation/chatMemory.js";
+import { copyPage, quotePage } from "./copyPage.js";
 import { historyPage } from "./agentRows.js";
 import type { TuiClient } from "./client.js";
 import type { KeptText } from "./keptText.js";
@@ -21,6 +30,7 @@ import type { Keymap } from "./keymap.js";
 import type { Theme } from "./theme.js";
 import type { ViewSettings } from "./viewSettings.js";
 import { chatMarkdown, hasMessages, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
+import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import type { PromptModel, PromptRow } from "./views/promptPanel.js";
 
@@ -67,6 +77,18 @@ export type MenuHost = {
   attachPath(path: string): void;
   attachClipboard(): void;
   viewFile(path: string): void;
+  /** What this client remembers about the displayed project's chats. */
+  memory(): ChatMemory;
+  /** The text of the message box. */
+  message(): string;
+  /** Add to the end of the message; false when the box cannot take it. */
+  append(part: string): boolean;
+  /** Send a command of the agent; false when a message is in the box. */
+  runCommand(name: string): boolean;
+  /** Let the server send the message in the box at `at`. */
+  sendLater(at: number): void;
+  /** Offer the agents for a new chat. */
+  newChat(): void;
   /** All edits of a file the chat changed. */
   viewChanges(path: string): void;
   copy(text: string): void;
@@ -81,7 +103,11 @@ export type MenuHost = {
   searchPrompts(): void;
   /** Absent where no editor can be started. */
   writeInEditor?(): void;
+  /** Change a text in the user's editor; absent like the one above. */
+  editText?(text: string, done: (text: string) => void): void;
   jump(step: 1 | -1): void;
+  /** The list of the user's own messages in this chat. */
+  ownMessages(): void;
   /** Write a new file of this computer; the reason when that is not possible. */
   saveNew(path: string, text: string): Promise<string | undefined>;
   /** Where a file with this name would go. */
@@ -95,6 +121,11 @@ export type MenuHost = {
   /** Open the file with the user's keys and colours; absent without one. */
   editSettings?(): void;
 };
+
+/** "Review changes" of the displayed chat. */
+export const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost): MenuPage => changesPage(client, theme, {
+  notes: () => host.memory().reviewNotes(client.feed.model.session.currentChatId), view: host.viewChanges, add: host.append, tell: host.tell,
+});
 
 export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuPage {
   const { feed } = client;
@@ -152,21 +183,72 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       empty: "Nothing is queued.",
       entries: () => {
         const queue = feed.model.compose.queuedPrompts;
-        if (queue.count === 0) return [];
+        const waiting = queue.items.filter(item => item.state === undefined || item.state === "next" || item.cancelable === true);
+        const scheduled = queue.items.filter(item => item.state === "scheduled").map(item => ({
+          id: `item:${item.id}`, label: cleanLine(item.preview) || `${item.attachments} files`,
+          detail: [scheduledText(item, Date.now()), ...(item.missingAttachments === undefined ? [] : [missingAttachmentsText(item.missingAttachments)])].join(". "),
+          open: () => scheduledPage(item.id),
+        }));
+        if (waiting.length === 0) return scheduled;
         return [
           ...(queue.paused === true ? [{ id: "resume", label: "Send the queue", run: command("chat/queue-resume") }] : []),
           {
             id: "clear", label: queue.paused === true ? "Discard all" : "Clear all",
             run: command("chat/queue-clear", queue.paused === true ? { includeNext: true } : {}),
           },
-          ...queue.items.filter(item => item.state === undefined || item.state === "next" || item.cancelable === true).map(item => ({
+          ...waiting.map(item => ({
             id: `item:${item.id}`, stays: true,
             label: `Remove: ${cleanLine(item.preview) || `${item.attachments} files`}`,
+            ...(item.missingAttachments === undefined ? {} : { detail: missingAttachmentsText(item.missingAttachments) }),
             run: command("chat/queue-remove", { id: item.id }),
           })),
+          ...scheduled,
         ];
       },
     };
+  }
+
+  function scheduledPage(id: string): MenuPage {
+    const row = (): QueuedPromptView | undefined => feed.model.compose.queuedPrompts.items.find(item => item.id === id && item.state === "scheduled");
+    return {
+      title: "Scheduled message",
+      empty: "This message is not scheduled any more.",
+      note: () => { const item = row(); return item === undefined ? "" : scheduledText(item, Date.now()); },
+      entries: () => row() === undefined ? [] : [
+        { id: "now", label: SEND_LATER_COPY.sendNow, run: command("chat/queue-send", { id }) },
+        { id: "time", label: "Change the time…", ask: () => askWhen("Change the time", SEND_LATER_COPY.save, at => command("chat/queue-update", { id, sendAt: at })()) },
+        { id: "text", label: "Change the text…", ask: () => changeText(id) },
+        { id: "remove", label: "Cancel it", run: command("chat/queue-remove", { id }) },
+      ],
+    };
+  }
+
+  function askWhen(title: string, action: string, submit: (at: number) => void): Dialog {
+    return askFor(`when:${title}`, title, SEND_LATER_COPY.when, "", action, value => {
+      const moment = parseWhen(Date.now(), value);
+      if ("problem" in moment) host.tell(`${title}: ${moment.problem}`);
+      else submit(moment.at);
+    }, [SEND_LATER_COPY.example, SEND_LATER_COPY.note]);
+  }
+
+  /** The list holds only the beginning of a text, so ask for all of it first. */
+  function changeText(id: string): Dialog {
+    let form: Dialog | undefined;
+    const save = (text: string): void => {
+      if (text.trim() === "") host.tell(SEND_LATER_COPY.empty);
+      else command("chat/queue-update", { id, text })();
+    };
+    void client.queuedText(id).then(text => {
+      const problem = text === undefined ? "This message is not scheduled any more."
+        : text.includes("\n") && host.editText === undefined ? "This message has several lines, and no editor can be started here. Cancel it and write it again." : undefined;
+      form = problem !== undefined || text === undefined
+        ? () => ({ key: `text-problem:${id}`, title: "Change the text", rows: [words(problem ?? ""), answer("Close")] })
+        : text.includes("\n")
+          ? () => ({ key: `text-lines:${id}`, title: "Change the text", rows: [words(cleanText(text)), answer("Change it in your editor", () => host.editText?.(text, save)), answer("Cancel")] })
+          : askFor(`text:${id}`, "Change the text", SEND_LATER_COPY.text, text, SEND_LATER_COPY.save, save);
+      client.refresh();
+    });
+    return () => form?.() ?? { key: `text-wait:${id}`, title: "Change the text", rows: [words("Loading…"), answer("Cancel")] };
   }
 
   // --- Questions -------------------------------------------------------------
@@ -400,13 +482,41 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     };
   }
 
-  function savedPromptsPage(): MenuPage {
+  /** Add to the message, or tell why not. */
+  const append = (part: string): void => { if (!host.append(part)) host.tell("The message box cannot take this now, or the message would get too long."); };
+
+  const promptsPage = (): MenuPage => savedPromptsPage({
+    ask: client.savedPrompts, message: host.message, add: append, tell: host.tell, refresh: client.refresh,
+    askName: save => askFor("save-prompt", SAVED_PROMPTS_COPY.save, SAVED_PROMPTS_COPY.name, "", "Save", save),
+  });
+
+  function contextEntries(): MenuEntry[] {
+    const { currentChatId: chatId, currentUsage, availableCommands } = feed.model.session;
+    const notice = host.memory().contextNotices.of(chatId, currentUsage, availableCommands);
+    if (notice === undefined) return [];
+    const { compact } = notice;
+    return [{
+      id: "context", label: "The context window is nearly full…",
+      open: () => ({
+        title: "Context window", note: () => notice.text,
+        entries: () => [
+          ...(compact === undefined ? [] : [{ id: "compact", label: `Shorten the conversation (/${cleanLine(compact)})`, run: () => { if (!host.runCommand(compact)) host.tell(CONTEXT_NOTICE_COPY.boxInUse); } }]),
+          { id: "new", label: CONTEXT_NOTICE_COPY.newChat, run: host.newChat },
+          { id: "dismiss", label: CONTEXT_NOTICE_COPY.dismiss, run: () => { host.memory().contextNotices.dismiss(chatId); client.refresh(); } },
+        ],
+      }),
+    }];
+  }
+
+  function sentMessagesPage(): MenuPage {
     return {
-      title: "Saving sent messages",
-      note: () => "The server keeps the last messages you sent in each project, so that every client can search them. They can contain secrets.",
+      title: "Saving messages",
+      note: () => "The server keeps the last messages you sent in each project, so that every client can search them, and your drafts and queued messages, so that they survive a restart. They can contain secrets.",
       entries: () => [
-        { id: "save", label: "Save them", run: () => client.savePrompts(true) },
-        { id: "off", label: "Do not save them, and remove the saved ones", run: () => client.savePrompts(false) },
+        { id: "save", label: "Save sent messages", run: () => client.saveMessages("promptHistory", true) },
+        { id: "off", label: "Do not save sent messages, and remove the saved ones", run: () => client.saveMessages("promptHistory", false) },
+        { id: "save-unsent", label: "Save drafts and queued messages", run: () => client.saveMessages("keepUnsent", true) },
+        { id: "off-unsent", label: "Do not save drafts and queued messages, and remove the saved ones", run: () => client.saveMessages("keepUnsent", false) },
       ],
     };
   }
@@ -444,11 +554,14 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const working = isLivePhase(session.turnPhase) || session.turnPhase === "waiting";
     const header = feed.header();
     const account = header?.account;
-    const queued = queuedBadgeLabel(compose.queuedPrompts.count);
+    const scheduled = compose.queuedPrompts.items.filter(item => item.state === "scheduled").length;
+    const queued = [queuedBadgeLabel(compose.queuedPrompts.count), scheduled === 0 ? undefined : `${scheduled} scheduled`].filter(part => part !== undefined).join(", ");
     const files = compose.attachments.length;
     const { currentChatId: chatId } = session;
     const card = client.cards().find(entry => entry.chatId === chatId && entry.permittedActions.includes("pin"));
+    const markable = card !== undefined && !card.unread && card.permittedActions.includes("mark-unread");
     return [
+      ...contextEntries(),
       ...options(),
       {
         id: "auto-approve", label: "Allow every permission request in this chat",
@@ -456,7 +569,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
         run: command("chat/auto-approve-toggle", { enabled: !interactions.autoApprove }),
       },
       ...(compose.attachSupported === true ? [{ id: "attach", label: "Attach files…", ...(files === 0 ? {} : { mark: String(files) }), open: attachmentsPage }] : []),
-      ...(queued === undefined ? [] : [{ id: "queue", label: "Queued messages…", mark: queued, open: queuePage }]),
+      { id: "send-later", label: `${SEND_LATER_COPY.action}…`, ask: () => askWhen(SEND_LATER_COPY.action, SEND_LATER_COPY.confirm, host.sendLater) },
+      ...(queued === "" ? [] : [{ id: "queue", label: "Queued messages…", mark: queued, open: queuePage }]),
       ...((header?.backgroundItems?.length ?? 0) === 0 ? [] : [{ id: "background", label: "Background work…", mark: cleanLine(header?.backgroundText ?? ""), open: backgroundPage }]),
       ...(working ? [
         { id: "stop-turn", label: "Stop this turn", run: command("chat/cancel-turn", session.turnIdentity ?? {}) },
@@ -468,11 +582,14 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       ...(account?.signIn ? [{ id: "sign-in", label: "Sign in to the agent…", mark: cleanLine(account.text), run: command("chat/auth-sign-in") }] : []),
       ...(account?.signOut ? [{ id: "sign-out", label: "Sign out of the agent", mark: cleanLine(account.text), run: command("chat/auth-sign-out") }] : []),
       { id: "search-prompts", label: PROMPT_SEARCH_COPY.action, mark: host.keys.name("earlierMessages"), run: host.searchPrompts },
+      { id: "saved-prompts", label: SAVED_PROMPTS_COPY.action, open: promptsPage },
+      ...(feed.transcript.items().some(item => item.type === "agent") ? [{ id: "quote", label: `${QUOTE_COPY.action}…`, open: () => quotePage(feed.transcript.items, text => append(quoted(text))) }] : []),
       ...(host.writeInEditor === undefined ? [] : [{ id: "editor", label: "Write in your editor…", mark: host.keys.name("writeInEditor"), run: host.writeInEditor }]),
       ...(card === undefined ? [] : [{
         id: "pin", label: card.pinned === true ? "Unpin this chat" : "Pin this chat to the top",
         run: () => client.projectCommand("overview/pin", { chatId, pinned: card.pinned !== true }),
       }]),
+      ...(markable ? [{ id: "mark-unread", label: "Mark this chat as unread", run: () => client.projectCommand("overview/mark-unread", { chatId }) }] : []),
       {
         id: "rename", label: "Rename this chat…",
         ask: () => askFor("rename", "Rename this chat", "Title", header?.title ?? "", "Rename", title => {
@@ -490,12 +607,13 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       return [
       ...childEntries(),
       ...chatEntries(),
-      ...(review === undefined || review.files.length === 0 ? [] : [{ id: "review", label: `${REVIEW_COPY.action}…`, mark: reviewSummary(review), open: () => changesPage(client, theme, host.viewChanges) }]),
+      ...(review === undefined || review.files.length === 0 ? [] : [{ id: "review", label: `${REVIEW_COPY.action}…`, mark: reviewSummary(review), open: () => chatChanges(client, theme, host) }]),
       ...(feed.transcript.items().length === 0 ? [] : [{ id: "copy", label: "Copy from this chat…", open: () => copyPage(feed.transcript.items, host.copy) }]),
       ...(!hasMessages(feed.transcript.items()) ? [] : [
         { id: "save-markdown", label: SAVE_MARKDOWN_COPY.action, ask: saveMarkdown },
         { id: "previous", label: "Go to your message before", mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
         { id: "next", label: "Go to your next message", mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
+        { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },
       ]),
       ...DISPLAY_MODE_KINDS.map(kind => ({ id: `display:${kind}`, label: `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`, mark: MODE_LABEL[host.displayMode(kind)], open: () => displayPage(kind) })),
       { id: "history", label: "Saved sessions…", open: () => historyPage(client, theme, host) },
@@ -504,7 +622,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       { id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage },
       ...(host.keptTexts().length === 0 ? [] : [{ id: "kept", label: "Unsent texts…", mark: String(host.keptTexts().length), open: keptPage }]),
       { id: "client", label: "This terminal client…", open: clientPage },
-      { id: "saved-prompts", label: "Saving sent messages…", open: savedPromptsPage },
+      { id: "permission-rules", label: `${PERMISSION_RULE_COPY.title}…`, open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }) },
+      { id: "sent-messages", label: "Saving messages…", open: sentMessagesPage },
       { id: "reset", label: "Reset settings and state…", ask: reset },
       ];
     },

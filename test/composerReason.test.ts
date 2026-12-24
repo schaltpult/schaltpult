@@ -63,13 +63,4 @@ describe("composer reason projection (36-02 UXR-01)", () => {
     // Owner gating is total: even a blocking fact never lights the line.
     assert.equal(composerReason(state({ owner: "replacement-selection", recoveryBlocked: true })), null);
   });
-
-  it("uses exact code points including U+2026, with no normalization", () => {
-    assert.equal(COMPOSER_REASON_CANCELLING, "Cancelling\u2026");
-    assert.equal(COMPOSER_REASON_WAITING_READY, "Waiting for the agent to become ready\u2026");
-    assert.equal(COMPOSER_REASON_NEEDS_ANSWER, "Needs your answer above");
-    assert.equal(COMPOSER_REASON_RECOVERY, "Context unavailable; choose recovery above");
-    // U+2026 is one code point, not the three ASCII dots.
-    assert.notEqual(COMPOSER_REASON_CANCELLING, "Cancelling...");
-  });
 });

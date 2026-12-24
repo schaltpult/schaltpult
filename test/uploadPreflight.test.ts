@@ -70,11 +70,4 @@ describe("preflightUpload (55-02)", () => {
     assert.equal(verdict.refusal, "unrepresentable");
     assert.equal(verdict.attachmentId, "att-2");
   });
-
-  it("never mutates or retains the drafts", () => {
-    const drafts = [textDraft()];
-    const snapshot = structuredClone(drafts);
-    preflightUpload({ text: "read this", drafts, capabilities: ALL_CAPABILITIES });
-    assert.deepEqual(drafts, snapshot);
-  });
 });

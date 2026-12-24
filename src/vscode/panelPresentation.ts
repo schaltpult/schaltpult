@@ -203,6 +203,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     launch.launcher = undefined; // §10.1: a presented conversation retires the launcher
     applyFlow({ t: "show-chat", chatId });
     const anchor = display.anchorOf(chatId);
+    deps.chatService.claimDraft(chatId, display);
     const draft = display.draftOf(chatId);
     post(showChatFrame({
       chatId,

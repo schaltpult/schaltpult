@@ -78,6 +78,9 @@ export const STANDALONE_SHELL_STYLES = `
   .settings-row { display: grid; gap: var(--acp-1); padding: var(--acp-3) 0;
     border-top: 1px solid var(--vscode-panel-border); min-width: 0; }
   .settings-row:first-child { border-top: 0; padding-top: 0; }
+  .permission-rule { justify-items: start; }
+  .permission-rule-lines { margin: 0; padding-inline-start: var(--acp-4); max-width: 100%; }
+  .permission-rule-lines li { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family); }
   .settings-row-main { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
     gap: var(--acp-2) var(--acp-3); min-width: 0; }
   .settings-row-label { display: grid; gap: 2px; flex: 1 1 180px; min-width: 0; }
@@ -310,11 +313,16 @@ export const SHELL_STYLES = `
   /* 2D: the one message bar spans the window under rail, chat and files; its
      list opens upward over them. The grid row reserves exactly one line. */
   #app[data-shell="ready"] > .mbar { height: var(--shell-bar-height); min-height: 0; }
-  /* 5.1: one canvas — the switcher is the header's only text control. */
+  /* 5.1: one canvas — the switcher is the header's only text control; the brand is not a control. */
   #shell-header { display: flex; align-items: center; padding: 0 var(--acp-3); min-width: 0; position: relative; z-index: 40;
     gap: var(--acp-2); padding-inline: var(--acp-2); background: var(--acp-bg); border: 0;
     box-shadow: var(--acp-shadow-1); }
   #shell-identity { display: flex; gap: var(--acp-2); min-width: 0; flex: 1 1 auto; align-items: center; }
+  .brand { display: flex; align-items: center; gap: var(--acp-2); flex: none; }
+  .brand-mark { display: block; flex: none; }
+  .brand-name { font-weight: 600; white-space: nowrap; }
+  #shell-identity > .brand { padding-inline-end: var(--acp-3); border-inline-end: 1px solid var(--acp-border);
+    font-size: var(--acp-text-md); color: var(--acp-text-2); }
   #shell-project-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #shell-project-branch { display: inline-flex; align-items: center; gap: var(--acp-1); min-width: 0; font-size: var(--acp-text-sm); color: var(--acp-text-2); }
   #shell-project-branch[hidden] { display: none; }
@@ -596,7 +604,7 @@ export const SHELL_STYLES = `
     #shell-body[data-files="column"],
     #shell-body[data-files="takeover"] { grid-template-columns: minmax(0, 1fr); }
     #shell-body[data-files="takeover"] > #chat-region { display: flex; }
-    #shell-project-path, #shell-project-branch { display: none; }
+    #shell-identity > .brand, #shell-project-path, #shell-project-branch { display: none; }
     /* The rail collapses into the fixed bottom tab bar: no left strip. */
     #shell-rail[data-collapsed="true"] { display: contents; }
     #shell-rail[data-collapsed="true"] > #agents-region,
@@ -690,8 +698,8 @@ export const REFRESH_SHELL = `
     height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   #projects-toggle.project-switcher {
     min-width: 0; max-width: min(320px, 40vw); min-height: 32px;
-    /* The name shares the rail heading's 8px left edge; -1px cancels the
-       transparent border so the text, not the box, lands on that line. */
+    /* The brand holds the rail heading's 8px left edge. On phones it is hidden
+       and the name takes that line; -1px cancels the transparent border. */
     margin-inline-start: -1px; padding: 0 var(--acp-2) 0 0;
     border: 1px solid transparent; border-radius: var(--acp-radius-sm);
     background: transparent; box-shadow: none; color: var(--acp-text);

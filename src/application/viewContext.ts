@@ -23,13 +23,13 @@ function displayKey(chatId: string, childId?: string): string {
   return childId === undefined ? chatId : `${chatId}\u0000${childId}`;
 }
 
-export function createViewContext() {
+export function createViewContext(onDraft?: (chatId: string, text: string) => void) {
   let selection: ViewSelection = { kind: "launcher" };
   const partialForms = new Map<string, Extract<PartialForm, { kind: "present" }>>();
   let lastFormKey: string | undefined;
   let lease: "active" | "disconnected" | "superseded" = "active";
   const router = createChatOpRouter(() => selection.kind === "chat" ? selection.chatId : undefined);
-  const displayStore = createChatDisplayStore();
+  const displayStore = createChatDisplayStore(onDraft);
   const key = () => selection.kind === "chat" ? selection.chatId : `:${selection.kind}`;
   return {
     selection: () => selection,

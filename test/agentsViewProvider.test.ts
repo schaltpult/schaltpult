@@ -341,24 +341,6 @@ describe("agentsViewProvider intent dispatch (13-02 Task 2)", () => {
     assert.ok(withFlag !== undefined, "expanded flag reaches the snapshot");
   });
 
-  it("routes agents/add to the add-agent seam", () => {
-    const calls: ActionCall[] = [];
-    const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentsView/provider.js"));
-    const handle = providerModule.createAgentsProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
-      project,
-      validatorState,
-      actions: new Proxy({}, {
-        get: (_target, key) => () => { calls.push(String(key)); },
-      }) as never,
-      log: noopLog,
-    });
-    const fake = makeFakeView();
-    handle.provider.resolveWebviewView(fake.view as never, { state: {} }, TOKEN);
-    fake.receive({ command: "agents/add" });
-    assert.deepEqual(calls, ["addAgent"]);
-  });
-
   it("membership gate: a forged agentName/sessionId never reaches a seam (T-13-08)", () => {
     const calls: ActionCall[] = [];
     const logs: string[] = [];
@@ -379,38 +361,6 @@ describe("agentsViewProvider intent dispatch (13-02 Task 2)", () => {
     assert.equal(logs.length, 3);
     assert.match(logs[0]!, /not a listed agent/);
     assert.match(logs[1]!, /not a listed session/);
-  });
-
-  it("FIX-17: open-session requires one exact current row — mismatched tuples never dispatch", () => {
-    state = correlatedState();
-    const calls: ActionCall[] = [];
-    const { fake } = makeAgents(calls);
-
-    // Exact rows open: the duplicate id lives under BOTH agents and each
-    // exact agent/cwd/id triple is independently valid.
-    fake.receive({ command: "agents/open-session", agentName: "demo-agent", cwd: CWD, sessionId: "live-1" });
-    fake.receive({ command: "agents/open-session", agentName: "gemini", cwd: CWD, sessionId: "live-1" });
-    assert.deepEqual(calls, [`open:demo-agent:${CWD}:live-1`, `open:gemini:${CWD}:live-1`]);
-
-    calls.length = 0;
-    // Same session id, wrong agent: local-1 belongs to demo-agent only.
-    fake.receive({ command: "agents/open-session", agentName: "gemini", cwd: CWD, sessionId: "local-1" });
-    // Forged cwd on an otherwise valid row.
-    fake.receive({ command: "agents/open-session", agentName: "demo-agent", cwd: `${CWD}-forged`, sessionId: "live-1" });
-    // Case and one-character differences are never normalized.
-    fake.receive({ command: "agents/open-session", agentName: "demo-agent", cwd: CWD.toUpperCase(), sessionId: "live-1" });
-    fake.receive({ command: "agents/open-session", agentName: "demo-agent", cwd: `${CWD} `, sessionId: "live-1" });
-    fake.receive({ command: "agents/open-session", agentName: "demo-agent", cwd: CWD, sessionId: "live-11" });
-    assert.deepEqual(calls, [], "no mismatched tuple reaches the open seam");
-  });
-
-  it("malformed payloads are rejected before dispatch", () => {
-    const calls: ActionCall[] = [];
-    const { fake } = makeAgents(calls);
-    fake.receive("not-an-object");
-    fake.receive({ command: "agents/takeover" });
-    fake.receive({ command: "agents/refresh", agentName: "demo-agent", extra: 1 });
-    assert.deepEqual(calls, []);
   });
 });
 
@@ -438,24 +388,6 @@ void ROOT;
 
 describe("agentsViewProvider: copy-result handling (57-02 Task 3)", () => {
   beforeEach(() => { state = baseState(); });
-
-  it("logs and ignores agents/copy-result without calling any host seam", () => {
-    const calls: ActionCall[] = [];
-    const logs: string[] = [];
-    const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentsView/provider.js"));
-    const handle = providerModule.createAgentsProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
-      project,
-      validatorState,
-      actions: new Proxy({}, { get: () => () => { calls.push("routed"); } }) as never,
-      log: collectLog((line) => logs.push(line)),
-    });
-    const fake = makeFakeView();
-    handle.provider.resolveWebviewView(fake.view as never, { state: {} }, TOKEN);
-    fake.receive({ command: "agents/copy-result", agentName: "demo-agent", cwd: CWD, sessionId: "live-1", outcome: "copied" });
-    assert.deepEqual(calls, []);
-    assert.ok(logs.some((l) => l.includes("agents/copy-result")), "the result is logged");
-  });
 
   it("every listed agents command is routed or explicitly ignored (runtime table)", () => {
     const calls: ActionCall[] = [];

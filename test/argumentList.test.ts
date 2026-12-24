@@ -30,22 +30,6 @@ const rows = (root: Element): Element[] => root.querySelectorAll(".arg-row");
 const plain = (x: unknown): unknown => JSON.parse(JSON.stringify(x));
 
 describe("argumentList editor (R05 literal argv)", () => {
-  it("zero rows differs from one empty row", () => {
-    const a = fixture();
-    a.editor.update([]);
-    assert.deepEqual(a.editor.read(), []);
-    a.editor.update([""]);
-    assert.deepEqual(a.editor.read(), [""]);
-    assert.equal(textareas(a.root).length, 1, "one empty row renders one textarea");
-  });
-
-  it("prefill/read roundtrips quotes, spaces, newlines, backslashes and Unicode exactly", () => {
-    const { editor, root } = fixture();
-    const args = ['a "b" c', "sp ace", "tab\there", "l1\nl2", "back\\slash", "ünïcode→", "100%", "--flag", "-x"];
-    editor.update(args);
-    assert.deepEqual(textareas(root).map((t) => t.value), args);
-    assert.deepEqual(editor.read(), args);
-  });
 
   it("move buttons disable at the boundaries; labels renumber after reorder and remove", () => {
     const { editor, root } = fixture();

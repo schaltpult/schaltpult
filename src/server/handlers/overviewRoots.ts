@@ -30,6 +30,7 @@ export const OVERVIEW_ROOTS_COMMANDS = [
   "overview/toggle-idle-group",
   "overview/rename",
   "overview/pin",
+  "overview/mark-unread",
   "overview/next-input",
   "overview/start",
   "overview/close-request",
@@ -109,7 +110,9 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
           ctx.send(noticeFrame("chat.previous-not-live"));
           return;
         }
+        ctx.state.rootsPresentation?.opened(chatId);
         ctx.presentLiveChat(runtime, application, chatId);
+        ctx.scheduleRoots();
         return;
       }
       case "overview/select-child": {
@@ -179,6 +182,12 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         ctx.authorizedRuntime(projectId).application()?.service.pinChat(chatId, authorized.intent.pinned);
         return;
       }
+      case "overview/mark-unread": {
+        // This connection's read state only, like roots/ack.
+        ctx.state.rootsPresentation?.markUnread(authorized.target.chatId);
+        ctx.publishRoots();
+        return;
+      }
       case "overview/next-input": {
         // Reveal the next pending/sign-in owner; never answer.
         const projectId = authorized.target.projectId;
@@ -219,7 +228,11 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         }
         roots.setLastOwner(owner);
         if (owner.childId !== undefined) ctx.presentChild(runtime, application, owner.chatId, owner.childId);
-        else ctx.presentLiveChat(runtime, application, owner.chatId);
+        else {
+          roots.opened(owner.chatId);
+          ctx.presentLiveChat(runtime, application, owner.chatId);
+          ctx.scheduleRoots();
+        }
         return;
       }
       case "overview/start": {

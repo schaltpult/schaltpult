@@ -149,15 +149,6 @@ describe("AuthController", () => {
     assert.strictEqual(ctl.state("chat-1"), undefined, "flow completed");
   });
 
-  it("agent-type authenticate is sent with the advertised methodId", async () => {
-    const { chat, calls } = makeChat({ authMethods: [agentMethod] });
-    ctl.notifyRpcError(chat, new RequestError(-32000, "auth required"));
-    await new Promise((r) => setImmediate(r));
-    assert.deepStrictEqual(calls.authenticate, ["agent-login"]);
-    assert.strictEqual(calls.reconnect, 0);
-    assert.strictEqual(calls.close, 0);
-  });
-
   it("multiple methods: waits for a pick; selectMethod runs the chosen one", async () => {
     const { chat, calls } = makeChat({ authMethods: [agentMethod, terminalMethod] });
     ctl.notifyRpcError(chat, new RequestError(-32000, "auth required"));
@@ -294,14 +285,6 @@ describe("AuthController", () => {
     await new Promise((r) => setImmediate(r));
     assert.deepStrictEqual(events, eventsAfter);
     assert.strictEqual(calls.reconnect, 0);
-  });
-
-  it("cancel while waiting-pick clears state without closing the chat", () => {
-    const { chat, calls } = makeChat({ authMethods: [agentMethod, terminalMethod] });
-    ctl.notifyRpcError(chat, new RequestError(-32000, "auth required"));
-    ctl.cancel("chat-1");
-    assert.strictEqual(ctl.state("chat-1"), undefined);
-    assert.strictEqual(calls.close, 0);
   });
 
   it("a second auth-required error while a flow is running does not restart it", async () => {

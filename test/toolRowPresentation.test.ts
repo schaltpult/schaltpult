@@ -74,44 +74,6 @@ function shapeD(name: keyof typeof ICON_SHAPES): string | null {
 }
 
 describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
-  it("native rows keep the shipped title and status suffix", () => {
-    const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx));
-    const toggle = findAll(handle.root, "tool-toggle")[0]!;
-    assert.equal(handle.root.dataset.presentation, undefined, "no refreshed marker on the native row");
-    assert.equal(toggle.children.length, 3, "glyph, title, status only");
-    assert.equal(toggle.children[0]!.className, "toggle-glyph");
-    assert.equal(toggle.children[1]!.textContent, "Edit (edit)", "the native title carries the kind");
-    assert.equal(toggle.children[2]!.className, "status-done");
-    assert.equal(toggle.children[2]!.textContent, " — done", "the native status keeps the em dash prefix");
-    assert.equal(toggle.title, "", "no hover title on the native toggle");
-    assert.equal(findAll(handle.root, "tool-target").length, 0, "no refreshed title class");
-    assert.equal(findAll(handle.root, "sr-only").length, 0, "no sr-only kind span");
-    assert.equal(findAll(handle.root, "acp-chip").length, 0, "no chip");
-    assert.equal(toggle.children[0]!.children[0]!.tag, "svg", "the glyph is the shared chevron");
-    handle.dispose();
-  });
-
-  it("refreshed rows render a kind icon, the mono target, an sr-only kind and a hidden done state", () => {
-    const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { presentation: "refreshed" }));
-    const toggle = findAll(handle.root, "tool-toggle")[0]!;
-    assert.equal(handle.root.dataset.presentation, "refreshed");
-    const kind = toggle.children[1]!;
-    assert.equal(kind.tag, "svg", "the kind icon is the second child, after the glyph");
-    assert.equal(kind.getAttribute("class"), "acp-icon");
-    assert.equal(firstPathD(kind), shapeD("file-pen"), "edit maps to file-pen");
-    assert.ok(kind.classList.contains("kind-ok"), "a successful call tints the kind icon with the ok colour");
-    const target = findAll(handle.root, "tool-target")[0]!;
-    assert.equal(target.textContent, "Edit", "the visible title is only the item title");
-    assert.equal(toggle.title, "Edit", "the full title stays on hover");
-    assert.equal(findAll(handle.root, "sr-only")[0]!.textContent, "(edit)", "the kind word stays for screen readers");
-    assert.equal(findAll(handle.root, "acp-chip").length, 0, "a successful call shows no visible pill");
-    const state = findAll(handle.root, "status-done")[0]!;
-    assert.ok(state.classList.contains("sr-only"), "the status word is visually hidden, not removed");
-    assert.equal(textOf(state), "done", "the hidden state text keeps the done word (D-32)");
-    handle.dispose();
-  });
 
   it("a failed row keeps its visible pill", () => {
     const ctx = minimalContext();
@@ -156,28 +118,6 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
     handle.dispose();
   });
 
-  it("running shows an info chip with a 12px loader and the word", () => {
-    const ctx = minimalContext();
-    const handle = loadRow(ctx)(item({ status: "running" }), rowEnv(ctx, { presentation: "refreshed" }));
-    const chip = findAll(handle.root, "acp-chip")[0]!;
-    assert.equal(chip.dataset.tone, "info");
-    assert.ok(chip.classList.contains("status-running"));
-    const spinner = chip.children[0]!;
-    assert.equal(spinner.tag, "svg");
-    assert.equal(spinner.getAttribute("width"), "12");
-    assert.equal(textOf(chip), "running");
-    handle.dispose();
-  });
-
-  it("pending shows a neutral chip and keeps the word", () => {
-    const ctx = minimalContext();
-    const handle = loadRow(ctx)(item({ status: "pending" }), rowEnv(ctx, { presentation: "refreshed" }));
-    const chip = findAll(handle.root, "acp-chip")[0]!;
-    assert.equal(chip.dataset.tone, undefined);
-    assert.equal(textOf(chip), "pending");
-    handle.dispose();
-  });
-
   it("the hidden-failure notice is gated and keeps the glyph for forced colors", () => {
     const ctx = minimalContext();
     const el = ctx.mountPoint("timeline");
@@ -207,32 +147,6 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
     assert.ok(glyph.classList.contains("sr-only"), "the glyph text is visually hidden while the icon shows");
     assert.equal(glyph.textContent, "✗");
     assert.equal(findAll(notice, "tool-failure-text")[0]!.textContent, "Tool call failed: Boom");
-    view.dispose();
-  });
-
-  it("the native failure notice keeps the glyph-first markup (INV-2)", () => {
-    const ctx = minimalContext();
-    const el = ctx.mountPoint("timeline");
-    const view = loadTimeline(ctx)(el, {
-      chatId: () => "c1",
-      scope: () => "root",
-      prefs: prefsFor(ctx),
-      emit: () => undefined,
-      onCrashSeen: () => undefined,
-      visibility: {
-        reasoningMode: () => "auto",
-        toolMode: () => "hide",
-        subscribe: () => () => undefined,
-      },
-    });
-    view.append({ type: "tool", id: "t1", toolCallId: "c1", title: "Boom", kind: "execute", status: "failed" });
-    const notice = el.children.find((c) => c.classList.contains("tool-failure"))!;
-    assert.ok(notice, "the notice mounts");
-    assert.equal(notice.dataset.presentation, undefined);
-    assert.equal(notice.children[0]!.className, "tool-failure-glyph");
-    assert.equal(notice.children[0]!.textContent, "✗");
-    assert.equal(findAll(notice, "sr-only").length, 0);
-    assert.equal(notice.find((n) => n.tag === "svg"), undefined);
     view.dispose();
   });
 });

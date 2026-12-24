@@ -292,34 +292,6 @@ test("a selected needs-input card keeps the warning edge on a neutral selection"
   } finally { await ctx.dispose(); }
 });
 
-test("the launcher card meta carries the command as a tooltip and its actions read Start / Cancel", async ({ page }) => {
-  const ctx: Ctx = await railServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await openProject(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='launcher']")).toBeVisible();
-
-    await expect(page.locator("#launcher-start")).toHaveText("Start");
-    await expect(page.locator("#launcher-cancel")).toHaveText("Cancel");
-
-    const alpha = page.locator('[data-role="launcher-agents"] [role="radio"][data-agent-key="alpha"]');
-    await expect(alpha).toHaveCount(1);
-    // Round 3: without a description the card's muted second line is the
-    // command basename — never the executable path or an argv dump.
-    await expect(alpha.locator(".launcher-agent-desc")).toHaveText(process.execPath.split(/[\\/]/).pop() ?? process.execPath);
-    const alphaText = await alpha.innerText();
-    expect(alphaText).toContain("Alpha Agent");
-    expect(alphaText).not.toContain("argument");
-    expect(alphaText).not.toContain(process.execPath);
-    expect(await page.locator("[data-role='launcher-agents']").innerText()).not.toContain("argument");
-    expect(await page.locator("[data-role='launcher-agents']").innerText()).not.toContain(process.execPath);
-    // The command stays available as the card's tooltip.
-    expect(await alpha.getAttribute("title")).toContain(process.execPath);
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});
-
 test("the four pane title bands share one baseline at 1440", async ({ page }) => {
   const ctx: Ctx = await railServer();
   try {

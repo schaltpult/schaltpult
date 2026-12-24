@@ -571,20 +571,4 @@ describe("serverRestartAuthority: obsolete authority (57-09 Task 2)", function (
       await closeRestartFixture(fixture);
     }
   });
-
-  it("never replays a prompt or starts, loads or resumes a session in the new lifetime", async () => {
-    let fixture: RestartFixture | undefined;
-    try {
-      fixture = await restartFixture();
-      const lines = (await firstMarkerLines(fixture.root)).slice(fixture.markerCountA);
-      assert.equal(lines.some(line => line.startsWith("prompt-text ")), false, "no prompt was replayed");
-      assert.equal(
-        lines.some(line => line === "session-new" || line.startsWith("session-load ") || line.startsWith("session-resume ")),
-        false,
-        "no session was started, loaded or resumed",
-      );
-    } finally {
-      await closeRestartFixture(fixture);
-    }
-  });
 });

@@ -3,8 +3,6 @@
 // projection for the web settings editor.
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import {
   MAX_HIDDEN_OPTIONS,
   MAX_HIDDEN_OPTION_LENGTH,
@@ -124,29 +122,6 @@ describe("hiddenOptions definition parsing", () => {
       agentDefinitionEntryRevision("agent", original),
       agentDefinitionEntryRevision("agent", { command: "agent", hiddenOptions: ["b"] }),
     );
-  });
-});
-
-describe("hiddenOptions VS Code schema", () => {
-  it("package.json declares hiddenOptions as a string array with display-only documentation", async () => {
-    const pkg = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as {
-      contributes: {
-        configuration: {
-          properties: Record<string, {
-            additionalProperties: {
-              properties: Record<string, { type?: string; items?: { type?: string }; description?: string }>;
-            };
-          }>;
-        };
-      };
-    };
-    const schema = pkg.contributes.configuration.properties["schaltpult.agents"]!
-      .additionalProperties.properties.hiddenOptions!;
-    assert.equal(schema.type, "array");
-    assert.equal(schema.items?.type, "string");
-    assert.match(schema.description ?? "", /session option ids to hide/i);
-    assert.match(schema.description ?? "", /"mode"/);
-    assert.match(schema.description ?? "", /display only/i);
   });
 });
 

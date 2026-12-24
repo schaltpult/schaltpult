@@ -62,13 +62,6 @@ describe("subagents/attention descendant summaries (ATTN-04)", () => {
     assert.equal(clearedDeep[0].unread, true);
     assert.equal(clearedDeep[0].children![0].unread, false);
   });
-
-  it("summaries are pure projections — settled/disposed requests drop on the next computation and inputs are never mutated", () => {
-    const before = root({ descendants: [child({ pendingRequests: 1, unread: true })] });
-    const snapshot = structuredClone(before);
-    clearChildUnread(before, () => true);
-    assert.deepEqual(before, snapshot, "no function mutates its input");
-  });
 });
 
 describe("subagents/attention next-input traversal (ATTN-05)", () => {

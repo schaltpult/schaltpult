@@ -18,6 +18,7 @@ import { activeElement, h } from "./dom.js";
 import type { PartialFormValues } from "../application/partialForms.js";
 import { consumeEscape, applyCardMessage, tagScrollableRegions } from "./cardParts.js";
 import { createInteractionFormCards, ownValue } from "./interactionFormCards.js";
+import { appendRuleOffer } from "./permissionRuleOffer.js";
 import { appendPermissionBody } from "./permissionCardParts.js";
 
 type PendingPermissionCard = Extract<PendingInteractionCard, { kind: "permission" }>;
@@ -34,7 +35,8 @@ export interface InteractionFormsState {
 }
 
 export interface InteractionFormsIntents {
-  permissionAnswer(interactionId: string, optionId: string): void;
+  /** `remember` also saves the rule the card offers. */
+  permissionAnswer(interactionId: string, optionId: string, remember?: true): void;
   autoApproveToggle(enabled: boolean): void;
   elicitationAnswer(interactionId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): void;
   urlOpen(interactionId: string): void;
@@ -88,6 +90,8 @@ export interface InteractionCapabilities {
   /** Alt+R searches the earlier messages. VS Code omits it: there Alt with a
    * letter opens a menu of the window. */
   promptSearchKey?: boolean;
+  /** Start a new chat, beside `chatId`. VS Code omits it: its host does (`chat/new-chat`). */
+  newChat?: (chatId: string) => void;
   /** The host can open the message in an editor tab (VS Code). */
   messageEditor?: boolean;
 }
@@ -214,6 +218,12 @@ export function createInteractionForms(opts: {
       },
       autoApproval: "none",
     });
+    const { rule } = c;
+    if (rule !== undefined) {
+      appendRuleOffer(card, rule, () => {
+        if (finishAnswer(c.interactionId)) intents.permissionAnswer(c.interactionId, rule.optionId, true);
+      });
+    }
     if (childId === undefined) {
       // The card-adjacent toggle reflects the one host-owned chat boolean.
       if (capabilities.autoApprove !== false) {

@@ -4,27 +4,49 @@
 
 import { hasMessages, chatMarkdown, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
 import { REVIEW_COPY } from "../presentation/changeReview.js";
+import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
+import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
 import type { ViewMenuAction } from "./bannerControls.js";
 import type { ChatViewState } from "./chatViewState.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
 import { isImeComposing } from "./ime.js";
+import { keyText, onMac, pressed } from "./shortcuts.js";
 
-export function jumpToMessage(viewState: ChatViewState, direction: "previous" | "next"): void {
+/** At most one panel covers the transcript. */
+function closePanels(viewState: ChatViewState): void {
   viewState.handles.reviewPanel?.close();
   viewState.handles.promptSearch?.close();
+  viewState.handles.savedPrompts?.close();
+  viewState.handles.ownPrompts?.close();
+}
+
+export function jumpToMessage(viewState: ChatViewState, direction: "previous" | "next"): void {
+  closePanels(viewState);
   viewState.handles.timelineView?.jumpToMessage(direction);
 }
 
 export function openReview(viewState: ChatViewState): void {
-  viewState.handles.promptSearch?.close();
+  if (viewState.handles.reviewPanel?.isOpen() !== true) closePanels(viewState);
   viewState.handles.reviewPanel?.open();
 }
 
 export function openPromptSearch(viewState: ChatViewState): void {
   if (viewState.handles.promptSearch === null) return;
-  viewState.handles.reviewPanel?.close();
+  if (!viewState.handles.promptSearch.isOpen()) closePanels(viewState);
   viewState.handles.promptSearch.open();
+}
+
+export function openSavedPrompts(viewState: ChatViewState): void {
+  if (viewState.handles.savedPrompts === null) return;
+  if (!viewState.handles.savedPrompts.isOpen()) closePanels(viewState);
+  viewState.handles.savedPrompts.open();
+}
+
+export function openOwnPrompts(viewState: ChatViewState): void {
+  if (viewState.handles.ownPrompts === null) return;
+  if (!viewState.handles.ownPrompts.isOpen()) closePanels(viewState);
+  viewState.handles.ownPrompts.open();
 }
 
 export const reviewAction = (viewState: ChatViewState): ViewMenuAction => ({
@@ -42,12 +64,14 @@ export function chatMenuActions(ctx: {
   const items = (): readonly object[] => viewState.handles.timelineView?.items() ?? [];
   return [
     reviewAction(viewState),
-    { role: "previous-message", label: "Your previous message", help: "Alt+Up", run: () => jumpToMessage(viewState, "previous") },
-    { role: "next-message", label: "Your next message", help: "Alt+Down", run: () => jumpToMessage(viewState, "next") },
+    { role: "previous-message", label: "Your previous message", help: keyText("previousMessage"), run: () => jumpToMessage(viewState, "previous") },
+    { role: "next-message", label: "Your next message", help: keyText("nextMessage"), run: () => jumpToMessage(viewState, "next") },
+    { role: "own-prompts", label: OWN_PROMPTS_COPY.action, help: `${OWN_PROMPTS_COPY.help} (${keyText("ownPrompts")})`, opens: true, run: () => openOwnPrompts(viewState) },
     {
       role: "search-prompts", label: PROMPT_SEARCH_COPY.action, opens: true, run: () => openPromptSearch(viewState),
-      help: capabilities.promptSearchKey === true ? `${PROMPT_SEARCH_COPY.help} (Alt+R)` : PROMPT_SEARCH_COPY.help,
+      help: capabilities.promptSearchKey === true ? `${PROMPT_SEARCH_COPY.help} (${keyText("earlierPrompts")})` : PROMPT_SEARCH_COPY.help,
     },
+    { role: "saved-prompts", label: SAVED_PROMPTS_COPY.action, help: SAVED_PROMPTS_COPY.help, opens: true, run: () => openSavedPrompts(viewState) },
     {
       role: "save-markdown", label: SAVE_MARKDOWN_COPY.action, help: SAVE_MARKDOWN_COPY.help,
       run: () => {
@@ -66,20 +90,22 @@ export function chatMenuActions(ctx: {
   ];
 }
 
-const isMac = (): boolean => typeof navigator !== "undefined" && /Mac|iP(hone|ad)/.test(navigator.platform ?? "");
-
-/** Alt+Up and Alt+Down go through your messages, Alt+R searches the earlier ones. */
+/** The keys of the group "In the chat" (`shortcuts.ts`). */
 export function handleChatKey(viewState: ChatViewState, capabilities: InteractionCapabilities, event: KeyboardEvent): void {
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || isImeComposing(event)) return;
+  if (event.defaultPrevented || isImeComposing(event)) return;
   if (viewState.handles.timelineView === null) return;
-  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+  const previous = pressed("previousMessage", event);
+  if (previous || pressed("nextMessage", event)) {
     const field = event.target as Partial<HTMLTextAreaElement> | null;
     // On a Mac these keys move the caret by a paragraph.
-    if (isMac() && typeof field?.value === "string" && field.value !== "") return;
+    if (onMac() && typeof field?.value === "string" && field.value !== "") return;
     event.preventDefault();
-    jumpToMessage(viewState, event.key === "ArrowUp" ? "previous" : "next");
-  } else if (event.code === "KeyR" && capabilities.promptSearchKey === true && viewState.handles.promptSearch !== null) {
-    event.preventDefault(); // by position: Option+R types a character on a Mac
+    jumpToMessage(viewState, previous ? "previous" : "next");
+  } else if (pressed("ownPrompts", event) && viewState.handles.ownPrompts !== null) {
+    event.preventDefault();
+    openOwnPrompts(viewState);
+  } else if (pressed("earlierPrompts", event) && capabilities.promptSearchKey === true && viewState.handles.promptSearch !== null) {
+    event.preventDefault();
     openPromptSearch(viewState);
   }
 }

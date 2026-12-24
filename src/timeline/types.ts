@@ -12,6 +12,9 @@ export type ToolRowStatus = "running" | "done" | "failed" | "cancel-requested";
 export interface TimelineStamp {
   createdAt?: number;
   createdAtLabel?: string;
+  /** On the last row of a turn this host saw from its prompt to its end: how
+   * long the turn took, waiting for the user included. Never on replayed rows. */
+  turnMs?: number;
 }
 
 /** What forking at a message row offers: resend this prompt in a new chat, or
@@ -29,6 +32,8 @@ export interface UserItem extends TimelineStamp {
   /** Image attachments carry a host-validated inline preview
    * (validated result only — the raw base64 input is never persisted). */
   attachments?: UserEchoAttachment[];
+  /** Sent into a turn that was already running, so no turn begins here. */
+  joined?: true;
   /** Present while the agent offers a fork point for this row. */
   forkAction?: ForkAction;
   /** The conversation can go back to before this prompt, or is doing so now. */
@@ -376,6 +381,10 @@ export interface TimelineReducer {
   lastRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
   /** Set or clear a message row's fork and rewind actions; null when nothing changed. */
   setRowActions(rowId: string, actions: Pick<UserItem, "forkAction" | "rewind">): TimelineOp | null;
+  /** Put the time of the turn that just ended on its last row. */
+  setTurnTime(ms: number): TimelineOp | null;
+  /** The last prompt row was sent into a running turn. */
+  markJoined(rowId: string): void;
   /** Remove the rows a rewind to `index` ends, with everything held for them. */
   rewindTo(index: number): TimelineOp[];
   snapshot(): TimelineItem[];

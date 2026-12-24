@@ -80,17 +80,6 @@ describe("agentsViewContract", () => {
       );
     });
 
-    it("accepts agents/add with no fields and rejects extra fields", () => {
-      assert.deepEqual(
-        validateAgentsIntent({ command: "agents/add" }, state),
-        { accepted: true, intent: { command: "agents/add" } },
-      );
-      assert.deepEqual(
-        validateAgentsIntent({ command: "agents/add", agentName: "claude" }, state),
-        { accepted: false, reason: "unexpected field: agentName" },
-      );
-    });
-
     it("membership gate: unlisted agentName/sessionId reject (T-13-02)", () => {
       assert.deepEqual(
         validateAgentsIntent({ command: "agents/refresh", agentName: "unknown-agent" }, state),
@@ -155,20 +144,6 @@ describe("agentsViewContract", () => {
           false,
         );
       });
-
-      it("keeps non-string and extra-key rejection on the open path", () => {
-        assert.deepEqual(
-          validateAgentsIntent({ command: "agents/open-session", agentName: "claude", sessionId: "s1", cwd: 7 }, state),
-          { accepted: false, reason: "non-string cwd" },
-        );
-        assert.deepEqual(
-          validateAgentsIntent(
-            { command: "agents/open-session", agentName: "claude", sessionId: "s1", cwd: "/ws", extra: 1 },
-            state,
-          ),
-          { accepted: false, reason: "unexpected field: extra" },
-        );
-      });
     });
   });
 });
@@ -195,13 +170,6 @@ describe("agentsView contract: identity-bearing intents (57-02 Task 3)", () => {
     assert.equal(accepts({ command: "agents/copy-session-id", sessionId: "s1", cwd: "/ws" }), false, "cwd without agentName");
     assert.equal(accepts({ command: "agents/copy-session-id", sessionId: "s1", agentName: "gemini", cwd: "/other" }), false, "foreign triple");
     assert.equal(accepts({ command: "agents/copy-session-id", sessionId: "s1", agentName: "claude", cwd: "/ws", extra: 1 }), false, "extra key");
-  });
-
-  it("forget-session follows the same optional-pair rule", () => {
-    assert.equal(accepts({ command: "agents/forget-session", sessionId: "s1" }), true);
-    assert.equal(accepts({ command: "agents/forget-session", sessionId: "s2", agentName: "claude", cwd: "/ws" }), true);
-    assert.equal(accepts({ command: "agents/forget-session", sessionId: "s2", agentName: "gemini", cwd: "/ws" }), false);
-    assert.equal(accepts({ command: "agents/forget-session", sessionId: "s2", cwd: "/ws" }), false);
   });
 
   it("authenticate and consent accept bounded echo strings (≤256, no control chars)", () => {

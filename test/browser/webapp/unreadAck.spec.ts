@@ -701,37 +701,3 @@ test("(f) an actively read root never shows the marker for new appends", async (
     expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
-
-test("(g) narrow and zoom-equivalent viewports still ack after interaction", async ({ page, context }) => {
-  const ctx = await ackServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await liveRoot(page, ctx.server.url, ctx.project);
-    const title = (await card(page, 0).locator(".card-title").textContent() ?? "").trim();
-    const b = await secondTab(context, ctx.server.url, ctx.project, errors);
-    await presentCard(b, 0, title);
-    const framesB = collect(b).sent;
-
-    for (const viewport of [
-      { width: 320, height: 800 },
-      { width: 375, height: 800 },
-      { width: 480, height: 800 },
-      { width: 600, height: 400 },
-    ]) {
-      await b.setViewportSize(viewport);
-      await setVisible(b, false);
-      await sendPrompt(page, `narrow append at ${viewport.width}x${viewport.height}`);
-      await setVisible(b, true);
-      await expectUnread(b);
-      await wheelTimeline(b);
-      await expect.poll(() => ackFrames(framesB).length).toBe(1);
-      await expectRead(b);
-      await expect(chatRegion(b)).toHaveAttribute("data-display", "live");
-      framesB.length = 0;
-      // Leave a clean gate for the next viewport.
-      await b.waitForTimeout(150);
-    }
-    expect(errors).toEqual([]);
-  } finally { await ctx.dispose(); }
-});

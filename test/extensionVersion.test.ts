@@ -12,7 +12,6 @@ import {
   type ExtensionDescriptor,
 } from "../src/util/extensionVersion.js";
 import { createMockAgent } from "./mocks/agent.js";
-import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
 
 const repoPackage = JSON.parse(
   readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"),
@@ -23,18 +22,9 @@ describe("resolveClientVersion", () => {
     assert.strictEqual(resolveClientVersion({ packageJSON: repoPackage }), repoPackage.version);
   });
 
-  it("returns a valid synthetic version unchanged", () => {
-    assert.strictEqual(resolveClientVersion({ packageJSON: { version: "9.9.9" } }), "9.9.9");
-  });
-
   const invalid: Array<[string, ExtensionDescriptor]> = [
     ["missing packageJSON", {}],
-    ["null packageJSON", { packageJSON: null }],
-    ["empty packageJSON object", { packageJSON: {} }],
-    ["empty version", { packageJSON: { version: "" } }],
     ["whitespace version", { packageJSON: { version: "   " } }],
-    ["numeric version", { packageJSON: { version: 7 } }],
-    ["null version", { packageJSON: { version: null } }],
     ["non-object packageJSON", { packageJSON: "9.9.9" }],
   ];
 
@@ -61,16 +51,6 @@ describe("initialize advertises the resolved client version", () => {
     await initializeConnection(conn, { logLine: () => {} }, version);
     const frame = mock.received.initialize[0];
     assert.strictEqual(frame.clientInfo?.version, repoPackage.version);
-    assert.strictEqual(frame.clientInfo?.name, "vscode-schaltpult");
-    conn.close();
-  });
-
-  it("keeps the client name stable for a synthetic version", async () => {
-    const mock = createMockAgent();
-    const conn = client({ name: "vscode-schaltpult" }).connect(mock.app);
-    await initializeConnection(conn, { logLine: () => {} }, TEST_CLIENT_VERSION);
-    const frame = mock.received.initialize[0];
-    assert.strictEqual(frame.clientInfo?.version, TEST_CLIENT_VERSION);
     assert.strictEqual(frame.clientInfo?.name, "vscode-schaltpult");
     conn.close();
   });

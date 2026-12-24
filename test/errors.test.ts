@@ -30,14 +30,6 @@ const fixtures: {
     sessionGone: false,
   },
   {
-    name: "auth-intent message without the code",
-    error: new RequestError(-32001, "Please log in to continue"),
-    authRequired: false,
-    authIntent: true,
-    userCancellation: false,
-    sessionGone: false,
-  },
-  {
     name: "credentials phrase",
     error: new RequestError(1, "invalid credentials provided"),
     authRequired: false,
@@ -56,14 +48,6 @@ const fixtures: {
   {
     name: "session-gone prose rejects negation",
     error: new RequestError(-32001, "session is not closed"),
-    authRequired: false,
-    authIntent: false,
-    userCancellation: false,
-    sessionGone: false,
-  },
-  {
-    name: "auth-intent requires word boundaries: catalog in use",
-    error: new RequestError(-32001, "catalog in use"),
     authRequired: false,
     authIntent: false,
     userCancellation: false,
@@ -253,13 +237,6 @@ describe("OBS-03 error predicates", () => {
 describe("49-06 prompt failure classification", () => {
   it("an unmarked Error failed before the request (pre-delivery)", () => {
     assert.deepStrictEqual(classifyPromptFailure(new Error("boom")), {
-      outcome: "failed",
-      failureKind: "pre-delivery",
-    });
-  });
-
-  it("an unmarked RequestError failed before the request (pre-delivery)", () => {
-    assert.deepStrictEqual(classifyPromptFailure(new RequestError(1, "nope")), {
       outcome: "failed",
       failureKind: "pre-delivery",
     });

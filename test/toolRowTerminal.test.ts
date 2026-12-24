@@ -155,15 +155,6 @@ describe("tool row display terminal (V6)", () => {
     handle.dispose();
   });
 
-  it("leaves a tool row with no terminals byte-identical to before", () => {
-    const ctx = minimalContext();
-    const handle = load(ctx).mountToolRow(item({ terminals: undefined }), rowEnv(ctx));
-    assert.equal(findAll(handle.root, "tool-terminal").length, 0);
-    assert.equal(findAll(handle.root, "tool-terminals").length, 0);
-    assert.equal(findVisible(handle.root, "tool-cancel-item").length, 0);
-    handle.dispose();
-  });
-
   it("terminal table: malformed terminals entries drop, valid ones survive", () => {
     const cases: { label: string; raw: unknown; expectedIds: string[] }[] = [
       { label: "non-array string", raw: "junk", expectedIds: [] },

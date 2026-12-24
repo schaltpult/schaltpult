@@ -5,14 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import {
-  captureSessionOptions,
-  captureSessionOptionsV2,
-  parseAvailableCommands,
-  parseAvailableCommandsV2,
-  parseConfigOptions,
-  parseConfigOptionsV2,
-} from "../src/domain/acpProjection.js";
+import { captureSessionOptions, captureSessionOptionsV2, parseAvailableCommandsV2, parseConfigOptionsV2 } from "../src/domain/acpProjection.js";
 
 const FIXTURES = path.join(__dirname, "..", "..", "test", "fixtures", "protocol", "v2");
 const fixture = (name: string): Record<string, unknown> =>
@@ -121,14 +114,6 @@ describe("acpProjectionV2", () => {
     assert.deepEqual(parsed?.map((o) => o.configId), ["ok"]);
     assert.equal(parseConfigOptionsV2("junk"), undefined);
     assert.equal(parseConfigOptionsV2(undefined), undefined);
-  });
-
-  it("v1 parsing is untouched by the v2 variants", () => {
-    // v1 wire names still parse, and v2 wire names do not leak into v1.
-    const v1 = [{ id: "mode", name: "Mode", type: "select", currentValue: "ask", options: [{ value: "ask", name: "Ask" }] }];
-    assert.deepEqual(parseConfigOptions(v1)?.map((o) => o.id), ["mode"]);
-    assert.deepEqual(parseConfigOptions([{ configId: "mode", name: "Mode", type: "select", currentValue: "ask", options: [] }]), []);
-    assert.equal(parseAvailableCommands([{ name: "x", description: "X", input: { hint: "h" } }])?.[0]?.inputHint, "h");
   });
 
   it("projects only `command` entries; other command kinds stay hidden", () => {

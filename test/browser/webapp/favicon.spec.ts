@@ -19,6 +19,20 @@ test("serves the built icon as a public favicon", async ({ request }) => {
   } finally { await server.dispose(); }
 });
 
+test("shows the brand in the header and hides it on phones", async ({ page }) => {
+  const server = await startServerWith();
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(server.url);
+    const brand = page.locator("#shell-identity .brand");
+    await expect(brand).toHaveText("Schaltpult");
+    // naturalWidth proves the CSP and the public route let the artwork load.
+    await expect.poll(() => brand.locator("img").evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(brand).toBeHidden();
+  } finally { await server.dispose(); }
+});
+
 test("links the favicon from the webapp document", async ({ page }) => {
   const server = await startServerWith();
   try {

@@ -77,6 +77,7 @@ function dismissReplacement(m: Extract<HostMessage, { t: "replacement/dismiss" }
   if (m.liveChatId !== viewState.session.currentChatId || viewState.compose.owner === "active-chat") return;
   byId("replacement")?.remove();
   viewState.session.turnPhase = m.phase;
+  viewState.handles.timelineView?.setTurnRunning(m.phase !== "idle");
   viewState.session.cancelling = m.phase === "cancelRequested";
   viewState.session.crashed = !m.ready;
   viewState.session.sessionReady = m.ready === true;

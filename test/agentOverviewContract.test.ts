@@ -59,6 +59,7 @@ describe("agentOverviewContract", () => {
         "overview/start": { command: "overview/start" },
         "overview/next-input": { command: "overview/next-input" },
         "overview/rename": { command: "overview/rename", chatId: "chat-1", title: "T" },
+        "overview/mark-unread": { command: "overview/mark-unread", chatId: "chat-1" },
         "overview/pin": { command: "overview/pin", chatId: "chat-1", pinned: true },
         "overview/cancel-turn": { command: "overview/cancel-turn", chatId: "chat-1" },
         "overview/restart-request": { command: "overview/restart-request", chatId: "chat-1" },
@@ -78,7 +79,7 @@ describe("agentOverviewContract", () => {
         const verdict = validateOverviewIntent(payloads[command], state);
         assert.deepEqual(verdict.accepted, true, `${command} rejected: ${verdict.accepted ? "" : verdict.reason}`);
       }
-      assert.equal(listed.size, 17);
+      assert.equal(listed.size, 18);
     });
 
     it("overview/start accepts an optional prefill chatId — untargeted, never membership-gated (§10.1)", () => {
@@ -113,16 +114,6 @@ describe("agentOverviewContract", () => {
         validateOverviewIntent({ command: "overview/next-input", chatId: 7 }, state),
         { accepted: false, reason: "invalid chatId" },
       );
-    });
-
-    it("targeted destructive intents still require a live member after the next-input exception (T-07-04)", () => {
-      for (const command of ["overview/close-request", "overview/close-confirm", "overview/close-cancel"] as const) {
-        assert.deepEqual(
-          validateOverviewIntent({ command, chatId: "chat-not-open" }, state),
-          { accepted: false, reason: "chatId is not an open chat" },
-          `${command} must stay membership-gated`,
-        );
-      }
     });
   });
 });

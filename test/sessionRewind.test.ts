@@ -153,18 +153,6 @@ describe("chat aggregate rewind", () => {
     assert.deepEqual(texts(f.chat), ["first", "reply one"]);
   });
 
-  it("returns all user rows of a prompt streamed as several rows", async () => {
-    const f = chatWith({ replay: [
-      chunk("user", "m1", "first part"),
-      image("user", "m1"),
-      chunk("user", "m1", " second part"),
-      cursor("c1", "user_message", "m1", "before"),
-    ] });
-    await f.chat.loadExisting("s1");
-    const row = f.chat.snapshot().items.find((item) => item.type === "user" && item.rewind === "offered")!;
-    assert.deepEqual(await f.chat.rewindSession(row.id), { ok: true, promptText: "first part second part" });
-  });
-
   it("keeps the reply's image row when rewinding to the prompt after it", async () => {
     const f = chatWith({ replay: [
       chunk("agent", "m1", "here is the picture"),

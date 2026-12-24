@@ -92,6 +92,18 @@ export async function finishSmokePrompt(input: {
     mark(`permission-answer:${answer.outcome.outcome}`);
     await update(` Permission: ${answer.outcome.outcome}`);
   }
+  const asked = /rule-request (\{.*\})/.exec(text)?.[1];
+  if (asked !== undefined) {
+    // The whole tool call is the test's: what an "always allow" rule compares.
+    const { options, ...toolCall } = JSON.parse(asked) as { options?: unknown[] };
+    const answer = await connection.client.request(methods.client.session.requestPermission, {
+      sessionId,
+      toolCall: { toolCallId: `rule-${Date.now()}`, title: 'Rule request', ...toolCall },
+      options: options ?? [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
+    } as never);
+    mark(`rule-answer:${answer.outcome.outcome === 'selected' ? answer.outcome.optionId : 'cancelled'}`);
+    await update(` Rule answer: ${answer.outcome.outcome}`);
+  }
   if (text.includes('elicitation:')) {
     // 43-06: the installed smoke agent exercises the full root elicitation
     // lifecycle — one typed request, the explicit answer, and (URL only) the

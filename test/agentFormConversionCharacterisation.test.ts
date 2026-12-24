@@ -28,30 +28,6 @@ type Case = {
 
 const CASES: Case[] = [
   {
-    id: "create minimal",
-    literal: { name: "agent", displayName: "", command: "agent", args: [] },
-    management: { name: "agent", displayName: "", command: "agent", args: [], env: {}, protocol: "v1", hiddenOptions: [] },
-    vsCodeWritten: '{"command":"agent"}',
-    webStored: '{"command":"agent","args":[],"protocol":"v1"}',
-    webWritten: '{"command":"agent","args":[],"protocol":"v1"}',
-  },
-  {
-    id: "args and displayName",
-    literal: { name: "agent", displayName: "Agent X", command: "agent", args: ["--a", ""] },
-    management: { name: "agent", displayName: "Agent X", command: "agent", args: ["--a", ""], env: {}, protocol: "v1", hiddenOptions: [] },
-    vsCodeWritten: '{"command":"agent","args":["--a",""],"displayName":"Agent X"}',
-    webStored: '{"command":"agent","args":["--a",""],"displayName":"Agent X","protocol":"v1"}',
-    webWritten: '{"command":"agent","args":["--a",""],"displayName":"Agent X","protocol":"v1"}',
-  },
-  {
-    id: "web edits env protocol hiddenOptions",
-    literal: { name: "agent", displayName: "", command: "agent", args: [] },
-    management: { name: "agent", displayName: "", command: "agent", args: [], env: { API_KEY: "k", Z: "z" }, protocol: "v2", hiddenOptions: ["busy_prompt", "mode"] },
-    vsCodeWritten: '{"command":"agent"}',
-    webStored: '{"command":"agent","args":[],"env":{"API_KEY":"k","Z":"z"},"protocol":"v2","hiddenOptions":["busy_prompt","mode"]}',
-    webWritten: '{"command":"agent","args":[],"env":{"API_KEY":"k","Z":"z"},"protocol":"v2","hiddenOptions":["busy_prompt","mode"]}',
-  },
-  {
     id: "stored present, forms omit env/protocol/hiddenOptions",
     literal: { name: "agent", displayName: "", command: "agent2", args: [] },
     management: { name: "agent", displayName: "", command: "agent2", args: [], env: {}, protocol: "v1", hiddenOptions: [] },

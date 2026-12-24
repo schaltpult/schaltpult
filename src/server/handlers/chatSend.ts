@@ -132,6 +132,7 @@ function onSendAccepted(run: SendRun, record: SubmissionAcceptanceRecord, attach
   if (record.text !== "" && drafts.draftRevisionOf(chatId) === record.draftRevision
     && drafts.draftOf(chatId) === record.text) {
     drafts.setDraft(chatId, "");
+    ctx.state.rootsPresentation?.opened(chatId);
     ctx.publishRoots();
   }
   if (attachmentDrafts !== undefined) {
@@ -184,8 +185,8 @@ function settleSendOutcome(run: SendRun, outcome: AcceptSubmitOutcome): void {
     ctx.log.warn(`channel: chat/send refused (${outcome.reason})`);
     return;
   }
-  if (outcome.status === "queued" || outcome.status === "next") {
-    // Defensive: a queued/next submission never keeps a `Sending…` claim.
+  if (outcome.status === "queued" || outcome.status === "next" || outcome.status === "scheduled") {
+    // Defensive: a queued/next/scheduled submission never keeps a `Sending…` claim.
     settleDelivery(chatId);
     return;
   }
@@ -312,6 +313,7 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
       chatId,
       text: intent.text,
       ...(intent.mode !== undefined ? { mode: intent.mode } : {}),
+      ...(intent.sendAt !== undefined ? { sendAt: intent.sendAt } : {}),
       actionId,
       draftRevision: liveRecord !== undefined ? liveRecord.draftRevision : ctx.state.viewContext.draft().revision,
       identity,

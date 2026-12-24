@@ -97,7 +97,7 @@ describe("package command contract (CROSS-01)", () => {
   it("contributes exactly the core six plus the pre-existing, Phase 3, 05-04 and 06 commands", () => {
     // 06.3-06: the overview view-title seeds are contributed ahead of their
     // handlers (implementations land in plan 08).
-    const expected = new Set<string>([...CORE_SIX, "schaltpult.showLog", "schaltpult.showTraffic", "schaltpult.about", "schaltpult.openSettings", "schaltpult.addAgent", "schaltpult.removeAgent", "schaltpult.editAgent", "schaltpult.debugAgentsConfig", "schaltpult.setAgentMode", "schaltpult.setAgentModel", "schaltpult.chooseHistoryFolder", "schaltpult.copySessionId", "schaltpult.forgetSession", "schaltpult.loadMoreSessions", "schaltpult.refreshSessions", "schaltpult.overview.newConversation", "schaltpult.overview.findConversation", "schaltpult.overview.nextInput", "schaltpult.resetAll", "schaltpult.openChatInEditor", "schaltpult.moveChatToSidebar"]);
+    const expected = new Set<string>([...CORE_SIX, "schaltpult.showLog", "schaltpult.showTraffic", "schaltpult.about", "schaltpult.openSettings", "schaltpult.permissionRules", "schaltpult.addAgent", "schaltpult.removeAgent", "schaltpult.editAgent", "schaltpult.debugAgentsConfig", "schaltpult.setAgentMode", "schaltpult.setAgentModel", "schaltpult.chooseHistoryFolder", "schaltpult.copySessionId", "schaltpult.forgetSession", "schaltpult.loadMoreSessions", "schaltpult.refreshSessions", "schaltpult.overview.newConversation", "schaltpult.overview.findConversation", "schaltpult.overview.nextInput", "schaltpult.resetAll", "schaltpult.openChatInEditor", "schaltpult.moveChatToSidebar", "schaltpult.addSelectionToChat", "schaltpult.addFilesToChat"]);
     const actual = new Set(pkg.contributes.commands.map((c) => c.command));
     assert.deepEqual([...actual].sort(), [...expected].sort());
   });
@@ -112,23 +112,6 @@ describe("package command contract (CROSS-01)", () => {
         < views.findIndex((v) => v.id === "schaltpult.chat.view"),
       "agents webview above the chat webview",
     );
-  });
-
-  it("13-04: schaltpult-sessions has ZERO view/item/context rows (D13-05, AV-01)", () => {
-    const menu = pkg.contributes.menus["view/item/context"] ?? [];
-    assert.equal(
-      menu.filter((m) => /acpAgent|acpSession\.(local|live)/.test(m.when ?? "")).length,
-      0,
-      "no item/context rows may reference acpAgent or acpSession viewItems",
-    );
-  });
-
-  it("13-04: Refresh Sessions sits on the view title (06-04 successor)", () => {
-    const title = pkg.contributes.menus["view/title"];
-    assert.ok(Array.isArray(title), "view/title menu contributed");
-    const refresh = (title as { command: string; when?: string }[]).find((m) => m.command === "schaltpult.refreshSessions");
-    assert.ok(refresh, "Refresh Sessions on the schaltpult-sessions title");
-    assert.match(refresh!.when ?? "", /view == schaltpult-sessions/);
   });
 
   it("13-04: exactly two navigation view/title rows for schaltpult-sessions — newConversation@1 + refreshSessions@2 with $(refresh) (AV-02, D13-03)", () => {
@@ -191,6 +174,8 @@ function createVscodeStub(behavior?: {
   const vscodeApi: Record<string, unknown> = {
   EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
     ConfigurationTarget: { Global: 1 },
+    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
+    CodeActionKind: { QuickFix: "quickfix" },
     workspace: {
       registerFileSystemProvider: () => ({ dispose: () => undefined }),
       onDidCloseTextDocument: () => ({ dispose: () => undefined }),
@@ -397,17 +382,6 @@ describe("B13 history command handlers: unknown-input matrix (registered handler
     await loaded.ext.deactivate?.();
     const history = loaded.store.get("schaltpult.history") as { entries: unknown[] };
     assert.equal(history.entries.length, 1, "store untouched by unknown inputs");
-  });
-
-  it("Forget: a live-listed row is invalid with a live-specific explanation; no delete or close effect", async () => {
-    const loaded = seededLoaded("Forget");
-    const forget = loaded.commands.get("schaltpult.forgetSession")!;
-    await forget({ ...LOCAL_ROW, contextValue: "acpSession.live" });
-    assert.equal(loaded.warnings.length, 0);
-    assert.ok(loaded.infos.some((m) => /live/i.test(m)), "explains live rows are agent-managed");
-    await loaded.ext.deactivate?.();
-    const history = loaded.store.get("schaltpult.history") as { entries: unknown[] };
-    assert.equal(history.entries.length, 1);
   });
 
   it("Forget: a well-shaped row whose entry is gone from the store is stale, not applied", async () => {

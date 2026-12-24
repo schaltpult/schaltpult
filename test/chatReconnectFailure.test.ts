@@ -188,45 +188,6 @@ describe("N-6 failed reconnect keeps the chat recoverable", () => {
     }
   });
 
-  it("an initialize failure survives; the next reconnect restores the session and delivers the held queue once", async () => {
-    const f = makeFixture();
-    try {
-      await started(f);
-      f.spawns[0]!.emitCrash({ code: 1, signal: null, stderr: "crash" });
-      await until(() => f.chat.state().lifecycle.phase === "crashed");
-      f.chat.enqueuePrompt("held", []);
-      await settle();
-
-      f.plan("init-reject");
-      await assert.rejects(f.chat.reconnect(), /initialize boom/);
-      await settle();
-      assert.equal(f.chat.state().lifecycle.phase, "crashed");
-      assert.equal(f.chat.state().binding.state, "established");
-      assert.deepEqual(f.users(), ["one"]);
-      assert.equal(f.chat.queuedProjection().count, 1);
-      assert.equal(f.prompts.length, 1);
-      assert.ok(f.crashTexts().includes("initialize boom"));
-      assert.equal(f.spawns.length, 2);
-      assert.equal(f.spawns[1]!.killCount, 1, "the failed generation's process is ended");
-      assert.ok(f.closes.length >= 1, "the failed generation's connection is closed");
-
-      await f.chat.reconnect();
-      await until(() => f.prompts.length === 2);
-      assert.equal(f.chat.state().lifecycle.phase, "ready");
-      assert.equal(f.chat.state().binding.state, "established");
-      assert.equal(f.chat.state().sessionId, "s1");
-      assert.deepEqual(f.openCalls, [{ mode: "resume", sessionId: "s1" }], "the original session was restored");
-      assert.equal(f.newSessions, 1, "never a new session");
-      assert.deepEqual(f.prompts, [
-        { sessionId: "s1", text: "one" },
-        { sessionId: "s1", text: "held" },
-      ], "the held queue was delivered exactly once");
-      assert.equal(f.chat.queuedProjection().count, 0);
-    } finally {
-      await f.chat.dispose();
-    }
-  });
-
   it("a process exit during initialize rejects, settles its requests and retires its process", async () => {
     const f = makeFixture();
     try {

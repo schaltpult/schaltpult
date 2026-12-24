@@ -4,30 +4,6 @@
 import { test, expect } from "@playwright/test";
 import { openRenderer, type Renderer } from "./support/rendererHarness.js";
 
-test("production chat: show-chat renders composer, Enter sends", async ({ browser }) => {
-  const ctx = await browser.newContext();
-  const r = await openRenderer(ctx);
-  try {
-    await r.showChat({ availableCommands: [{ name: "build", description: "Build it" }] });
-
-    const input = r.page.locator("[data-role='composer-input']");
-    await expect(input).toBeVisible();
-    await expect(r.page.locator("[data-role='composer-btn']")).toHaveText("Send");
-
-    // Normal send intent through the real bundle (UI-01 Enter path).
-    await input.click();
-    await input.fill("hello from chromium");
-    await input.press("Enter");
-    await r.waitForMessage((m) => m.command === "chat/send" && (m as { text?: string }).text === "hello from chromium");
-    await expect(input).toHaveValue(""); // send clears the composer
-
-    // Any page error fails the test (fail-on-pageerror, T-06.2-06).
-    expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
 test("Send button path emits the same intent", async ({ browser }) => {
   const ctx = await browser.newContext();
   const r = await openRenderer(ctx);

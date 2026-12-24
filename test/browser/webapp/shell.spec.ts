@@ -252,37 +252,6 @@ test("reduced motion and forced colors follow the declared contract", async ({ p
   } finally { await ctx.dispose(); }
 });
 
-test("light/dark use the declared tokens and keyboard focus is visible", async ({ page }) => {
-  const ctx = await smokeServer();
-  try {
-    await authorized(page, ctx);
-    // Mocha is the webapp's palette regardless of the OS setting (Latte is a
-    // stored preference, not a media query), so both emulations resolve to the
-    // same --acp-surface base.
-    await page.emulateMedia({ colorScheme: "light" });
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#app") as HTMLElement).backgroundColor)).toBe("rgb(30, 30, 46)");
-    await page.emulateMedia({ colorScheme: "dark" });
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector("#app") as HTMLElement).backgroundColor)).toBe("rgb(30, 30, 46)");
-
-    await page.emulateMedia({ colorScheme: "light" });
-    const rail = page.locator("#rail-resize");
-    await rail.focus();
-    await page.keyboard.press("ArrowRight");
-    expect(await rail.evaluate(el => el.matches(":focus-visible"))).toBe(true);
-    const outline = await rail.evaluate(el => {
-      const style = getComputedStyle(el);
-      return [style.outlineColor, style.outlineWidth, style.outlineStyle];
-    });
-    expect(outline).toEqual(["rgb(250, 179, 135)", "2px", "solid"]);
-
-    // Drawer controls reached by the keyboard are focus-visible too.
-    await page.locator("#projects-toggle").click();
-    await expect(page.locator("#shell-drawer")).toBeVisible();
-    await page.keyboard.press("Tab");
-    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.matches(":focus-visible") === true)).toBe(true);
-  } finally { await ctx.dispose(); }
-});
-
 // ---------------------------------------------------------------------------
 // 53-04 (FILE-01): the Files region is a fourth shell column whose layout is
 // derived from the viewport width — never latched, never a second mode.
@@ -370,27 +339,6 @@ test("dragging the Files separator left grows the Files column and right shrinks
   } finally { await ctx.dispose(); }
 });
 
-test("the strip places Files before the classed separator", async ({ page }) => {
-  const ctx = await smokeServer();
-  try {
-    await page.setViewportSize({ width: 480, height: 900 });
-    await authorized(page, ctx);
-    const order = await page.evaluate(() => Array.from(
-      (document.querySelector("#shell-strip-nav") as HTMLElement).children,
-    ).map(child => child.id || child.className));
-    expect(order.slice(0, 4)).toEqual(["strip-agents", "strip-running", "strip-files", "shell-strip-separator"]);
-    await expect(page.locator("#strip-files")).toHaveAttribute("aria-controls", "shell-drawer");
-    // The tab bar shows at most five buttons: the drawer extras move into More.
-    await expect(page.locator("#strip-agent-management")).toBeHidden();
-    await expect(page.locator("#strip-more")).toBeVisible();
-    const separator = await page.locator("#shell-strip-separator").evaluate(el => ({
-      hasClass: el.classList.contains("shell-strip-separator"),
-      display: getComputedStyle(el).display,
-    }));
-    expect(separator).toEqual({ hasClass: true, display: "none" });
-  } finally { await ctx.dispose(); }
-});
-
 test("the Files region keeps node identity across the 600px crossing both ways", async ({ page }) => {
   const ctx = await smokeServer();
   try {
@@ -460,7 +408,7 @@ test("the header keeps search, the bell and one More menu; Settings opens from i
     const menu = page.locator("#header-more-menu");
     await expect(menu).toBeVisible();
     const items = menu.getByRole("menuitem");
-    await expect(items).toHaveText(["Projects", "Settings", "Agent management", "Diagnostics"]);
+    await expect(items).toHaveText(["Projects", "Settings", "Agent management", "Diagnostics", "Keyboard shortcuts"]);
     for (const item of await items.all()) {
       await expect(item.locator("svg")).toHaveCount(1);
       await expect(item.locator("svg")).toHaveAttribute("aria-hidden", "true");

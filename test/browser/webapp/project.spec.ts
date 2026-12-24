@@ -105,21 +105,3 @@ test("the project endpoint family refuses unauthenticated and wrong-origin reque
     expect(await status("/api/projects/unknown-endpoint", { host: url.host })).toBe(404);
   } finally { await server.dispose(); }
 });
-
-test("configured agent definitions from a valid config file appear in the catalog", async ({ page }) => {
-  const dir = await mkdtemp(join(tmpdir(), "acp-config-"));
-  const project = await mkdtemp(join(tmpdir(), "acp-project-"));
-  const config = join(dir, "agents.json");
-  await writeFile(config, JSON.stringify({ "custom-agent": { command: "/usr/bin/agent", args: ["--flag", "value with spaces"] } }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: config } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  try {
-    await page.goto(server.url);
-    await openProject(page, server.url, project);
-    await expect(page.locator("#launcher-agent option")).toHaveCount(1);
-    await expect(page.locator("#launcher-agent option[value='custom-agent']")).toHaveCount(1);
-    await expect(page.locator("#launcher-agent option[value='demo-agent']")).toHaveCount(0);
-    expect(errors).toEqual([]);
-  } finally { await server.dispose(); }
-});

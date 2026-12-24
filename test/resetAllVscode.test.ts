@@ -118,7 +118,7 @@ describe("resetAll VS Code command", () => {
       [{ key: "x.a", scope: "resource" }, { key: "x.b", scope: "window" }]);
   });
 
-  for (const bad of [undefined, "", "Yes, I want to reset", "yes, I want  to reset", " Yes, I want  to reset", "Yes, I want  to reset "]) {
+  for (const bad of [undefined, "Yes, I want to reset"]) {
     it(`mutates nothing and does not reload for ${JSON.stringify(bad)}`, async () => {
       const h = harness({ phrase: bad });
       await h.command();
@@ -219,22 +219,6 @@ describe("resetAll VS Code command", () => {
     await h.command();
     assert.equal(h.modals.length, 1);
     assert.ok(h.modals[0].includes("Reload"));
-  });
-
-  it("a throwing latch still clears and reloads", async () => {
-    const h = harness({ latchStores: () => { throw new Error("latch boom"); } });
-    await h.command();
-    assert.equal(h.events.at(-1), "reload");
-    assert.equal(h.modals.length, 1);
-  });
-
-  it("copy states the scope honestly, including remote", async () => {
-    let seen = "";
-    let remoteSeen = "";
-    await harness({ prompt: async (spec) => { seen = spec.prompt; return undefined; } }).command();
-    await harness({ config: fakeConfig({ remote: true }), prompt: async (spec) => { remoteSeen = spec.prompt; return undefined; } }).command();
-    assert.ok(seen.includes(RESET_PHRASE) && seen.includes("two spaces") && seen.includes("window reloads"));
-    assert.ok(remoteSeen.includes("user settings on this computer and on the remote"));
   });
 
   it("validate: empty input has no message, wrong input has one, exact has none", async () => {

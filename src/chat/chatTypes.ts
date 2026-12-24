@@ -1,3 +1,4 @@
+import type { ChatPermissionRules } from "./permissionRules.js";
 import type { ChildProcess } from "node:child_process";
 import type { AgentRequestScope } from "../connection/agentRequestTypes.js";
 import type { NormalizedUpdate } from "../protocol/normalized.js";
@@ -21,7 +22,7 @@ import type { Telemetry } from "../util/telemetry.js";
 import type { AttachmentNotice } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import type { PeerCapabilities } from "../connection/initializeTypes.js";
-import type { QueuedPromptProjection, QueuedPromptSettlement } from "./promptQueue.js";
+import type { QueuedPromptProjection, QueuedPromptSettlement, UnsentRow } from "./promptQueue.js";
 import type { SessionRouter } from "../subagents/router.js";
 import type { ChildNode } from "../subagents/childNode.js";
 import type { DiagnosticEntry, DiagnosticKind } from "../subagents/associations.js";
@@ -111,6 +112,8 @@ export type ChatAggregateDeps = {
   /** Effective durable auto-approve policy, read at request
    * time; the layer names where an allow-all value came from. */
   autoApproveSetting?(): DurableAutoApproveSetting;
+  /** The user's "always allow" rules for this chat's project and agent; absent = none. */
+  permissionRules?: ChatPermissionRules;
   /** Host fact: the Send now control starts pressed (busy-send default is sendNow). */
   sendNowDefault?(): boolean;
   /** V8: this chat's agent name and the persisted negotiated-version cache.
@@ -121,8 +124,11 @@ export type ChatAggregateDeps = {
    * definition). Every agent-authored text the aggregate puts into a row (stderr,
    * crash output, prompt-failure detail) passes through it. Absent = identity. */
   redact?(text: string): string;
-  /** Clock for debug durations (ms). Absent = `Date.now`. */
+  /** The wall clock (ms): debug durations and the times of scheduled messages.
+   * Absent = `Date.now`. */
   now?(): number;
+  /** Run once after `ms`; returns the cancel. Absent = `setTimeout`. */
+  wakeAfter?(ms: number, run: () => void): () => void;
   /** Snapshot of the redactor for the process spawned most recently (called right after
    * `spawnAgent`), so a retired generation keeps redacting with ITS secrets after a
    * replacement process re-arms `redact`. Absent = `redact` is used live. */
@@ -149,6 +155,14 @@ export type ChatAggregateDeps = {
   presentationPorts?: PresentationPorts;
   /** The queued-prompt projection changed (full-state push). */
   onQueuedChange?(projection: QueuedPromptProjection): void;
+  /** What `unsentRows()` answers may have changed. */
+  onUnsentChange?(): void;
+  /** `text` is about to be handed to the agent. A promise is awaited first: the
+   * host takes the text out of its saved unsent work, so that a crash can never
+   * bring back a message the agent may already have. */
+  beforeHandOver?(text: string): Promise<void> | undefined;
+  /** A scheduled row under this acceptance action id got a new text. */
+  onQueuedItemEdited?(actionId: string, text: string): void;
   /** A queued item goes on the wire — the service records the first-prompt
    * history effects aggregate-internal delivery would otherwise miss. */
   onQueuedSent?(delivery: { text: string; firstPrompt: boolean; sessionId: string }): void;
@@ -212,8 +226,10 @@ export type PromptSendOptions = {
   onSent?(): void;
   /** Per-delivery cancel signal; aborts on a held-prompt row cancel. */
   signal?: AbortSignal;
-  /** Diagnostic only (debug log): the prompt came off the host queue. */
+  /** The prompt came off the host queue. */
   origin?: "queued";
+  /** The agent gets the prompt next; until here it still counts as unsent. */
+  onHandOver?(): void;
 };
 export type ForkSessionOutcome =
   /** `promptText`: the prompt to edit and resend, for a fork before a prompt. */
@@ -376,6 +392,18 @@ export type ChatAggregate = {
   removeQueued(id: string): boolean;
   /** Clear queued rows; `includeNext` also discards next rows (Discard/teardown). */
   clearQueued(includeNext?: boolean): void;
+  /** Send a message at `sendAt` (epoch ms, the host's clock). The row blocks
+   * nothing; when due it is sent, or queued while the chat is busy. */
+  schedulePrompt(text: string, attachments: readonly AttachmentDraft[] | undefined, sendAt: number, actionId?: string, idempotencyKey?: string): QueuedPromptProjection;
+  /** New text or time for a scheduled row; false = no such row. */
+  updateScheduled(id: string, change: { text?: string; sendAt?: number }): boolean;
+  /** Send a scheduled row now, past a paused queue; while the chat is busy it
+   * takes the route of a Send now. False = no such row. */
+  sendScheduled(id: string): boolean;
+  /** Put back the rows of an earlier run: the queue paused, scheduled rows held. */
+  restoreUnsent(rows: readonly (UnsentRow & { actionId?: string; idempotencyKey?: string })[]): void;
+  /** Every message no agent was given yet; undefined once the chat is closed. */
+  unsentRows(): UnsentRow[] | undefined;
   /** Clear a user-Stop pause; true when the queue was paused. */
   resumeQueue(): boolean;
   /** Full text lookup for one queued/handoff row (host-only text). */

@@ -165,7 +165,9 @@ export type MessageCode =
   // field-scoped option / favorite write failures
   | "option.rejected"
   | "favorite.not-saved"
+  | "permission-rule.not-saved"
   | "chats.none-open"
+  | "chat.message-full"
   // files drawer, captured bodies and attachment/paste/upload refusals (4F)
   | "files.refused"
   | "captured.refused"

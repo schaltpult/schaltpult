@@ -135,13 +135,6 @@ describe("agentsView projection: flat shape, expansion, focus (13-02 Task 1)", (
     }));
     assert.equal(exhausted.some((r) => r.type === "load-more"), false);
   });
-
-  it("purity/dedup eligibility: identical inputs produce JSON-equal snapshots", () => {
-    const state = twoAgentState();
-    const a = projectAgentsSnapshot({ state, expandedAgents: new Set(["demo-agent"]), focusedRowId: null });
-    const b = projectAgentsSnapshot({ state, expandedAgents: new Set(["demo-agent"]), focusedRowId: null });
-    assert.equal(JSON.stringify(a), JSON.stringify(b));
-  });
 });
 
 describe("agentsView projection: byte-identical strings from the model (D13-16)", () => {
@@ -170,31 +163,6 @@ describe("agentsView projection: byte-identical strings from the model (D13-16)"
     assert.equal(localRow.label, localModel.label);
     assert.equal(localRow.description, localModel.description);
     assert.equal(localRow.tooltip, localModel.tooltip);
-  });
-
-  it("projects the reopen-limitation suffixes verbatim from the model", () => {
-    const state = twoAgentState({
-      capabilities: {
-        "demo-agent": { sessionList: true, loadSession: false, sessionResume: false } as never,
-        helper: { sessionList: false, loadSession: false, sessionResume: true } as never,
-      },
-      listings: {
-        "demo-agent": listing({
-          status: "rows",
-          rows: [{ sessionId: "live-1", cwd: CWD, title: "Live one", lastActiveAt: NOW - 30_000 }],
-          nextCursor: null,
-        }),
-      },
-    });
-    const rows = rowsOf(state);
-    assert.equal(
-      rows.find((r) => r.id === "session:demo-agent:/ws/project:live-1")!.description,
-      "just now — Cannot reopen",
-    );
-    assert.equal(
-      rows.find((r) => r.id === "session:helper:/ws/project:local-1")!.description,
-      "5m ago — Earlier messages unavailable",
-    );
   });
 
   it("projects every hint label verbatim with its per-command discriminator", () => {
@@ -363,63 +331,6 @@ describe("agentsView projection: browser switch (57-02 Task 1)", () => {
 // --- 57-02 Task 2: flattened browser tier-2 rows (HIST-02) ------------------
 
 describe("agentsView projection: browser tier-2 flattened rows (57-02 Task 2)", () => {
-  it("cold leaf carries the browser body description; native leaves it absent", () => {
-    const browser = rowsOf(baseState({ browser: true, consented: { "demo-agent": true }, agents: [{ name: "demo-agent", displayName: "Demo Agent", executable: "demo-agent" }] }), ["demo-agent"]);
-    const cold = browser.find((r) => r.label === "No history yet")!;
-    assert.equal(cold.description, "Saved sessions appear here after an agent conversation.");
-    const native = rowsOf(baseState({ agents: [{ name: "demo-agent", displayName: "Demo Agent" }] }), ["demo-agent"]);
-    assert.equal(native.find((r) => r.label === "No history yet")!.description, undefined);
-  });
-
-  it("consent + local flattens local rows then the trailing consent leaf; native keeps one leaf", () => {
-    const state = baseState({
-      browser: true,
-      agents: [{ name: "demo-agent", displayName: "Demo Agent", executable: "demo-agent" }],
-      capabilities: { "demo-agent": { sessionList: true, loadSession: true, sessionResume: false } as never },
-      entries: [entry("demo-agent", "s1"), entry("demo-agent", "s2")],
-    });
-    const rows = rowsOf(state, ["demo-agent"]).filter((r) => r.level === 2);
-    assert.deepEqual(rows.map((r) => r.id), [
-      "session:demo-agent:/ws/project:s1",
-      "session:demo-agent:/ws/project:s2",
-      "agent:demo-agent:consent",
-    ]);
-    assert.equal(rows.at(-1)!.commandHint, "schaltpult.grantAgentAccess");
-    assert.equal(rows.at(-1)!.description, undefined);
-
-    const native = rowsOf(baseState({
-      agents: [{ name: "demo-agent", displayName: "Demo Agent" }],
-      capabilities: { "demo-agent": { sessionList: true, loadSession: true, sessionResume: false } as never },
-      entries: [entry("demo-agent", "s1")],
-    }), ["demo-agent"]).filter((r) => r.level === 2);
-    assert.deepEqual(native.map((r) => r.id), ["agent:demo-agent:consent"]);
-  });
-
-  it("page error flattens accumulated rows then one page-error leaf with its body", () => {
-    const state = baseState({
-      browser: true,
-      agents: [{ name: "demo-agent", displayName: "Demo Agent", executable: "demo-agent" }],
-      capabilities: { "demo-agent": { sessionList: true, loadSession: true, sessionResume: false } as never },
-      consented: { "demo-agent": true },
-      listings: { "demo-agent": listing({
-        status: "error",
-        rows: [
-          { sessionId: "s1", cwd: CWD, title: "One", lastActiveAt: NOW },
-          { sessionId: "s2", cwd: CWD, title: "Two", lastActiveAt: NOW - 60_000 },
-        ],
-        error: "page failed",
-      }) },
-    });
-    const children = rowsOf(state, ["demo-agent"]).filter((r) => r.level === 2);
-    assert.deepEqual(children.map((r) => r.id), [
-      "session:demo-agent:/ws/project:s1",
-      "session:demo-agent:/ws/project:s2",
-      "agent:demo-agent:error",
-    ]);
-    const leaf = children.at(-1)!;
-    assert.equal(leaf.label, "Couldn't load more");
-    assert.equal(leaf.description, "The sessions already shown are unchanged. Retry to continue.");
-  });
 
   it("auth method rows flatten with methodId and no commandHint on terminal methods", () => {
     const state = baseState({

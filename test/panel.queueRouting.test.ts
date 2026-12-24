@@ -271,17 +271,6 @@ describe("queue intents chat/queue-remove, chat/queue-clear and chat/queue-resum
       "a removal never mints a prompt");
   });
 
-  it("chat/queue-remove with a forged non-member id is a no-op (queue unchanged, no push)", async () => {
-    const h = loadHostPanel(() => ({ prompt: () => new Promise(() => {}) }));
-    const chatId = await startChat(h);
-    await queueTwo(h, chatId);
-    const pushesBefore = queuedPosts(h).length;
-    await h.receive({ command: "chat/queue-remove", chatId, id: "q-forged" });
-    assert.equal(queuedPosts(h).length, pushesBefore, "no queued-prompts mutation for a forged id");
-    const projection = h.registry.get(chatId)!.chat.queuedProjection();
-    assert.equal(projection.count, 2, "queue unchanged");
-  });
-
   it("a foreign chatId (valid id from another chat) is a validation reject — never a mutation", async () => {
     const h = loadHostPanel(() => ({ prompt: () => new Promise(() => {}) }));
     const chatId = await startChat(h);

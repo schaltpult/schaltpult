@@ -95,10 +95,6 @@ describe("child host parity: native overview row projection (56-03)", () => {
     }
   });
 });
-
-// --- Task 2: the native panel's child strip facts -------------------------
-
-import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { buildChildFacts, HISTORICAL_BANNER_COPY } from "../src/host/childFactsView.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 
@@ -168,12 +164,6 @@ function assertFactsMatch(
   assert.equal(unavailable === true, built.unavailable);
   return facts;
 }
-
-const childUsage = (
-  used: number,
-  cost?: { amount: number; currency: string },
-): SessionUpdate =>
-  ({ sessionUpdate: "usage_update", used, size: 200, ...(cost !== undefined ? { cost } : {}) }) as SessionUpdate;
 
 const LOAD_CAPS = {
   ...DEFAULT_INITIALIZE_RESPONSE,
@@ -248,39 +238,6 @@ async function reconnectChat(
 }
 
 describe("child host parity: native panel strip facts (56-03)", () => {
-  it("posts exactly buildChildFacts for a live child across every usage and cost state", async () => {
-    const h = loadHostPanel();
-    try {
-      const { chatId, childId, tools } = await liveChild(h, false);
-      let posted = await presentChildAgain(h, chatId, childId);
-      let facts = assertFactsMatch(h, chatId, childId, posted);
-      assert.equal(facts.usage, null, "never-reported usage stays explicit null");
-      assert.equal("costLine" in facts, false, "never-reported posts no cost line");
-
-      tools.mock.sendChildUpdate("child-1", childUsage(7, { amount: 0.3, currency: "USD" }));
-      await waitFor(() =>
-        (h.registry.get(chatId)!.chat.childNodes().find((n) => n.childId === childId)!.usageRecord().reported
-          ? true
-          : undefined),
-      );
-      posted = await presentChildAgain(h, chatId, childId);
-      facts = assertFactsMatch(h, chatId, childId, posted);
-      assert.deepEqual(facts.usage, { used: 7, size: 200, cost: { amount: 0.3, currency: "USD" } });
-      assert.equal(facts.costLine, "Cost: $0.3");
-
-      tools.mock.sendChildUpdate("child-1", childUsage(9));
-      await waitFor(() =>
-        (h.registry.get(chatId)!.chat.childNodes().find((n) => n.childId === childId)!.usageRecord().reported
-          ? true
-          : undefined),
-      );
-      posted = await presentChildAgain(h, chatId, childId);
-      facts = assertFactsMatch(h, chatId, childId, posted);
-      assert.equal(facts.costLine, "Cost: unknown", "reported without cost is the host-built unknown label");
-    } finally {
-      h.dispose();
-    }
-  });
 
   it("posts exactly buildChildFacts for a retained historical child with the exact banner copy", async () => {
     const restore = deferredLoad();

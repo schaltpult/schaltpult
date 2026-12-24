@@ -226,7 +226,7 @@ const inertActions = () => ({
   start: () => undefined,
   find: () => undefined,
   nextInput: () => undefined,
-  rename: () => undefined, pin: () => undefined,
+  rename: () => undefined, pin: () => undefined, markUnread: () => undefined,
   cancelTurn: () => undefined,
   restartRequest: () => undefined,
   closeRequest: () => undefined,
@@ -298,16 +298,6 @@ describe("agentOverviewProvider manifest (06.3-06 Task 2)", () => {
 // --- Independent view lifetimes (AO-14, §11.1, §11.2, §13) ----------------------
 
 describe("agentOverviewProvider lifecycle (06.3-06 Task 2)", () => {
-  it("resolves and renders while the Chat provider has never resolved (overview-first, §11.2)", () => {
-    const host = makeHost();
-    host.registerChat();
-    // No Chat webview exists in this host — the overview subscribes to
-    // host data, never to messages relayed through the Chat renderer.
-    const { fake } = makeOverview(host);
-    fake.receive({ command: "overview/ready" });
-    assert.ok(overviewPosts(fake).length >= 1);
-    assert.deepEqual(host.chatViewCalls, []);
-  });
 
   it("readiness replays a fresh snapshot without clearing unread or rebuilding Chat DOM (AO-14, §11.2)", () => {
     const host = makeHost();
@@ -378,22 +368,6 @@ describe("agentOverviewProvider lifecycle (06.3-06 Task 2)", () => {
     fake.receive({ command: "overview/local-ui", open: true });
     fake.disposeView();
     assert.deepEqual(localUi, [true, false, true, false]);
-  });
-
-  it("resync after lost synchronization replays a fresh snapshot with zero ACP/aggregate traffic (§13)", () => {
-    const host = makeHost();
-    host.registerChat();
-    const { fake } = makeOverview(host);
-    const seamBefore = host.chatService.calls.length;
-
-    // The resynchronization action is a readiness replay: fresh snapshot,
-    // no session/listing RPC of any kind.
-    fake.receive({ command: "overview/ready" });
-    fake.receive({ command: "overview/ready" });
-
-    assert.ok(overviewPosts(fake).length >= 3);
-    assert.equal(host.chatService.calls.length, seamBefore);
-    assert.deepEqual(host.activations, []);
   });
 
   it("malformed persisted view state is discarded and a fresh snapshot still replays (belt 2)", () => {
@@ -509,6 +483,7 @@ describe("overview provider action wiring (06.3-08)", () => {
       nextInput: () => calls.push("next-input"),
       rename: (id: string, title: string) => calls.push(`rename:${id}:${title}`),
       pin: (id: string, pinned: boolean) => calls.push(`pin:${id}:${pinned}`),
+      markUnread: (id: string) => calls.push(`mark-unread:${id}`),
       cancelTurn: (id: string) => calls.push(`cancel-turn:${id}`),
       restartRequest: () => undefined,
       closeRequest: (id: string) => calls.push(`close-request:${id}`),

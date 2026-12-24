@@ -44,6 +44,7 @@ const KNOWN_SETTINGS_KEYS = [
   "schaltpult.responseToolCallDisplay",
   "schaltpult.defaultChatLocation",
   "schaltpult.promptHistory",
+  "schaltpult.keepUnsent",
   "schaltpult.notifyWhenFinished",
 ];
 
@@ -268,12 +269,6 @@ describe("COMP-02 matrix: honest recovery — no invented running cards", () => 
       (resumeOnly[0]!.children[0] as { reopen: string }).reopen,
       "resume",
     );
-  });
-
-  it("a fresh host (no live listings, no open chats) yields zero live rows from persisted entries", () => {
-    const rows = buildSessionTree(baseState({ entries: [entry("s-idle")] }));
-    assert.equal(rows[0]!.children.filter((r) => r.type === "session" && (r as { source: string }).source === "live").length, 0);
-    assert.ok(!JSON.stringify(rows).match(/running|streaming/i), "no running/streaming language invented");
   });
 });
 

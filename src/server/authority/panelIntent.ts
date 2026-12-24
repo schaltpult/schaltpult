@@ -111,8 +111,14 @@ const chatPanelIntent = projectBound<
   | "chat/queue-remove"
   | "chat/queue-clear"
   | "chat/queue-resume"
+  | "chat/queue-update"
+  | "chat/queue-send"
   | "chat/queue-show"
   | "chat/prompts"
+  | "chat/list-files"
+  | "chat/saved-prompts"
+  | "chat/saved-prompt-set"
+  | "chat/saved-prompt-remove"
   | "chat/option-select"
   | "chat/option-favorite"
   | "chat/anchor"
@@ -297,8 +303,14 @@ export const PANEL_INTENT_AUTHORIZERS = {
   "chat/queue-remove": chatPanelIntent,
   "chat/queue-clear": chatPanelIntent,
   "chat/queue-resume": chatPanelIntent,
+  "chat/queue-update": chatPanelIntent,
+  "chat/queue-send": chatPanelIntent,
   "chat/queue-show": chatPanelIntent,
   "chat/prompts": chatPanelIntent,
+  "chat/list-files": chatPanelIntent,
+  "chat/saved-prompts": chatPanelIntent,
+  "chat/saved-prompt-set": chatPanelIntent,
+  "chat/saved-prompt-remove": chatPanelIntent,
   "chat/option-select": chatPanelIntent,
   "chat/option-favorite": chatPanelIntent,
   "chat/anchor": chatPanelIntent,

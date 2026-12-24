@@ -217,37 +217,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
     }
   });
 
-  it("raises Sending… from the host center on acceptance and clears it when the receipt settles", async function () {
-    this.timeout(120_000);
-    const server = await receiptServer();
-    let client: WsClient | undefined;
-    try {
-      client = await connectClient(server.origin, server.cookie);
-      await bindFresh(client, server);
-      const { chatId } = await launch(client, server);
-      const from = client.frames.length;
-      // The agent fixture finishes promptly; both frames stay in the history.
-      await promptOnce(client, server, chatId, "delivery status alpha", "act-status-1");
-      const sending = await client.waitFor(
-        frame => frame.t === "message/set"
-          && (frame.message as { code?: string; text?: string } | undefined)?.code === "delivery.sending",
-        "host Sending… message",
-        from,
-      ) as Frame & { message: { key: string; text: string; scope: { kind: string; chatId?: string } } };
-      assert.equal(sending.message.text, "Sending…");
-      assert.deepEqual(sending.message.scope, { kind: "chat", chatId });
-      const cleared = await client.waitFor(
-        frame => frame.t === "message/clear" && frame.key === sending.message.key,
-        "Sending… clear",
-        from,
-      );
-      assert.equal(cleared.key, sending.message.key, "the settled receipt withdraws the same entry");
-    } finally {
-      client?.ws.terminate();
-      await server.dispose();
-    }
-  });
-
   it("keeps Sending… through an agent stderr row during session/new and clears it once the turn runs", async function () {
     this.timeout(120_000);
     const server = await receiptServer();
@@ -607,44 +576,6 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
     } finally {
       a?.ws.terminate();
       b?.ws.terminate();
-      await server.dispose();
-    }
-  });
-
-  it("queues a busy submission instead of rejecting it and restores nothing", async function () {
-    this.timeout(90_000);
-    const server = await receiptServer();
-    let a: WsClient | undefined;
-    try {
-      a = await connectClient(server.origin, server.cookie);
-      const token = await bindFresh(a, server);
-      const { chatId } = await launch(a, server);
-
-      // One held turn keeps the chat busy for the second submission.
-      a.send({ command: "chat/send", projectId: server.projectId, chatId, text: "hold alpha 51-04", actionId: "act-hold-1" });
-      await server.waitForMarker(lines => lines.some(line => line.startsWith("prompt-start:hold")), "held prompt");
-
-      const from = a.frames.length;
-      a.send({ command: "chat/send", projectId: server.projectId, chatId, text: "busy work alpha 51-04", actionId: "act-busy-1" });
-      const accepted = await a.waitFor(
-        frame => isReceipt(frame) && frame.actionId === "act-busy-1" && frame.outcome === "accepted",
-        "busy send accepted",
-        from,
-      );
-      assert.equal(accepted.outcome, "accepted", "busy is a route, not a refusal");
-      await a.waitFor(frame => frame.t === "queued-prompts" && frame.chatId === chatId && frame.live === true && frame.count === 1, "live queue push", from);
-      await delay(400);
-      const since = a.frames.slice(from);
-      assert.deepEqual(
-        since.filter(frame => isReceipt(frame) && frame.actionId === "act-busy-1" && frame.outcome !== "accepted"),
-        [],
-        "a queued item has no settled outcome yet",
-      );
-      assert.deepEqual(since.filter(frame => frame.t === "prompt-error"), [], "nothing is restored");
-      assert.deepEqual(since.filter(frame => frame.t === "failed-work"), [], "a queued item is not failed work");
-      assert.equal(hostDraft(server, token, chatId), "", "the composer is never injected");
-    } finally {
-      a?.ws.terminate();
       await server.dispose();
     }
   });

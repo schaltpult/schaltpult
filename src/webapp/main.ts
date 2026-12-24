@@ -9,15 +9,16 @@ import { relativeTime } from "../util/format.js";
 import { RUNTIME_TAG_HEADER } from "../wire/resetPhrase.js";
 import { createEmitter } from "../util/emitter.js";
 import { createEscapeStack } from "./escapeStack.js";
-import { browserNotifications, createNotificationsFeature } from "./features/notificationsFeature.js";
+import { browserChime, browserNotifications, createNotificationsFeature } from "./features/notificationsFeature.js";
 import { createAppearanceFeature } from "./features/appearanceFeature.js";
 import type { PendingAuthority } from "../client/answerAuthority.js";
-import { createAttentionFeature } from "./features/attentionFeature.js";
+import { createAttentionFeature, PAGE_TITLE } from "./features/attentionFeature.js";
 import { createConfigurationFeature } from "./features/configurationFeature.js";
 import { createDiagnosticsFeature } from "./features/diagnosticsFeature.js";
 import { createLauncherFeature } from "./features/launcherFeature.js";
 import { createLoginFeature } from "./features/loginFeature.js";
 import { createPaletteFeature } from "./features/paletteFeature.js";
+import { createShortcutsFeature } from "./features/shortcutsFeature.js";
 import { createReadAckFeature } from "./features/readAckFeature.js";
 import { createReceiptsFeature } from "../client/receipts.js";
 import { createSearchFeature } from "./features/searchFeature.js";
@@ -37,6 +38,7 @@ import { createEmptySurfaceFeature } from "./features/emptySurfaceFeature.js";
 import { createProjectsFeature } from "./features/projectsFeature.js";
 import { createTabLifecycleFeature } from "../client/tabLifecycle.js";
 import { isImeComposing } from "../webview/ime.js";
+import { pressed } from "../webview/shortcuts.js";
 import type { ChatDisplay } from "../client/ackGate.js";
 import { createHostMessageFeed } from "../client/hostMessages.js";
 import type { ShellFrameHandler } from "../client/frameHandler.js";
@@ -122,6 +124,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     root,
     on: {
       onOpenDrawer: (key: DrawerKey) => openShellDrawer(key),
+      onOpenShortcuts: () => shortcuts.open(),
       onCloseDrawer: (reason) => closeShellDrawer(true, reason),
       onNewConversation: () => launcher.open(),
       // The one message bar: its view, names and shell-owned callbacks.
@@ -368,6 +371,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     nextElsewhere: () => nextElsewhere(),
   });
   attention.mount();
+  scope.onDispose(() => { document.title = PAGE_TITLE; });
 
   const launcher = createLauncherFeature({
     shell,
@@ -541,7 +545,10 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   scope.onDispose(() => reset.dispose());
   reset.showBootNotice();
 
+  const shortcuts = createShortcutsFeature({ signal: scope.signal, escapeStack });
+  scope.onDispose(() => shortcuts.dispose());
   const palette = createPaletteFeature({
+    openShortcuts: () => shortcuts.open(),
     signal: scope.signal,
     otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
     openOther: target => runningGroups.pane.open(target),
@@ -555,6 +562,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     launcherEntries: entries => projects.launcherEntries(entries),
     connectionIsLive: () => connectionFeature.connectionIsUsable(),
     chatIsLive,
+    openSavedPrompts: () => chatView?.openSavedPrompts(),
     requestRootActivation,
     openRecent: projectId => projects.openRecent(projectId),
     openLauncher: sourceChatId => launcher.open(sourceChatId),
@@ -568,12 +576,13 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
 
   document.addEventListener("keydown", event => {
     if (isImeComposing(event)) return;
-    if (event.key !== "Escape") return;
+    if (!pressed("close", event)) return;
     const surface = escapeStack.topmost();
     if (surface === undefined) return;
     event.preventDefault();
     event.stopPropagation();
     if (surface === "palette") palette.close(true);
+    else if (surface === "shortcuts") shortcuts.close();
     else if (surface === "messages") shell.messages.close();
     else if (surface === "drawer") closeShellDrawer(true);
     else if (surface === "launcher") launcher.close(true);
@@ -725,6 +734,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const notifications = createNotificationsFeature({
     storage: browserStorage(),
     api: browserNotifications(),
+    chime: browserChime(),
     inFront: () => document.visibilityState === "visible" && document.hasFocus(),
     openChat: (projectId, chatId) => (page?.openChat ?? openChat)(projectId, chatId),
   });
@@ -844,6 +854,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     setChatView: next => { chatView = next; },
     revisions,
     setDisplay,
+    openLauncher: sourceChatId => launcher.open(sourceChatId),
     postToHost,
     localStatus,
     decorateHostFrame: displayModes.stamp,

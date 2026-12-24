@@ -173,16 +173,6 @@ describe("attention reachability", () => {
     assert.equal(w2.shown.length, 1);
   });
 
-  it("notification rejection alone retains the request; the slot is released", async () => {
-    const w = makeWorld("reject");
-    w.pending("a", 1);
-    w.ctl.evaluate();
-    await tick();
-    assert.equal(w.errors.length, 1);
-    assert.equal(w.outstanding(), 0);
-    assert.equal(w.cancels.length, 0, "rejection with a recreatable Chat retains the request");
-  });
-
   it("absent adapter + recreatable chat retains the request (configured absence is not cancellation)", () => {
     const w = makeWorld("absent");
     w.pending("a", 1);

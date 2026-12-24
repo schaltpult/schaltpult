@@ -6,7 +6,7 @@
 // across the pending card and both settled branches.
 
 import type { AutoApprovalSource } from "../subagents/interactions.js";
-import { AUTO_APPROVAL_COPY } from "../presentation/interactionReceipts.js";
+import { autoApprovalText } from "../presentation/interactionReceipts.js";
 import { icon } from "./icons.js";
 import { kindIconName } from "./toolRow.js";
 import { h } from "./dom.js";
@@ -21,6 +21,7 @@ export type PermissionCardData = {
   options: readonly { optionId: string; name: string; kind: string }[];
   autoPicked?: boolean;
   autoApprovalSource?: AutoApprovalSource;
+  autoApprovalRule?: string;
   outcome?: string;
 };
 
@@ -123,10 +124,8 @@ export function appendAutoApproval(card: HTMLElement, c: PermissionCardData): vo
   }
   // Provenance is an audit claim — require the auto-pick itself, not
   // just a projected source, and render nothing for an unknown source value.
-  if (c.autoPicked && c.autoApprovalSource !== undefined && c.outcome !== "cancelled") {
-    const copy = Object.prototype.hasOwnProperty.call(AUTO_APPROVAL_COPY, c.autoApprovalSource)
-      ? AUTO_APPROVAL_COPY[c.autoApprovalSource]
-      : "";
+  if (c.autoPicked && c.outcome !== "cancelled") {
+    const copy = autoApprovalText(c);
     if (copy !== "") {
       const source = h("div", "auto-approval-source");
       source.textContent = copy;

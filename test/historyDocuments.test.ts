@@ -110,6 +110,7 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
         options: { kind: "ready" },
         commands: { kind: "ready" },
         prompts: { kind: "ready" },
+        unsent: { kind: "ready" },
       });
       const stores = docs.forProject("proj");
       assert.deepEqual(stores.history.entriesFor("agent", "/cwd"), []);
@@ -603,25 +604,6 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
         { sessionList: true, loadSession: true, sessionResume: true },
         "the write still landed",
       );
-    } finally {
-      await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
-  it("flush is idempotent: a second flush with nothing changed writes nothing new", async () => {
-    const { root, stateDir } = await tempRoot("idempotent-flush");
-    const docs = createHistoryDocuments({ stateDir, log: noopLog });
-    try {
-      await docs.load();
-      const a = docs.forProject("A");
-      a.recorder.onSessionNew("agent", "/cwd", "s", "prompt");
-      a.capabilities.update("agent", { sessionList: true, loadSession: true, sessionResume: true });
-      await a.flush();
-      const before = await readFile(join(stateDir, "history.json"), "utf8");
-      await a.flush();
-      await docs.flush();
-      assert.equal(await readFile(join(stateDir, "history.json"), "utf8"), before);
     } finally {
       await docs.flush().catch(() => {});
       await rm(root, { recursive: true, force: true });

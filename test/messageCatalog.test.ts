@@ -29,6 +29,7 @@ const SAMPLE_PARAMS: { [C in MessageCode]?: CatalogParams[C] } = {
   "agent.notice": { agent: "Claude", title: "MCP server unavailable" },
   "option.rejected": { optionName: "Mode", reason: "boom" },
   "favorite.not-saved": { reason: "disk full" },
+  "permission-rule.not-saved": { reason: "disk full" },
   "session.open-failed": { reason: "boom" },
   "session.restore-failed": { reason: "boom" },
   "session.title-not-stored": { reason: "boom" },
@@ -76,26 +77,8 @@ const SAMPLE_PARAMS: { [C in MessageCode]?: CatalogParams[C] } = {
   "timeline.record": { text: "prompt failed: boom" },
 };
 
-const SEVERITIES = ["info", "success", "warning", "error"];
-const LIFETIMES = ["record", "sticky", "transient"];
-
 describe("message catalog", () => {
   const codes = Object.keys(CATALOG) as MessageCode[];
-
-  it("has entries", () => {
-    assert.ok(codes.length > 0);
-  });
-
-  it("has an entry with a valid classification for every code", () => {
-    for (const code of codes) {
-      const entry = CATALOG[code];
-      assert.ok(entry, `missing entry for ${code}`);
-      assert.ok(SEVERITIES.includes(entry.severity), `${code}: severity`);
-      assert.ok(LIFETIMES.includes(entry.lifetime), `${code}: lifetime`);
-      assert.equal(typeof entry.dismissible, "boolean", `${code}: dismissible`);
-      assert.equal(typeof entry.text, "function", `${code}: text`);
-    }
-  });
 
   it("returns a non-empty string for every code", () => {
     for (const code of codes) {

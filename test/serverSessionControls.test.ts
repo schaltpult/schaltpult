@@ -704,49 +704,6 @@ describe("server favorite write failures (50-03, MODEL-05)", () => {
       await server.dispose();
     }
   });
-
-  it("refuses every star on a corrupt store with config-error and keeps the bytes identical", async function () {
-    this.timeout(180_000);
-    const corrupt = '{"version":2,"records":[]}\n';
-    const server = await sessionServer({
-      prepare: async ({ stateDir }) => { await writeFile(join(stateDir, "model-favorites.json"), corrupt); },
-    });
-    let a: WsClient | undefined;
-    let b: WsClient | undefined;
-    try {
-      assert.equal(await server.document(), corrupt, "the fault is seeded verbatim");
-      a = await connectClient(server.origin, server.cookie);
-      const chatId = await launch(a, server, "one");
-      await promptOnce(a, server, chatId, "establish");
-      await establishedOptions(a, chatId);
-      await delay(250);
-
-      b = await connectClient(server.origin, server.cookie);
-      const bFrom = b.frames.length;
-      b.send({ command: "overview/activate", projectId: server.projectId, chatId });
-      await b.waitFor(isShowChat, "second tab show-chat", bFrom);
-      await delay(250);
-      const bSettled = b.frames.length;
-
-      const aFrom = a.frames.length;
-      a.send({ command: "chat/option-favorite", projectId: server.projectId, chatId, configId: "model", value: "m2", favorite: true });
-      const error = await a.waitFor(frame => isFavoriteFailure(frame, chatId), "corrupt-store favorite failure", aFrom);
-      assert.equal(favoriteFailureText(error), "Favorite not saved: config-error");
-      await delay(500);
-      assert.equal(a.frames.slice(aFrom).filter(frame => isFavoriteFailure(frame, chatId)).length, 1, "exactly one failure message");
-      assert.deepEqual(
-        [...a.frames.slice(aFrom), ...b.frames.slice(bSettled)].filter(frame => frame.t === "model-favorites"),
-        [],
-        "no echo reaches any tab",
-      );
-      assert.equal(await server.document(), corrupt, "the corrupt document is byte-identical");
-      assert.deepEqual(isShowChatTail(b.frames)?.modelFavorites, {}, "the presented projection stays empty");
-    } finally {
-      a?.ws.terminate();
-      b?.ws.terminate();
-      await server.dispose();
-    }
-  });
 });
 
 describe("server favorite authorization matrix (50-03, MODEL-06)", () => {

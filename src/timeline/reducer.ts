@@ -1203,6 +1203,17 @@ export function createTimelineReducer(
       }
       return { kind: "patch", id: item.id, patch: { ...item } };
     },
+    setTurnTime(ms) {
+      flushPresentation();
+      const last = items[items.length - 1];
+      if (last === undefined) return null;
+      last.turnMs = ms;
+      return { kind: "patch", id: last.id, patch: { ...last } };
+    },
+    markJoined(rowId) {
+      const item = items.find((candidate) => candidate.id === rowId);
+      if (item?.type === "user") item.joined = true;
+    },
     rewindTo(index) {
       // The agent's keyed plan is session state, not history: it stays until the agent changes it.
       const removed = items.slice(index).filter((item) => item.type !== "plan" || item.planId === undefined);

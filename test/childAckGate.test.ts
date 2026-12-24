@@ -7,7 +7,7 @@
 // root and any child render the gate was not observed on are inert, and each
 // (chat, child) pair keeps its own posted floor.
 import assert from "node:assert/strict";
-import { createAckGate, eligible, type Ack, type AckGate, type AckInputs } from "../src/client/ackGate.js";
+import { createAckGate, type Ack, type AckGate, type AckInputs } from "../src/client/ackGate.js";
 
 const base: AckInputs = {
   documentVisible: true,
@@ -31,15 +31,6 @@ function createGate(): { gate: AckGate; acks: Ack[] } {
 }
 
 describe("56-12 child ack gate — the pair identity and per-child floors", () => {
-
-  it("keeps the shipped eligibility predicate unchanged for a child observation", () => {
-    assert.equal(eligible(observed("c1")), true);
-    assert.equal(eligible(observed("c1", { documentVisible: false })), false);
-    assert.equal(eligible(observed("c1", { drawerOpen: true })), false);
-    assert.equal(eligible(observed("c1", { scrimOpen: true })), false);
-    assert.equal(eligible(observed("c1", { visibleRatio: 0.49 })), false);
-    assert.equal(eligible(observed("c1", { connection: "reconnecting" })), false);
-  });
 
   it("posts one child-scoped ack on interaction and each higher revision once", () => {
     const { gate, acks } = createGate();

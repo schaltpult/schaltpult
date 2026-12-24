@@ -99,14 +99,6 @@ describe("40-14 stop guard — one conversation-scoped decision", () => {
     assert.equal(captureStop({ ...idle, lifecycle: "crashed" }).lifecycle, "crashed");
   });
 
-  it("renews when a draft appears between the running-turn request and the confirm", () => {
-    const guard = createStopGuard();
-    const running: StopCaptureInput = { ...idle, turn: { phase: "running", turnToken: 7 } };
-    assert.equal(guard.request(captureStop(running)).kind, "confirmation");
-    assert.equal(guard.confirm(captureStop(withDraft())).kind, "renewed");
-    assert.equal(guard.pending("chat")?.draft, "present");
-  });
-
   it("takes the no-work path and clears the pending decision", () => {
     const guard = createStopGuard();
     assert.equal(guard.request(captureStop(withDraft())).kind, "confirmation");

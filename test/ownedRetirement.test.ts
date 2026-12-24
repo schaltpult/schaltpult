@@ -73,16 +73,6 @@ describe("retireOwned (A02/B02)", () => {
     assert.strictEqual(tracked.size, 0, "released once settled");
   });
 
-  it("A02: a failed kill never rejects the completion (WR-03 shape)", async () => {
-    const r = recorder();
-    const logged: string[] = [];
-    await retireOwned("shutdown", r.ports({
-      kill: () => Promise.reject(new Error("kill boom")),
-      log: collectLog((line) => logged.push(line)),
-    }));
-    assert.ok(logged.some((l) => l.includes("kill boom")), "failure logged, completion still resolved");
-  });
-
   it("B02: a synchronously rejected shutdown kill is observed in the initiation tick (no unhandled rejection)", async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);

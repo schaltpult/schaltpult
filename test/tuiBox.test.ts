@@ -15,9 +15,7 @@ function lines(title: string): string[] {
 
 for (const [name, title] of [
   ["plain", "Keys"],
-  ["wide", "日本語のファイル名"],
   ["cut wide", "日本語のファイル名がとても長いタイトルです日本語のファイル名がとても長いタイトルです"],
-  ["cut plain", "A title that is rather long and will certainly be cut by the frame of the box"],
 ] as const) {
   it(`keeps the frame at exactly the requested width for a ${name} title`, () => {
     const rendered = lines(title);

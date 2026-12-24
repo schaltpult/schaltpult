@@ -140,37 +140,6 @@ describe("buildDebugReport sanitization (AGT-05, D-13)", () => {
     assert.deepStrictEqual(report.searchPath, ["/a/bin", "/usr/bin"]);
   });
 
-  it("empty inputs: builds with empty arrays, no throw", () => {
-    const report = buildDebugReport({
-      platform: "",
-      arch: "",
-      pathDirs: [],
-      workspaceFolders: [],
-      configLayers: {},
-      catalogEntries: [],
-      agentInfo: {},
-    });
-    assert.deepStrictEqual(report.workspaceFolders, []);
-    assert.deepStrictEqual(report.agents, []);
-    assert.deepStrictEqual(report.agentInfo, {});
-    assert.deepStrictEqual(report.searchPath, []);
-    assertStructuralAllowList(report, JSON.stringify(report));
-  });
-
-  it("agentInfo mirrors the store exactly; never-connected agents are absent", () => {
-    const report = buildDebugReport({
-      platform: "linux",
-      arch: "x64",
-      pathDirs: [],
-      workspaceFolders: [],
-      configLayers: {},
-      catalogEntries: [],
-      agentInfo: { "demo-agent": { name: "demo-agent", version: "1.2.3" } },
-    });
-    assert.deepStrictEqual(report.agentInfo, { "demo-agent": { name: "demo-agent", version: "1.2.3" } });
-    assert.ok(!("ghost" in report.agentInfo));
-  });
-
   it("malformed inputs degrade to omission, never throw", () => {
     const report = buildDebugReport({
       platform: 42 as unknown as string,

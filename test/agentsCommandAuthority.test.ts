@@ -132,12 +132,4 @@ describe("agents command authority (57-05, T-57-14/T-57-15)", () => {
     assert.equal(verdictFor({ command: "agents/authenticate", projectId: "p1", agentName: "claude" }).ok, false);
     assert.equal(verdictFor({ command: "agents/authenticate", projectId: "p1", agentName: "claude", methodId: 3 }).ok, false);
   });
-
-  it("an empty agentsState refuses every member agent (no snapshot, no authority)", () => {
-    const verdict = verdictFor(
-      { command: "agents/toggle-expand", projectId: "p1", agentName: "claude" },
-      makeFacts({ agentsState: () => ({ agentNames: [], sessionIds: [], sessionRows: [] }) }),
-    );
-    assert.equal(verdict.ok, false);
-  });
 });

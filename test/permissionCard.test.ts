@@ -14,6 +14,7 @@ type PendingCard = {
   rawInput: string;
   locations: { path: string; line?: number }[];
   options: Option[];
+  rule?: { optionId: string; title: string; lines: string[] };
 };
 type SettledCard = {
   interactionId: string;
@@ -82,6 +83,24 @@ describe("permission card", () => {
     );
   });
 
+  it("offers an always-allow rule after every answer and sends it only after the confirmation", () => {
+    const r = renderer();
+    const rule = { optionId: "allow", title: "This exact command", lines: ["Command: <b>rm</b>", "Runs in: /ws"] };
+    pushInteractions(r, { interactions: [{ ...CARD, rule }] });
+    const card = permissionCardEl(r.root)!;
+    const button = (role: string): Element | undefined => card.find(el => el.dataset.role === role);
+    assert.deepEqual(card.querySelectorAll(".opt").map(b => b.textContent), ["Reject", "Allow once", "Always allow", "Always allow…"]);
+    button("rule-offer")!.click();
+    assert.equal(r.sent.filter(post => post.command === "chat/permission-answer").length, 0);
+    assert.ok(textOf(button("rule-confirm")!).includes("Command: <b>rm</b>"));
+    assert.equal(card.querySelectorAll("b").length, 0);
+    button("rule-save")!.click();
+    button("rule-save")?.click();
+    const sent = r.sent.filter(post => post.command === "chat/permission-answer");
+    assert.equal(sent.length, 1);
+    assert.deepEqual({ optionId: sent[0]!.optionId, remember: sent[0]!.remember }, { optionId: "allow", remember: true });
+  });
+
   it("renders rawInput markup as text, capped at 240 chars with the details marker", () => {
     const r = renderer();
     pushInteractions(r, {
@@ -125,17 +144,6 @@ describe("permission card", () => {
     );
   });
 
-  it("renders the auto-approve toggle below the buttons with the longer label", () => {
-    const r = renderer();
-    pushInteractions(r, { interactions: [CARD] });
-    const card = permissionCardEl(r.root)!.querySelector(".permission-card")!;
-    const opts = card.querySelector(".opts")!;
-    const label = card.querySelector(".auto-approve")!;
-    assert.ok(label, "the checkbox label exists");
-    assert.equal(textOf(label), "Auto-approve further requests in this chat");
-    assert.ok(card.children.indexOf(opts) < card.children.indexOf(label), "the toggle sits below the option buttons");
-  });
-
   it("click posts chat/permission-answer exactly once and disables every option button", () => {
     const r = renderer();
     pushInteractions(r, { interactions: [CARD] });
@@ -170,20 +178,6 @@ describe("permission card", () => {
       settled: [{ interactionId: "interaction-1", title: "Run tool", options: OPTS, chosenOptionId: "allow", autoPicked: false, outcome: "answered" }],
     });
     assert.ok(textOf(settledCardsEl(r.root)!).includes("Answered"), "frozen state survives re-render");
-  });
-
-  it("auto-approved cards arrive pre-frozen: chosen option marked, siblings disabled, badge (D-07)", () => {
-    const r = renderer();
-    pushInteractions(r, {
-      settled: [{ interactionId: "interaction-1", title: "Run tool", options: OPTS, chosenOptionId: "allow", autoPicked: true, outcome: "answered" }],
-    });
-    const container = settledCardsEl(r.root)!;
-    assert.ok(textOf(container).includes("Auto-approved"), "badge text");
-    assert.equal(container.querySelector(".badge-auto")?.textContent, "Auto-approved");
-    assert.ok(textOf(container).includes("Answered — auto-approved"), "footer distinguishes auto");
-    const buttons = container.querySelectorAll(".opt");
-    assert.ok(buttons.every((b) => b.disabled));
-    assert.equal(buttons[1]!.getAttribute("aria-label"), "Allow once — chosen");
   });
 
   it("settled cards name the projected auto-approval source and never guess (36-03, UXR-02b)", () => {

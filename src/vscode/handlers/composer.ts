@@ -98,6 +98,12 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           );
           ctx.postAttachments(intent.chatId);
         };
+        if (intent.sendAt !== undefined) {
+          sendChat.schedulePrompt(intent.text, attachments, intent.sendAt);
+          consumeAttachments();
+          ctx.postQueuedPrompts(intent.chatId);
+          return;
+        }
         if (route === "queue") {
           sendChat.enqueuePrompt(intent.text, attachments);
           consumeAttachments();
@@ -198,6 +204,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         ctx.display.setDraft(intent.chatId, intent.text); // "" clears the record's draft
         return;
       },
+      "chat/new-chat": () => { void vscode.commands.executeCommand("schaltpult.newConversation"); },
       "chat/save-markdown": async (intent) => {
         const entry = ctx.deps.registry.get(intent.chatId);
         if (entry === undefined) return;

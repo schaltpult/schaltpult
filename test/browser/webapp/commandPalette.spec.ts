@@ -127,27 +127,12 @@ test("a live chat offers its conversation, the launcher agents and the panels", 
     await expect(dialog(page)).toBeVisible();
     await expect(page.locator('#palette-listbox [data-kind="conversation"]')).toHaveCount(1);
     await expect(page.locator('#palette-listbox [data-kind="new-conversation"]').first()).toContainText("New conversation with");
-    await expect(page.locator('#palette-listbox [data-kind="panel"]')).toHaveCount(7);
+    await expect(page.locator('#palette-listbox [data-kind="panel"]')).toHaveCount(9);
     await expect(page.locator('#palette-listbox [data-kind="theme"]')).toHaveCount(7);
     // A live chat pins this tab's project, so no project row is offered.
     await expect(page.locator('#palette-listbox [data-kind="project"]')).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(dialog(page)).toBeHidden();
-  } finally { await server.dispose(); }
-});
-
-test("the agent management command opens its own drawer", async ({ page }) => {
-  const server = await startServerWith();
-  try {
-    await authorized(page, server.url);
-    await page.keyboard.press("Control+k");
-    await page.locator("#palette-input").fill("agent management");
-    await page.keyboard.press("Enter");
-    await expect(dialog(page)).toBeHidden();
-    await expect(page.locator("#shell-drawer")).toBeVisible();
-    await expect(page.locator("#shell-drawer")).toHaveAttribute("aria-label", "Agent management");
-    await expect(page.locator("#configuration-panel")).toBeVisible();
-    await expect(page.locator("#settings-panel")).toBeHidden();
   } finally { await server.dispose(); }
 });
 

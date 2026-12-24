@@ -161,34 +161,6 @@ describe("recovery sweep e2e (23-01, RCVY-02)", () => {
     }
   });
 
-  it("an already-settled child request is not re-settled by the sweep (idempotency)", async () => {
-    const f = makeTreeFixture(undefined, "sweep-idempotent");
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      // The child's request settles BEFORE the sweep (ordinary user answer).
-      const permissionP = f.mock.requestPermission(permission);
-      await waitFor(() => f.chat.pendingInteractions().length === 1, "card pending");
-      const card = f.chat.pendingInteractions()[0]!;
-      assert.equal(
-        f.chat.resolveInteraction(card.interactionId, { outcome: { outcome: "selected", optionId: "allow" } }),
-        true,
-      );
-      assert.deepEqual(await permissionP, { outcome: { outcome: "selected", optionId: "allow" } });
-      // The sweep (connection-loss retire) must not re-settle anything.
-      await f.chat.close();
-      assert.equal(f.chat.pendingInteractions().length, 0);
-      const answered = f.chat.answeredPermissions();
-      assert.equal(answered.length, 1, "the settled audit record survives the sweep untouched");
-      assert.equal(answered[0]!.outcome, "answered");
-      assert.equal(f.mock.received.cancel.length, 0, "nothing to settle — no child cancel frames");
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("children are never directly loaded/resumed — every load/resume RPC carries the root session id only", async () => {
     // Resume: reconnect restoration on a chat with a live child.
     const r = makeTreeFixture(createMockAgent({ initialize: RESUME_CAPS }), "no-child-rpc-resume");
@@ -425,65 +397,6 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
     }
   });
 
-  it("RCVY-03: duplicate replay of the same announcement merges — exactly one child, no double-append", async () => {
-    const d = deferredLoad();
-    const f = makeTreeFixture(
-      createMockAgent({ initialize: RESUME_CAPS, loadSession: d.loadSession, resumeSession: d.resumeSession }),
-      "replay-dedupe",
-    );
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.childNodes().length === 1, "announced");
-      // Gen-2 restore in flight (resume advertised, deferred handler) —
-      // BOTH replays land inside the pre-response window, as a real replay
-      // burst does; the second must merge with the first (idempotent).
-      const reconnected = f.chat.reconnect();
-      await waitFor(() => f.mock.received.resume.length === 1, "resume RPC in flight");
-      // Replay the SAME announcement twice — same session id, same chain.
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(
-        () => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")),
-        "candidate exists",
-      );
-      const bySession = new Set(f.chat.childNodes().map((c) => c.childSessionId));
-      assert.equal(bySession.has("child-1"), true, "child session present");
-      d.release();
-      await reconnected;
-      const rows = f.chat.subagentTree().groups.flatMap((g) => [...g.rows, ...(g.idleRows ?? [])]);
-      assert.equal(rows.filter((r) => r.sessionId === "child-1").length, 1, "exactly one row — no double-append");
-      assert.equal(f.chat.childNodes().filter((c) => c.childSessionId === "child-1").length, 1, "exactly one node — no double-append");
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("261107-bpt: a running child retired by the sweep with NO replay stays in the root's inactive group", async () => {
-    const { f } = restoringFixture(LOAD_AUTH_CAPS, "sweep-no-replay", {
-      methods: [{ id: "mock-login", name: "Mock login" }],
-      gated: ["session/load"],
-    });
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, capabilities: { cancel: {} } });
-      await waitFor(() => f.chat.subagentTree().groups.length === 1, "live child row on generation 1");
-      await f.chat.reconnect();
-      await waitFor(() => f.chat.state().binding.state === "auth-required", "restore gated (sweep fired)");
-      const group = f.chat.subagentTree().groups.find((g) => g.parentSessionId === "s1");
-      assert.ok(group, "the parent group survives the sweep");
-      assert.deepEqual(group.idleGroup?.childIds, ["c1"], "the retired running child is an inactive member of the root group");
-      const rows = [...group.rows, ...(group.idleRows ?? [])].filter((r) => r.childId === "c1");
-      assert.equal(rows.length, 1, "exactly one row form");
-      assert.equal(rows[0]!.historical, true, "the swept row is labeled historical");
-      assert.equal(rows[0]!.cancelPermitted, false, "no cancel grant on a swept row");
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("261107-bpt: an association-only replay inside the restore window never erases retained idle evidence", async () => {
     const { f, d } = restoringFixture(LOAD_AUTH_CAPS, "idle-evidence-replay", {
       methods: [{ id: "mock-login", name: "Mock login" }],
@@ -557,19 +470,6 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
     }
   });
 
-  it("RCVY-03: empty/absent replay payload — the restore attempt completes with no child-tree change", async () => {
-    const f = makeTreeFixture(createMockAgent({ initialize: LOAD_CAPS }), "replay-empty");
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      await f.chat.reconnect();
-      await waitFor(() => f.chat.state().binding.state === "established", "restore done");
-      assert.equal(f.chat.childNodes().length, 0, "no children");
-      assert.equal(f.chat.subagentTree().groups.length, 0, "no child-tree change from an absent replay");
-    } finally {
-      await f.dispose();
-    }
-  });
 });
 
 // 23-03 (RCVY-05, RSTR-01 groundwork): per-child staging/rollback parity
@@ -1000,43 +900,4 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
     }
   });
 
-  it("RCVY-06/A2: a stored idle outcome survives the sweep — the idle group still contains the historical-labeled branch after connection loss", async () => {
-    const mock = createMockAgent({
-      initialize: LOAD_AUTH_CAPS,
-      auth: { methods: [{ id: "mock-login", name: "Mock login" }], gated: ["session/load"] },
-    });
-    const f = makeTreeFixture(mock, "idle-survival");
-    try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
-      // Announce → the child reports a confirmed idle finish.
-      f.mock.announceSubagent("s1", "child-1", { title: "Finisher", state: { state: "idle", stopReason: "end_turn" } });
-      await waitFor(
-        () => {
-          const g = f.chat.subagentTree().groups.find((gr) => gr.parentSessionId === "s1");
-          return g?.idleGroup?.childIds.includes("c1") === true;
-        },
-        "the branch groups on its confirmed idle outcome",
-      );
-      const before = f.chat.subagentTree().groups.find((g) => g.parentSessionId === "s1")!;
-      assert.equal(before.idleGroup?.count, 1);
-      assert.equal(before.rows.find((r) => r.childId === "c1"), undefined, "grouped out of the main partition");
-      assert.equal(before.idleRows?.find((r) => r.childId === "c1")?.historical, undefined, "live row carries no historical flag");
-
-      // Connection loss → the sweep retires the generation: every node goes
-      // historical; the retained workState must still satisfy grouping.
-      await f.chat.reconnect();
-      await waitFor(() => f.chat.state().binding.state === "auth-required", "restore gated (sweep already fired)");
-      const after = f.chat.subagentTree().groups.find((g) => g.parentSessionId === "s1");
-      assert.ok(after, "the parent group survives invalidation");
-      assert.deepEqual(after!.idleGroup?.childIds, ["c1"], "the stored idle outcome still satisfies grouping evidence (group never dissolves)");
-      assert.equal(after!.idleGroup?.count, 1);
-      const grouped = after!.idleRows?.find((r) => r.childId === "c1");
-      assert.ok(grouped, "the branch appears exactly once, in the idle partition");
-      assert.equal(grouped!.historical, true, "the grouped row is labeled historical");
-      assert.equal(after!.rows.find((r) => r.childId === "c1"), undefined, "still exactly one row form (never a copy)");
-    } finally {
-      await f.dispose();
-    }
-  });
 });

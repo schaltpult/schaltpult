@@ -9,6 +9,8 @@ import type { ChatRegistry } from "../chat/chatRegistry.js";
 import type { AuthController } from "../connection/authController.js";
 import type { ConsentStore } from "../discovery/consent.js";
 import type { HistoryRecorder } from "../chat/historyStore.js";
+import type { SavedPrompts } from "../chat/savedPrompts.js";
+import type { PermissionRuleDraft } from "../chat/permissionRules.js";
 import type { ModelFavoriteSetResult } from "../chat/modelFavorites.js";
 import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
 import type { Telemetry } from "../util/telemetry.js";
@@ -109,6 +111,10 @@ export type PanelDeps = {
   /** Per-agent commands-cache read — seeds '/' completion
    * in provisional chats before the first live advertisement. */
   cachedCommands?(agentName: string): SlashCommandView[] | undefined;
+  /** The prompts kept under a name, for all workspaces. */
+  savedPrompts?: SavedPrompts;
+  /** Save the "always allow" rule the user confirmed on a permission card. */
+  savePermissionRule?(draft: PermissionRuleDraft): Promise<{ problem?: string }>;
   /** Agent-scoped model favorites store (host-authoritative; the host
    * resolves agentName from the registry, never the payload). */
   modelFavorites?: {
@@ -221,6 +227,7 @@ export type PanelHandle = {
     /** §10.2 rename — the same shared title write as chat/rename. */
     rename(chatId: string, title: string): void;
     pin(chatId: string, pinned: boolean): void;
+    markUnread(chatId: string): void;
     /** §10.3 cancel the NAMED chat's turn without selecting it. */
     cancelTurn(chatId: string): void;
     /** Arm the shared Restart confirmation for the NAMED chat
@@ -240,6 +247,10 @@ export type PanelHandle = {
   isDisplayed(chatId: string): boolean;
   /** Replace the text in a chat's message box; false when the chat is closed. */
   setMessage(chatId: string, text: string): boolean;
+  /** The directory of the displayed chat. */
+  chatDirectory(): string | undefined;
+  /** Add a text to the end of the displayed chat's message; false when that chat or the room for it is gone, which the user hears. */
+  addToMessage(part: string): boolean;
   /** The Agents tree's "Grant access…" leaf — route to the
    * existing inline consent card for that agent (full local-code warning).
    * Declining cancels only the tree lookup; granting flows through the

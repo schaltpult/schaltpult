@@ -168,6 +168,8 @@ function mount(options: { viewportReports: boolean }) {
       createElementNS: (_ns: string, tag: string) => { const el = new Element(tag); el.ownerDocument = doc; return el; },
       get activeElement() { return doc.activeElement; },
       body: { classList: { contains: () => false } },
+      addEventListener() {},
+      removeEventListener() {},
     },
     window: { matchMedia: () => ({ matches: false }) },
     setTimeout: (fn: () => void, ms: number) => { const handle = setTimeout(fn, ms); timers.add(handle); return handle; },

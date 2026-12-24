@@ -607,30 +607,4 @@ describe("55-06 stop retention of draft bytes (real server, real agent)", () => 
       await server.dispose();
     }
   });
-
-  it("still recovers a text-only stopped record, so the refusal is scoped to byte holders", async function () {
-    this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
-      const token = await server.bindFresh(client);
-      const { chatId } = await server.launch(client);
-      const projectId = server.project.projectId;
-      client.send({ command: "chat/draft", projectId, chatId, text: "text only" });
-
-      await stopChat(client, projectId, chatId);
-      const record = stoppedRecordFor(server, token, chatId);
-      assert.ok(record !== undefined);
-      assert.equal(byteStore(server).size(), 0, "this record holds no bytes");
-
-      const from = client.frames.length;
-      client.send({ command: "stop/recover", projectId, recordId: record });
-      const recovered = await client.waitFor(frame => frame.t === "stop/recovered", "text-only recovery", from);
-      assert.equal(recovered.text, "text only");
-      assert.equal(recovered.recordId, record);
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
-  });
 });

@@ -13,6 +13,7 @@ const CATALOG = {
   busySendMode: { allowedScopes: ["global", "project"] },
   inactivityWarningSeconds: { allowedScopes: ["global", "project"] },
   promptHistory: { allowedScopes: ["global", "project"] },
+  keepUnsent: { allowedScopes: ["global", "project"] },
   logLevel: { allowedScopes: ["global"] },
 } as const satisfies Record<string, SettingsKeyMetadata>;
 

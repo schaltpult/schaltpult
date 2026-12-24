@@ -7,6 +7,9 @@ import type { ShellController } from "../shell.js";
 import type { ShellNavigation } from "../../client/navigation.js";
 import { noteAnswerAuthority, pendingAnswerCount, type PendingAuthority } from "../../client/answerAuthority.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
+/** The title of the page the server sends. */
+export const PAGE_TITLE = "Schaltpult";
+
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `pendingAuthority` is the one shell-owned map: the interactions
  * frame writes it; main reads one chat's record through `authorityFor`. */
@@ -70,6 +73,9 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
     const { own, elsewhere } = ctx.waiting?.() ?? { own: 0, elsewhere: 0 };
     const count = Math.max(pendingAnswerCount(ctx.pendingAuthority), own) + elsewhere;
     const pending = count > 0;
+    // All a tab in the background shows is its title.
+    const title = pending ? `(${count}) ${PAGE_TITLE}` : PAGE_TITLE;
+    if (document.title !== title) document.title = title;
     attention.dataset.state = pending ? "pending" : "none";
     attention.textContent = "";
     attention.appendChild(icon(pending ? "bell-dot" : "bell", 16));

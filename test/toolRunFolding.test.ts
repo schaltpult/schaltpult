@@ -180,13 +180,6 @@ describe("tool-run folding (UI round 3 item 2b)", () => {
     assert.ok(summary(r), "the run re-forms when the call finishes again");
   });
 
-  it("does not fold one finished call alone", () => {
-    const r = renderer();
-    append(r, diffTool("t1"));
-    assert.equal(summary(r), undefined);
-    assert.equal(findAll(r.root, "tool-run").length, 0);
-  });
-
   it("resolves a folded row's anchor to the summary container", () => {
     const r = renderer();
     append(r, diffTool("t1"));

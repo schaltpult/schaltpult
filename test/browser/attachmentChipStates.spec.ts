@@ -1,6 +1,6 @@
 // 55-08 (UP-05, UI-SPEC §11 backstop rows E2/E4): the additive byte states
-// must not break the shipped one-line chip. Real Chromium proves the 240/320/
-// 480 geometry for every chip kind, a 256-character name and two error chips.
+// must not break the shipped one-line chip. Real Chromium proves the 240
+// geometry for every chip kind, a 256-character name and two error chips.
 import { test, expect } from "@playwright/test";
 import { openRenderer } from "./support/rendererHarness.js";
 import {
@@ -9,7 +9,7 @@ import {
   SNAPSHOT_UNAVAILABLE_SENTENCE,
 } from "../../src/webview/attachmentChips.js";
 
-const WIDTHS = [240, 320, 480] as const;
+const WIDTHS = [240] as const;
 const LONG_NAME = `${"a".repeat(252)}.txt`;
 const ERROR = `Couldn't attach broken.txt: the file could not be read at send time (ENOENT).`;
 

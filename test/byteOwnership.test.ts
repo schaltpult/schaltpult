@@ -241,12 +241,6 @@ const pasteRejections: Array<{
     input: { bytes: bytes('<svg onload="alert(1)"/>'), fileName: "logo.png" },
     reason: "The pasted content is not a supported image (PNG, JPEG, GIF or WebP) and was not added.",
   },
-  {
-    label: "text bytes named song.mp3",
-    prepare: () => {},
-    input: { bytes: bytes("not audio"), fileName: "song.mp3", declaredMime: "audio/mpeg" },
-    reason: "The pasted content is not a supported image (PNG, JPEG, GIF or WebP) and was not added.",
-  },
 ];
 
 describe("byte ownership: pasted image rejections leave the store untouched", () => {

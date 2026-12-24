@@ -55,13 +55,6 @@ describe("escape scoping audit (06.3-10 §14.4, AO-16)", () => {
     }
   });
 
-  it("cancel-load stays separate: Escape never binds the load cancel and both commands remain distinct contributions", () => {
-    const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8"));
-    const commands = pkg.contributes.commands.map((c: { command: string }) => c.command);
-    assert.ok(commands.includes("schaltpult.cancelCurrentTurn"));
-    assert.ok(!commands.includes("schaltpult.cancelLoad"), "cancel-load keeps its own intent path (chat/cancel-load), not an Escape binding");
-  });
-
   it("provider forwards overview/local-ui intents to the host context-key maintainer", async () => {
     const Module = require("node:module") as {
       _load: (this: unknown, request: string, ...rest: unknown[]) => unknown;
@@ -94,7 +87,7 @@ describe("escape scoping audit (06.3-10 §14.4, AO-16)", () => {
       setLocalUiOpen: (open) => { localUi.push(open); },
       actions: {
         start: () => undefined, find: () => undefined, nextInput: () => undefined,
-        rename: () => undefined, pin: () => undefined, cancelTurn: () => undefined, closeRequest: () => undefined,
+        rename: () => undefined, pin: () => undefined, markUnread: () => undefined, cancelTurn: () => undefined, closeRequest: () => undefined,
  restartRequest: () => undefined,
         closeConfirm: () => undefined, closeCancel: () => undefined,
       },

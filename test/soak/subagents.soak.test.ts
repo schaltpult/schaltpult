@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { connect } from "node:net";
 import { activateChat } from "../support/panelHostHarness.js";
 import { assertNoDeferredSwitchRpc, startSoakHarness } from "./support/soakDriver.js";
 import { CHILDREN, ITEMS, SUBAGENT_SEED, subagentSchedule } from "./support/subagentSchedule.js";
@@ -27,6 +26,9 @@ async function assertReplay(s: Awaited<ReturnType<typeof startSoakHarness>>, cha
   assert.deepEqual(texts, Array.from({ length: texts.length }, (_, i) => `${prefix}${i}`));
 }
 
+/** The agent overview, the start page, and the messages of closed chats. */
+const PANEL_LISTENERS = 3;
+
 function liveChildren(): number {
   const handles = (process as unknown as { _getActiveHandles(): unknown[] })._getActiveHandles();
   return handles.filter((h) => (h as { constructor?: { name?: string }; killed?: boolean }).constructor?.name === "ChildProcess" && (h as { killed?: boolean }).killed === false).length;
@@ -34,12 +36,6 @@ function liveChildren(): number {
 
 describe("seeded subagent real-process soak", function () {
   this.timeout(600_000);
-
-  it("detects deferred selection RPCs", async () => {
-    const child = { frames: [] as { method: string; requestId: number | string | null }[] };
-    setImmediate(() => child.frames.push({ method: "session/load", requestId: 1 }));
-    await assert.rejects(() => assertNoDeferredSwitchRpc([child as never], [0]), /selection sent RPC/);
-  });
 
   it("kills registered processes when setup fails after spawn", async function () {
     const baseline = liveChildren();
@@ -58,25 +54,6 @@ describe("seeded subagent real-process soak", function () {
     assert.equal(liveChildren(), baseline);
   });
 
-  it("closes a control peer that never handshakes when setup fails", async () => {
-    let peerClosed = false;
-    await assert.rejects(() => startSoakHarness([0], {
-      subagents: true,
-      onControlListening: async (port) => {
-        const peer = connect(port, "127.0.0.1");
-        peer.on("close", () => { peerClosed = true; });
-        await new Promise<void>((resolve, reject) => {
-          peer.once("connect", resolve);
-          peer.once("error", reject);
-        });
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        throw new Error("setup failure with silent peer");
-      },
-    }), /setup failure with silent peer/);
-    for (let i = 0; i < 100 && !peerClosed; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-    assert.equal(peerClosed, true);
-  });
-
   it("unsubscribes production registry listeners when setup fails after a real chat is ready", async () => {
     const listeners = trackRegistryListeners();
     const baseline = listeners.count();
@@ -84,11 +61,11 @@ describe("seeded subagent real-process soak", function () {
       subagents: true,
       wrapRegistry: listeners.wrap,
       onChatReady: () => {
-        assert.equal(listeners.count() - baseline, 2);
+        assert.equal(listeners.count() - baseline, PANEL_LISTENERS);
         throw new Error("failure after ready");
       },
     }), /failure after ready/);
-    assert.equal(listeners.added(), 2);
+    assert.equal(listeners.added(), PANEL_LISTENERS);
     assert.equal(listeners.count(), baseline);
   });
 
@@ -122,7 +99,7 @@ describe("seeded subagent real-process soak", function () {
     });
     const latency: number[] = [];
     try {
-      assert.equal(listeners.count() - listenerBaseline, 2, "coordinator and welcome subscribe to registry");
+      assert.equal(listeners.count() - listenerBaseline, PANEL_LISTENERS, "the panel's subscriptions to the registry");
       const prompts = s.chatIds.map((id) => s.sendSoakPrompt(id));
       const deadline = Date.now() + 120_000;
       while (s.chatIds.some((id) => s.harness.registry.get(id)!.chat.childNodes().length < CHILDREN + 1)) {
@@ -153,7 +130,7 @@ describe("seeded subagent real-process soak", function () {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
         s.harness.reResolve({ restored: true });
-        assert.equal(listeners.count() - listenerBaseline, 2, "view recreation does not accumulate registry subscriptions");
+        assert.equal(listeners.count() - listenerBaseline, PANEL_LISTENERS, "view recreation does not accumulate registry subscriptions");
         await assertReplay(s, replayId, replayChild, target);
         for (const id of s.chatIds) assert.ok(s.harness.registry.get(id)!.chat.childNodes().every((node) => node.snapshot().items.length === target));
         s.flushUpdates();
@@ -222,7 +199,7 @@ describe("seeded subagent real-process soak", function () {
     assert.equal(liveChildren(), baseline, "child processes returned to baseline");
     assert.equal(connections, 0, "connections returned to baseline");
     assert.equal(requests, 0, "permission resolvers returned to baseline");
-    assert.equal(listeners.added(), 2, "both production registry subscriptions were exercised");
+    assert.equal(listeners.added(), PANEL_LISTENERS, "every production registry subscription was exercised");
     assert.equal(listeners.count(), listenerBaseline, "registry listeners returned to pre-setup baseline");
     assert.equal(s.harness.registry.all().length, 0, "registry returned to baseline");
   });

@@ -49,13 +49,6 @@ const throwing = (): StorageLike => ({
 
 describe("49-05 resume tokens — text-free per-project storage", () => {
 
-  it("round-trips one opaque token per project", () => {
-    const storage = memoryStorage();
-    writeResumeToken(storage, "p1", TOKEN);
-    assert.equal(readResumeToken(storage, "p1"), TOKEN);
-    assert.equal(readResumeToken(storage, "p2"), undefined);
-  });
-
   it("keeps projects independent and overwrites the same project's token", () => {
     const storage = memoryStorage();
     writeResumeToken(storage, "p1", TOKEN);

@@ -53,6 +53,9 @@ export type RootsPresentation = {
   noteAppend(chatId: string, revision: number, itemId: string): FirstUnseenChange;
   /** This connection acknowledged up to a revision. */
   ack(chatId: string, revision: number): FirstUnseenChange;
+  /** The user put the chat aside; `opened` takes it back. */
+  markUnread(chatId: string): void;
+  opened(chatId: string): void;
   /** The earliest unseen append after the ack watermark. */
   firstUnseen(chatId: string): FirstUnseenChange["firstUnseen"];
   /** Every append of one child is recorded for this
@@ -187,6 +190,8 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
     snapshot,
     noteAppend: (chatId, revision, itemId) => readStates.noteAppend(chatId, revision, itemId),
     ack: (chatId, revision) => readStates.ack(chatId, revision),
+    markUnread: (chatId) => readStates.markUnread(chatId),
+    opened: (chatId) => readStates.opened(chatId),
     firstUnseen: (chatId) => readStates.firstUnseen(chatId),
     noteChildAppend: (chatId, childId, revision, itemId) =>
       childReadStates.noteAppend(childKey(chatId, childId), revision, itemId),

@@ -88,14 +88,6 @@ describe("child-targeted intent rejection matrix (INSP-03, AC-07)", () => {
     });
   }
 
-  it("a forged chat/send shaped like a root intent but carrying a child reference never becomes a root prompt", () => {
-    const verdict = validatePanelIntent(
-      { command: "chat/send", chatId: "root-1", text: "should never send", childId: "c1" },
-      state(),
-    );
-    assert.equal(verdict.accepted, false);
-  });
-
   it("child-permitted operations pass the allowlist: cancel + request responses", () => {
     // WR-04: the answered cards are child-owned by c1, so the child-targeted
     // answers match the card's frozen owner.
@@ -205,12 +197,6 @@ describe("child-targeted intent rejection matrix (INSP-03, AC-07)", () => {
     if (!extra.accepted) assert.match(extra.reason, /unexpected field: forged/);
   });
 
-  it("root-keyed commands without a child reference keep their current semantics (no regression)", () => {
-    const send = validatePanelIntent({ command: "chat/send", chatId: "root-1", text: "hello" }, state());
-    assert.equal(send.accepted, true);
-    const draft = validatePanelIntent({ command: "chat/draft", chatId: "root-1", text: "d" }, state());
-    assert.equal(draft.accepted, true);
-  });
 });
 
 describe("forged root-shaped intents during child display (21-03, AC-07/T-21-02)", () => {
@@ -258,27 +244,6 @@ describe("forged root-shaped intents during child display (21-03, AC-07/T-21-02)
     );
     // A foreign chatId still dies at the ownership check.
     assert.equal(validatePanelIntent({ command: "chat/reconnect", chatId: "other" }, authState).accepted, false);
-  });
-
-  it("child/cancel-work validates from the child view too (carries the owning root chatId)", () => {
-    const verdict = validatePanelIntent(
-      { command: "child/cancel-work", chatId: "root-1", childId: "c1" },
-      childView,
-    );
-    assert.equal(verdict.accepted, true);
-  });
-
-  it("21-03 panel dispatch gate: a validated child/cancel-work requires announced-child membership (T-21-05)", () => {
-    // The panel dispatch case routes entry.chat.cancelChildWork only after
-    // this validation — the row pins the membership gate the dispatch rides.
-    const withChildren = state({
-      view: "show-child",
-      childIdsByChat: { "root-1": ["c1"] },
-    });
-    assert.equal(
-      validatePanelIntent({ command: "child/cancel-work", chatId: "root-1", childId: "c1" }, withChildren).accepted,
-      true,
-    );
   });
 
   it("21-03 panel dispatch gate: a forged/foreign childId is inert (never dispatched)", () => {

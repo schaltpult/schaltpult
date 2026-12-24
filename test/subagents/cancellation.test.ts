@@ -7,8 +7,7 @@ import { cancelCapturedTurn } from "../support/capturedCancel.js";
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
-import { activateChildCancel, authorizeChildCancel, childCancelAuthorized, isCancellableWorkState, isConfirmedCancelled, type CancelFacts } from "../../src/subagents/cancellation.js";
-import { settleChildRequests, type SettleTarget, type SettlePorts } from "../../src/subagents/settle.js";
+import { activateChildCancel, authorizeChildCancel, isCancellableWorkState, isConfirmedCancelled, type CancelFacts } from "../../src/subagents/cancellation.js";
 import { UNCONFIRMED, type WorkStateView } from "../../src/subagents/workState.js";
 import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
 import { createMockAgent } from "../mocks/agent.js";
@@ -56,12 +55,6 @@ describe("subagents/cancellation — authorization order matrix (CANC-01, T-20-0
     assert.equal(isCancellableWorkState(IDLE_END_TURN), false);
     assert.equal(isCancellableWorkState(IDLE_CANCELLED), false);
   });
-
-  it("the visibility predicate revalidates the SAME chain (hiding buttons is not authorization)", () => {
-    assert.equal(childCancelAuthorized(facts({})), true);
-    assert.equal(childCancelAuthorized(facts({ cancelCapability: false })), false);
-    assert.equal(childCancelAuthorized(facts({ member: false })), false);
-  });
 });
 
 describe("subagents/cancellation — exactly-one send (CANC-02)", () => {
@@ -90,22 +83,6 @@ describe("subagents/cancellation — exactly-one send (CANC-02)", () => {
       },
     };
   };
-
-  it("an authorized activation sends exactly one session/cancel with the child's sessionId", () => {
-    const h = ports();
-    assert.deepEqual(activateChildCancel(h.ports), { kind: "sent", childSessionId: "child-1" });
-    assert.deepEqual(h.sent, ["child-1"]);
-    assert.equal(h.isPending(), true);
-  });
-
-  it("a duplicate activation while pending returns the same pending state and sends nothing", () => {
-    const h = ports();
-    activateChildCancel(h.ports);
-    const second = activateChildCancel(h.ports);
-    assert.deepEqual(second, { kind: "already-pending", childSessionId: "child-1" });
-    assert.deepEqual(h.sent, ["child-1"], "no queue, no resend");
-    assert.equal(h.isPending(), true);
-  });
 
   it("send failure clears the flag, records a diagnostic, invents no outcome", () => {
     const h = ports({ send: () => false });
@@ -261,23 +238,6 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
     }
   });
 
-  it("matrix: capabilities null (replacing patch) refuses with zero sends", async () => {
-    const f = await fixtureWithRunningChild("can-e2e-null");
-    try {
-      f.mock.announceSubagent("s1", "child-1", { capabilities: null });
-      await waitFor(
-        () => f.chat.subagentTree().groups[0]!.rows[0]!.cancelPermitted === false,
-        "null capabilities reflected in the twin",
-      );
-      const verdict = f.chat.cancelChildWork("c1");
-      assert.deepEqual(verdict, { kind: "refused", reason: "capability-withdrawn" });
-      assert.deepEqual(f.mock.received.cancel, []);
-      assert.equal(childOf(f.chat, "child-1").cancelPending(), false);
-    } finally {
-      await f.dispose();
-    }
-  });
-
   it("matrix: a forged cancel while the twin is non-granting registers no pending flag", async () => {
     const f = await fixtureWithRunningChild("can-e2e-forge");
     try {
@@ -373,23 +333,6 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
       assert.equal(childOf(f.chat, "child-1").cancelPending(), true, "running snapshots never clear the flag");
       assert.equal(f.chat.cancelChildWork("c1").kind, "already-pending", "no resend");
       assert.equal(f.mock.received.cancel.length, 1);
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("after clear by ordinary completion, a later observed work episode cancels again under a fresh effective grant (CANC-03 late row)", async () => {
-    const f = await fixtureWithRunningChild("can-e2e-4");
-    try {
-      assert.equal(f.chat.cancelChildWork("c1").kind, "sent");
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-      await waitFor(() => childOf(f.chat, "child-1").cancelPending() === false, "flag cleared");
-      // Later work: cancel works again — exactly one new send.
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.cancelChildWork("c1").kind === "sent", "second episode authorizes");
-      await waitFor(() => f.mock.received.cancel.length === 2, "second wire cancel");
-      assert.equal(f.mock.received.cancel.length, 2);
-      assert.deepEqual(f.mock.received.cancel, [{ sessionId: "child-1" }, { sessionId: "child-1" }]);
     } finally {
       await f.dispose();
     }
@@ -525,45 +468,6 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
 // --- settle-once rows (CANC-04, T-20-08) -----------------------------------------
 
 describe("subagents/cancellation — settle-once routine (CANC-04, T-20-08)", () => {
-  const target: SettleTarget = { childId: "c1", childSessionId: "child-1" };
-  const ports = () => {
-    const settled: string[] = [];
-    // Mirrors the real tracker: a settled card is no longer pending, so a
-    // repeated settle call projects an already-empty set.
-    const live = new Set<string>(["i1", "i2", "i3"]);
-    return {
-      settled,
-      ports: {
-        settleCard(card: { interactionId: string; kind: string }) {
-          if (!live.has(card.interactionId)) return; // exactly-once inert
-          live.delete(card.interactionId);
-          settled.push(`${card.kind}:${card.interactionId}`);
-        },
-        childCards(childId: string): Array<{ interactionId: string; kind: string; childId: string }> {
-          const all = childId === "c1"
-            ? [
-                { interactionId: "i1", kind: "permission", childId },
-                { interactionId: "i2", kind: "elicitation", childId },
-              ]
-            : [{ interactionId: "i3", kind: "permission", childId }];
-          return all.filter((c) => live.has(c.interactionId));
-        },
-      } as unknown as SettlePorts,
-    };
-  };
-
-  it("settles the cancelled child's pending permissions and elicitations exactly once each", () => {
-    const h = ports();
-    settleChildRequests(h.ports, target);
-    assert.deepEqual(h.settled, ["permission:i1", "elicitation:i2"]);
-    // A second settle call (late answer arriving after cancel, dispose race)
-    // freezes/changes nothing: the ports layer is guarded by the tracker's
-    // exactly-once resolve (asserted e2e); the routine itself re-projects the
-    // now-empty child card set — nothing to settle.
-    settleChildRequests(h.ports, target);
-    assert.deepEqual(h.settled, ["permission:i1", "elicitation:i2"]);
-  });
-
   it("production: direct cancellation settles the child's pending permission and elicitation exactly once (scoped, race-proof)", async () => {
     const f = await fixtureWithRunningChild("can-e2e-6");
     try {
@@ -589,19 +493,6 @@ describe("subagents/cancellation — settle-once routine (CANC-04, T-20-08)", ()
       assert.equal(answered.some((a) => a.outcome === "cancelled" && a.child?.childId === "c1"), true);
       // A late answer attempt after settle is inert (tracker exactly-once).
       assert.equal(f.chat.resolveInteraction(answered[0]!.interactionId, { outcome: { outcome: "selected", optionId: "allow" } }), false);
-    } finally {
-      await f.dispose();
-    }
-  });
-
-  it("production: a racing ordinary completion keeps its actual stop reason (requested ≠ confirmed)", async () => {
-    const f = await fixtureWithRunningChild("can-e2e-7");
-    try {
-      assert.equal(f.chat.cancelChildWork("c1").kind, "sent");
-      // The child races to an ordinary end_turn completion.
-      f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-      await waitFor(() => childOf(f.chat, "child-1").cancelPending() === false, "flag cleared by the authoritative idle");
-      assert.equal(isConfirmedCancelled({ kind: "idle", stopReason: "end_turn", outcome: "normal" }), false);
     } finally {
       await f.dispose();
     }

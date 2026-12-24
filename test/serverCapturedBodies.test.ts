@@ -24,7 +24,7 @@ import { createProjectRuntimes } from "../src/server/projects.js";
 import type { ActivationPorts } from "../src/server/projectTypes.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { createCapturedBodyStore, type CapturedBodyStore } from "../src/host/capturedBodyStore.js";
-import type { ProjectFilesIo } from "../src/server/projectFiles.js";
+import type { ProjectFilesIo } from "../src/files/projectFiles.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";

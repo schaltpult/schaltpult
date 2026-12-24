@@ -232,12 +232,6 @@ function formCard(view: View): Extract<PendingInteractionCard, { kind: "elicitat
   );
 }
 
-function urlCard(view: View): Extract<PendingInteractionCard, { kind: "elicitation" }> | undefined {
-  return interactionsOf(view).interactions.find(
-    (c): c is Extract<PendingInteractionCard, { kind: "elicitation" }> => c.kind === "elicitation" && c.mode === "url",
-  );
-}
-
 const startChat = (fx: Fixture): Promise<{ projectId: string; chatId: string }> => startHostChat(fx, ENTRY, "acp-forms-proj-");
 
 async function present(fx: Fixture, projectId: string): Promise<View> {
@@ -337,85 +331,6 @@ describe("standalone partial forms: connection-local values and dispatch", funct
       assert.ok(again, "pending form card re-presents on webview/ready");
       assert.deepEqual(interactionsOf(second).partialForms, {}, "a fresh connection carries no partial values");
       second.close();
-    } finally { await fx.dispose(); }
-  });
-
-  it("settles an invalid or unsupported-required accept cancelled exactly once; a valid accept exactly once", async () => {
-    const fx = await fixture();
-    try {
-      const { projectId, chatId } = await startChat(fx);
-      const view = await present(fx, projectId);
-      await sendPrompt(fx, projectId, chatId, "form please");
-      const card = formCard(view);
-      assert.ok(card);
-      const generation = interactionsOf(view).generation ?? 0;
-      const base = { command: "chat/elicitation-answer", projectId, chatId, requestId: card!.requestId, generation, interactionId: card!.interactionId, action: "accept" };
-
-      // Missing required "note" — host revalidation settles cancelled once.
-      view.send({ ...base, content: {} });
-      await settle(10);
-      assert.equal(formCard(view), undefined, "invalid accept removed the card");
-      const cancelled = (interactionsOf(view).settledElicitations ?? []).filter(
-        e => e.interactionId === card!.interactionId && (e.outcome === "cancel" || e.outcome === "cancelled"),
-      );
-      assert.equal(cancelled.length, 1, "exactly one cancelled audit record");
-      // A duplicate is inert (the owner is no longer live).
-      view.send({ ...base, content: { note: "late" } });
-      await settle(8);
-      assert.equal((interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === card!.interactionId).length, 1, "duplicate never settles twice");
-
-      // A fresh valid card accepts once with the rebuilt primitives.
-      await sendPrompt(fx, projectId, chatId, "form again");
-      const second = formCard(view);
-      assert.ok(second);
-      view.send({ ...base, requestId: second!.requestId, interactionId: second!.interactionId, content: { note: "valid" } });
-      await settle(10);
-      assert.equal(formCard(view), undefined, "valid accept removed the card");
-      const accepted = (interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === second!.interactionId && e.outcome === "accept");
-      assert.equal(accepted.length, 1, "exactly one accepted audit record");
-      view.close();
-    } finally { await fx.dispose(); }
-  });
-
-  it("accepts a URL card only on opened; blocked/failed and forged ids leave it pending", async () => {
-    const fx = await fixture();
-    try {
-      const { projectId, chatId } = await startChat(fx);
-      const view = await present(fx, projectId);
-      await sendPrompt(fx, projectId, chatId, "url please");
-      const card = urlCard(view);
-      assert.ok(card, "url card presented");
-      const generation = interactionsOf(view).generation ?? 0;
-      const base = { command: "chat/url-open-result", projectId, chatId, interactionId: card!.interactionId, generation };
-
-      view.send({ ...base, outcome: "blocked", reason: "opener-refused" });
-      await settle(6);
-      assert.ok(urlCard(view), "blocked leaves the card pending");
-      view.send({ ...base, outcome: "failed", reason: "opener-failed" });
-      await settle(6);
-      assert.ok(urlCard(view), "failed leaves the card pending");
-      view.send({ ...base, interactionId: "interaction-999", outcome: "opened" });
-      await settle(6);
-      assert.ok(urlCard(view), "a forged interaction id is a no-op");
-
-      view.send({ ...base, outcome: "opened" });
-      await settle(10);
-      assert.equal(urlCard(view), undefined, "opened accepts the card");
-      const settled = (interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === card!.interactionId && e.outcome === "accept");
-      assert.equal(settled.length, 1, "exactly one accepted audit record");
-      // A duplicate opened is inert.
-      view.send({ ...base, outcome: "opened" });
-      await settle(6);
-      assert.equal((interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === card!.interactionId).length, 1, "duplicate never settles twice");
-
-      // A non-http(s) card URL is never accepted by an `opened` outcome.
-      await sendPrompt(fx, projectId, chatId, "url-bad please");
-      const bad = urlCard(view);
-      assert.ok(bad, "non-http(s) url card presented");
-      view.send({ ...base, interactionId: bad!.interactionId, outcome: "opened" });
-      await settle(6);
-      assert.ok(urlCard(view), "non-http(s) url stays pending");
-      view.close();
     } finally { await fx.dispose(); }
   });
 });

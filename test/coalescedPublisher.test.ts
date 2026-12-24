@@ -143,27 +143,6 @@ describe("coalescedPublisher (8C)", () => {
     assert.equal(scheduler.queued(), 0, "a disposed publisher never schedules");
     assert.deepEqual(sent, []);
   });
-
-  it("keeps the revision across scheduled, immediate and forced sends", () => {
-    const scheduler = manual();
-    const sent: Sent[] = [];
-    let n = 0;
-    const publisher = createCoalescedPublisher<Snapshot>({
-      build: () => ({ n: ++n }),
-      send: (snapshot, revision) => sent.push({ snapshot, revision }),
-      serialize: snapshot => JSON.stringify(snapshot),
-      schedule: scheduler.schedule,
-    });
-
-    publisher.schedule();
-    scheduler.run();
-    publisher.publish();
-    publisher.publish({ force: true });
-    publisher.schedule();
-    scheduler.run();
-    assert.deepEqual(sent.map(entry => entry.revision), [1, 2, 3, 4]);
-    assert.deepEqual(sent.map(entry => entry.snapshot.n), [1, 2, 3, 4]);
-  });
 });
 
 // Compile-time proof that an immediate publisher cannot queue a flush: the

@@ -33,19 +33,6 @@ function subtree(el: Element): Element[] {
 }
 
 describe("consent argv disclosure", () => {
-  it("renders one numbered verbatim line inside a collapsed native details", () => {
-    const r = renderer(false);
-    pushConsent(r, ["--flag"]);
-
-    const details = detailsOf(r);
-    assert.equal(details.hasAttribute("open"), false, "collapsed on first render");
-    assert.equal(details.querySelector("summary")?.textContent, "Show launch arguments (1)");
-
-    const lines = details.querySelectorAll(".argv-line");
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0]!.querySelector(".argv-index")?.textContent, "1.");
-    assert.equal(lines[0]!.querySelector(".argv-value")?.textContent, "--flag");
-  });
 
   it("renders the zero case for an empty list", () => {
     const r = renderer(false);

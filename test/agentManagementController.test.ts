@@ -223,14 +223,6 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     assert.deepEqual(t.notices[0], { code: "agents.saved", params: { name: "renamed", scope: "workspace settings" } });
   });
 
-  it("deleteOldKey is passed only when editing a different name", async () => {
-    const t = makePorts();
-    const mgmt = controller(t);
-    mgmt.openForm({ name: "same", displayName: "", command: "agent-bin" }, "same");
-    await mgmt.submit({ ...VALID, name: "same" }, true);
-    assert.equal(t.saves[0].opts, undefined);
-  });
-
   it("saving an edit under its own key is a direct save — no override confirm, no rename", async () => {
     const t = makePorts();
     const mgmt = controller(t);

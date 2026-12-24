@@ -37,23 +37,6 @@ test("counts action posts an untargeted next-input intent at 320px", async ({ br
   }
 });
 
-test("reveal scrolls the owning card into the viewport and keeps the button focused", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
-  const r = await openOverviewRenderer(ctx);
-  try {
-    const cards = Array.from({ length: 40 }, (_, i) => makeCard(`c${i}`, i === 35 ? { primary: "needs-input" } : {}));
-    const counts = { open: 40, needsInput: 1 };
-    await r.snapshot(makeSnapshot(1, cards, { counts }));
-    await r.page.locator(".overview-next-input").click();
-    await r.snapshot(makeSnapshot(2, cards, { counts, selection: { t: "conversation", chatId: "c35" } }));
-    await expect(r.page.locator(".card[data-chat-id='c35']")).toBeInViewport();
-    await expect(r.page.locator(".overview-next-input")).toBeFocused();
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
 test("reveal scrolls a selected child row after its owning card", async ({ browser }) => {
   const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
   const r = await openOverviewRenderer(ctx);

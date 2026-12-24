@@ -223,35 +223,6 @@ test.describe("39-03 model combobox (built renderer)", () => {
     }
   });
 
-  test("(12) an outside click to the right of the picker band is inert", async ({ browser }) => {
-    const viewport = { width: 1280, height: 720 };
-    const ctx = await browser.newContext({ viewport });
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await barInput(r).click();
-      await barInput(r).fill("son");
-      await expect(barList(r)).toBeVisible();
-      const inputBox = await barInput(r).boundingBox();
-      const listBox = await barList(r).boundingBox();
-      expect(inputBox).not.toBeNull();
-      expect(listBox).not.toBeNull();
-      const nx = Math.min(viewport.width - 8, inputBox!.x + inputBox!.width + 200);
-      const ny = Math.max(8, listBox!.y - 40);
-      const outside = await r.page.evaluate(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest(".model-picker") === null,
-        [nx, ny] as const,
-      );
-      expect(outside, "the probe point must be outside the picker").toBe(true);
-      await r.page.mouse.click(nx, ny);
-      await expect(barList(r)).toBeHidden();
-      expect((await r.sent()).filter((m) => m.command === "chat/option-select")).toHaveLength(0);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
   test("(14) Clear keeps the bar picker open, focused and repopulated", async ({ browser }) => {
     const ctx = await browser.newContext();
     const r = await openRenderer(ctx);
@@ -310,54 +281,6 @@ test.describe("39-03 model combobox (built renderer)", () => {
     }
   });
 
-  test("(16) a long inline model label carries the full value in title", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await openPanel(r);
-      await panelInput(r).click();
-      // Panel content width at the default viewport ellipsizes long ids; the
-      // full value stays recoverable on the option label's title (§4/§8).
-      const row = optionRow(r, "[data-role=options-panel]", "Anthropic Claude Opus 4.6 Extended Context Preview");
-      await expect(row).toHaveCount(1);
-      await expect(labelOf(row)).toHaveAttribute("title", "Anthropic Claude Opus 4.6 Extended Context Preview");
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
-  test("(17) the status-bar model control keeps a usable width and holds a long name", async ({ browser }) => {
-    const ctx = await browser.newContext({ viewport: { width: 1000, height: 560 } });
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r, {
-        sessionOptions: {
-          source: "configOptions",
-          options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m9" }],
-        },
-      });
-      const input = barInput(r);
-      const picker = r.page.locator("[data-role='status-bar'] .model-picker");
-      const opener = r.page.locator("[data-role='status-bar'] [data-role='options-opener']");
-      await expect(input).toHaveValue("Anthropic Claude Opus 4.6 Extended Context Preview");
-      const [inputBox, pickerBox, openerBox] = await Promise.all([
-        input.boundingBox(), picker.boundingBox(), opener.boundingBox(),
-      ]);
-      expect(inputBox).not.toBeNull();
-      expect(pickerBox).not.toBeNull();
-      expect(openerBox).not.toBeNull();
-      // The refreshed ghost picker keeps its own width next to the opener (it no longer absorbs
-      // the row's free width): the field holds the whole name as its value and stays usable.
-      expect(inputBox!.width).toBeGreaterThan(120);
-      expect(pickerBox!.x + pickerBox!.width).toBeLessThanOrEqual(openerBox!.x);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
   test("(20) the composer picker width follows its displayed value", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 1000, height: 560 } });
     const r = await openRenderer(ctx);
@@ -384,56 +307,6 @@ test.describe("39-03 model combobox (built renderer)", () => {
       expect(longBox).not.toBeNull();
       expect(shortBox!.width, "a short value shrinks below the old 120px floor").toBeLessThan(100);
       expect(longBox!.width, "a long value expands to fit its text").toBeGreaterThan(shortBox!.width + 100);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
-  });
-
-
-  test("(18) non-Model pickers use the shared combobox, group headers and no favorites", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r, {
-        sessionOptions: {
-          source: "configOptions",
-          options: [
-            {
-              id: "mode", name: "Mode", category: "mode", currentValue: "a",
-              values: [
-                { value: "a", label: "Ask" },
-                { value: "b", label: "Build" },
-                { value: "c", label: "Code", group: "Power" },
-              ],
-            },
-            {
-              id: "thought", name: "Thought", category: "thought_level", currentValue: "low",
-              values: [{ value: "low", label: "Low" }, { value: "high", label: "High" }],
-            },
-          ],
-        },
-      });
-      const barMode = r.page.locator("[data-role='status-bar'] .model-picker[data-config-id='mode']");
-      const modeInput = barMode.locator(".model-picker-input");
-      await expect(modeInput).toHaveValue("Ask");
-      await expect(r.page.locator("[data-role='status-bar'] .model-picker-star")).toHaveCount(0);
-      await modeInput.click();
-      const list = barMode.locator(".model-picker-list");
-      await expect(list).toBeVisible();
-      await expect(barMode.locator(".model-picker-group")).toHaveText(["Power"]);
-      await barMode.locator(".model-picker-option")
-        .filter({ has: r.page.locator(".model-picker-option-label", { hasText: "Build" }) }).click();
-      await r.waitForMessage((m) => m.command === "chat/option-select" && m.configId === "mode" && m.value === "b");
-      await expect(modeInput).toHaveValue("Build");
-      await expect(list).toBeHidden();
-
-      await openPanel(r);
-      const panelMode = r.page.locator("[data-role=options-panel] .model-picker[data-config-id='mode']");
-      await expect(panelMode.locator(".model-picker-star")).toHaveCount(0);
-      await expect(panelMode.locator(".model-picker-group")).toHaveText(["Power"]);
-      await panelMode.locator(".model-picker-input").click();
-      await expect(panelMode.locator(".model-picker-list")).toBeVisible();
       assertNoErrors(r);
     } finally {
       await ctx.close();

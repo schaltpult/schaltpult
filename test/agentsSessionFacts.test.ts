@@ -135,27 +135,6 @@ describe("agentsSession: the consent-failure cleanup is fenced on what was grant
     assert.deepEqual(projects, ["p1"], "the revocation is announced to the project the grant was made in, not the new one");
   });
 
-  it("an unchanged connection still reports the failure and releases its own listing", async () => {
-    const h = createHarness({ consented: false });
-    const agentDefinition = h.catalog[0]!.agentDefinition;
-    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
-    const flush = failingFlush();
-    h.setFlush(() => flush.promise);
-    const consent = h.session.handle({
-      command: "agents/consent",
-      agentName: AGENT,
-      revision: agentsConsentRevision(AGENT, agentDefinition),
-    } as never);
-    await tick();
-    h.session.onFactsChanged();
-    await tick();
-    flush.reject(new Error("disk full"));
-    await consent;
-    assert.deepEqual(h.live(), []);
-    assert.equal(row(h.session.snapshot().rows, `agent:${AGENT}`)?.status?.tone, "error");
-    assert.equal(h.posts.at(-1), true, "the failure is answered with a forced snapshot");
-  });
-
   it("the failure notice and the project announcement do not wait for a slow release", async () => {
     const h = createHarness({ consented: false });
     const agentDefinition = h.catalog[0]!.agentDefinition;

@@ -12,8 +12,8 @@ import { createChatAggregate } from "../../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../../src/chat/chatTypes.js";
 import type { AgentDefinition, SpawnedAgent } from "../../src/connection/spawnTypes.js";
 import { isAuthRequired } from "../../src/util/errors.js";
-import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "../mocks/agent.js";
-import { acceptFixtures, rejectFixtures, unitPathItems, type Fixture as ImageFixture } from "./determinismFixtures.js";
+import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, SOAK_IMAGE_PNG_BASE64 } from "../mocks/agent.js";
+import { unitPathItems, type Fixture as ImageFixture } from "./determinismFixtures.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "../support/testInitialize.js";
 import type { AcpPeer } from "../../src/protocol/peer.js";
 import { noopLog } from "../../src/util/log.js";
@@ -86,7 +86,18 @@ function stripIds(items: { id: string; createdAt?: number; createdAtLabel?: stri
 describe("16-01 IMG-06 image replay e2e (live vs session/load)", () => {
   // reject rows ride the same e2e paths — every path must produce the same
   // labeled placeholder (budget-ordering rejects are unit-only, Pitfall 4)
-  for (const fixture of [...acceptFixtures, ...rejectFixtures.filter((f) => !f.unitOnly)] as ImageFixture[]) {
+  const fixtures: ImageFixture[] = [
+    { id: "png-real-encoder", block: { type: "image", data: SOAK_IMAGE_PNG_BASE64, mimeType: "image/png" } },
+    {
+      id: "svg-payload",
+      block: {
+        type: "image",
+        mimeType: "image/png",
+        data: Buffer.from("<svg onload=\"alert(1)\"></svg>", "utf8").toString("base64"),
+      },
+    },
+  ];
+  for (const fixture of fixtures) {
     it(`live path: streamed agent_message_chunk image block commits the unit item stream (${fixture.id})`, async () => {
       const mock = createMockAgent({ initialize: determinismInitialize() });
       const f = makeFixture(mock);

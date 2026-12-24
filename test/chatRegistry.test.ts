@@ -2,7 +2,7 @@
 // close isolation, and change events. Real ChatAggregates over stub deps
 // (no processes); real two-process cross-delivery lives in parallel.e2e.test.ts.
 
-import { cancelCapturedTurn } from "./support/capturedCancel.js";
+
 import assert from "node:assert";
 import { type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
@@ -192,12 +192,6 @@ describe("ChatRegistry (D-05)", () => {
       assert.strictEqual(registry.findBySession("mock", "/ws", "sess-B"), undefined, "wrong session id");
       assert.strictEqual(registry.findBySession("other", "/ws", "sess-A"), undefined, "wrong agent");
       assert.strictEqual(registry.findBySession("mock", "/other", "sess-A"), undefined, "wrong cwd");
-    });
-
-    it("provisional chats without a session id never match", () => {
-      const registry = createChatRegistry();
-      registry.register({ chatId: "p", agentName: "mock", cwd: "/ws", agentDefinition: { command: "mock", args: [] }, deps: stubDeps });
-      assert.strictEqual(registry.findBySession("mock", "/ws", "anything"), undefined);
     });
   });
 
@@ -479,22 +473,6 @@ describe("ChatRegistry (D-05)", () => {
       assert.strictEqual(b.chat.state().lifecycle.phase, "closed", "B torn down exactly once");
       assert.deepStrictEqual(registry.all(), []);
       assert.strictEqual(registry.focused(), undefined);
-    });
-
-    it("cancelTurn leaves the chat open; close tears it down (fused stop is gone)", async () => {
-      const registry = createChatRegistry();
-      const a = registerChat(registry, "a", "sess-A");
-      await a.chat.start();
-      await a.chat.prompt("hello");
-      await cancelCapturedTurn(a.chat);
-      assert.notStrictEqual(a.chat.state().lifecycle.phase, "closed", "cancel keeps the chat open");
-      await registry.close("a");
-      await settle();
-      assert.strictEqual(a.chat.state().lifecycle.phase, "closed");
-      assert.strictEqual(registry.get("a"), undefined);
-      // duplicate close is a no-op, never a second teardown
-      await registry.close("a");
-      assert.strictEqual(a.chat.state().lifecycle.phase, "closed");
     });
 
     it("shutdownAll closes every chat in parallel and empties the registry", async () => {

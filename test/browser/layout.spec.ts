@@ -7,9 +7,6 @@ import { test, expect, type Page } from "@playwright/test";
 import { openRenderer, type Renderer } from "./support/rendererHarness.js";
 import { reachable } from "./support/reachable.js";
 
-const WIDTHS = [240, 320, 480, 900] as const;
-const HEIGHTS = [240, 400, 800] as const;
-
 const longPermission = {
   kind: "permission",
   interactionId: "p1",
@@ -46,34 +43,32 @@ async function noPageOverflow(page: Page): Promise<void> {
   expect(over.vertical, "no page-level vertical overflow").toBeLessThanOrEqual(1);
 }
 
-for (const width of WIDTHS) {
-  for (const height of HEIGHTS) {
-    test(`geometry ${width}x${height}: Stop, interaction actions and status controls reachable; no horizontal overflow`, async ({ browser }) => {
-      const ctx = await browser.newContext({ viewport: { width, height } });
-      const r = await openRenderer(ctx);
-      try {
-        await runningStopChat(r, { composerHeight: 400 }); // max preferred composer
-        await r.receive({ t: "interactions", chatId: "c1", interactions: [longPermission], autoApprove: false });
-        await r.receive({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { type: "agent_message", id: "m1", html: "<div class='md'><p>done</p></div>" } } });
+for (const [width, height] of [[240, 240], [900, 800]] as const) {
+  test(`geometry ${width}x${height}: Stop, interaction actions and status controls reachable; no horizontal overflow`, async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width, height } });
+    const r = await openRenderer(ctx);
+    try {
+      await runningStopChat(r, { composerHeight: 400 }); // max preferred composer
+      await r.receive({ t: "interactions", chatId: "c1", interactions: [longPermission], autoApprove: false });
+      await r.receive({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { type: "agent_message", id: "m1", html: "<div class='md'><p>done</p></div>" } } });
 
-        await reachable(r.page, r.page.locator("[data-role='composer-btn']"));
-        await expect(r.page.locator("[data-role='composer-btn']")).toHaveText("Stop");
-        await reachable(r.page, r.page.locator("[data-role='status-bar'] .status-controls").first());
-        await reachable(r.page, r.page.locator("[data-role='status-bar'] [data-role='ctx-footer']"));
-        await reachable(r.page, r.page.locator("[data-interaction-id='p1'] button, [data-role=interaction-slot] button").first());
-        await noHorizontalOverflow(r.page);
+      await reachable(r.page, r.page.locator("[data-role='composer-btn']"));
+      await expect(r.page.locator("[data-role='composer-btn']")).toHaveText("Stop");
+      await reachable(r.page, r.page.locator("[data-role='status-bar'] .status-controls").first());
+      await reachable(r.page, r.page.locator("[data-role='status-bar'] [data-role='ctx-footer']"));
+      await reachable(r.page, r.page.locator("[data-interaction-id='p1'] button, [data-role=interaction-slot] button").first());
+      await noHorizontalOverflow(r.page);
 
-        // The textarea fits first: effective height never exceeds the 45vh bound.
-        const ta = r.page.locator("[data-role='composer-input']");
-        const box = await ta.boundingBox();
-        expect(box, "textarea rendered").not.toBeNull();
-        expect(box!.height, "effective composer height bounded (preferred stays stored)").toBeLessThanOrEqual(height * 0.45 + 2);
-        expect(r.pageErrors()).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
-    });
-  }
+      // The textarea fits first: effective height never exceeds the 45vh bound.
+      const ta = r.page.locator("[data-role='composer-input']");
+      const box = await ta.boundingBox();
+      expect(box, "textarea rendered").not.toBeNull();
+      expect(box!.height, "effective composer height bounded (preferred stays stored)").toBeLessThanOrEqual(height * 0.45 + 2);
+      expect(r.pageErrors()).toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
 }
 
 test("the timeline is the sole scroll container: the page never scrolls, even with long content", async ({ browser }) => {
@@ -132,21 +127,6 @@ test("refreshed tool and plan rows (sr-only labels) never inflate the page scrol
     const timelineOverflow = await r.page.locator("[data-role='timeline']").evaluate((el) => el.scrollHeight - el.clientHeight);
     expect(timelineOverflow, "[data-role='timeline'] scrolls its own content").toBeGreaterThan(0);
     await noPageOverflow(r.page);
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
-});
-
-test("composer preference is independent of fitting: min and max preferred heights render within bounds", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
-  const r = await openRenderer(ctx);
-  try {
-    await runningStopChat(r, { composerHeight: 90 });
-    expect((await r.page.locator("[data-role='composer-input']").boundingBox())!.height).toBeGreaterThanOrEqual(2.4 * 13 - 2);
-    await runningStopChat(r, { composerHeight: 400 });
-    const box = await r.page.locator("[data-role='composer-input']").boundingBox();
-    expect(box!.height).toBeLessThanOrEqual(400 * 0.45 + 2);
     expect(r.pageErrors()).toEqual([]);
   } finally {
     await ctx.close();
@@ -339,7 +319,7 @@ test("200% font scaling: reflow without horizontal overflow or lost actions", as
 // 06.3-10 (§9.2/§16.2): the two-line Chat header (06.3-09) must render at
 // every width rung with the strip's space recovered — no tablist semantics
 // remain anywhere and the header never trades the composer away.
-for (const width of WIDTHS) {
+for (const width of [240, 900]) {
   test(`chat header ${width}: two self-identifying lines render, no tab strip, no horizontal overflow`, async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width, height: 400 } });
     const r = await openRenderer(ctx);

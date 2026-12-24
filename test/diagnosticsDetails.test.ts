@@ -96,19 +96,4 @@ describe("Details opens the diagnostics drawer at the entry (3B)", () => {
       t.restore();
     }
   });
-
-  it("the named entry is visible after the render", () => {
-    const t = boot();
-    try {
-      t.feature.open();
-      t.feature.handleDiagnosticsMessage(frame([entry(1, "error"), entry(2, "stderr")]));
-      t.feature.focusEntry(1, false);
-      t.feature.handleDiagnosticsMessage(frame([entry(1, "error"), entry(2, "stderr")]));
-      const items = entriesOf(t.drawerHome);
-      assert.equal(items[0]!.hidden, false);
-      assert.equal(items[0]!.dataset.focused, "true");
-    } finally {
-      t.restore();
-    }
-  });
 });

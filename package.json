@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "publisher": "schaltpult-dev",
   "icon": "media/marketplace-icon.png",
   "license": "AGPL-3.0-or-later",
@@ -60,19 +60,19 @@
     "package:tui": "webpack --config-name server --config-name webapp --config-name tui && node scripts/package-tui.mjs",
     "package:all": "npm run package && npm run package:webapp && npm run package:tui",
     "package:release": "npm run build:vscode && node scripts/package-vsix.mjs --release && npm run package:webapp && npm run package:tui",
-    "test:soak": "node scripts/tsc-test.mjs && mocha --config config/.mocharc.soak.json",
+    "test:soak": "node scripts/tsc-test.mjs && node scripts/with-tmp.mjs mocha --config config/.mocharc.soak.json",
     "typecheck": "tsc --noEmit",
-    "test:unit:all": "node scripts/tsc-test.mjs && mocha --config config/.mocharc.json",
-    "test:unit:priority": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P mocha --config config/.mocharc.tiers.cjs",
-    "test:unit:exhaustive": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P,E mocha --config config/.mocharc.tiers.cjs",
-    "test:unit:removable": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=R mocha --config config/.mocharc.tiers.cjs --reporter list",
-    "test:webapp": "playwright test --config config/playwright.webapp.config.ts --fail-on-flaky-tests",
+    "test:unit:all": "node scripts/tsc-test.mjs && node scripts/with-tmp.mjs mocha --config config/.mocharc.json",
+    "test:unit:priority": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P node scripts/with-tmp.mjs mocha --config config/.mocharc.tiers.cjs",
+    "test:unit:exhaustive": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=P,E node scripts/with-tmp.mjs mocha --config config/.mocharc.tiers.cjs",
+    "test:unit:removable": "node scripts/tsc-test.mjs && ACP_TEST_BUCKETS=R node scripts/with-tmp.mjs mocha --config config/.mocharc.tiers.cjs --reporter list",
+    "test:webapp": "node scripts/with-tmp.mjs playwright test --config config/playwright.webapp.config.ts --fail-on-flaky-tests",
     "pretest:webapp": "node scripts/tsc-test.mjs && npm run build:webapp",
     "pretest:vscode": "npm run build:vscode",
-    "test:vscode": "playwright test --config config/playwright.soakBudgets.config.ts --fail-on-flaky-tests && playwright test --config config/playwright.config.ts --fail-on-flaky-tests",
+    "test:vscode": "node scripts/with-tmp.mjs playwright test --config config/playwright.soakBudgets.config.ts --fail-on-flaky-tests && node scripts/with-tmp.mjs playwright test --config config/playwright.config.ts --fail-on-flaky-tests",
     "test:exhaustive": "npm run test:unit:exhaustive && npm run test:webapp",
     "test:full": "npm run build:vscode && npm run test:unit:all && npm run test:vscode && npm run test:webapp && npm run test:soak",
-    "test:tui": "node scripts/tsc-test.mjs && mocha --no-config --timeout 10000 --require dist-test/test/support/processGuard.js \"dist-test/test/tui*.test.js\"",
+    "test:tui": "node scripts/tsc-test.mjs && node scripts/with-tmp.mjs mocha --no-config --timeout 10000 --require dist-test/test/support/processGuard.js \"dist-test/test/tui*.test.js\"",
     "test:manifest:check": "node scripts/tsc-test.mjs && node scripts/test-tiers.mjs manifest --check --no-build"
   },
   "dependencies": {
@@ -154,6 +154,10 @@
         "icon": "$(info)"
       },
       {
+        "command": "schaltpult.permissionRules",
+        "title": "Schaltpult: Always Allowed Requests..."
+      },
+      {
         "command": "schaltpult.openSettings",
         "title": "Schaltpult: Settings",
         "icon": "$(gear)"
@@ -198,6 +202,14 @@
         "command": "schaltpult.newConversation",
         "title": "Schaltpult: New Conversation",
         "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "schaltpult.addSelectionToChat",
+        "title": "Schaltpult: Add Selection to Chat"
+      },
+      {
+        "command": "schaltpult.addFilesToChat",
+        "title": "Schaltpult: Add File to Chat"
       },
       {
         "command": "schaltpult.switchChat",
@@ -362,6 +374,20 @@
           "default": "save",
           "markdownDescription": "Whether the messages you send are saved for `Search earlier messages`. They are kept by VS Code for this workspace, up to 300. Choose `off` when your messages hold secrets."
         },
+        "schaltpult.keepUnsent": {
+          "order": 10,
+          "type": "string",
+          "enum": [
+            "save",
+            "off"
+          ],
+          "enumDescriptions": [
+            "Drafts and queued messages are saved with this workspace and are back after a restart. Nothing is sent by itself.",
+            "Nothing is saved, and what was saved is removed."
+          ],
+          "default": "save",
+          "markdownDescription": "Whether drafts and queued messages survive a restart of VS Code. Only their text is kept, by VS Code for this workspace. Choose `off` when your messages hold secrets."
+        },
         "schaltpult.notifyWhenFinished": {
           "order": 11,
           "type": "boolean",
@@ -490,6 +516,25 @@
           "command": "schaltpult.openChatInEditor",
           "when": "view == schaltpult.chat.view",
           "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "schaltpult.addSelectionToChat",
+          "when": "editorHasSelection",
+          "group": "z_schaltpult@1"
+        },
+        {
+          "command": "schaltpult.addFilesToChat",
+          "when": "!editorHasSelection && resourceScheme == file",
+          "group": "z_schaltpult@1"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "schaltpult.addFilesToChat",
+          "when": "resourceScheme == file",
+          "group": "z_schaltpult@1"
         }
       ],
       "editor/title": [

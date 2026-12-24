@@ -4,14 +4,13 @@
 // write anything but the one stale status sentence.
 
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import type { PendingStripRow } from "../src/agentOverview/pendingStrip.js";
 import {
   createPendingRequestsStrip,
   PENDING_STALE_COPY,
   type PendingRequestsStrip,
 } from "../src/webapp/pendingRequestsStrip.js";
-import { Element, loadWebviewModule, minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import { Element, minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
 
 const row = (chatId: string, extra: Partial<PendingStripRow> = {}): PendingStripRow => ({
   chatId,
@@ -185,79 +184,4 @@ describe("pending-request strip controller (48-11)", () => {
     assert.equal(title.children.length, 0);
     assert.equal(rows(h)[0]!.querySelector(".pending-request-open")!.getAttribute("aria-label"), "Open <b>not markup</b>, demo-agent");
   }));
-});
-
-type ShellLike = {
-  regions: {
-    chatBody: FakeElement;
-    pendingRequests: FakeElement;
-    pendingRequestList: FakeElement;
-    pendingRequestsOverflow: FakeElement;
-    pendingRequestsStatus: FakeElement;
-    chatMount: FakeElement;
-  };
-  dispose(): void;
-};
-
-function shell(): { root: FakeElement; shell: ShellLike } {
-  const ctx = minimalContext();
-  const { createShell } = loadWebviewModule(ctx.context, resolve(__dirname, "../src/webapp/shell.js")) as {
-    createShell(args: { root: FakeElement; on: Record<string, never> }): ShellLike;
-  };
-  return { root: ctx.root, shell: createShell({ root: ctx.root, on: {} }) };
-}
-
-describe("pending-request strip shell DOM (48-11)", () => {
-  it("builds the labelled strip and its one status line as the second chat-body child", () => {
-    const { root, shell: controller } = shell();
-    try {
-      const region = controller.regions.pendingRequests;
-      assert.equal(region.id, "pending-requests");
-      assert.equal(region.getAttribute("aria-labelledby"), "pending-requests-heading");
-      assert.equal(region.hidden, true, "built hidden until a snapshot says otherwise");
-      assert.equal(region.dataset.count, "0");
-
-      const heading = root.find((node) => node.id === "pending-requests-heading")!;
-      assert.equal(heading.tag, "h3");
-      assert.equal(heading.textContent, "Pending requests");
-
-      const list = controller.regions.pendingRequestList;
-      assert.equal(list.id, "pending-request-list");
-      assert.equal(list.tag, "ul");
-      assert.equal(list.getAttribute("role"), "list");
-
-      const overflow = controller.regions.pendingRequestsOverflow;
-      assert.equal(overflow.id, "pending-requests-overflow");
-      assert.equal(overflow.hidden, true);
-      assert.equal(overflow.className, "sr-only");
-      assert.equal(overflow.textContent, "More requests are listed below. Scroll the request list.");
-
-      const status = controller.regions.pendingRequestsStatus;
-      assert.equal(status.id, "pending-requests-status");
-      assert.equal(status.className, "sr-only");
-      assert.equal(status.getAttribute("role"), "status");
-      assert.equal(status.getAttribute("aria-live"), "polite");
-
-      assert.deepEqual(
-        controller.regions.chatBody.children.map((child) => child.id || child.dataset.role || child.tag),
-        // 49-14 (UI-SPEC §6.2): the delivery notice follows the strip's status
-        // and precedes the stop surfaces the composition root inserts.
-        // 49-15: the rejected slot and the resumed-ended sentence follow; the
-        // composition root moves the latter after its own stop-ended surface.
-        [
-          "pending-requests", "pending-requests-status",
-          "delivery-notice", "rejected-work", "resume-ended",
-          // 51-07 (UI-SPEC §7.1): the shared failed-work section and its status
-          // line are the last surfaces before the chat mount.
-          "failed-work", "failed-work-status",
-          "chat-mount", "chat-empty", "launcher",
-          // The username/password form's region sits beside the other
-          // chat-body surfaces; it is hidden until the shell shows it.
-          "login",
-        ],
-      );
-    } finally {
-      controller.dispose();
-    }
-  });
 });

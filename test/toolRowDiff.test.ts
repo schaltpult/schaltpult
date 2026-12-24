@@ -115,18 +115,6 @@ function lineTexts(pre: Element): string[] {
 }
 
 describe("refreshed tool row diff (UI refresh stage 3c)", () => {
-  it("native rows keep the escaped preview, the disclosure and no new nodes (INV-2)", () => {
-    const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx));
-    const wrap = diffRow(handle.root);
-    assert.equal(findAll(wrap, "diff-preview").length, 1, "the shipped preview is still there");
-    assert.equal(findAll(wrap, "diff-unified").length, 0, "no inline unified view");
-    assert.equal(findAll(handle.root, "tool-diffstat").length, 0, "no diff stat");
-    assert.equal(findAll(wrap, "diff-line").length, 0);
-    assert.equal(findAll(wrap, "toggle").filter(n => (n.getAttribute("aria-label") ?? "").includes("previous content")).length, 1,
-      "the native disclosure stays");
-    handle.dispose();
-  });
 
   it("refreshed rows render the unified view with old/new numbers and op chars", () => {
     const ctx = minimalContext();

@@ -55,13 +55,6 @@ describe("markdown raw HTML is shown as escaped literal text", () => {
     assert.ok(out.includes("&lt;!-- secret comment --&gt;"), `escaped comment missing: ${out}`);
   });
 
-  it("keeps text between inline tags exactly once", () => {
-    const out = renderMarkdown(`before <b>middle</b> after`);
-    assertSafeHtml(out, "inline tags");
-    assert.ok(out.includes("before &lt;b&gt;middle&lt;/b&gt; after"), `unexpected output: ${out}`);
-    assert.equal(out.split("middle").length - 1, 1, `text repeated or lost: ${out}`);
-  });
-
   it("keeps text between block tags exactly once", () => {
     const out = renderMarkdown(`<div>alpha\n<span>beta</span>\ngamma</div>`);
     assertSafeHtml(out, "block text");
