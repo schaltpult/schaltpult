@@ -344,6 +344,13 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     handlers.onRead(path, line);
   }
 
+  /** The line the current request asks for — preserved across a same-file refresh. */
+  function lineToKeep(path: string): number | undefined {
+    if (nav.requestedPath === path) return nav.requestedLine ?? undefined;
+    if (nav.contentState.kind === "content" && nav.contentState.path === path) return nav.contentState.line ?? undefined;
+    return undefined;
+  }
+
   function showState(target: HTMLElement, outcome: string, copy: FilesRefusalCopy): void {
     target.dataset.outcome = outcome;
     target.replaceChildren();
@@ -596,6 +603,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     if (!current || line !== undefined) {
       nav.contentState = { kind: "loading", path };
       requestRead(path, line);
+    } else if (nav.contentState.kind === "content" && nav.contentState.line !== null) {
+      nav.contentState = { ...nav.contentState, line: null };
     }
     renderTree();
     renderContent();
@@ -664,7 +673,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     event.stopPropagation();
   }
 
-  function renderContent(): void {
+  /** `reread`: the same place of the same file again, so the reader stays where they are. */
+  function renderContent(reread = false): void {
     if (projectId === null) {
       renderContentPath("");
       contentLine.textContent = "";
@@ -700,12 +710,12 @@ export function createFilesView(options: FilesViewOptions): FilesView {
         renderContentPath(state.path);
         content.dataset.outcome = "ok";
         content.replaceChildren();
-        renderBody(state);
+        renderBody(state, reread);
         return;
     }
   }
 
-  function renderBody(state: Extract<ContentState, { kind: "content" }>): void {
+  function renderBody(state: Extract<ContentState, { kind: "content" }>, reread: boolean): void {
     const slice = state.line === null
       ? { before: state.text, mark: null, after: "", lineCount: state.text.split("\n").length }
       : lineSlice(state.text, state.line);
@@ -730,7 +740,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     content.append(gutter, body);
     // 53 gap 2: the marker must be attached before the scroll; a detached
     // marker performs no scroll in a real browser.
-    if (mark !== null) mark.scrollIntoView({ block: "center" });
+    if (mark !== null && !reread) mark.scrollIntoView({ block: "center" });
     if (slice.mark === null && pendingContentScroll !== null) {
       contentScroll.scrollTop = pendingContentScroll.top;
       contentScroll.scrollLeft = pendingContentScroll.left;
@@ -834,11 +844,12 @@ export function createFilesView(options: FilesViewOptions): FilesView {
         nav.openPath = frame.path;
         nav.selectedPath = frame.path;
         const line = nav.requestedLine;
-        nav.requestedLine = null;
+        const shown = nav.contentState;
+        const reread = line !== null && shown.kind === "content" && shown.path === frame.path && shown.line === line;
         nav.contentState = { kind: "content", path: frame.path, text: frame.text, line };
         renderTree();
-        renderContent();
-        if (line !== null) {
+        renderContent(reread);
+        if (line !== null && !reread) {
           const slice = lineSlice(frame.text, line);
           announce(slice.mark === null
             ? `Opened ${basename(frame.path)}. The stored line is past the end of the file.`
@@ -966,6 +977,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       nav.loading = new Set();
       nav.awaitingReconnect = new Set();
       const readTarget = nav.openPath ?? nav.selectedPath;
+      const readLine = readTarget === null ? undefined : lineToKeep(readTarget);
       const targets = new Set<string>([""]);
       for (const dir of nav.expanded) targets.add(dir);
       if (readTarget !== null) {
@@ -973,7 +985,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
         if (container !== "") targets.add(container);
       }
       for (const target of targets) requestList(target);
-      if (readTarget !== null) requestRead(readTarget);
+      if (readTarget !== null) requestRead(readTarget, readLine);
     },
     width(): number {
       return filesWidth;

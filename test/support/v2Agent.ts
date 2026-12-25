@@ -163,6 +163,7 @@ function scenarioOf(text: string): string {
   if (value.includes("agent-work")) return "agent-work";
   if (value.includes("toolchunks")) return "toolchunks";
   if (value.includes("plans")) return "plans";
+  if (value.includes("two files")) return "diffs-two-files";
   if (value.includes("diffs")) return "diffs";
   if (value.includes("replace")) return "replace";
   if (value.includes("background-list")) return "background-list";
@@ -701,6 +702,40 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
           {
             type: "diff",
             changes: [{ operation: "modify", path: "/w/logo.png", fileType: "binary", mimeType: "image/png" }],
+          },
+        ],
+      } as unknown as SessionUpdate);
+      await stateUpdate(client, sessionId, "idle", "end_turn");
+      endWork(sessionId, entry);
+      return;
+    }
+    if (scenario === "diffs-two-files") {
+      await stateUpdate(client, sessionId, "running");
+      const patch = (name: string): string => [
+        `diff --git /w/${name} /w/${name}`,
+        `--- /w/${name}`,
+        `+++ /w/${name}`,
+        "@@ -1 +1 @@",
+        "-old line",
+        "+new line",
+        "",
+      ].join("\n");
+      await send(client, sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tool-diffs",
+        title: "Apply diff",
+        kind: "edit",
+        status: "completed",
+        content: [
+          {
+            type: "diff",
+            changes: [{ operation: "modify", path: "/w/a.txt", fileType: "text" }],
+            patch: { format: "git_patch", text: patch("a.txt") },
+          },
+          {
+            type: "diff",
+            changes: [{ operation: "modify", path: "/w/b.txt", fileType: "text" }],
+            patch: { format: "git_patch", text: patch("b.txt") },
           },
         ],
       } as unknown as SessionUpdate);

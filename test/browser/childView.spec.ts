@@ -37,7 +37,7 @@ test("child view: cancel posts the authorized cancel-work intent; cancelPermitte
     expect(intents.some((m) => m.command === "child/cancel-work" && m.chatId === "root1" && m.childId === "ch-1")).toBe(true);
     // Capability-gated: an unauthorized child shows no cancel control at all.
     await r.receive(showChild({ childId: "ch-2", cancelPermitted: false, designation: "Subagent · Quiet" }));
-    expect(await r.page.locator("[data-role='child-cancel']").count()).toBe(0);
+    await expect(r.page.locator("[data-role='child-cancel']")).toHaveCount(0);
     expect(r.pageErrors()).toEqual([]);
   } finally {
     await ctx.close();

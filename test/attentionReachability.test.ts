@@ -27,6 +27,7 @@ import {
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import { tick } from "./support/ticks.js";
 import { noopLog, type Log } from "../src/util/log.js";
+import { createPanelAttention } from "../src/vscode/panelAttention.js";
 const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
 
 // --- Controller-unit matrix (fake ports, no vscode, no aggregates) ----------
@@ -324,6 +325,83 @@ describe("attention reachability", () => {
     w.ctl.evaluate();
     w.ctl.evaluate();
     assert.equal(w.cancels.length, 0);
+  });
+});
+
+describe("panel attention Open revalidation (root vs subagent requests)", () => {
+  const card = (interactionId: string, childId?: string) => ({
+    kind: "permission" as const,
+    interactionId,
+    requestId: interactionId,
+    title: "Run",
+    toolKind: "execute",
+    options: [],
+    ...(childId === undefined ? {} : {
+      child: { childId, generation: 1, rootSessionId: "s1", sessionId: `s-${childId}`, ancestorChain: ["s1"] },
+    }),
+  });
+
+  function harness(pending: readonly unknown[], childNeedsInput: boolean) {
+    const calls: string[] = [];
+    const shown: string[][] = [];
+    const chat = {
+      connectionIdentity: () => ({ chatId: "root", generation: 1 }),
+      state: () => ({
+        lifecycle: { phase: "ready" },
+        turn: { phase: "idle" },
+        binding: { state: "provisional", intent: { kind: "first-send" } },
+        creatingSession: false,
+      }),
+      pendingInteractions: () => [...pending],
+      subagentTree: () => ({
+        rootChatId: "root",
+        groups: [{ parentSessionId: "s1", rows: [{ childId: "c1", sessionId: "s-c1", title: "Child", needsInput: childNeedsInput, unread: false }] }],
+      }),
+    };
+    const entry = { chatId: "root", agentName: "demo", cwd: "/w", chat };
+    const coordinator = {
+      subscribe: () => () => undefined,
+      isDisplayed: () => true,
+      activate: (chatId: string, origin: string) => { calls.push(`root:${chatId}:${origin}`); return 1; },
+      activateChild: (chatId: string, childId: string) => { calls.push(`child:${chatId}:${childId}`); return 1; },
+    };
+    const { attention } = createPanelAttention({
+      deps: {
+        registry: {
+          all: () => [entry],
+          get: (id: string) => (id === "root" ? entry : undefined),
+        },
+        showAttentionNotification: async (_message: string, actions: readonly string[]) => {
+          shown.push([...actions]);
+          return OPEN_ACTION;
+        },
+        chatRecreatable: () => "available",
+        log: noopLog,
+      } as never,
+      coordinator: coordinator as never,
+      panelVisibleNow: () => true,
+      displayedTarget: () => ({ chatId: "root", kind: "root" }),
+      displayTitle: () => "Root",
+    });
+    return { attention, calls, shown };
+  }
+
+  it("a subagent-only request opens the child, not the root", async () => {
+    const h = harness([card("child-request", "c1")], true);
+    h.attention.evaluate();
+    await tick();
+    assert.equal(h.shown.length, 1, "the subagent's request raises a notification");
+    assert.deepEqual(h.calls, ["child:root:c1"], "Open reveals the owning child transcript");
+    h.attention.dispose();
+  });
+
+  it("when the root and a subagent both ask, the root stays first", async () => {
+    const h = harness([card("root-request"), card("child-request", "c1")], true);
+    h.attention.evaluate();
+    await tick();
+    assert.equal(h.shown.length, 1);
+    assert.deepEqual(h.calls, ["root:root:attention"], "the root request owns Open first");
+    h.attention.dispose();
   });
 });
 

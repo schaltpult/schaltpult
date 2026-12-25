@@ -44,19 +44,31 @@ export function decorateChildSnapshotItems<T>(
   });
 }
 
-/** Decorate one child `append` op carrying a tool item; patches and non-tool
- * appends pass through unchanged so an existing item's receipt cwd survives. */
+/** Decorate one child `append` or whole-row `patch` op carrying a tool row;
+ * other ops pass through unchanged. */
 export function decorateChildAppendOp<T>(
   op: T,
   node: ChildReceiptDirs,
   rootCwd: string | undefined,
 ): T {
-  if (!isPlainObject(op) || op.kind !== "append" || !isPlainObject(op.item)) return op;
-  const item = op.item;
-  if (item.type !== "tool") return op;
-  const toolCallId = item.toolCallId;
-  if (typeof toolCallId !== "string" || toolCallId.length === 0) return op;
-  const cwd = childToolReceiptCwd(node, toolCallId, rootCwd);
-  if (cwd === undefined) return op;
-  return { ...op, item: { ...item, receiptCwd: cwd } } as unknown as T;
+  if (!isPlainObject(op)) return op;
+  if (op.kind === "append" && isPlainObject(op.item)) {
+    const item = op.item;
+    if (item.type !== "tool") return op;
+    const toolCallId = item.toolCallId;
+    if (typeof toolCallId !== "string" || toolCallId.length === 0) return op;
+    const cwd = childToolReceiptCwd(node, toolCallId, rootCwd);
+    if (cwd === undefined) return op;
+    return { ...op, item: { ...item, receiptCwd: cwd } } as unknown as T;
+  }
+  if (op.kind === "patch" && isPlainObject(op.patch)) {
+    const patch = op.patch;
+    if (patch.type !== "tool") return op;
+    const toolCallId = patch.toolCallId;
+    if (typeof toolCallId !== "string" || toolCallId.length === 0) return op;
+    const cwd = childToolReceiptCwd(node, toolCallId, rootCwd);
+    if (cwd === undefined) return op;
+    return { ...op, patch: { ...patch, receiptCwd: cwd } } as unknown as T;
+  }
+  return op;
 }

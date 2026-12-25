@@ -1,7 +1,7 @@
 // The time fields of "Send later": for a new message under the message box,
 // and for a scheduled row in the queue area.
 
-import { atTime, inAmount, SEND_LATER_COPY as COPY, timeOf, type Moment, type WhenKind } from "../presentation/sendLater.js";
+import { atDate, atTime, dayOf, inAmount, needsDate, SEND_LATER_COPY as COPY, timeOf, type Moment, type WhenKind } from "../presentation/sendLater.js";
 import { h } from "./dom.js";
 
 export type WhenFields = { readonly el: HTMLElement; readonly first: HTMLElement; value(): Moment };
@@ -22,7 +22,12 @@ function select<T extends string>(label: string, role: string, options: readonly
 /** `at`: the present time of a row that is changed. */
 function whenFields(at?: number): WhenFields {
   const el = h("div", "send-later-when");
-  const kind = select<WhenKind>(COPY.when, "send-later-kind", [["in", COPY.in], ["today", COPY.today], ["tomorrow", COPY.tomorrow]]);
+  const now = Date.now();
+  const chooseDate = at !== undefined && needsDate(at, now);
+  const kind = select<WhenKind>(COPY.when, "send-later-kind", [
+    ["in", COPY.in], ["today", COPY.today], ["tomorrow", COPY.tomorrow],
+    ...(chooseDate ? [["on", COPY.on] as const] : []),
+  ]);
   const amount = h("input", "send-later-field send-later-amount") as HTMLInputElement;
   amount.type = "number";
   amount.min = "1";
@@ -31,31 +36,39 @@ function whenFields(at?: number): WhenFields {
   amount.setAttribute("aria-label", COPY.amount);
   amount.dataset.role = "send-later-amount";
   const unit = select<"minutes" | "hours">(COPY.unit, "send-later-unit", [["minutes", COPY.minutes], ["hours", COPY.hours]]);
+  const date = h("input", "send-later-field") as HTMLInputElement;
+  date.type = "date";
+  date.setAttribute("aria-label", COPY.date);
+  date.dataset.role = "send-later-date";
+  if (at !== undefined) date.value = dayOf(at);
   const time = h("input", "send-later-field") as HTMLInputElement;
   time.type = "time";
   time.setAttribute("aria-label", COPY.time);
   time.dataset.role = "send-later-time";
-  const now = Date.now();
   time.value = timeOf(at ?? now + 3_600_000);
   kind.value = at === undefined || at <= now ? "in"
-    : new Date(at).toDateString() === new Date(now).toDateString() ? "today" : "tomorrow";
+    : new Date(at).toDateString() === new Date(now).toDateString() ? "today"
+    : chooseDate ? "on" : "tomorrow";
   unit.value = "minutes";
   const sync = (): void => {
     const relative = kind.value === "in";
-    for (const [field, shown] of [[amount, relative], [unit, relative], [time, !relative]] as const) {
+    const on = kind.value === "on";
+    for (const [field, shown] of [[amount, relative], [unit, relative], [date, on], [time, !relative]] as const) {
       if (shown) field.removeAttribute("hidden");
       else field.setAttribute("hidden", "");
     }
   };
   kind.addEventListener("change", sync);
   sync();
-  el.append(kind, amount, unit, time);
+  el.append(kind, amount, unit, date, time);
   return {
     el,
     first: kind,
-    value: () => kind.value === "in"
-      ? inAmount(Date.now(), amount.value, unit.value === "hours" ? "hours" : "minutes")
-      : atTime(Date.now(), kind.value === "today" ? "today" : "tomorrow", time.value),
+    value: () => {
+      if (kind.value === "in") return inAmount(Date.now(), amount.value, unit.value === "hours" ? "hours" : "minutes");
+      if (kind.value === "on") return atDate(Date.now(), date.value, time.value);
+      return atTime(Date.now(), kind.value === "today" ? "today" : "tomorrow", time.value);
+    },
   };
 }
 

@@ -68,7 +68,7 @@ function setup() {
     composer: { text: () => composer, focusEnd: noop },
     showEnded: () => noop,
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    setDisplay: noop, setSelectionTitle: noop, requestRootActivation: noop, disposeChatView: noop, forgetRevision: noop,
+    setDisplay: noop, setSelectionTitle: noop, requestRootActivation: () => true, disposeChatView: noop, forgetRevision: noop,
     postToHost: message => commands.postToHost(message),
     deliverLocal: message => commands.deliverLocal(message),
   });
@@ -103,6 +103,7 @@ function setup() {
     applyConfigurationPreselect: noop, refreshConfiguration: async () => {}, settingsOpen: () => false,
     requestSettingsRead: noop, noteDraft: noop, applyRestoredDraft: noop,
   });
+  const navigation = createNavigation();
   const client = createConnection({
     http, session, connection, receipts, localDraft, localStatus, show, tabLifecycle: tab,
     timers: {
@@ -118,7 +119,7 @@ function setup() {
     search: { renderResults: noop, focusAfterRootReveal: noop }, hostMessages: { apply: () => false }, shell: { messages },
     attention: { noteFrame: () => noop, takeFocusAfterOtherAnswer: () => false, focusIsStranded: () => false, focusLosingAnswerTarget: noop },
     ack: { beginPresentation: noop, ackedRevision: () => -1, noteRenderedFrame: noop },
-    navigation: createNavigation(),
+    navigation,
     launcher: { isStarting: () => false, hasPendingStart: () => false, setStarting: noop, reopenAfterFailure: noop },
     chatView: () => session.currentChatId,
     viewPresentation: { present: record => { if (record.view === "show-chat") session.currentChatId = String(record.chatId); return "continue"; } },
@@ -128,7 +129,7 @@ function setup() {
   });
   const socket = (): FakeSocket => sockets.at(-1)!;
   return {
-    connection, session, sockets, rendered, shown, bar, commands, client, socket,
+    connection, session, sockets, rendered, shown, bar, commands, client, socket, navigation,
     setComposer: (text: string) => { composer = text; },
     setSessionStatus: (status: number) => { sessionStatus = status; },
     advance(ms: number) {
@@ -192,6 +193,17 @@ describe("shared client connection without a DOM", () => {
     for (const rev of [2, 2, 5, 6]) t.socket().receive({ t: "op", chatId: "c1", rev });
     assert.equal(t.rendered.filter(frame => frame.t === "op").length, 1);
     assert.deepEqual(t.socket().sent.filter(frame => frame.command === "chat/resync"), [{ command: "chat/resync", chatId: "c1", projectId: "p1" }]);
+  });
+
+  it("releases a pending navigation request before a new socket handles a frame", async () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.navigation.request("stale");
+    t.socket().drop(1006);
+    await settle();
+    t.advance(250);
+    assert.equal(t.navigation.requestedChatId(), undefined, "released with the new socket");
   });
 
   it("reconnects, resumes the mounted chat and never repeats a lost send", async () => {

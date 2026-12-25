@@ -901,3 +901,26 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
   });
 
 });
+
+describe("historical children after a reconnect (item 7)", () => {
+  it("a new live subagent keeps the swept historical children visible and unique", async () => {
+    const f = makeTreeFixture(createMockAgent({ initialize: RESUME_CAPS }), "historical-after-new");
+    try {
+      await f.chat.start();
+      await f.chat.prompt("root turn");
+      f.mock.announceSubagent("s1", "child-1", { title: "One", state: { state: "idle", stopReason: "end_turn" } });
+      f.mock.announceSubagent("s1", "child-2", { title: "Two", state: { state: "idle", stopReason: "end_turn" } });
+      await waitFor(() => f.chat.childNodes().length === 2, "two children");
+      await f.chat.reconnect();
+      await waitFor(() => f.chat.state().binding.state === "established", "reconnected");
+      const rows = () => f.chat.subagentTree().groups.flatMap((group) => [...group.rows, ...(group.idleRows ?? [])]);
+      await waitFor(() => rows().length === 2, "swept children visible after reconnect");
+      f.mock.announceSubagent("s1", "child-3", { title: "Three", state: { state: "running" } });
+      await waitFor(() => rows().some((row) => row.sessionId === "child-3"), "new live child row");
+      assert.deepEqual(rows().map((row) => row.sessionId).sort(), ["child-1", "child-2", "child-3"]);
+      assert.equal(rows().filter((row) => row.sessionId !== "child-3").every((row) => row.historical === true), true);
+    } finally {
+      await f.dispose();
+    }
+  });
+});

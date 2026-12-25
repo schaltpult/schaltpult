@@ -127,6 +127,8 @@ export type CardSummary = {
   /** Host-computed queued-prompt count;
    * 0 = badge hidden. Never a webview-side map. */
   queued?: number;
+  /** Scheduled rows still waiting for their time; absent = none. */
+  scheduled?: number;
   /** Background tasks still running; absent = none. */
   background?: number;
   permittedActions: readonly OverviewPermittedAction[];

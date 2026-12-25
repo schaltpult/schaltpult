@@ -618,6 +618,7 @@ VS Code and, as a menu entry, in the terminal client.
 **Comments.** Click a line of a diff to comment on it; `Shift`+click extends the
 choice. With the keyboard: arrow keys, `Shift`+arrow keys, `Enter`. The comments
 stay with their lines while the agent goes on, also when the page is closed.
+A comment you are still writing follows the chosen lines, also into another file.
 **Put … comments into the message** adds all of them to the message box, each
 with file, line numbers and the lines themselves. Nothing is sent. Reloading
 the page discards comments that were not put into the message.
@@ -2044,7 +2045,8 @@ profile is unchanged.
 
 - The shell-owned **Diagnostics** drawer works from the welcome screen, a failed
   launch and a live chat. It shows the authorized project's launch, handshake,
-  stderr and crash events.
+  stderr and crash events. An open drawer reads its entries and the traffic
+  state again after a reconnect.
 - Entries are sanitized: argv/env values, credentials and raw settings never
   appear; hostile output is rendered as inert text under the served CSP.
 - Opening the drawer and pressing `Escape` closes it and restores focus to the

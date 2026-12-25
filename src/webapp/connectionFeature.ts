@@ -6,6 +6,7 @@ import { createConnection, type Connection, type ConnectionCtx } from "../client
 import type { ConnectionState as ReconnectState } from "../client/reconnect.js";
 import { CAPTURED_CONTROL_SELECTORS } from "../client/capturedOffline.js";
 import { createConnectionGating, REJECTED_RESTORE_CONTROL_SELECTOR } from "./connectionGating.js";
+import type { ConfigurationFeature } from "./features/configurationFeature.js";
 import type { DiagnosticsFeature } from "./features/diagnosticsFeature.js";
 import type { DuplicateFeature } from "./features/duplicateFeature.js";
 import type { FailedWorkFeature } from "./features/failedWorkFeature.js";
@@ -20,7 +21,8 @@ export type ConnectionFeatureCtx = Omit<ConnectionCtx, "onSocketClosed" | "onDis
   readonly failed: Pick<FailedWorkFeature, "onSocketClosed">;
   readonly projectFeed: Pick<ProjectFeed, "disconnected">;
   readonly agentProjects: Pick<AgentProjects, "disconnected">;
-  readonly diagnostics: Pick<DiagnosticsFeature, "failReportInFlight">;
+  readonly diagnostics: Pick<DiagnosticsFeature, "failReportInFlight" | "onConnectionReady">;
+  readonly configuration: Pick<ConfigurationFeature, "onDisconnected">;
 };
 export type ConnectionFeature = Connection & {
   refreshQueueGating(): void;
@@ -97,11 +99,14 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
       failed.onSocketClosed();
       ctx.projectFeed.disconnected();
       ctx.agentProjects.disconnected();
+      ctx.configuration.onDisconnected();
     },
     // A disconnect settles the Duplicate busy state silently; the
     // inherited disconnected copy is the status.
     onDisconnected: () => duplicate.onDisconnected(),
   });
+
+  let lastConnectionState: ReconnectState | undefined;
 
   /** The shared queue's Remove/Clear are inert while the
    * connection is not live; the rows and labels stay visible and focusable. */
@@ -119,7 +124,13 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
   return {
     ...client,
     refreshQueueGating,
-    applyConnectionGating: state => connectionGating.apply(state),
+    applyConnectionGating: state => {
+      connectionGating.apply(state);
+      // The host accepts commands once the connection has installed its base;
+      // an open diagnostics drawer re-reads its sections on that transition.
+      if (state === "live" && lastConnectionState !== "live") ctx.diagnostics.onConnectionReady();
+      lastConnectionState = state;
+    },
     dispose: () => connectionGating.dispose(),
   };
 }

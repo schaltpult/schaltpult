@@ -133,7 +133,8 @@ describe("stream aggregation", () => {
       { sessionUpdate: "agent_message_chunk", content: { type: "text", text: 42 } },
       { ...chunk("agent", "bad"), messageId: 42 },
       { sessionUpdate: "agent_message_chunk" },
-      { sessionUpdate: "agent_message_chunk", content: { type: "future_content" } },
+      { sessionUpdate: "agent_message_chunk", content: { type: " " } },
+      { sessionUpdate: "agent_message_chunk", content: { type: 42 } },
       { sessionUpdate: "agent_message_chunk", content: [] },
     ]) {
       assert.doesNotThrow(() => assert.equal(r.apply(invalid), null), "malformed input must be ignored without a renderer crash");

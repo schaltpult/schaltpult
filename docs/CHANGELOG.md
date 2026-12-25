@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-25
+
+### Fixed
+
+- Terminal client: a draft is offered again after quitting with "keep the server running".
+- Terminal client: quitting warns about scheduled messages that will not be sent on time.
+- Review changes: a comment draft follows the selected lines and carries over to another line or file instead of being lost.
+- Send later: editing a message that is due after tomorrow shows its date, and it keeps its day when only the time changes.
+- Commands and addresses shown for a decision write out every invisible character.
+- A crash or a second reconnect while the history is loading keeps the earlier transcript instead of leaving an empty chat; a session whose load failed is loaded again on **Reconnect**.
+- A cancelled or failed load no longer leaves the old session's title, usage and commands in the chat.
+- Subagents: a running one no longer looks inactive after a reconnect, earlier ones stay listed when a new one starts, and nothing is listed below a collapsed parent.
+- ACP v2: images in a message that the agent sends or replaces as a whole are shown as images instead of the text "[image]", and such messages count as progress, so there is no false inactivity warning.
+- Content of a type Schaltpult does not know shows a label with its type, also in streamed messages.
+- Agent forms: a number you emptied stays empty instead of returning to its default or cancelling the question.
+- Errors and warnings of the running turn stay in the message bar when you answer a question.
+- Messages of only spaces or line breaks are not sent.
+- **Save as Markdown** includes plans that the agent wrote as Markdown.
+- A chat whose first message was stopped while its session was being set up appears in the history after the next message.
+- Model and option lists scroll with the arrow keys and keep their position when they are redrawn.
+- VS Code: with `schaltpult.defaultChatLocation` set to `editor`, the chat opens in a tab again when VS Code did not restore the earlier tab, instead of staying in the sidebar.
+- VS Code: closing the chat tab moves the chat to the sidebar only until the window is reloaded; it no longer overrides `schaltpult.defaultChatLocation` for the workspace. Only **Move Chat to Sidebar** is remembered. In a workspace where you closed the tab with an earlier version, run **Open Chat in Editor** once.
+- Review changes: a comment you are typing keeps the focus when the agent changes the same file.
+- Web app: agent management recovers from a lost connection and keeps the typed values, and **Use current** reports a value it cannot use.
+- Web app: an open Diagnostics drawer loads again after a reconnect.
+- Web app: opening a place in a file on a narrow window keeps the line mark.
+- Terminal client: opening another chat just before or during a connection loss no longer blocks the reconnect; actions on undelivered messages say that they need the connection.
+- Terminal client: the menu offers a restart only when the agent can be restarted.
+- VS Code: a restart that fails gives the reason.
+- VS Code: **Open conversation** on a notification goes to the subagent that asks, and a question that arrives while the chat is hidden marks it unread.
+- VS Code: removing an agent goes on to another open chat instead of the welcome page and ends the agent's session listing process.
+- VS Code: messages about a closed chat use the title you gave it.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added
@@ -276,7 +309,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.11.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.12.0...main
+[0.12.0]: https://github.com/schaltpult/schaltpult/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/schaltpult/schaltpult/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/schaltpult/schaltpult/compare/0.9.1...0.10.0
 [0.9.1]: https://github.com/schaltpult/schaltpult/compare/0.9.0...0.9.1

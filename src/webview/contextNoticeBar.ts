@@ -37,12 +37,14 @@ export function createContextNoticeBar(env: {
   return {
     root,
     update(notice) {
-      if (notice?.text === shown?.text && notice?.compact === shown?.compact) return;
-      shown = notice;
-      root.hidden = notice === undefined;
-      text.textContent = notice?.text ?? "";
-      compact.hidden = notice?.compact === undefined;
-      compact.textContent = notice?.compact === undefined ? "" : `Run /${notice.compact}`;
+      if (notice?.text !== shown?.text || notice?.compact !== shown?.compact) {
+        shown = notice;
+        root.hidden = notice === undefined;
+        compact.hidden = notice?.compact === undefined;
+        compact.textContent = notice?.compact === undefined ? "" : `Run /${notice.compact}`;
+      }
+      const next = notice?.text ?? "";
+      if (text.textContent !== next) text.textContent = next;
     },
   };
 }

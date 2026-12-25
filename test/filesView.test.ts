@@ -286,6 +286,60 @@ describe("files view content (53-03)", () => {
     assert.equal(announcer(h.root).textContent, "Opened a.txt. The stored line is past the end of the file.");
   });
 
+  it("keeps the asked line when the same file is read twice (narrow open + refresh)", () => {
+    const h = mount();
+    h.view.setOpen(true);
+    h.view.openFile("src/a.ts", 7);
+    h.view.refresh();
+    h.view.update(content(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), "src/a.ts"));
+    h.view.update(content(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), "src/a.ts"));
+
+    const markers = byId(h.root, "files-content")!.querySelectorAll(".files-line").filter((node) => node.dataset.requested === "true");
+    assert.equal(markers.length, 1, "the second answer kept the line mark");
+    assert.equal(markers[0]!.textContent, "line 7");
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 7");
+  });
+
+  it("keeps the line mark on a plain refresh of an open marked file", () => {
+    const h = mount();
+    h.view.setOpen(true);
+    h.view.openFile("src/a.ts", 7);
+    h.view.update(content("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "src/a.ts"));
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 7");
+
+    h.view.refresh();
+    assert.deepEqual(h.calls.reads.at(-1), ["src/a.ts", 7]);
+    h.view.update(content("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "src/a.ts"));
+    assert.equal(byId(h.root, "files-content")!.querySelector(".files-line")?.textContent, "seven");
+    assert.deepEqual(byId(h.root, "files-content")!.querySelector(".files-line")?.scrollCalls, [], "the reader stays where they are");
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 7");
+  });
+
+  it("removes the line mark when the file is chosen again without a line or another file is opened", () => {
+    const h = mount();
+    h.view.setOpen(true);
+    h.view.openFile("a.ts", 2);
+    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 2");
+
+    h.view.openFile("a.ts");
+    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "");
+
+    h.view.openFile("a.ts", 2);
+    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    h.view.update(listing([{ name: "a.ts", kind: "file" }, { name: "b.ts", kind: "file" }]));
+    rowNamed(h.root, "b.ts")!.click();
+    h.view.update(content("alpha\nbeta", "b.ts"));
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "");
+
+    h.view.openFile("a.ts", 2);
+    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    rowNamed(h.root, "a.ts")!.click();
+    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    assert.equal(byId(h.root, "files-content-line")!.textContent, "", "choosing the open file again without a line removes the mark");
+  });
+
   it("keeps valid root rows and renders a refused nested folder under its row (53-WR-01)", () => {
     const h = mount();
     h.view.update(listing([{ name: "src", kind: "dir" }, { name: "a.txt", kind: "file" }]));

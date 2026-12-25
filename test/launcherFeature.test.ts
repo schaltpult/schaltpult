@@ -271,6 +271,30 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal("startId" in (post ?? {}), false, "no first message sends no startId");
   });
 
+  it("treats a whitespace-only first message as none and sends other text unchanged", () => {
+    const { launcher, region, posts, setSelection } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
+    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    launcher.mount();
+    launcher.open();
+    launcher.applyCatalog("p1", [{ name: "alpha", agentDefinition: { command: "/bin/a", displayName: "Alpha" } }]);
+    const textarea = region.find(el => el.id === "launcher-first-message")!;
+    textarea.value = " \n\t ";
+    textarea.dispatch("keydown", { key: "Enter" });
+    assert.equal(posts.at(-1)?.command, "welcome/click");
+    assert.equal("startId" in (posts.at(-1) ?? {}), false, "a blank first message sends no startId");
+
+    launcher.setStarting(false);
+    launcher.open();
+    launcher.applyCatalog("p1", [{ name: "alpha", agentDefinition: { command: "/bin/a", displayName: "Alpha" } }]);
+    const again = region.find(el => el.id === "launcher-first-message")!;
+    again.value = "  first  ";
+    again.dispatch("keydown", { key: "Enter" });
+    const startId = String(posts.at(-1)?.startId);
+    assert.ok(startId.length > 0);
+    launcher.conversationPresented("chat-w", startId);
+    assert.equal(posts.at(-1)?.text, "  first  ", "the first message is not trimmed");
+  });
+
   it("refuses a start while the connection is not live and keeps the launcher and typed message", () => {
     const { launcher, region, posts, stack, setSelection, setConnectionLive } = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
     setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });

@@ -342,3 +342,92 @@ describe("PAR-047: settled-card provenance through the shared renderer", () => {
     assert.equal(settledSource(renderer(), "toString"), undefined);
   });
 });
+
+describe("J1/J2: the values validated are the values sent, and blanks stay blank", () => {
+  const numberField = { name: "count", label: "Count", control: "number", required: true, defaultValue: 5 };
+  const optionalNumber = { ...numberField, required: false };
+  const textField = { name: "note", label: "Note", control: "text", required: false };
+  const cardOf = (fields: unknown[], required: string[], partialForms?: Record<string, Record<string, unknown>>) => ({
+    t: "interactions", chatId: "c",
+    interactions: [{ kind: "elicitation", interactionId: "i1", mode: "form", message: "Pick", fields, required }],
+    settled: [], autoApprove: false,
+    ...(partialForms === undefined ? {} : { partialForms }),
+  });
+  const inputNamed = (r: ReturnType<typeof renderer>, name: string): FakeElement => {
+    const el = r.root.find((e) => e.tag === "input" && e.dataset.fieldName === name);
+    assert.ok(el, `input ${name} mounted`);
+    return el!;
+  };
+  const sendButton = (r: ReturnType<typeof renderer>): FakeElement => {
+    const el = r.root.find((e) => e.tag === "button" && (e.textContent === "Send" || e.textContent === "Confirm"));
+    assert.ok(el, "send button mounted");
+    return el!;
+  };
+
+  it("refuses a cleared required number locally instead of sending an empty value", () => {
+    const r = renderer(false);
+    chat(r);
+    r.receive(cardOf([numberField, textField], ["count"]));
+    const input = inputNamed(r, "count");
+    assert.equal(input.value, "5", "the default is shown from the form state");
+    input.value = "";
+    input.dispatch("input");
+    sendButton(r).dispatch("click");
+    assert.equal(r.sent.filter((m) => m.command === "chat/elicitation-answer").length, 0);
+    const err = r.root.find((e) => e.id === input.getAttribute("aria-describedby"));
+    assert.equal(err?.textContent, "Count is required.");
+  });
+
+  it("still sends an untouched default", () => {
+    const r = renderer(false);
+    chat(r);
+    r.receive(cardOf([numberField, textField], ["count"]));
+    sendButton(r).dispatch("click");
+    const answer = r.sent.find((m) => m.command === "chat/elicitation-answer") as { content?: Record<string, unknown> };
+    assert.ok(answer);
+    assert.equal(answer.content?.count, 5);
+  });
+
+  it("stores an emptied number as an empty string and keeps it empty when the card is drawn from partial form values", () => {
+    const r = renderer(false);
+    chat(r);
+    r.receive(cardOf([optionalNumber, textField], []));
+    const input = inputNamed(r, "count");
+    input.value = "";
+    input.dispatch("input");
+    const values = (r.sent.find((m) => m.command === "chat/partial-form") as { values?: Record<string, unknown> })?.values;
+    assert.equal(Object.hasOwn(values ?? {}, "count"), true, "the key is kept");
+    assert.equal(values?.count, "");
+
+    r.receive({ t: "view", view: "show-chat", chatId: "d", cwd: "/ws", bannerTitle: "demo-agent", sessionOptions: { source: "none" } });
+    chat(r);
+    r.receive(cardOf([optionalNumber, textField], [], { i1: { count: "" } }));
+    assert.equal(inputNamed(r, "count").value, "", "a rebuilt card shows the emptied field empty, not the default");
+  });
+
+  it("omits a blank number from the two-step review and sends values from the same form state", () => {
+    const r = renderer(false);
+    chat(r);
+    const fields = [
+      optionalNumber,
+      textField,
+      { name: "flag", label: "Flag", control: "checkbox", required: false, defaultValue: false },
+      { name: "level", label: "Level", control: "select", required: false, options: [{ value: "low", label: "low" }], defaultValue: "low" },
+    ];
+    r.receive(cardOf(fields, []));
+    const input = inputNamed(r, "count");
+    input.value = "";
+    input.dispatch("input");
+    sendButton(r).dispatch("click");
+    const review = r.root.find((e) => e.classList.contains("elicitation-card"));
+    assert.ok(review, "the two-step review card is shown");
+    assert.ok(textOf(review!).includes("You are sending:"));
+    assert.equal(textOf(review!).includes("Count"), false, "the blank number is not listed");
+    assert.equal(textOf(review!).includes("Level: low"), true, "other values are listed");
+    sendButton(r).dispatch("click");
+    const answer = r.sent.find((m) => m.command === "chat/elicitation-answer") as { content?: Record<string, unknown> };
+    assert.equal(answer.content?.count, "");
+    assert.equal(answer.content?.level, "low");
+  });
+});
+

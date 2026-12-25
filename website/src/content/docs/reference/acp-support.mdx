@@ -47,7 +47,7 @@ Every feature also needs the agent to implement it. **Yes** means Schaltpult imp
 | Permissions | Form and URL elicitation | Yes | Yes | Native advertises both modes; the web app advertises configured modes (both by default). |
 | Tools | Tool calls, diffs and locations | Yes | Yes | v1 and v2 diffs, including v2 structured changes and patches. |
 | Tools | Agent-owned display terminal on v2 | Yes | Yes | Live terminal view on the tool row; ANSI stripped and no input. Client terminal streaming on v1 is not implemented. |
-| Content | Text, images, audio, embedded text and resource links | Yes | Yes | Gated by agent prompt capabilities; binary embedded resources are refused. |
+| Content | Text, images, audio, embedded text and resource links | Yes | Yes | Gated by agent prompt capabilities; binary embedded resources are refused. Images from the agent are shown; audio and resources appear as labels. |
 | Subagents | Subagent sessions and child view | Yes | Yes | Child transcripts, requests, cancellation and independent usage; closing the parent retires the tree. |
 | History | Saved history and explicit reopening | Yes | Yes | Metadata only, no transcripts; recorded when the first prompt is sent, reopened through load or resume. |
 | Recovery | Restart, reconnect and restore | Yes | Yes | Explicit only; no automatic restart, restore or prompt replay. A reconnect that fails or needs sign-in keeps the chat, its draft and its queued prompts. |

@@ -17,7 +17,10 @@ type ReceiptsFeature = {
 
 type Raised = { code: string; key?: string; params?: unknown };
 
-function setup() {
+function setup(options: {
+  snapshot?: unknown;
+  requestRootActivation?: (chatId: string) => boolean;
+} = {}) {
   const env = minimalContext();
   const input = new Element("textarea");
   const regions = {
@@ -57,12 +60,12 @@ function setup() {
     composer: { text: () => input.value, focusEnd: () => undefined },
     showEnded: () => () => undefined,
     session,
-    lastOverviewSnapshot: () => undefined,
+    lastOverviewSnapshot: () => options.snapshot,
     setDisplay: () => undefined,
     setSelectionTitle: () => undefined,
     postToHost: (message: Record<string, unknown>) => { posts.push(message); },
     deliverLocal: (message: Record<string, unknown>) => { local.push(message); },
-    requestRootActivation: () => undefined,
+    requestRootActivation: options.requestRootActivation ?? (() => true),
     disposeChatView: () => undefined,
     forgetRevision: () => undefined,
     bridge: { on: () => () => undefined, emit: () => undefined, size: 0, clear: () => undefined },
@@ -83,6 +86,7 @@ function setup() {
   feature.noteInstall();
   return { feature, input, local, posts, raises, clears, regions, session };
 }
+
 
 /** A send whose receipt was lost with the connection: the tab holds `text`. */
 function lostSend(text = "do it", actionId = "a1", chatId = "c") {
@@ -215,6 +219,26 @@ describe("receipts feature: resume push settles the pending composer send", () =
       rejected: [],
     });
     assert.deepEqual(states(f), ["accepted"]);
+  });
+
+  it("an offline restore activation releases the row instead of leaving it busy", () => {
+    let asked = 0;
+    const f = setup({
+      snapshot: { cards: [{ chatId: "other", title: "Other" }] },
+      requestRootActivation: () => { asked += 1; return false; },
+    });
+    f.feature.handleMessage({
+      t: "receipts",
+      receipts: [],
+      rejected: [{ chatId: "other", actionId: "a1", sequence: 1, count: 1 }],
+    });
+    const restore = f.regions.rejectedWorkList.find((el: { classList: { contains(c: string): boolean } }) => el.classList.contains("rejected-work-restore"));
+    assert.ok(restore, "the rejected row renders its Restore control");
+    restore!.click();
+    assert.equal(asked, 1);
+    const item = f.regions.rejectedWorkList.children[0]!;
+    assert.equal(item.getAttribute("aria-busy"), null, "the row is not left busy");
+    assert.equal(item.getAttribute("aria-disabled"), null);
   });
 
   it("live accepted also clears only an unchanged draft and stays silent when not unconfirmed", () => {

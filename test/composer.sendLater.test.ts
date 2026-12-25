@@ -73,4 +73,42 @@ describe("composer: send later", () => {
     r.receive({ t: "queued-prompt-text", chatId: "c", id: "q-1", status: "present", text: "beginning and end" } as never);
     assert.equal(role(r, "send-later-text")!.value, "beginning and end");
   });
+
+  it("offers a date only for a row after tomorrow, and keeps its day when only the time changes", () => {
+    const r = open();
+    const now = new Date();
+    const due = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 3, 10, 30);
+    const pad = (n: number): string => String(n).padStart(2, "0");
+    const day = `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`;
+    push(r, [later({ sendAt: due.getTime() })]);
+    button(r, "queue-edit").click();
+    const kind = role(r, "send-later-kind")!;
+    assert.equal(kind.value, "on");
+    assert.ok(kind.children.filter(child => child.tag === "option").some(option => option.value === "on"));
+    const date = role(r, "send-later-date")!;
+    assert.equal(date.value, day);
+    assert.equal(role(r, "send-later-time")!.value, "10:30");
+    role(r, "send-later-time")!.value = "23:59";
+    r.root.find(e => e.classList.contains("send-later-when"))!.dispatch("change");
+    role(r, "send-later-form")!.dispatch("submit");
+    const update = r.sent.find(m => m.command === "chat/queue-update")!;
+    const sentAt = new Date(update.sendAt as number);
+    assert.equal(`${sentAt.getFullYear()}-${pad(sentAt.getMonth() + 1)}-${pad(sentAt.getDate())}`, day);
+    assert.equal(sentAt.getHours(), 23);
+    assert.equal(sentAt.getMinutes(), 59);
+  });
+
+  it("offers no date choice for a new message or a row due today or tomorrow", () => {
+    const r = open();
+    const optionValues = (name: string): string[] =>
+      role(r, name)!.children.filter(child => child.tag === "option").map(option => option.value);
+    role(r, "composer-later")!.click();
+    assert.deepEqual(optionValues("send-later-kind"), ["in", "today", "tomorrow"]);
+    role(r, "composer-later")!.click();
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 12, 0);
+    push(r, [later({ sendAt: tomorrow.getTime() })]);
+    button(r, "queue-edit").click();
+    assert.deepEqual(optionValues("send-later-kind"), ["in", "today", "tomorrow"]);
+  });
 });

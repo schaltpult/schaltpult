@@ -144,6 +144,7 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     const clearedAtClose = closingChat === undefined ? { cleared: 0, clearedNext: 0 } : clearQueueForTeardown(closingChat);
     const queuedAtClose = clearedAtClose.cleared;
     const nextAtClose = clearedAtClose.clearedNext;
+    const titleAtClose = displayTitle(chatId, deps.registry.get(chatId)?.agentName ?? "");
     coordinator.retire(chatId);
     display.setAttachments(chatId, []); // Drafts die with the chat
     clearAttachmentMessages(chatId); // and so do their refusal messages
@@ -157,7 +158,6 @@ export function createPanelClose(ctx: PanelCloseCtx) {
       deps.setTurnInProgress(false);
     }
     const e0 = ctx.flow.epoch;
-    const titleAtClose = displayTitle(chatId, deps.registry.get(chatId)?.agentName ?? "");
     let teardownFailed = false;
     panelInitiatedClose.add(chatId); // doClose owns the post-close transition
     try {

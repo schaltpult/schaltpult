@@ -63,6 +63,7 @@ export type RootFacts = {
   unread: boolean;
   hasDraft: boolean;
   queued: number;
+  scheduled: number;
   /** Work the agent reports as running outside the turn. */
   background: number;
   health?: OverviewTurnHealth;
@@ -139,6 +140,7 @@ export function buildRootSnapshot(given: RootSnapshotInput): Omit<OverviewSnapsh
       unread: root.unread,
       draft: root.hasDraft,
       queued: root.queued,
+      ...(root.scheduled > 0 ? { scheduled: root.scheduled } : {}),
       ...(root.background > 0 ? { background: root.background } : {}),
       permittedActions: root.permittedActions ?? input.selectedActions?.(root) ?? BROWSER_ROOTS_ACTIONS,
       ...(root.pinned === true ? { pinned: true as const } : {}),
@@ -179,6 +181,11 @@ export function buildRootSnapshot(given: RootSnapshotInput): Omit<OverviewSnapsh
       : {}),
     ...(input.emptyBody !== undefined ? { emptyBody: input.emptyBody } : {}),
   };
+}
+
+/** Rows with a time of their own; not part of the ordinary queue. */
+export function scheduledPromptCount(chat: Pick<ChatAggregate, "queuedProjection">): number {
+  return chat.queuedProjection().items.filter(item => item.state === "scheduled").length;
 }
 
 /** What stopping this chat would lose, for its card's confirmation. */

@@ -10,7 +10,7 @@ import { errorMessage } from "../util/errorMessage.js";
 import { signInLocally, type LocalServerRecord } from "../util/localServer.js";
 import { createDisplayModeStore, DISPLAY_MODE_FIELD } from "../wire/displayModes.js";
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
-import { hasWork } from "./runningWork.js";
+import { hasWork, quitQuestion } from "./runningWork.js";
 import { browserLink, waitForRestart, checkSession, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
 import type { BrowserLink } from "./browserPage.js";
 import { createAgentsMemory, type AgentsMemory } from "../client/agentProjects.js";
@@ -67,7 +67,6 @@ const QUIT_CONFIRM_MS = 3000;
 const LONG_HINT_MS = 12_000;
 const LOCK_RETRY_MS = 250;
 const RESTART_TIMEOUT_MS = 20_000;
-const KEEP_HINT = "The menu can keep the server running.";
 /** Of an agent that ended at its start. */
 const FAILURE_LINES = 12;
 const CURRENT_DIRECTORY = "current-directory";
@@ -121,6 +120,33 @@ export type App = {
   /** Restore the terminal and stop the own server. Safe to call twice. */
   quit(problem?: string): Promise<void>;
 };
+
+type ReopenChatClient = {
+  usable(): boolean;
+  overview(): unknown;
+  cards(): readonly { chatId: string }[];
+  openChat(chatId: string): unknown;
+  readonly feed: {
+    surface(): string;
+    readonly model: { readonly session: { readonly currentChatId?: string } };
+  };
+};
+
+/** Go on in the chat of the last time once the connection can carry it. While
+ * offline the request waits instead of taking the notice or losing the chat. */
+export function reopenChatWhenUsable(
+  pending: { chatId: string | undefined },
+  client: ReopenChatClient,
+  open: (chatId: string) => void,
+): void {
+  if (pending.chatId === undefined || client.overview() === undefined) return;
+  if (!client.usable()) return;
+  const chatId = pending.chatId;
+  pending.chatId = undefined;
+  if (client.feed.surface() !== "none" && client.feed.surface() !== "chat") return;
+  if (client.feed.model.session.currentChatId === chatId || !client.cards().some(card => card.chatId === chatId)) return;
+  open(chatId);
+}
 
 export function createApp(options: AppOptions): App {
   linksInEveryTerminal();
@@ -190,7 +216,7 @@ export function createApp(options: AppOptions): App {
   /** Another program has the terminal. */
   let lent = false;
   /** The chat of the last time, until its project shows it. */
-  let reopen: string | undefined;
+  const reopen: { chatId: string | undefined } = { chatId: undefined };
   let finder: ListView | undefined;
   let menu: { pages: readonly MenuPage[]; list: ListView } | undefined;
   let goBack: (() => void) | undefined;
@@ -342,7 +368,7 @@ export function createApp(options: AppOptions): App {
     const here = local && last !== undefined ? projects.find(project => project.canonicalDir === options.cwd) : undefined;
     const found = here ?? projects.find(project => project.canonicalDir === last?.directory);
     if (found?.available !== true) return showProjects(at, projects);
-    if (found.canonicalDir === last?.directory) reopen = last.chatId;
+    if (found.canonicalDir === last?.directory) reopen.chatId = last.chatId;
     showWait("Opening the project…");
     await enterProject(at, () => openProject(at, found.projectId), projects);
     tell(`${keys.name("projects")}: other projects`, LONG_HINT_MS);
@@ -368,15 +394,12 @@ export function createApp(options: AppOptions): App {
 
   /** The list of chats arrived: go to the one of the last time. */
   function reopenChat(client: TuiClient): void {
-    if (reopen === undefined || client.overview() === undefined) return;
-    const chatId = reopen;
-    reopen = undefined;
-    if (client.feed.surface() !== "none" && client.feed.surface() !== "chat") return;
-    if (client.feed.model.session.currentChatId === chatId || !client.cards().some(card => card.chatId === chatId)) return;
-    if (overlay?.kind === "chats") closeOverlay();
-    client.openChat(chatId);
-    tui.setFocus(null);
-    settleFocus(chatId);
+    reopenChatWhenUsable(reopen, client, chatId => {
+      if (overlay?.kind === "chats") closeOverlay();
+      client.openChat(chatId);
+      tui.setFocus(null);
+      settleFocus(chatId);
+    });
   }
 
   // --- Notifications -----------------------------------------------------
@@ -714,15 +737,15 @@ export function createApp(options: AppOptions): App {
     if (texts > 0) tell(`${texts} unsent text${texts === 1 ? "" : "s"} of ended chats ${texts === 1 ? "is" : "are"} kept: ${keys.name("menu")}, Unsent texts.`, LONG_HINT_MS);
   }
 
-  function leaveChat(): void {
+  /** `serverEnds` is false when the own server is kept running: its saved
+   * draft is not offered to the next client then. */
+  function leaveChat(serverEnds = true): void {
     if (chat !== undefined) {
       // The server keeps a draft for this client, but it can end before the return.
       const { client, composer } = chat;
       for (const { chatId, text } of composer.unsentTexts()) {
         const card = client.cards().find(entry => entry.chatId === chatId);
-        // The server saves it with the chat. One that keeps running does not
-        // offer it to the next client, so only the own server's word counts.
-        const saved = own && card !== undefined && client.keepsUnsent() && client.connection() === "live" && text.length <= MESSAGE_CAP;
+        const saved = serverEnds && own && card !== undefined && client.keepsUnsent() && client.connection() === "live" && text.length <= MESSAGE_CAP;
         const title = card?.title ?? "Chat";
         if (!saved) kept?.keep({ project: client.project.canonicalDir, title, text });
         // Text typed without a connection never reached the server, and of a very
@@ -1433,11 +1456,10 @@ export function createApp(options: AppOptions): App {
       return;
     }
     const again = keys.name("quit");
-    const running = own ? (chat?.client.cards() ?? []).filter(hasWork).length : 0;
-    tell(running > 0
-      ? `${running} running chat${running === 1 ? "" : "s"} will stop. Press ${again} again to quit. ${KEEP_HINT}`
-      : own && openedProjects.size > 1 ? `Chats in all projects will stop. Press ${again} again to quit. ${KEEP_HINT}`
-      : `Press ${again} again to quit.`);
+    const cards = own ? chat?.client.cards() ?? [] : [];
+    const running = cards.filter(hasWork).length;
+    const scheduled = cards.reduce((sum, card) => sum + (card.scheduled ?? 0), 0);
+    tell(quitQuestion({ own, running, scheduled, multipleProjects: openedProjects.size > 1, again }));
   }
 
   function quit(problem?: string, how: "usual" | "keep-server" | "stop-server" = "usual"): Promise<void> {
@@ -1445,7 +1467,7 @@ export function createApp(options: AppOptions): App {
       over = true;
       nodeTimers.cancel(hintTimer);
       closeOverlay();
-      leaveChat();
+      leaveChat(how !== "keep-server");
       // pi-tui prints the whole document when it leaves the alternate screen;
       // a transcript must not land in the shell's scrollback.
       tui.setLayoutRoot(new Container());

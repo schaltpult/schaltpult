@@ -6,7 +6,7 @@ import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import { agentDefinitionToManagementForm, type ManagementFormValues } from "../../discovery/agentConfig.js";
 import {
   adoptedRevisions, AGENT_MANAGEMENT_COPY as COPY, definitionSummary, rejectionOf, removalPartialText, removalPlanText,
-  removeOverrideCommand, storeNotice, type AgentRemovalPlan, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
+  removeOverrideCommand, storeNotice, type AgentDefinition, type AgentRemovalPlan, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
 } from "../../presentation/agentManagement.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
@@ -64,6 +64,7 @@ export type ConfigurationViewDeps = {
   preselectedScope(): "global" | "project";
   syncConfigurationListVisibility(): void;
   openConfigurationEditor(entry?: ConfigurationEntry, raw?: boolean): void;
+  refreshRawView(definition: AgentDefinition, agentName: string): void;
 };
 
 export type ConfigurationView = {
@@ -88,7 +89,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     argsEditor, useCurrentConfigurationValue, submitConfiguration,
     setConfigurationStatus, hideConfigurationConflict, hideConfigurationNotice, updateConfigurationPreview,
     hideRemovalPlan, refreshConfiguration, currentConfigurationFacts, advertisedOptionsFor, preselectedScope,
-    syncConfigurationListVisibility, openConfigurationEditor,
+    syncConfigurationListVisibility, openConfigurationEditor, refreshRawView,
   } = deps;
 
   function renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void {
@@ -219,6 +220,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       const agentName = state.configurationDraft!.editingName ?? configurationName.value;
       configurationName.value = agentName;
       applyFormValues(values.values, agentName);
+      refreshRawView(current, agentName);
       configurationScope.value = rejection.scope;
       state.configurationDraft!.revisions = adoptedRevisions(state.configurationDraft!.revisions, rejection);
       state.configurationDraft!.dirty = false;

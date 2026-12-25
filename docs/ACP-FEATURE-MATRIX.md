@@ -107,7 +107,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Prompt | `session/prompt` request and v1 stop-reason response | ✓ | — | ✓ (redesigned) | ✓ | ✅ | v1 completion = prompt response with stopReason. |
 | Prompt | v2 acceptance semantics (`session/prompt` returns `{messageId}` at insertion) | — | — | ✓ | ✓ | ✅ | Prompt resolves at insertion; echo bound by messageId; turn settles on idle state. |
 | Prompt | Message chunks (`user_message_chunk`, `agent_message_chunk`, `agent_thought_chunk`) and `messageId` | ✓ | ✓ | ✓ | ✓ | ✅ | v1 messageId optional; v2 required; chunks merge by id. |
-| Prompt | Whole-message upserts (`user_message`, `agent_message`, `agent_thought`) | — | — | ✓ | ✓ | ✅ | Three-state content upsert/clear/primer semantics in the timeline reducer. |
+| Prompt | Whole-message upserts (`user_message`, `agent_message`, `agent_thought`) | — | — | ✓ | ✓ | ✅ | Three-state content upsert/clear/primer semantics in the timeline reducer; images and other blocks get their own rows, as with chunks. A block added after later rows is shown below them. |
 | Prompt | Entity IDs (message/tool/plan/compaction) and first-seen timeline position | — | — | ✓ | ✓ | ✅ | Message entities keyed by role+messageId; tool ids; agent-owned plan ids. |
 | Prompt | `idempotencyKey` on `session/prompt` | — | — | ✓ | ✓ | ✅ | Fresh UUID per submission, 1–255 bound, preserved through queue and failed-work retry; never sent on v1. |
 | Prompt | Held/queued prompts during active work and ordering | — | — | ✓ | ✓ | ✅ | FIFO prompt queue + send-now queue; on v2 a direct send during active work gets a handoff row whose cancel control is gated by `capabilities.session.prompt._meta["dev.schaltpult/heldPromptCancel"]`; aborting its signal makes the SDK send `$/cancel_request` for that prompt. |
@@ -133,7 +133,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Content | Content annotations | ✓ | — | ✓ | — | ❌ | Mirror-accepted but not rendered or used. |
 | Content | v2 `resource_link.icons` | — | — | ✓ | ✓ | ❌ | Not rendered. |
 | Content | Markdown rendering rules | ✓ | — | ✓ | — | ✅ | `marked` GFM; raw HTML shown as escaped literal text; only absolute http(s) links; remote images rendered as links. |
-| Content | Unknown/custom content block types | — | — | ✓ | ✓ | 🟡 | Preserved by mirror; chunks drop them, whole-message text shows `[type]` label. |
+| Content | Unknown/custom content block types | — | — | ✓ | ✓ | 🟡 | Preserved by mirror; shown as a `[type]` label row, from chunks and from whole messages. |
 | Content | Prompt capability gating (client restricts block types) | ✓ | — | ✓ | — | ✅ | Gated on promptCapabilities; failing per-attachment send aborts with visible error. |
 | Tool | `tool_call` (v1 create) | ✓ | — | removed | ✓ | ✅ | v1 creation notifications handled. |
 | Tool | `tool_call_update` (v1 patch; v2 upsert, first update creates) | ✓ | — | ✓ | ✓ | ✅ | v2 tri-state patch semantics; v1 update never creates. |

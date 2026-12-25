@@ -14,6 +14,8 @@ import type { ConsentStore } from "../src/discovery/consent.js";
 import type { WorkingDirResult } from "../src/util/workingDir.js";
 import type { AgentLiteralFormValues } from "../src/discovery/agentConfig.js";
 import type { RemovalHandle } from "../src/webview/agentManagementController.js";
+import { createPanelAgentManagement } from "../src/vscode/panelAgentManagement.js";
+import { applyFlowTransition, initialPanelFlow, visibleViewOf, type PanelFlowState } from "../src/wire/panelState.js";
 
 // --- fakes ---------------------------------------------------------------------
 
@@ -620,5 +622,163 @@ describe("edit (D-06)", () => {
       barMessage(h, "agents.saved")?.text,
       'Saved "renamed" to user settings. Env and further fields live under schaltpult.agents in Settings.',
     );
+  });
+});
+
+describe("panel agent-management removal wiring", () => {
+  type Entry = { chatId: string; agentName: string; cwd: string; chat: { state: () => unknown } };
+
+  function makeHarness(options: {
+    entries: string[];
+    agents?: Record<string, string>;
+    focusedId: string;
+    flow?: PanelFlowState["flow"];
+    panelVisible?: boolean;
+    closeError?: Error;
+  }) {
+    const agents = options.agents ?? Object.fromEntries(options.entries.map((chatId) => [chatId, chatId.startsWith("x") ? "agent-x" : "agent-y"]));
+    const entries = new Map<string, Entry>(options.entries.map((chatId) => [chatId, {
+      chatId,
+      agentName: agents[chatId] ?? "agent-x",
+      cwd: "/w",
+      chat: { state: () => ({}) },
+    }]));
+    let flow: PanelFlowState = { epoch: 0, flow: options.flow ?? initialPanelFlow.flow };
+    let focusedId: string | undefined = options.focusedId;
+    const posts: Record<string, unknown>[] = [];
+    const calls: string[] = [];
+    const panelInitiatedClose = new Set<string>();
+    const dispose = (chatId: string) => {
+      entries.delete(chatId);
+      if (focusedId === chatId) focusedId = undefined;
+      calls.push(`close:${chatId}`);
+      if (options.closeError !== undefined) throw options.closeError;
+    };
+    const registry = {
+      all: () => [...entries.values()],
+      get: (chatId: string) => entries.get(chatId),
+      close: async (chatId: string) => dispose(chatId),
+      focused: () => (focusedId === undefined ? undefined : entries.get(focusedId)),
+    };
+    const order = () => [...entries.keys()];
+    const neighborAfter = (chatId: string) => {
+      const ids = order();
+      const at = ids.indexOf(chatId);
+      return at < 0 ? undefined : ids[at + 1] ?? ids[at - 1];
+    };
+    const coordinator = {
+      neighborAfter,
+      retire: () => undefined,
+      settleCloseConfirmation: () => undefined,
+    };
+    const deliver = (transition: Parameters<typeof applyFlowTransition>[1]) => {
+      const out = applyFlowTransition(flow, transition);
+      if (out.status === "applied") flow = out.state;
+    };
+    const applyFlow = (transition: Parameters<typeof applyFlowTransition>[1]) => {
+      deliver(transition);
+      return true;
+    };
+    const post = (frame: Record<string, unknown>) => { posts.push(frame); };
+    let refreshes = 0;
+    const { mgmt } = createPanelAgentManagement({
+      deps: {
+        registry,
+        catalog: () => [{ name: "agent-x", agentDefinition: { command: "x" } }],
+        removeAgent: async () => ({ ok: true, target: "user", apply: async () => ({}) }),
+        confirm: { confirm: async () => true },
+        log: createRecordingLog().log,
+        telemetry: undefined,
+        setTurnInProgress: () => undefined,
+      },
+      coordinator: coordinator as never,
+      display: { setAttachments: () => undefined },
+      opRouter: { forget: () => false },
+      panelInitiatedClose,
+      notices: { notify: () => undefined } as never,
+      getFlow: () => flow,
+      panelVisible: () => options.panelVisible ?? false,
+      applyFlow,
+      post: post as never,
+      ui: () => visibleViewOf(flow.flow),
+      focusedChatId: () => focusedId ?? "",
+      focusChat: (chatId: string) => {
+        calls.push(`focus:${chatId}`);
+        focusedId = chatId;
+        applyFlow({ t: "show-chat", chatId });
+        post({ t: "view", view: "show-chat", chatId });
+      },
+      showWelcome: () => {
+        calls.push("welcome");
+        applyFlow({ t: "welcome" });
+        post({ t: "view", view: "welcome" });
+      },
+      refreshWelcome: () => {
+        refreshes += 1;
+        calls.push("refresh-welcome");
+        post({ t: "view", view: "welcome" });
+      },
+    } as never);
+    return {
+      mgmt,
+      calls,
+      posts,
+      panelInitiatedClose,
+      flow: () => flow,
+      focusCalls: () => calls.filter((call) => call.startsWith("focus:")),
+      refreshes: () => refreshes,
+    };
+  }
+
+  it("survivor is the nearest chat not being closed (next in order, else previous)", async () => {
+    const after = makeHarness({ entries: ["y1", "x1", "x2"], focusedId: "x1", flow: { t: "show-chat", chatId: "x1" } });
+    await after.mgmt.requestRemoveAgent("agent-x");
+    assert.deepEqual(after.focusCalls(), ["focus:y1"], "next is a closing chat; previous non-closing wins");
+    assert.equal(after.flow().flow.t, "show-chat");
+
+    const skipping = makeHarness({ entries: ["x1", "x2", "y1"], focusedId: "x1", flow: { t: "show-chat", chatId: "x1" } });
+    await skipping.mgmt.requestRemoveAgent("agent-x");
+    assert.deepEqual(skipping.focusCalls(), ["focus:y1"], "skips the closing next chat");
+  });
+
+  it("a subagent view of a closed chat hands off to the survivor (flow and posted view agree)", async () => {
+    const h = makeHarness({
+      entries: ["x1", "y1"],
+      focusedId: "x1",
+      flow: { t: "show-child", chatId: "x1", childId: "c1" },
+    });
+    await h.mgmt.requestRemoveAgent("agent-x");
+    assert.deepEqual(h.focusCalls(), ["focus:y1"]);
+    assert.deepEqual(h.flow().flow, { t: "show-chat", chatId: "y1" });
+    assert.deepEqual(h.posts.at(-1), { t: "view", view: "show-chat", chatId: "y1" });
+  });
+
+  it("refreshes welcome only when it is shown and leaves open forms and other views alone", async () => {
+    const welcome = makeHarness({ entries: ["x1", "y1"], focusedId: "x1", flow: { t: "welcome" } });
+    await welcome.mgmt.requestRemoveAgent("agent-x");
+    assert.equal(welcome.refreshes(), 1);
+    assert.equal(welcome.flow().flow.t, "welcome");
+
+    const form = makeHarness({ entries: ["x1", "y1"], focusedId: "x1", flow: { t: "add-form" } });
+    await form.mgmt.requestRemoveAgent("agent-x");
+    assert.equal(form.refreshes(), 0, "an open form is left alone");
+    assert.deepEqual(form.flow().flow, { t: "add-form" });
+    assert.equal(form.posts.length, 0);
+
+    const other = makeHarness({
+      entries: ["x1", "y1"],
+      focusedId: "x1",
+      flow: { t: "show-child", chatId: "y1", childId: "c2" },
+    });
+    await other.mgmt.requestRemoveAgent("agent-x");
+    assert.equal(other.refreshes(), 0, "another chat's child view is left alone");
+    assert.deepEqual(other.flow().flow, { t: "show-child", chatId: "y1", childId: "c2" });
+    assert.equal(other.posts.length, 0);
+  });
+
+  it("panelInitiatedClose.delete runs in finally when teardown throws", async () => {
+    const h = makeHarness({ entries: ["x1"], focusedId: "x1", closeError: new Error("teardown failed") });
+    await assert.rejects(() => h.mgmt.requestRemoveAgent("agent-x"), /teardown failed/);
+    assert.equal(h.panelInitiatedClose.has("x1"), false);
   });
 });

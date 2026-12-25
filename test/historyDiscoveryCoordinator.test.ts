@@ -154,3 +154,46 @@ describe("history discovery coordinator: ensureListing", () => {
     assert.deepEqual(f.targets, []);
   });
 });
+
+describe("history discovery coordinator: catalog removal", () => {
+  it("closes the removed agent's listing and clears its slot and in-flight marking; re-adding starts clean", () => {
+    const closed: Array<{ agentName: string; cwd: string }> = [];
+    const targets: DiscoveryTarget[] = [];
+    let catalog = [{ name: "a", agentDefinition: definition("x") }];
+    const coord = createHistoryDiscoveryCoordinator({
+      readSetting: () => undefined,
+      workspaceFolderPaths: () => ["/ws"],
+      catalog: () => catalog,
+      sessionListCapable: () => true,
+      listing: {
+        expand: (target) => {
+          targets.push(target);
+          return Promise.resolve({ status: "ok", rows: [], nextCursor: null });
+        },
+        loadMore: async () => ({ status: "cancelled" as const }),
+        closeBranch: (agentName, cwd) => { closed.push({ agentName, cwd }); },
+        retryAfterAuth: async () => ({ status: "cancelled" as const }),
+        authenticate: async () => {},
+        authMethods: () => [],
+      },
+      reconcile: () => {},
+      refreshTree: () => {},
+      log: noopLog,
+    });
+    coord.expandAgent("a");
+    assert.ok(coord.snapshotListings().a, "the listing slot exists");
+    coord.handleEvent(targets[0]!, { type: "start" });
+    assert.equal(coord.refreshingSnapshot().a, true, "in-flight work is marked");
+
+    catalog = [];
+    coord.onCatalogChanged();
+    assert.deepEqual(closed, [{ agentName: "a", cwd: "/ws" }], "the listing process/branch is closed");
+    assert.equal(coord.snapshotListings().a, undefined, "the slot is gone");
+    assert.equal(coord.refreshingSnapshot().a, undefined, "the in-flight marker is gone");
+
+    catalog = [{ name: "a", agentDefinition: definition("x") }];
+    coord.onCatalogChanged();
+    assert.equal(targets.length, 2, "re-adding starts a fresh listing");
+    assert.equal(coord.snapshotListings().a?.launchIdentity, targets[1]!.launchIdentity);
+  });
+});

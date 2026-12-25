@@ -43,7 +43,7 @@ describe("switch target", () => {
 });
 
 describe("project switch of the web app", () => {
-  function setup(options: { live?: boolean; edits?: boolean; discard?: boolean; full?: boolean; releaseFails?: boolean; open?: () => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> } = {}) {
+  function setup(options: { live?: boolean; edits?: boolean; discard?: boolean; full?: boolean; releaseFails?: boolean; restartFails?: boolean; open?: () => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> } = {}) {
     const calls: string[] = [];
     const storage = store();
     if (options.full === true) storage.setItem = () => { throw new Error("full"); };
@@ -62,7 +62,7 @@ describe("project switch of the web app", () => {
       release: async projectId => { calls.push(`release ${projectId}`); if (options.releaseFails === true) throw new Error("release"); },
       rememberProject: (projectId, dir) => { calls.push(`remember ${projectId} ${dir}`); },
       clearStoredChat: () => { calls.push("forget chat"); },
-      restart: () => { calls.push("restart"); },
+      restart: () => { calls.push("restart"); if (options.restartFails === true) throw new Error("restart"); },
     });
     return { calls, storage, feature };
   }
@@ -107,7 +107,14 @@ describe("project switch of the web app", () => {
   it("takes input again when the leaving fails", async () => {
     const t = setup({ releaseFails: true });
     assert.equal((await t.feature.switchProject({ projectId: "p2" })).kind, "refused");
-    assert.deepEqual(t.calls.slice(-3), ["hold input", "release p1", "take input"]);
+    assert.deepEqual(t.calls.slice(-3), ["release p1", "take input", "remember p1 /p1"]);
+  });
+
+  it("removes the stored target and remembers the old project when restart fails", async () => {
+    const t = setup({ restartFails: true });
+    assert.equal((await t.feature.switchProject({ projectId: "p2", chatId: "c" })).kind, "refused");
+    assert.equal(t.storage.getItem(SWITCH_TARGET_KEY), null);
+    assert.equal(t.calls.filter(call => call === "remember p1 /p1").length, 1);
   });
 
   it("asks before unsaved edits are lost", async () => {

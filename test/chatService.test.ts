@@ -418,6 +418,90 @@ describe("chatService (06.2-21, A08/R02)", () => {
       await chat.close();
     });
 
+    const MODEL_OPTION = {
+      id: "model", name: "Model", type: "select" as const, currentValue: "x",
+      options: [{ value: "x", name: "Small" }, { value: "y", name: "Large" }],
+    };
+    const OPTION_CAPS: InitializeResponse = {
+      ...SESSION_CAPS,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {}, options: {} } },
+    };
+    async function cancelledAfterSessionNew() {
+      let releaseOption!: (value: unknown) => void;
+      const optionGate = new Promise((resolve) => { releaseOption = resolve; });
+      let optionRequested!: () => void;
+      const optionSeen = new Promise<void>((resolve) => { optionRequested = resolve; });
+      const f = serviceFixture({
+        agentOverrides: {
+          initialize: OPTION_CAPS,
+          newSession: async () => ({ sessionId: "s1", configOptions: [MODEL_OPTION] }) as never,
+          setConfigOption: (): never => {
+            optionRequested();
+            return optionGate as never;
+          },
+          prompt: async () => ({ stopReason: "end_turn" }),
+        },
+      });
+      const started = await f.service.startConversation(ENTRY);
+      assert.strictEqual(started.status, "started");
+      const chatId = (started as { chatId: string }).chatId;
+      const chat = f.registry.get(chatId)!.chat;
+      assert.deepEqual(await chat.setOption("model", "y"), { ok: true });
+      const controller = new AbortController();
+      const cancelled = chat.prompt("never sent", undefined, { signal: controller.signal });
+      await optionSeen;
+      controller.abort();
+      releaseOption({ configOptions: [{ ...MODEL_OPTION, currentValue: "y" }] });
+      await assert.rejects(cancelled, "the first prompt was cancelled while options were applied");
+      assert.strictEqual(chat.state().sessionId, "s1", "session/new succeeded");
+      assert.strictEqual(f.mocks[0]!.received.prompt.length, 0, "no prompt reached the agent");
+      return { f, chatId, chat };
+    }
+
+    it("a cancelled first send after session/new leaves the next prompt as the first prompt for history", async () => {
+      const { f, chatId } = await cancelledAfterSessionNew();
+      const outcome = await f.service.submitPrompt(chatId, "first for history");
+      assert.strictEqual(outcome.status, "sent");
+      assert.strictEqual((outcome as { firstPrompt: boolean }).firstPrompt, true);
+      assert.deepStrictEqual(
+        f.history.calls.filter((c) => c.kind === "new").map((c) => c.extra),
+        ["first for history"],
+        "the first prompt that actually goes out creates the history entry",
+      );
+    });
+
+    it("a queued prompt after a cancelled first send creates the history entry when it is sent", async () => {
+      const { f, chat } = await cancelledAfterSessionNew();
+      chat.enqueuePrompt("queued after cancel", []);
+      await settle(40);
+      assert.strictEqual(f.mocks[0]!.received.prompt.length, 1, "the queued prompt went out");
+      assert.deepStrictEqual(
+        f.history.calls.filter((c) => c.kind === "new").map((c) => c.extra),
+        ["queued after cancel"],
+        "onQueuedSent treats it as the first prompt of the created session",
+      );
+      await chat.close();
+    });
+
+    it("an opened session stays as today: prompts record activity only, never a new session", async () => {
+      const f = serviceFixture({
+        agentOverrides: {
+          initialize: SESSION_CAPS,
+          loadSession: async () => ({}) as never,
+          prompt: async () => ({ stopReason: "end_turn" }),
+        },
+      });
+      const opened = await f.service.openSession({ agentName: "demo-agent", cwd: "/w", sessionId: "s-hist", via: "load" });
+      assert.strictEqual(opened.status, "opened");
+      const chatId = (opened as { chatId: string }).chatId;
+      const outcome = await f.service.submitPrompt(chatId, "hello");
+      assert.strictEqual(outcome.status, "sent");
+      assert.strictEqual((outcome as { firstPrompt: boolean }).firstPrompt, false);
+      assert.strictEqual(f.history.calls.filter((c) => c.kind === "new").length, 0);
+      assert.ok(f.history.calls.some((c) => c.kind === "activity"));
+      await f.registry.get(chatId)!.chat.close();
+    });
+
     it("a rejected prompt is a failed outcome — the failure is a host-aggregate timeline row", async () => {
       const f = serviceFixture({
         agentOverrides: {

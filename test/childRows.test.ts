@@ -8,7 +8,7 @@ import {
   realChildRows,
   selectionPathOf,
 } from "../src/agentOverview/childRows.js";
-import type { SubagentTreeRow, SubagentTreeView } from "../src/agentOverview/treeProjection.js";
+import { projectSubagentTree, type ChildRowJoin, type SubagentTreeRow, type SubagentTreeView } from "../src/agentOverview/treeProjection.js";
 
 function row(childId: string, sessionId: string, title: string, depth: number, ancestorTitles: string[], ancestorIds: string[] = [], extra: Partial<SubagentTreeRow> = {}): SubagentTreeRow {
   return {
@@ -127,5 +127,74 @@ describe("child rows: descendant rollup", () => {
 
   it("is absent when nothing needs attention", () => {
     assert.equal(descendantSummaryOf(projectChildRows({ view: view(), collapsed: new Set(), ...collapsed })), undefined);
+  });
+});
+
+describe("child rows: hidden parents hide nested groups and children", () => {
+  const idleState = { label: "Idle · finished", error: false, tag: "idle" };
+  const join = (childId: string, parentSessionId: string, order: number, depth: number, ancestorTitles: string[], ancestorIds: string[]): ChildRowJoin => ({
+    childId,
+    sessionId: `s-${childId}`,
+    parentSessionId,
+    announcementOrder: order,
+    title: childId.toUpperCase(),
+    state: idleState,
+    depth,
+    ancestorTitles,
+    ancestorIds,
+    unread: false,
+    needsInput: false,
+    cancelPermitted: false,
+    inactiveConfirmed: true,
+  });
+  const nestedIdle = (): SubagentTreeView => projectSubagentTree("root-chat", [
+    join("a", "root-chat", 1, 1, [], []),
+    join("b", "s-a", 2, 2, ["a"], ["a"]),
+    join("c", "s-b", 3, 3, ["b", "a"], ["b", "a"]),
+  ]);
+  const hiddenMap = (view: SubagentTreeView, open: string[], options: { collapsed?: string[]; selected?: string } = {}) =>
+    new Map(projectChildRows({
+      view,
+      collapsed: new Set(options.collapsed ?? []),
+      isIdleGroupExpanded: (key) => open.includes(key),
+      ...(options.selected === undefined ? {} : { selectedChildId: options.selected }),
+    }).map((row) => [row.childId, row.hidden]));
+
+  it("nothing expanded: parents hidden by their collapsed idle groups hide their nested groups and children", () => {
+    const hidden = hiddenMap(nestedIdle(), []);
+    assert.deepEqual([...hidden], [
+      ["ig:root", false],
+      ["a", true],
+      ["ig:a", true],
+      ["b", true],
+      ["ig:b", true],
+      ["c", true],
+    ]);
+  });
+
+  it("only the first expanded: its child shows, everything below remains hidden", () => {
+    const hidden = hiddenMap(nestedIdle(), ["root"]);
+    assert.deepEqual([...hidden], [
+      ["ig:root", false],
+      ["a", false],
+      ["ig:a", false],
+      ["b", true],
+      ["ig:b", true],
+      ["c", true],
+    ]);
+  });
+
+  it("all expanded: every group and child is visible", () => {
+    const hidden = hiddenMap(nestedIdle(), ["root", "a", "b"]);
+    assert.equal([...hidden.values()].every((value) => value === false), true);
+  });
+
+  it("a selected child at depth 3 keeps itself, its ancestors and the groups on its path visible", () => {
+    const hidden = hiddenMap(nestedIdle(), [], { collapsed: ["a", "b"], selected: "c" });
+    assert.equal([...hidden.values()].every((value) => value === false), true);
+    assert.equal(hidden.get("c"), false);
+    assert.equal(hidden.get("b"), false);
+    assert.equal(hidden.get("a"), false);
+    assert.equal(hidden.get("ig:b"), false);
   });
 });

@@ -8,8 +8,8 @@ import { isImeComposing } from "./ime.js";
 import { pressed } from "./shortcuts.js";
 
 export type ReviewComments = {
-  /** The nodes of this file are new. */
-  attach(path: string, body: HTMLElement): void;
+  /** The nodes of this file are new. Returns a focus restore to run once the body is in the document. */
+  attach(path: string, body: HTMLElement): (() => void) | undefined;
 };
 
 type Row = { readonly el: HTMLElement; readonly line: NotedLine };
@@ -132,11 +132,21 @@ export function createReviewComments(notes: ReviewNotes, changed: () => void): R
       for (const row of chosen()) row.el.dataset.selected = "true";
       rows[to]?.el.scrollIntoView?.({ block: "nearest" });
     };
+    const moveForm = (): boolean => {
+      const text = notes.draft()?.text ?? "";
+      const picked = chosen();
+      const last = picked[picked.length - 1];
+      if (text === "" || last === undefined) return false;
+      for (const row of rows) delete row.el.dataset.selected;
+      rows[to]?.el.scrollIntoView?.({ block: "nearest" });
+      openForm({ path, lines: picked.map(row => row.line), text }, picked, el => putBelow(last.el, el), false);
+      return true;
+    };
     const write = (): void => {
       const picked = chosen();
       const last = picked[picked.length - 1];
       if (last === undefined) return;
-      const text = notes.draft()?.path === path ? notes.draft()!.text : "";
+      const text = notes.draft()?.text ?? "";
       openForm({ path, lines: picked.map(row => row.line), text }, picked, el => putBelow(last.el, el), true);
     };
     diff.addEventListener("click", (event: MouseEvent) => {
@@ -157,7 +167,7 @@ export function createReviewComments(notes: ReviewNotes, changed: () => void): R
         event.preventDefault();
         to = Math.max(0, Math.min(rows.length - 1, to + (event.key === "ArrowDown" ? 1 : -1)));
         if (!event.shiftKey || from === -1) from = to;
-        show();
+        if (!moveForm()) show();
       } else if (pressed("commentLines", event) && to !== -1) {
         event.preventDefault();
         write();
@@ -182,8 +192,29 @@ export function createReviewComments(notes: ReviewNotes, changed: () => void): R
       if (draft?.path !== path) return;
       const rows = find(diffs, draft.lines) ?? [];
       const last = rows[rows.length - 1];
-      const hadFocus = form?.el.contains(document.activeElement) === true;
-      openForm(draft, rows, el => { if (last === undefined) body.prepend(el); else putBelow(last.el, el); }, hadFocus);
+      const oldForm = form;
+      const active: Element | null = oldForm !== undefined && oldForm.el.contains(document.activeElement) ? document.activeElement : null;
+      const oldInput = oldForm?.el.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+      const selection = active !== null && oldInput !== null && active === oldInput
+        ? [oldInput.selectionStart ?? oldInput.value.length, oldInput.selectionEnd ?? oldInput.value.length] as const
+        : undefined;
+      const activeText = active === null || active === oldInput ? undefined : active.textContent ?? undefined;
+      openForm(draft, rows, el => { if (last === undefined) body.prepend(el); else putBelow(last.el, el); }, false);
+      if (active === null || form === undefined) return;
+      const next = form;
+      return () => {
+        const input = next.el.querySelector<HTMLTextAreaElement>("textarea");
+        if (selection !== undefined && input !== null) {
+          input.focus();
+          input.setSelectionRange(selection[0], selection[1]);
+          return;
+        }
+        const button = activeText === undefined
+          ? undefined
+          : [...next.el.querySelectorAll<HTMLElement>("button")].find(candidate => candidate.textContent === activeText);
+        if (button !== undefined) button.focus();
+        else input?.focus();
+      };
     },
   };
 }

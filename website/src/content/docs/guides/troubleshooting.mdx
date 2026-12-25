@@ -13,7 +13,7 @@ description: Common problems with spawning agents, handshakes, sign-in, history 
 ### Web app
 
 - The server log goes to the terminal running `npm run start:web` (stderr). Change **Settings → Logging → Log level** (`error`, `warn`, `info` default, or `debug`); it is global-only and applies immediately.
-- The **Diagnostics** drawer — from the header, or the icon strip at narrow widths — shows the project's launch, handshake, stderr and crash events. Its traffic toggle starts live raw JSON-RPC capture in the drawer; raw frames can contain sensitive content, are not saved and turn off when the server restarts.
+- The **Diagnostics** drawer — from the header, or the icon strip at narrow widths — shows the project's launch, handshake, stderr and crash events. Its traffic toggle starts live raw JSON-RPC capture in the drawer; raw frames can contain sensitive content, are not saved and turn off when the server restarts. An open drawer loads again after a reconnect.
 
 ### Terminal client
 

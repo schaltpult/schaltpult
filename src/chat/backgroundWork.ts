@@ -5,6 +5,7 @@
 import type { BackgroundItemView } from "../wire/protocol.js";
 import type { SubagentTreeRow } from "../agentOverview/treeProjection.js";
 import type { BackgroundTerminalFacts, BackgroundToolFacts } from "../timeline/types.js";
+import { boundedKeyPart } from "../messages/keyPart.js";
 import { isPlainObject } from "../util/guards.js";
 
 const LABEL_LIMIT = 200;
@@ -54,7 +55,7 @@ export function projectBackgroundWork(list: readonly unknown[], source: Backgrou
     if (terminalId !== undefined) {
       const terminal = source.terminal(terminalId);
       return {
-        key: `terminal:${terminalId}`,
+        key: `terminal:${boundedKeyPart(terminalId)}`,
         kind: "terminal",
         label: oneLine(terminal?.command, "Terminal"),
         status: terminal?.statusLabel ?? "Running",
@@ -67,7 +68,7 @@ export function projectBackgroundWork(list: readonly unknown[], source: Backgrou
     if (toolCallId !== undefined) {
       const tool = source.tool(toolCallId);
       return {
-        key: `tool:${toolCallId}`,
+        key: `tool:${boundedKeyPart(toolCallId)}`,
         kind: "tool",
         label: oneLine(tool?.title, "Tool call"),
         status: toolStatusLabel(tool?.status),
@@ -79,7 +80,7 @@ export function projectBackgroundWork(list: readonly unknown[], source: Backgrou
     if (sessionId !== undefined) {
       const child = source.subagent(sessionId);
       return {
-        key: `subagent:${sessionId}`,
+        key: `subagent:${boundedKeyPart(sessionId)}`,
         kind: "subagent",
         label: oneLine(child?.title, "Subagent"),
         status: child?.stateLabel ?? "Running",

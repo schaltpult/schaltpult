@@ -9,6 +9,8 @@
 // picker rejections accumulate (the caller supplies `nth`), a paste replaces.
 
 import { MAX_ATTACHMENTS_PER_CHAT } from "../attachments/attachmentDraft.js";
+import { boundedKeyPart, MAX_KEY_PART } from "./keyPart.js";
+import { MAX_MESSAGE_KEY_LENGTH } from "./model.js";
 import type { FilesRefusal } from "../files/contract.js";
 import type { FilesRefusalRequest } from "../files/refusalCopy.js";
 import type { CapturedRefusalReason } from "./catalog.js";
@@ -39,24 +41,9 @@ function chatScope(chatId: string, childId: string | undefined): MessageScope {
 
 // ---- files drawer -----------------------------------------------------------
 
-/** The longest path a files-refused key carries verbatim; a longer one is shortened and hashed. */
-const MAX_KEY_PATH = 100;
-
-/** Two FNV-1a passes with different seeds: stable and cheap, not cryptographic. */
-function pathDigest(path: string): string {
-  let a = 0x811c9dc5;
-  let b = 0x01000193;
-  for (let i = 0; i < path.length; i += 1) {
-    const code = path.charCodeAt(i);
-    a = Math.imul(a ^ code, 0x01000193) >>> 0;
-    b = Math.imul(b ^ code, 0x811c9dc5) >>> 0;
-  }
-  return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");
-}
-
 /** A project-relative path is up to 1024 characters; the key must stay within the client's bound. */
 export function filesRefusedKey(tabId: string, request: FilesRefusalRequest, path: string | undefined): string {
-  const named = path === undefined ? "" : path.length <= MAX_KEY_PATH ? path : `${path.slice(0, 64)}~${pathDigest(path)}`;
+  const named = path === undefined ? "" : boundedKeyPart(path);
   return `files-refused:${tabId}:${request}:${named}`;
 }
 
@@ -84,12 +71,21 @@ function capturedSideKey(side: CapturedSideRef): string {
   return side.kind === "diff" ? `diff:${side.diffIndex}` : `raw:${side.field}`;
 }
 
+/** One agent-supplied id bounded so the complete key stays within the client's limit. */
+function capturedKey(prefix: string, chatId: string, toolCallId: string, suffix: string, tabId: string | undefined): string {
+  const head = `${prefix}:${chatId}:`;
+  const tail = `:${suffix}`;
+  const tabSuffix = tabId === undefined ? "" : `:tab:${tabId}`;
+  const budget = MAX_MESSAGE_KEY_LENGTH - head.length - tail.length - tabSuffix.length;
+  return tabScopedKey(`${head}${boundedKeyPart(toolCallId, Math.min(MAX_KEY_PART, budget))}${tail}`, tabId);
+}
+
 export function capturedRefusedKey(chatId: string, toolCallId: string, side: CapturedSideRef, tabId?: string): string {
-  return tabScopedKey(`captured-refused:${chatId}:${toolCallId}:${capturedSideKey(side)}`, tabId);
+  return capturedKey("captured-refused", chatId, toolCallId, capturedSideKey(side), tabId);
 }
 
 export function capturedCopyFailedKey(chatId: string, toolCallId: string, field: "input" | "output", tabId?: string): string {
-  return tabScopedKey(`captured-copy-failed:${chatId}:${toolCallId}:${field}`, tabId);
+  return capturedKey("captured-copy-failed", chatId, toolCallId, field, tabId);
 }
 
 export type CapturedRefusal = {
@@ -143,8 +139,11 @@ export type AttachmentRefusalReason = "uri-only" | "old-runtime" | "unavailable"
 
 /** One slot per chat when no handle is named; one slot per refused handle otherwise. */
 export function attachmentRefusedKey(chatId: string, attachmentId?: string, tabId?: string): string {
-  const base = attachmentId === undefined ? `attachment-refused:${chatId}` : `attachment-refused:${chatId}:${attachmentId}`;
-  return tabScopedKey(base, tabId);
+  if (attachmentId === undefined) return tabScopedKey(`attachment-refused:${chatId}`, tabId);
+  const head = `attachment-refused:${chatId}:`;
+  const tabSuffix = tabId === undefined ? "" : `:tab:${tabId}`;
+  const budget = MAX_MESSAGE_KEY_LENGTH - head.length - tabSuffix.length;
+  return tabScopedKey(`${head}${boundedKeyPart(attachmentId, Math.min(MAX_KEY_PART, budget))}`, tabId);
 }
 
 /** `attachment-refused` as field messages: the composer, or each named chip. */

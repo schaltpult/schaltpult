@@ -210,7 +210,15 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
     },
 
     onCatalogChanged() {
-      for (const e of deps.catalog()) {
+      const catalog = deps.catalog();
+      const names = new Set(catalog.map((e) => e.name));
+      for (const [name, slot] of [...listings]) {
+        if (!names.has(name)) revokeAgent(name, slot.target.cwd);
+      }
+      for (const name of [...refreshing]) {
+        if (!names.has(name)) refreshing.delete(name);
+      }
+      for (const e of catalog) {
         const slot = listings.get(e.name);
         if (slot !== undefined && slot.target.launchIdentity !== launchIdentityOf(e.agentDefinition)) {
           revokeAgent(e.name, slot.target.cwd);

@@ -102,6 +102,9 @@ function classifyProgress(update: unknown): ProgressSignal | undefined {
         // User chunks are not progress on v1; keep that exclusion on v2.
         if (update.role === "user") return undefined;
         return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.append) };
+      case "message":
+        if (update.role === "user") return undefined;
+        return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.content) };
       case "tool":
         return {
           kind: "tool",
@@ -220,6 +223,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   /** Some connection of this chat supported fork: the offer is a fact from then on. */
   let forkSeen = false;
   let forkInFlight: GenerationOwner | undefined;
+  /** This chat created its session, and no prompt has gone out in it yet. */
+  let createdUnsent = false;
   /** The rewind request under way. Sends queue and the queue holds until it ends. */
   let rewindInFlight: { owner: GenerationOwner; rowId: string } | undefined;
   const rewinding = (): boolean => rewindInFlight !== undefined && owns(rewindInFlight.owner);
@@ -347,6 +352,9 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     setBinding: (next) => lc.setBinding(next),
     setCreatingSession: (next) => lc.setCreatingSession(next),
     protocolVersionOf,
+    firstPromptPending: () => api.firstPromptPending(),
+    markSessionCreated: () => { createdUnsent = true; },
+    markPromptSent: () => { createdUnsent = false; },
     nextQueueId: () => `queued-${++seq}`,
     sessionOptionsCache,
     drainPending,
@@ -702,9 +710,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     // Child work is independent of the root prompt turn —
     // a child-scoped request never transitions the root turn state.
     let pendingPublished = false;
+    let pendingTurnToken: number | undefined;
     if (!childScoped && autoPick === undefined) {
-      applyTurn(owner, { type: "requestPending" });
-      pendingPublished = true;
+      pendingPublished = applyTurn(owner, { type: "requestPending" });
+      if (pendingPublished) pendingTurnToken = turnToken;
     }
     if (!owns(owner)) return trackAgentRequest(owner, requestId, options, scope);
     const request = owner.tracker.track(key, {
@@ -716,7 +725,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       onDismiss: () => { if (owns(owner)) options.onDismiss?.(requestId); },
       onSettled: () => {
         if (!owns(owner)) return;
-        if (pendingPublished) applyTurn(owner, { type: "requestResolved" });
+        if (pendingPublished && pendingTurnToken === turnToken) applyTurn(owner, { type: "requestResolved" });
         if (owns(owner)) options.onSettled?.();
       },
     }) as TrackedRequest<R>;
@@ -745,8 +754,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       // expected; if the card survived the attempt, publish it now.
       if (autoPick !== undefined && owns(owner) &&
           (card === undefined || owner.interactions.includes(card))) {
-        applyTurn(owner, { type: "requestPending" });
-        pendingPublished = true;
+        pendingPublished = applyTurn(owner, { type: "requestPending" });
+        if (pendingPublished) pendingTurnToken = turnToken;
       }
     }
     return request;
@@ -1123,7 +1132,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     if (rootStaging !== undefined) rootStaging.frames.push({ id, replay });
     if (id !== undefined) rootMessageIds.add(id);
   }
-  function rollbackRootStaging(pre: TimelineItem[]): void {
+  function rollbackRootStaging(pre: TimelineItem[], replayFresh = true): void {
     const staging = rootStaging;
     rootStaging = undefined;
     forkCursors.rollbackReplay();
@@ -1133,6 +1142,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     if (staging === undefined) return;
     rootMessageIds.clear();
     for (const id of staging.seen) rootMessageIds.add(id);
+    if (!replayFresh) return;
     for (const frame of staging.frames) {
       if (staging.replace && (frame.id === undefined || staging.seen.has(frame.id))) continue;
       if (frame.id !== undefined) rootMessageIds.add(frame.id);
@@ -1518,6 +1528,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         ...(activity !== undefined ? { lastActivityAt: activity } : {}),
       };
     },
+    firstPromptPending: () => createdUnsent || api.state().sessionId === undefined,
     enqueuePrompt(text, attachments, actionId, idempotencyKey) {
       return promptDelivery.enqueuePrompt(text, attachments, actionId, idempotencyKey);
     },

@@ -355,8 +355,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     const fields = card.fields ?? [];
     const state = formState(card);
     const change = (field: ElicitationFieldView, value: unknown): void => {
-      if (value === undefined) delete state.values[field.name];
-      else state.values[field.name] = value;
+      state.values[field.name] = value === undefined ? "" : value;
       client.command("chat/partial-form", { interactionId: card.interactionId, values: state.values, ...(card.childId === undefined ? {} : { childId: card.childId }) });
     };
     const accept = (): void => answer(card, "accept", Object.keys(state.values).length === 0 ? undefined : state.values);
@@ -364,7 +363,10 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       return {
         key: `${key}:review`, title: "You are sending:",
         rows: [
-          ...fields.flatMap(field => Object.hasOwn(state.values, field.name) ? [text(cleanText(reviewLine(field, state.values[field.name])))] : []),
+          ...fields.flatMap(field => {
+            const value = Object.hasOwn(state.values, field.name) ? state.values[field.name] : undefined;
+            return value === undefined || value === "" ? [] : [text(cleanText(reviewLine(field, value)))];
+          }),
           choice("Confirm", accept),
           choice("Back", () => { state.review = false; }),
         ],
@@ -426,7 +428,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
           state.typed.set(field.name, typed);
           // Not a number: keep the text as the value, so that Send refuses it.
           const number = typed.trim() === "" ? NaN : Number(typed);
-          change(field, field.control !== "number" ? typed : typed.trim() === "" ? undefined : Number.isNaN(number) ? typed : number);
+          change(field, field.control !== "number" ? typed : typed.trim() === "" ? "" : Number.isNaN(number) ? typed : number);
         },
       },
       ...errors,

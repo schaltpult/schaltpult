@@ -322,7 +322,7 @@ export function applyTurn(model: ChatModel, frame: HostFrame<"turn">): TurnChang
     session.crashed = !frame.ready;
     session.sessionReady = frame.ready;
   }
-  const newTurn = isLivePhase(frame.phase) && !isLivePhase(session.turnPhase);
+  const newTurn = session.turnPhase === "idle" && frame.phase !== "idle";
   // The host-owned identity is captured with the phase — the
   // next cancel action targets exactly this displayed turn.
   session.turnIdentity = frame.identity ?? null;

@@ -6,6 +6,7 @@ import { framesOf, type ShellFrameHandler } from "../client/frameHandler.js";
 import { createFailedWorkTracker, type FailedIntent } from "../client/failedWorkTracker.js";
 import { DISCARDED_SENTENCE, recoveredSentence, RECOVERY_NOT_CONFIRMED, refusedSentence, RETRIED_SENTENCE } from "../presentation/failedWorkCopy.js";
 import type { FailedWorkRowView, HostMessage } from "../wire/protocol.js";
+import { OFFLINE_COMMAND_NOTICE } from "./offlineNotice.js";
 
 type Frame = Extract<HostMessage, { t: "failed-work" | "failed-work-outcome" }>;
 
@@ -35,6 +36,7 @@ export function createFailedWork(deps: {
   post(message: Record<string, unknown>): void;
   /** Put a recovered text into the message box. */
   recovered(chatId: string, text: string): void;
+  live(): boolean;
   tell(text: string): void;
   changed(): void;
 }): FailedWork {
@@ -46,7 +48,12 @@ export function createFailedWork(deps: {
 
   function send(intent: FailedIntent, itemId: string, extra: { resolution?: "replace" | "append"; expectedRevision?: number } = {}): void {
     const chatId = deps.chatId();
-    if (chatId === undefined || requests.busy(itemId)) return;
+    if (chatId === undefined) return;
+    if (!deps.live()) {
+      deps.tell(OFFLINE_COMMAND_NOTICE);
+      return;
+    }
+    if (requests.busy(itemId)) return;
     const target = { chatId, itemId, recoveryId: randomUUID(), ...extra };
     requests.begin(target, intent);
     requests.send(target, intent);

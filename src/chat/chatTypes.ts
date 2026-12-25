@@ -368,6 +368,9 @@ export type ChatAggregate = {
     /** The captured-cancel identity of the live turn. */
     turnIdentity: TurnIdentity;
   };
+  /** True until a prompt is actually sent in a session this chat created
+   * (an opened, resumed or forked session is never a first prompt). */
+  firstPromptPending(): boolean;
   /** Enqueue into the chat-lifetime FIFO (host-owned,
    * unbounded, survives owner swaps). Returns the current projection.
    * `actionId` is the immutable acceptance owner — host-side only.

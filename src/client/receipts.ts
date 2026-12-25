@@ -64,7 +64,8 @@ export type ReceiptsFeatureCtx = {
   setSelectionTitle(title: string): void;
   postToHost(message: Record<string, unknown>): void;
   deliverLocal(message: Record<string, unknown>): void;
-  requestRootActivation(chatId: string): void;
+  /** False when the connection could not carry the activation. */
+  requestRootActivation(chatId: string): boolean;
   disposeChatView(): void;
   forgetRevision(chatId: string): void;
   bridge: Emitter<[unknown]>;
@@ -266,7 +267,10 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       return;
     }
     pendingRestore = { chatId, actionId };
-    ctx.requestRootActivation(chatId);
+    if (!ctx.requestRootActivation(chatId)) {
+      pendingRestore = undefined;
+      receiptViews.clearRestoring();
+    }
   }
 
   /** §10.4 step 2: the host put the text back; it enters this tab's composer

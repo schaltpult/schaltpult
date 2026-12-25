@@ -678,7 +678,10 @@ const UPDATE_HANDLERS = {
         if (change.readyChanged && capabilities.presentation === "refreshed") refreshStatusBar();
       }
       // A new turn ends the "current" life of the previous turn's records.
-      if (change.newTurn) messageRecords.clearRecords(msg.chatId);
+      if (change.newTurn) {
+        messageRecords.clearRecords(msg.chatId);
+        updateContextNotice();
+      }
       recoveryCards.renderRestartCard(); // The confirmation follows the live turn phase
       recoveryCards.renderStalledCard(); // The warning is turn-scoped detail
       composerUpdate();

@@ -1222,11 +1222,12 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   function patch(id: string, patch: Item): void {
     if (disposed) return;
     summarizeUnseen(false);
+    const replaces = typeof patch.type === "string";
     // A patch on a hidden tool id updates the retained copy and
     // its notice — no DOM row exists, so the fallback never runs.
     const hiddenTool = hiddenToolItems.get(id);
     if ((patch.type ?? hiddenTool?.type) === "tool" && hiddenTool !== undefined) {
-      const next: Item = { ...hiddenTool, ...patch, id };
+      const next: Item = replaces ? { ...patch, id } : { ...hiddenTool, ...patch, id };
       hiddenToolItems.set(id, next);
       const last = lastToolItems.get(id);
       if (last !== undefined) lastToolItems.set(id, next);
@@ -1268,6 +1269,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     const top = known?.top ?? (measured ? rowTop(existing) : 0);
     const oldHeight = known?.oldHeight ?? (measured ? offsetHeight(existing) : 0);
     const full = patch.id ? patch : { ...patch, id };
+    const storedTool = (): Item => replaces ? { ...full, id } : { ...(lastToolItems.get(id) ?? {}), ...full, id };
     const record = (row: HTMLElement): void => {
       if (burst !== null && (measured || known !== undefined)) burst.patches.set(id, { row, top, oldHeight });
     };
@@ -1276,7 +1278,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     if (full.type === "tool" && toolRows.update(id, full as ToolRowItem)) {
       // Keep the Hide-path copy current: Hide seeds hiddenToolItems from this
       // map, so a call that fails while shown must not lose its notice.
-      lastToolItems.set(id, { ...(lastToolItems.get(id) ?? {}), ...full });
+      lastToolItems.set(id, storedTool());
       applyTimestamp(existing, full);
       record(existing);
       if (folded) withScrollAnchor(() => syncToolRuns());
@@ -1312,7 +1314,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       return;
     }
     if (full.type === "tool") {
-      lastToolItems.set(id, { ...(lastToolItems.get(id) ?? {}), ...full });
+      lastToolItems.set(id, storedTool());
     }
     const next = buildRow(full);
     if (next) {

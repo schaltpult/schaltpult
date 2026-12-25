@@ -25,7 +25,8 @@ export type FailedWorkFeatureCtx = {
   readonly session: Pick<ViewSessionState, "currentChatId">;stoppedChatId(): string | undefined;
   lastOverviewSnapshot(): OverviewSnapshot | undefined;
   presentedComposer(): HTMLTextAreaElement | null;
-  requestRootActivation(chatId: string): void;
+  /** False when the connection could not carry the activation. */
+  requestRootActivation(chatId: string): boolean;
   postToHost(message: Record<string, unknown>): void;
   deliverLocal(message: Record<string, unknown>): void;
   connectionIsLive(): boolean;
@@ -122,6 +123,11 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
     if (route === "live") {
       // §7.4 branch 2: one zero-ACP activation, then one re-resolve on the
       // confirmed presentation. The row stays busy meanwhile.
+      if (!ctx.requestRootActivation(target.chatId)) {
+        requests.forget(target.recoveryId);
+        failedWorkView.recoveryNotConfirmed(target.itemId);
+        return;
+      }
       pendingFailedPresentation = { ...target };
       // A refused or lost activation produces no frame to correlate,
       // so the pending state is bounded by a timeout (and by connection loss).
@@ -131,7 +137,6 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
         failedPresentationTimer = undefined;
         if (pendingFailedPresentation?.recoveryId === pendingRecoveryId) resolveFailedPresentation(undefined);
       }, FAILED_PRESENTATION_TIMEOUT_MS);
-      ctx.requestRootActivation(target.chatId);
       return;
     }
     requests.send(target, "recover");

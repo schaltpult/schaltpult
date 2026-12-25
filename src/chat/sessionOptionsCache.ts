@@ -80,6 +80,7 @@ export type SessionOptionsCache = {
   availableCommands(): SlashCommandView[] | undefined;
   sessionOptions(): SessionOptionsView | undefined;
   setSessionOptions(view: SessionOptionsView | undefined): void;
+  setAvailableCommands(commands: SlashCommandView[] | undefined): void;
   /** The live map promptDelivery mutates while applying first-send picks. */
   pendingOptionPicks(): Map<string, string>;
   enqueueOptionRpc: <T>(run: () => Promise<T>) => Promise<T>;
@@ -515,6 +516,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
     availableCommands: () => (availableCommands === undefined ? undefined : availableCommands.slice()),
     sessionOptions: () => sessionOptions,
     setSessionOptions: (view) => { sessionOptions = view; },
+    setAvailableCommands: (commands) => { availableCommands = commands?.slice(); },
     pendingOptionPicks: () => pendingOptionPicks,
     enqueueOptionRpc,
     requestInitial,

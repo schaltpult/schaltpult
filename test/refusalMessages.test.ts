@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { MAX_MESSAGE_KEY_LENGTH } from "../src/messages/model.js";
 import { messageText } from "../src/messages/catalog.js";
+import { parseMessageDismiss } from "../src/messages/messageIntents.js";
 import { composeMessage } from "../src/messages/compose.js";
 import type { StatusSink } from "../src/messages/deliveryMessages.js";
 import type { MessageCode, MessageScope, UserMessage } from "../src/messages/model.js";
@@ -117,6 +118,47 @@ describe("refusal messages (4F)", () => {
       const { sink, raised } = recordingSink();
       raiseCapturedCopyOutcome(sink, { chatId: "c1", toolCallId: "call_1", field: "output", outcome: "copied" });
       assert.deepEqual(raised, []);
+    });
+
+    it("bounds long or non-printable tool ids so the message stays dismissible", () => {
+      const long = "call_" + "a".repeat(500) + "|fc_x";
+      const chat = "0193a0f2-7c1e-7000-8000-000000000001";
+      const tab = "0193a0f2-7c1e-7000-8000-000000000002";
+      for (const key of [
+        capturedRefusedKey(chat, long, { kind: "diff", diffIndex: 0 }, tab),
+        capturedRefusedKey(chat, "call_" + "a".repeat(90) + "|fc_x", { kind: "diff", diffIndex: 0 }, tab),
+        capturedCopyFailedKey(chat, long, "input", tab),
+        capturedRefusedKey("c1", "call\n\t\u007f1", { kind: "diff", diffIndex: 0 }),
+      ]) {
+        assert.ok(key.length <= MAX_MESSAGE_KEY_LENGTH, `key is ${key.length} long: ${key}`);
+        assert.equal(parseMessageDismiss({ key }).ok, true, `dismiss accepts ${JSON.stringify(key)}`);
+      }
+      assert.equal(capturedRefusedKey("c1", "call_1", { kind: "diff", diffIndex: 0 }), "captured-refused:c1:call_1:diff:0");
+      assert.equal(capturedCopyFailedKey("c1", "call_1", "input"), "captured-copy-failed:c1:call_1:input");
+      assert.notEqual(
+        capturedCopyFailedKey("c1", long, "input"),
+        capturedCopyFailedKey("c1", `${long}x`, "input"),
+        "long ids stay distinct",
+      );
+      assert.equal(capturedCopyFailedKey("c1", long, "input"), capturedCopyFailedKey("c1", long, "input"), "stable");
+    });
+
+    it("bounds an attachment id and an option field id in their keys", () => {
+      const long = "x".repeat(500);
+      const chat = "0193a0f2-7c1e-7000-8000-000000000001";
+      const tab = "0193a0f2-7c1e-7000-8000-000000000002";
+      const attachmentKey = attachmentRefusedKey(chat, long, tab);
+      assert.ok(attachmentKey.length <= MAX_MESSAGE_KEY_LENGTH);
+      assert.equal(parseMessageDismiss({ key: attachmentKey }).ok, true);
+      const optionKey = composeMessage(
+        "option.rejected",
+        { kind: "field", chatId: "c1", field: `option:${long}` },
+        { optionName: "Mode", reason: "no" },
+        undefined,
+        1,
+      ).key;
+      assert.ok(optionKey.length <= MAX_MESSAGE_KEY_LENGTH);
+      assert.equal(parseMessageDismiss({ key: optionKey }).ok, true);
     });
 
     it("keys every diff side of one call separately", () => {

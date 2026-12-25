@@ -3,7 +3,7 @@
 
 import { agentDefinitionToManagementForm, rawJsonToManagementForm, validateLiteralAgentForm } from "../../discovery/agentConfig.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
-import type { ConfigurationEntry } from "../../presentation/agentManagement.js";
+import type { AgentDefinition, ConfigurationEntry } from "../../presentation/agentManagement.js";
 import type { ConfigurationViewState } from "./configurationView.js";
 
 export type ConfigurationRawCtx = {
@@ -29,6 +29,8 @@ export type ConfigurationRaw = {
   showRawView(): void;
   hideRawView(): void;
   openRawView(entry?: ConfigurationEntry): void;
+  /** Replace the raw text with the current value without opening the raw view. */
+  refreshRawView(definition: AgentDefinition, agentName: string): void;
   applyRawJson(): void;
 };
 
@@ -54,14 +56,20 @@ export function createConfigurationRaw(port: ConfigurationRawCtx): Configuration
     configurationRawToggle.setAttribute("aria-expanded", "false");
   }
 
-  function openRawView(entry?: ConfigurationEntry): void {
-    const values = entry === undefined ? undefined : agentDefinitionToManagementForm(entry.agentDefinition);
-    const payload = values?.ok
-      ? { ...values.values, name: entry!.name }
-      : entry === undefined
-        ? { name: configurationName.value, displayName: configurationDisplayName.value, command: configurationCommand.value, args: argsEditor.read(), env: readEnvRows().env, protocol: configurationProtocol.value, hiddenOptions: readHiddenOptions() }
-        : { ...entry.agentDefinition, name: entry.name };
+  function refreshRawView(definition: AgentDefinition, agentName: string): void {
+    const values = agentDefinitionToManagementForm(definition);
+    const payload = values.ok
+      ? { ...values.values, name: agentName }
+      : { ...definition, name: agentName };
     configurationRaw.value = JSON.stringify(payload, null, 2);
+  }
+
+  function openRawView(entry?: ConfigurationEntry): void {
+    if (entry === undefined) {
+      configurationRaw.value = JSON.stringify({ name: configurationName.value, displayName: configurationDisplayName.value, command: configurationCommand.value, args: argsEditor.read(), env: readEnvRows().env, protocol: configurationProtocol.value, hiddenOptions: readHiddenOptions() }, null, 2);
+    } else {
+      refreshRawView(entry.agentDefinition, entry.name);
+    }
     showRawView();
   }
 
@@ -110,5 +118,5 @@ export function createConfigurationRaw(port: ConfigurationRawCtx): Configuration
     updateConfigurationPreview();
   }
 
-  return { showRawView, hideRawView, openRawView, applyRawJson };
+  return { showRawView, hideRawView, openRawView, refreshRawView, applyRawJson };
 }

@@ -2,7 +2,7 @@
 // The overview of the open project adds what belongs to one tab (read state,
 // draft, a stop under way); the project feed must not have any of that.
 
-import type { RootFacts } from "../agentOverview/rootsProjection.js";
+import { scheduledPromptCount, type RootFacts } from "../agentOverview/rootsProjection.js";
 import { pendingRequestKindsOf } from "../agentOverview/projection.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
 import { provisionalBinding } from "../connection/sessionBinding.js";
@@ -49,6 +49,7 @@ export function sharedRootFacts(
         pinned: state.sessionId !== undefined && runtime.stores?.().recorder.isPinned?.(entry.agentName, entry.cwd, state.sessionId) === true,
         ordinal: facts.ordinal,
         queued: entry.chat.queuedProjection().count,
+        scheduled: scheduledPromptCount(entry.chat),
         background: state.background.length,
         ...(facts.health?.state === "possibly-stalled"
           ? {

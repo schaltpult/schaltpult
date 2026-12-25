@@ -21,6 +21,7 @@ import { adaptPanel, adaptView, type ChatSurface } from "./chatSurface.js";
 import { chatBadgeFor } from "./chatBadge.js";
 import {
   CHAT_PANEL_VIEW_TYPE,
+  CHAT_LOCATION_STATE_KEY,
   createChatLocation,
 } from "./chatLocation.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
@@ -342,10 +343,11 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
   const provider: vscode.WebviewViewProvider = {
     resolveWebviewView(webviewView, resolveContext) {
       const sidebar = adaptView(webviewView);
-      if (!chatLocation.hasTab() && chatLocation.usesEditorDefault()) {
-        // Editor is the default and no remembered location exists: resolving the
-        // Chat view hands the surface to a tab instead of the sidebar.
-        void chatLocation.openInEditor();
+      if (chatLocation.usesEditorDefault()) {
+        // Resolving the Chat view hands the surface to a tab instead of the sidebar.
+        // A remembered editor means VS Code did not restore the tab: the view then
+        // appears by itself after the grace period, so the new tab takes no focus.
+        void chatLocation.openInEditor({ focus: context.workspaceState.get(CHAT_LOCATION_STATE_KEY) === undefined });
       }
       if (chatLocation.hasTab()) {
         // One surface only: the chat lives in the tab, this view stays empty.

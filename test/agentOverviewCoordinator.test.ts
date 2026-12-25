@@ -36,6 +36,7 @@ type FakeChat = {
   tree: readonly { childId: string; parentSessionId: string; announcementOrder: number }[] | undefined;
   cancelChildCalls: string[];
   queued: number;
+  scheduled: number;
   /** E2 fixture fact: the aggregate activity stamp this chat reports. */
   activity?: number;
   state(): {
@@ -48,7 +49,10 @@ type FakeChat = {
   snapshot(): { rev: number; items: unknown[] };
   sessionTitle(): string | undefined;
   pendingInteractions(): FakeInteraction[];
-  queuedProjection(): { count: number; items: { id: string; preview: string; attachments: number }[] };
+  queuedProjection(): {
+    count: number;
+    items: { id: string; preview: string; attachments: number; state?: string; sendAt?: number }[];
+  };
 };
 
 function makeChat(): FakeChat {
@@ -59,6 +63,7 @@ function makeChat(): FakeChat {
     sessionId: undefined as string | undefined,
     title: undefined as string | undefined,
     queued: 0,
+    scheduled: 0,
     pending: [] as FakeInteraction[],
     snapshotRev: 0,
     cancelTurns: 0,
@@ -78,7 +83,12 @@ function makeChat(): FakeChat {
     sessionTitle: () => chat.title,
     pendingInteractions: () => chat.pending,
     childNodes: () => [],
-    queuedProjection: () => ({ count: chat.queued, items: [] }),
+    queuedProjection: () => ({
+      count: chat.queued,
+      items: Array.from({ length: chat.scheduled }, (_, i) => ({
+        id: `scheduled-${i}`, preview: "later", attachments: 0, state: "scheduled", sendAt: 1,
+      })),
+    }),
     cancelTurn: async () => {
       chat.cancelTurns += 1;
     },
@@ -422,6 +432,38 @@ describe("agentOverviewCoordinator (06.3-05 §16.2 group 2)", () => {
     h.coordinator.display().clearUnread(a);
     h.seams.get(a)!.onInteractionsChange();
     assert.equal(h.coordinator.display().hasUnread(a), true, "an interaction change under the cover flags unread");
+  });
+
+  it("a hidden panel flags unread for a displayed chat's new pending request (same rule as state changes)", () => {
+    const h = harness();
+    const a = h.addChat();
+    h.coordinator.activate(a);
+    h.setVisible(false);
+    chatOf(h, a).pending = [{ interactionId: "i1", kind: "permission" }];
+    h.seams.get(a)!.onInteractionsChange();
+    assert.equal(h.coordinator.display().hasUnread(a), true);
+  });
+
+  it("settling a request while the panel is hidden does not newly mark either hidden chat", () => {
+    let currentId = "";
+    const h = harness({ isDisplayed: (id) => id === currentId });
+    const a = h.addChat(), b = h.addChat();
+    h.coordinator.activate(a);
+    currentId = a;
+    chatOf(h, a).pending = [{ interactionId: "a-i", kind: "permission" }];
+    chatOf(h, b).pending = [{ interactionId: "b-i", kind: "permission" }];
+    h.seams.get(a)!.onInteractionsChange();
+    h.seams.get(b)!.onInteractionsChange();
+    assert.equal(h.coordinator.display().hasUnread(a), false, "displayed request arrival is not unread");
+    assert.equal(h.coordinator.display().hasUnread(b), true, "background request arrival flags unread");
+    h.coordinator.display().clearUnread(b);
+    h.setVisible(false);
+    chatOf(h, a).pending = [];
+    chatOf(h, b).pending = [];
+    h.seams.get(a)!.onInteractionsChange();
+    h.seams.get(b)!.onInteractionsChange();
+    assert.equal(h.coordinator.display().hasUnread(a), false, "settlement while hidden does not newly mark the displayed chat");
+    assert.equal(h.coordinator.display().hasUnread(b), false, "nor the non-displayed chat");
   });
 
   it("07-01 strict shared gate: an absent predicate or a detached view is NOT display — emissions flag unread (WR-02)", () => {
@@ -1081,6 +1123,21 @@ describe("agentOverviewCoordinator queued card projection (17-03 QUEUE-06)", () 
     assert.equal((h.snapshots.at(-1)!.cards.find((c) => c.chatId === a)! as { queued?: number }).queued, 3,
       "host-computed count rides the card projection (never a webview map)");
     assert.ok(h.snapshots.length > 1, "onQueuedChange published a fresh snapshot");
+  });
+
+  it("card.scheduled counts scheduled rows only and republishes when it changes", () => {
+    const h = harness();
+    const a = h.addChat();
+    const card = (): { queued?: number; scheduled?: number } =>
+      h.snapshots.at(-1)!.cards.find((c) => c.chatId === a)! as { queued?: number; scheduled?: number };
+    assert.equal("scheduled" in card(), false, "absent when there are none");
+    const rev = h.coordinator.snapshot().overviewRev;
+    chatOf(h, a).queued = 1;
+    chatOf(h, a).scheduled = 2;
+    h.seams.get(a)!.onQueuedChange?.({ count: 1, items: [] } as never);
+    assert.equal(card().scheduled, 2);
+    assert.equal(card().queued, 1, "queued still counts the ordinary queue");
+    assert.ok(h.coordinator.snapshot().overviewRev > rev, "a changed scheduled count publishes");
   });
 });
 

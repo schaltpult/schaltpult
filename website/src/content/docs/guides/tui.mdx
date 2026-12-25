@@ -25,7 +25,7 @@ The server that the client starts spawns real agent processes under your user ac
 
 ## Which server it uses
 
-- **Without options** the client joins the Schaltpult server that already runs on this computer for your user. No sign-in is needed. If none runs, it starts its own server and stops it when you quit; it tells you first how many running chats will stop.
+- **Without options** the client joins the Schaltpult server that already runs on this computer for your user. No sign-in is needed. If none runs, it starts its own server and stops it when you quit; it tells you first how many running chats will stop and how many scheduled messages will not be sent on time.
 - **`--server <url>`** connects to another server. Sign in with its user name and password, or paste its login link. A login link is refused as an argument, because other users can read process arguments; use the prompt or the `SCHALTPULT_LOGIN_URL` variable.
 - **`--choose`** begins with the list of projects. Otherwise the client goes on in the project and chat of the last time, or in the current directory if that is a saved project.
 - **`--project <dir>`** opens a directory without asking.

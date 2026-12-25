@@ -53,6 +53,8 @@ export function completeChat<T extends object>(parts: T): T {
   if (!("sendNowOffered" in target)) target.sendNowOffered = () => false;
   if (!("sendNowDefault" in target)) target.sendNowDefault = () => false;
   if (!("requestInFlight" in target)) target.requestInFlight = () => false;
+  // A partial fake chat is a new conversation until told otherwise.
+  if (!("firstPromptPending" in target)) target.firstPromptPending = () => true;
   // A queue-show lookup on a partial fake answers absent, never throwing.
   if (!("queuedPromptText" in target)) {
     target.queuedPromptText = () => ({ found: false as const });

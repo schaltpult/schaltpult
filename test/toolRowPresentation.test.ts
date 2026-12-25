@@ -18,6 +18,8 @@ interface RowHandleShape {
 
 interface TimelineShape {
   append(item: Record<string, unknown>): void;
+  patch(id: string, patch: Record<string, unknown>): void;
+  toolItems(): readonly Record<string, unknown>[];
   dispose(): void;
 }
 
@@ -148,5 +150,47 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
     assert.equal(glyph.textContent, "✗");
     assert.equal(findAll(notice, "tool-failure-text")[0]!.textContent, "Tool call failed: Boom");
     view.dispose();
+  });
+
+  it("a whole-row tool patch replaces the hidden and last tool copies", () => {
+    const before = { type: "tool", id: "t1", toolCallId: "c1", title: "Old", kind: "execute", status: "running", html: "", locations: [{ path: "a.ts" }], canCancel: true };
+    const after = { type: "tool", id: "t1", toolCallId: "c1", title: "New", kind: "execute", status: "done", html: "" };
+
+    const hiddenCtx = minimalContext();
+    const hiddenEl = hiddenCtx.mountPoint("timeline");
+    const hiddenView = loadTimeline(hiddenCtx)(hiddenEl, {
+      chatId: () => "c1",
+      scope: () => "root",
+      prefs: prefsFor(hiddenCtx),
+      emit: () => undefined,
+      presentation: "refreshed",
+      onCrashSeen: () => undefined,
+      visibility: { reasoningMode: () => "auto", toolMode: () => "hide", subscribe: () => () => undefined },
+    });
+    hiddenView.append(before);
+    hiddenView.patch("t1", after);
+    const hidden = hiddenView.toolItems()[0]!;
+    assert.equal(hidden.title, "New");
+    assert.equal("locations" in hidden, false, "deleted fields do not stay in the hidden tool copy");
+    assert.equal("canCancel" in hidden, false);
+    hiddenView.dispose();
+
+    const shownCtx = minimalContext();
+    const shownEl = shownCtx.mountPoint("timeline");
+    const shownView = loadTimeline(shownCtx)(shownEl, {
+      chatId: () => "c1",
+      scope: () => "root",
+      prefs: prefsFor(shownCtx),
+      emit: () => undefined,
+      presentation: "refreshed",
+      onCrashSeen: () => undefined,
+    });
+    shownView.append(before);
+    shownView.patch("t1", after);
+    const shown = shownView.toolItems()[0]!;
+    assert.equal(shown.title, "New");
+    assert.equal("locations" in shown, false, "deleted fields do not stay in lastToolItems");
+    assert.equal("canCancel" in shown, false);
+    shownView.dispose();
   });
 });

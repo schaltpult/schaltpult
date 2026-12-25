@@ -118,7 +118,9 @@ export function createToolCallRecords(): ToolCallRecords {
     if (op.kind === "patch") {
       const existing = map.get(op.id);
       if (existing === undefined || !isPlainObject(op.patch)) return;
-      const merged: ChatItem = { ...existing, ...op.patch };
+      const merged: ChatItem = typeof op.patch.type === "string"
+        ? { ...op.patch, id: op.id }
+        : { ...existing, ...op.patch };
       // A later patch never retargets an earlier tool call's receipt cwd.
       const kept = toolCwdOf(existing) ?? toolCwdOf(op.patch);
       if (kept === undefined) delete merged.receiptCwd;

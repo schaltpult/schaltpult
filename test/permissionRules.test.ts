@@ -3,12 +3,14 @@
 // are the cases that have to ask.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPermissionRules, describeDraft, type PermissionRuleDraft, type PermissionRulesStorage } from "../src/chat/permissionRules.js";
 import { permissionScope, scopeKey, scopeName } from "../src/chat/permissionScope.js";
 import { factsOfV1Request, factsOfV2Request, observePermissionRequests, type PermissionFacts } from "../src/connection/rawPermissionRequests.js";
+import { encodeConsentRecord } from "../src/storage/consentIdentity.js";
 import { createRecordingLog } from "./support/recordingLog.js";
 
 const AGENT = { command: "agent", args: ["--acp"], env: { A: "1" } };
@@ -231,6 +233,18 @@ describe("always-allow rules", () => {
     assert.match(scopeName(draft.scope), /^This exact command, command: /);
     const reads = describeDraft((await ruleFor({ kind: "read", locations: [{ path: join(project, "a.ts") }] })).draft as PermissionRuleDraft);
     assert.ok(reads.lines[0]!.includes(project));
+  });
+
+  it("keeps a rule's identity independent of how its text is written out", async () => {
+    const { draft, rules } = await ruleFor({ kind: "execute", rawInput: { command: "echo \u00ad\u200d" } });
+    const [rule] = rules.list("p").rules;
+    assert.ok(rule);
+    const expected = createHash("sha256")
+      .update(JSON.stringify(["p", encodeConsentRecord(draft.agent), scopeKey(draft.scope)]))
+      .digest("hex");
+    assert.equal(rule.id, expected);
+    assert.equal(describeDraft(draft).lines.join("\n").includes("\u00ad"), false, "the shown text writes it out");
+    assert.equal((await rules.remove("p", rule.id)).rules.length, 0);
   });
 
   it("reads the same facts from both protocol versions", () => {

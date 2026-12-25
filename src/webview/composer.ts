@@ -694,7 +694,7 @@ export function createComposer(opts: {
     if (submissionPending()) return; // one in-flight submission
     const ids = chips.ids();
     const text = input.value;
-    if (text.length === 0 && ids.length === 0) return;
+    if (text.trim() === "" && ids.length === 0) return;
     const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
     submission.begin();
     applyPendingSubmission();
@@ -730,7 +730,7 @@ export function createComposer(opts: {
     }
     const ids = chips.ids();
     const text = input.value;
-    if (text.length === 0 && ids.length === 0) return;
+    if (text.trim() === "" && ids.length === 0) return;
     // Same cap as the draft validator — truncate so a huge paste still sends.
     const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
     clearCapturedSubmission();

@@ -30,6 +30,9 @@ import { manualPorts, settleTick, type ManualTimer } from "./support/manualTimer
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog, type Log } from "../src/util/log.js";
+import type { NormalizedMessage } from "../src/protocol/normalized.js";
+import { fakePeer } from "./support/fakePeer.js";
+import { until } from "./support/ticks.js";
 const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [] };
@@ -810,5 +813,87 @@ describe("watchdog", () => {
         Module._load = origLoad;
       }
     });
+  });
+});
+
+const v2Upsert = (role: "agent" | "thought" | "user", messageId: string, text: string): NormalizedMessage => ({
+  kind: "message",
+  role,
+  messageId,
+  content: { kind: "set", value: [{ type: "text", text }] },
+});
+
+type V2MessageWatchdogFixture = {
+  chat: ReturnType<typeof createChatAggregate>;
+  ports: ReturnType<typeof manualPorts>;
+  send(update: unknown): void;
+};
+
+function makeV2MessageWatchdog(): V2MessageWatchdogFixture {
+  const ports = manualPorts();
+  let hooks!: ChatHooks;
+  const chat = createChatAggregate({
+    agentDefinition: { command: "fake", protocol: "v2" },
+    cwd: "/ws",
+    chatId: "watchdog-v2-message",
+    deps: {
+      spawnAgent: () => fakeSpawned(),
+      createConnection: (_child, chatHooks) => {
+        hooks = chatHooks;
+        return {
+          peer: fakePeer(2, { prompt: () => new Promise(() => {}) }),
+          close() {},
+        };
+      },
+      initialize: (peer) => peer.initialize(),
+      isAuthIntent: () => false,
+      isAuthRequired: () => false,
+      log: noopLog,
+      emit() {},
+      onStateChange() {},
+      createWatchdog: ({ onHealthChange }) => createTurnWatchdog(ports, onHealthChange),
+    },
+  });
+  return {
+    chat,
+    ports,
+    send(update) {
+      hooks.onUpdate({ sessionId: "s1", update });
+    },
+  };
+}
+
+describe("watchdog: v2 whole-message upserts", () => {
+  it("agent message and thought upserts count when new or changed; repeats and user messages do not", async () => {
+    const f = makeV2MessageWatchdog();
+    try {
+      await f.chat.start();
+      void f.chat.prompt("go").catch(() => undefined);
+      await until(() => f.chat.state().sessionId === "s1" && f.chat.state().turn.phase === "running", "running turn");
+
+      f.ports.advance(200_000);
+      f.send(v2Upsert("agent", "m1", "new"));
+      assert.equal(f.chat.turnHealth().state, "healthy", "a new agent upsert is progress");
+      f.ports.advance(299_000);
+      assert.equal(f.chat.turnHealth().state, "healthy", "the budget restarted at the upsert");
+      f.send(v2Upsert("agent", "m1", "new"));
+      f.ports.advance(1_000);
+      assert.equal(f.chat.turnHealth().state, "possibly-stalled", "an identical upsert is not progress");
+
+      f.send(v2Upsert("agent", "m1", "changed"));
+      assert.equal(f.chat.turnHealth().state, "healthy", "changed content is progress");
+      f.ports.advance(300_000);
+      assert.equal(f.chat.turnHealth().state, "possibly-stalled", "the changed upsert restarted exactly one budget");
+
+      f.send(v2Upsert("thought", "t1", "thinking"));
+      assert.equal(f.chat.turnHealth().state, "healthy", "a new thought upsert is progress");
+      f.ports.advance(300_000);
+      assert.equal(f.chat.turnHealth().state, "possibly-stalled", "the thought upsert restarted exactly one budget");
+
+      f.send(v2Upsert("user", "u1", "mine"));
+      assert.equal(f.chat.turnHealth().state, "possibly-stalled", "a user message is not progress");
+    } finally {
+      await f.chat.dispose();
+    }
   });
 });

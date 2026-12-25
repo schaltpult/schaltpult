@@ -76,16 +76,67 @@ export function projectChildRows(input: ChildRowsInput): readonly ChildRowSummar
     selectionOnPath !== undefined &&
     (selectionOnPath.chain.has(row.childId) ||
       (row.ancestorIds ?? []).some((id) => selectionOnPath.chain.has(id)));
-  const childIdBySessionId = new Map(
-    flattenSubagentRows(view).map((row) => [row.sessionId, row.childId]),
-  );
-  const rowsByChildId = new Map(flattenSubagentRows(view).map((row) => [row.childId, row]));
-  const expandedGroups = new Set(
-    view.groups
-      .filter((g) => g.idleRows !== undefined && g.idleRows.length > 0)
-      .map((g) => parentKeyOf(view, childIdBySessionId, g.parentSessionId))
-      .filter((key) => input.isIdleGroupExpanded(key)),
-  );
+  const allRows = flattenSubagentRows(view);
+  const childIdBySessionId = new Map(allRows.map((row) => [row.sessionId, row.childId]));
+  const rowsByChildId = new Map(allRows.map((row) => [row.childId, row]));
+
+  type IdleGroupInfo = {
+    groupId: string;
+    parentKey: string;
+    ancestorIds: readonly string[];
+    ancestorTitles: readonly string[];
+    depth: number;
+    expanded: boolean;
+    groupOnPath: boolean;
+  };
+  const idleGroupForGroup = new Map<object, IdleGroupInfo>();
+  const idleGroupOfRow = new Map<string, IdleGroupInfo>();
+  for (const group of view.groups) {
+    if (group.idleGroup === undefined || group.idleRows === undefined || group.idleRows.length === 0) continue;
+    const parentKey = parentKeyOf(view, childIdBySessionId, group.parentSessionId);
+    const parentRow = parentKey === "root" ? undefined : rowsByChildId.get(parentKey);
+    const info: IdleGroupInfo = {
+      groupId: `ig:${parentKey}`,
+      parentKey,
+      ancestorIds: parentRow === undefined ? [] : [...(parentRow.ancestorIds ?? []), parentRow.childId],
+      ancestorTitles: parentRow === undefined ? [] : [...parentRow.ancestorTitles, parentRow.title],
+      depth: parentRow === undefined ? 1 : parentRow.depth + 1,
+      expanded: input.isIdleGroupExpanded(parentKey),
+      groupOnPath: selectionOnPath?.idleGroupKeys.has(parentKey) === true,
+    };
+    idleGroupForGroup.set(group, info);
+    for (const row of group.idleRows) idleGroupOfRow.set(row.childId, info);
+  }
+
+  const hiddenByChildId = new Map<string, boolean>();
+  const hiddenOfChild = (childId: string): boolean => {
+    const known = hiddenByChildId.get(childId);
+    if (known !== undefined) return known;
+    const row = rowsByChildId.get(childId);
+    if (row === undefined) return false;
+    // Mark in progress as visible: the tree is acyclic, but a malformed
+    // ancestor list must never recurse forever.
+    hiddenByChildId.set(childId, false);
+    const idle = idleGroupOfRow.get(childId);
+    const ancestors = row.ancestorIds ?? [];
+    const parentId = ancestors.length === 0 ? undefined : ancestors[ancestors.length - 1];
+    const ancestorCollapsed = ancestors.some((id) => collapsed.has(id));
+    const selfCollapsed = idle === undefined && collapsed.has(row.childId);
+    const hidden = onSelectionPath(row)
+      ? false
+      : (selfCollapsed || ancestorCollapsed) ||
+        (idle !== undefined && !(idle.expanded || idle.groupOnPath)) ||
+        (parentId !== undefined && hiddenOfChild(parentId));
+    hiddenByChildId.set(childId, hidden);
+    return hidden;
+  };
+  const hiddenOfGroup = (info: IdleGroupInfo): boolean => {
+    if (info.groupOnPath) return false;
+    if (selectionOnPath !== undefined && info.ancestorIds.some((id) => selectionOnPath.chain.has(id))) return false;
+    return info.ancestorIds.some((id) => collapsed.has(id)) ||
+      (info.parentKey !== "root" && hiddenOfChild(info.parentKey));
+  };
+
   const unreadOf = input.unreadOf;
   const rowsOf = (idleGroupId?: string) => (row: SubagentTreeRow): ChildRowSummary => ({
     childId: row.childId,
@@ -99,9 +150,7 @@ export function projectChildRows(input: ChildRowsInput): readonly ChildRowSummar
     depth: row.depth,
     ancestorTitles: [...row.ancestorTitles],
     ancestorIds: [...(row.ancestorIds ?? [])],
-    hidden:
-      (collapsed.has(row.childId) || (row.ancestorIds ?? []).some((id) => collapsed.has(id))) &&
-      !onSelectionPath(row),
+    hidden: hiddenOfChild(row.childId),
     ...(row.description !== undefined ? { description: row.description } : {}),
     ...(row.sessionId !== undefined ? { sessionId: row.sessionId } : {}),
     ...(idleGroupId !== undefined ? { idleGroupId } : {}),
@@ -110,48 +159,29 @@ export function projectChildRows(input: ChildRowsInput): readonly ChildRowSummar
   const out: ChildRowSummary[] = [];
   for (const group of view.groups) {
     for (const row of group.rows) out.push(rowsOf()(row));
-    if (group.idleGroup !== undefined && group.idleRows !== undefined && group.idleRows.length > 0) {
-      const parentKey = parentKeyOf(view, childIdBySessionId, group.parentSessionId);
-      const groupId = `ig:${parentKey}`;
-      const parentRow = parentKey === "root" ? undefined : rowsByChildId.get(parentKey);
-      const ancestorIds =
-        parentRow === undefined ? [] : [...(parentRow.ancestorIds ?? []), parentRow.childId];
-      const ancestorTitles =
-        parentRow === undefined ? [] : [...parentRow.ancestorTitles, parentRow.title];
-      const key = parentKey;
-      const expanded = expandedGroups.has(key);
-      const groupOnPath = selectionOnPath?.idleGroupKeys.has(key) === true;
-      const groupHidden =
-        ancestorIds.some((id) => collapsed.has(id)) &&
-        !(groupOnPath || (selectionOnPath !== undefined && ancestorIds.some((id) => selectionOnPath.chain.has(id))));
+    const info = idleGroupForGroup.get(group);
+    if (group.idleGroup !== undefined && group.idleRows !== undefined && group.idleRows.length > 0 && info !== undefined) {
       const idleGroup: OverviewIdleGroupSummary = {
-        groupId,
+        groupId: info.groupId,
         label: `Inactive subagents (${group.idleGroup.count})`,
         count: group.idleGroup.count,
       };
       out.push({
-        childId: groupId,
+        childId: info.groupId,
         title: idleGroup.label,
         workStateTag: "idle",
         errorTag: false,
         unread: false,
         needsInput: false,
         cancelPermitted: false,
-        depth: parentRow === undefined ? 1 : parentRow.depth + 1,
-        ancestorTitles,
-        ancestorIds,
-        hidden: groupHidden,
-        idleGroupId: groupId,
+        depth: info.depth,
+        ancestorTitles: [...info.ancestorTitles],
+        ancestorIds: [...info.ancestorIds],
+        hidden: hiddenOfGroup(info),
+        idleGroupId: info.groupId,
         idleGroup,
       });
-      for (const row of group.idleRows) out.push(rowsOf(groupId)(row));
-      for (let i = out.length - group.idleRows.length; i < out.length; i += 1) {
-        const r = out[i];
-        const ancestorCollapsed =
-          (r.ancestorIds ?? []).some((id) => collapsed.has(id)) &&
-          !onSelectionPath(r);
-        out[i] = { ...r, hidden: !(expanded || groupOnPath) || ancestorCollapsed };
-      }
+      for (const row of group.idleRows) out.push(rowsOf(info.groupId)(row));
     }
   }
   return out;

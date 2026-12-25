@@ -55,6 +55,8 @@ export type ConfigurationFeature = {
   hasUnsavedEdits(): boolean;
   scopeForAgent(agentKey: string): "global" | "project" | undefined;
   setAuthorized(authorized: boolean): void;
+  /** Socket close: end pending operations while keeping typed values. */
+  onDisconnected(): void;
 };
 
 export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): ConfigurationFeature {
@@ -73,6 +75,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   const managementEntries = new Map<string, Map<string, ConfigurationEntry>>();
   const state: ConfigurationViewState = { configurationDraft: undefined, pendingRemovalPlan: undefined };
   const pendingState: ConfigurationPendingState = { editorOpen: undefined, useCurrent: false };
+  let pendingStatus = false;
 
   function currentConfigurationFacts(): ConfigurationFacts | undefined {
     const selection = ctx.session.selection;
@@ -184,9 +187,10 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     preselectedScope,
     syncConfigurationListVisibility,
     openConfigurationEditor,
+    refreshRawView: (definition, agentName) => refreshRawView(definition, agentName),
   });
 
-  const { showRawView, hideRawView, openRawView, applyRawJson } = createConfigurationRaw({
+  const { showRawView, hideRawView, openRawView, refreshRawView, applyRawJson } = createConfigurationRaw({
     state,
     configurationRaw,
     configurationRawApply,
@@ -215,6 +219,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     return currentConfigurationFacts()?.advertisedOptions?.[agentName] ?? [];
   }
   function setConfigurationStatus(text: string, result: string): void {
+    pendingStatus = result === "pending";
     renderStatusChip(configurationStatus, text, result);
   }
 
@@ -383,9 +388,14 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       requestManagement();
       return;
     }
-    applyEntryToForm(entry);
+    const failure = applyEntryToForm(entry);
+    if (failure !== undefined) {
+      setConfigurationStatus(`Refused: ${failure}`, "refused");
+      return;
+    }
     state.configurationDraft.revisions = revisionsOf(entry);
     state.configurationDraft.dirty = false;
+    refreshRawView(entry.agentDefinition, entry.name);
     hideConfigurationNotice();
     hideConfigurationConflict();
     setConfigurationStatus(COPY.usingCurrent, "current");
@@ -574,6 +584,16 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     configurationShell.hidden = !authorized;
   }
 
+  function onDisconnected(): void {
+    const pendingEditor = pendingState.editorOpen !== undefined;
+    const hadPlan = state.pendingRemovalPlan !== undefined;
+    pendingState.editorOpen = undefined;
+    pendingState.useCurrent = false;
+    if (pendingEditor) closeConfigurationForm();
+    if (hadPlan) hideRemovalPlan();
+    if (pendingEditor || pendingStatus || hadPlan) setConfigurationStatus(COPY.lost, "refused");
+  }
+
   const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
     "early",
     handleConfigurationMessage,
@@ -606,5 +626,6 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     hasUnsavedEdits: () => state.configurationDraft?.dirty === true,
     scopeForAgent,
     setAuthorized,
+    onDisconnected,
   };
 }

@@ -253,6 +253,56 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
       await flushTwice();
       assert.equal(h.toolsFor(chatId).mock.received.initialize.length, 1, "no second launch");
     });
+
+    it("a failed restart port posts recovery.restart-failed with the reason and suppresses the stale warning", async () => {
+      let consented = true;
+      const consent: ConsentStore = { has: () => consented, grant: () => {}, flush: () => Promise.resolve() };
+      const h = load(hang, undefined, { consent });
+      const chatId = await runningChat(h);
+      await h.receive({ command: "recovery/restart-request", chatId });
+      consented = false;
+      const before = notices(h).length;
+      await h.receive({ command: "recovery/restart-confirm", chatId });
+      await waitFor(() => notices(h).slice(before).find((notice) => notice.code === "recovery.restart-failed"));
+      await flushTwice();
+      assert.deepEqual(notices(h).slice(before), [{
+        t: "notice",
+        code: "recovery.restart-failed",
+        chatId,
+        tone: "error",
+        text: 'Reconnect refused: the current agent definition for "demo-agent" has not been consented. Launch it again to review the command and grant consent.',
+      }], "the reason is shown instead of the stale-confirmation warning");
+    });
+
+    it("overview restart failure posts the reason notice and the next overview arming clears the refusal", async () => {
+      let consented = true;
+      let releasePrompt!: () => void;
+      const consent: ConsentStore = { has: () => consented, grant: () => {}, flush: () => Promise.resolve() };
+      const h = load(() => ({
+        prompt: () => new Promise((resolve) => { releasePrompt = () => resolve({ stopReason: "end_turn" } as never); }),
+      }), undefined, { consent });
+      const chatId = await startChat(h);
+      await h.receive({ command: "chat/send", chatId, text: "hang" });
+      await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
+      h.panel.overviewActions.restartRequest(chatId);
+      await flushTwice();
+      consented = false;
+      const before = notices(h).length;
+      await h.receive({ command: "recovery/restart-confirm", chatId });
+      await waitFor(() => notices(h).slice(before).find((notice) => notice.code === "recovery.restart-failed"));
+      assert.deepEqual(notices(h).slice(before).map((notice) => notice.code), ["recovery.restart-failed"]);
+      // A later overview arming clears the refusal flag; settling the turn then yields the stale warning.
+      consented = true;
+      h.panel.overviewActions.restartRequest(chatId);
+      await flushTwice();
+      releasePrompt();
+      await waitFor(() => (h.registry.get(chatId)!.chat.state().turn.phase === "idle" ? true : undefined));
+      await flushTwice();
+      const staleBefore = notices(h).length;
+      await h.receive({ command: "recovery/restart-confirm", chatId });
+      await waitFor(() => notices(h).slice(staleBefore).find((notice) => notice.code === "recovery.restart-stale"));
+      assert.deepEqual(notices(h).slice(staleBefore).map((notice) => notice.code), ["recovery.restart-stale"]);
+    });
   });
 
   // --- consent/accept: the identity shown is the identity granted -----------------------------

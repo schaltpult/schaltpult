@@ -43,12 +43,29 @@ import type { ChatAggregate, ChatAggregateDeps, ChatHooks, GenerationOwner, Laun
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import { prefixLog } from "../util/log.js";
 import type { ChatDiagnosticKind } from "../subagents/diagnostic.js";
+import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
 
 /** The aggregate-level session facts a failed restoration rolls back. */
 type SessionMeta = {
   title: string | undefined;
   usage: UsageInfo | undefined;
   updatedAt: number | undefined;
+};
+
+/** Every session fact a failed load/resume restores. */
+type SessionFacts = SessionMeta & {
+  commands: SlashCommandView[] | undefined;
+  options: SessionOptionsView | undefined;
+};
+
+/** One in-flight load/resume attempt; rollback is idempotent and only touches
+ * its own generation's state. */
+type RestoreAttempt = {
+  readonly owner: GenerationOwner;
+  readonly sessionId: string;
+  readonly intent: BindingIntent;
+  rollback(discardReplay?: boolean): void;
+  closeWindow(): void;
 };
 
 /** Every non-lifecycle aggregate fact the moved bodies read. Functions that
@@ -79,6 +96,8 @@ export type ChatLifecycleCtx = {
     | "commitRestoration"
     | "disposeAll"
     | "rootDirected"
+    | "child"
+    | "settleCancelledChild"
   >;
   readonly promptDelivery: Pick<
     PromptDelivery,
@@ -88,7 +107,9 @@ export type ChatLifecycleCtx = {
     SessionOptionsCache,
     | "adoptOpened"
     | "sessionOptions"
+    | "availableCommands"
     | "setSessionOptions"
+    | "setAvailableCommands"
     | "requestInitial"
     | "rearmInitial"
   >;
@@ -110,7 +131,7 @@ export type ChatLifecycleCtx = {
   hooksFor(owner: GenerationOwner): ChatHooks;
   clearRecordMessages(): void;
   sendCancel(owner: GenerationOwner): void;
-  rollbackRootStaging(pre: TimelineItem[]): void;
+  rollbackRootStaging(pre: TimelineItem[], replayFresh?: boolean): void;
   routeAuthError(owner: GenerationOwner, error: unknown): void;
   /** The root staging window closes (restore finished, whatever its outcome). */
   endRootStaging(): void;
@@ -226,6 +247,13 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
    * rollback): staged frames reduce and schedule child changes normally; no
    * separate suppression mechanism exists. */
   let restoreInFlight = false;
+  /** The restore staging window currently owning the shared replay/staging state. */
+  let restoreWindowToken: object | undefined;
+  /** The load/resume attempt whose replay is staged; undefined = none. */
+  let activeRestore: RestoreAttempt | undefined;
+  /** False only while an existing session was opened and no load/resume of it
+   * succeeded: a reconnect then prefers load, on v1 too. */
+  let transcriptHeld = true;
   const owns = (owner: GenerationOwner) => current === owner && !owner.retired && !disposed;
   const initialOptionsGate: InitialOptionsGate = {
     phase: () => lifecycle.phase,
@@ -289,6 +317,58 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     creatingSession = next;
     publishState();
   }
+  function captureSessionFacts(): SessionFacts {
+    return {
+      ...ctx.sessionMeta(),
+      commands: sessionOptionsCache.availableCommands(),
+      options: sessionOptionsCache.sessionOptions(),
+    };
+  }
+  function restoreSessionFacts(facts: SessionFacts): void {
+    ctx.restoreSessionMeta(facts);
+    // Only this chat's facts: the per-agent caches keep what the agent advertised.
+    sessionOptionsCache.setSessionOptions(facts.options);
+    sessionOptionsCache.setAvailableCommands(facts.commands);
+    const { title } = ctx.sessionMeta();
+    if (title !== undefined) deps.onSessionInfo?.({ title });
+    deps.onSessionInfo?.({ meta: true });
+  }
+  /** An in-flight restore attempt belongs to `owner`; finish it synchronously
+   * before the generation's crash row or a superseding generation. */
+  function settleRestoreForGeneration(owner: GenerationOwner | undefined): RestoreAttempt | undefined {
+    const attempt = activeRestore;
+    if (attempt === undefined || attempt.owner !== owner) return undefined;
+    attempt.rollback(true);
+    attempt.closeWindow();
+    return attempt;
+  }
+  function registerRestoreAttempt(args: {
+    owner: GenerationOwner;
+    sessionId: string;
+    intent: BindingIntent;
+    preReplay: TimelineItem[];
+    preFacts: SessionFacts;
+    closeWindow: () => void;
+  }): RestoreAttempt {
+    let rolledBack = false;
+    const attempt: RestoreAttempt = {
+      owner: args.owner,
+      sessionId: args.sessionId,
+      intent: args.intent,
+      rollback: (discardReplay = false) => {
+        if (rolledBack) return;
+        rolledBack = true;
+        if (activeRestore !== attempt) return;
+        activeRestore = undefined;
+        subagents.rollbackChildStaging(discardReplay);
+        rollbackRootStaging(args.preReplay, !discardReplay);
+        restoreSessionFacts(args.preFacts);
+      },
+      closeWindow: args.closeWindow,
+    };
+    activeRestore = attempt;
+    return attempt;
+  }
   /** The live turn's identity — active only while a live
    * generation owns an unsettled turn; absent is an explicit state. */
   function liveTurnIdentity(): TurnIdentity {
@@ -311,6 +391,9 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
    * generation. Returns the retirement completion. */
   function enterCrashed(owner: GenerationOwner, stderr: string): Promise<void> | undefined {
     if (!owns(owner) || lifecycle.phase === "crashed") return undefined;
+    // A crash during a replaying load/resume restores the pre-replay state
+    // before the crash row is appended, so the old transcript stays first.
+    const endedRestore = settleRestoreForGeneration(owner);
     const phaseBeforeCrash = lifecycle.phase;
     lifecycle = lifecycleEvent(lifecycle, { type: "processExited" }, deps);
     chatDebug(deps, owner.identity, `lifecycle ${phaseBeforeCrash} -> ${lifecycle.phase} (agent process exited)`);
@@ -318,6 +401,17 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     if (!owns(owner)) return undefined;
     owner.tracker.teardown();
     if (!owns(owner)) return undefined;
+    if (endedRestore !== undefined) {
+      // The interrupted load/resume is a failed restoration: the terminal
+      // binding lets hosts install the rolled-back transcript base.
+      setBinding({
+        state: "failed-open",
+        sessionId: endedRestore.sessionId,
+        reason: "error",
+        intent: endedRestore.intent,
+      });
+      if (!owns(owner)) return undefined;
+    }
     const crashRowId = nextRowId("crash");
     const crashText = redactAgentText(stderr);
     emitHostRow({ type: "crash", id: crashRowId, text: crashText, ...(deps.messages !== undefined ? { raised: true as const } : {}) });
@@ -596,6 +690,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   async function openExisting(mode: "load" | "resume", sessionId: string): Promise<void> {
     if (disposed) throw new Error("chat disposed");
     if (current) throw new Error("chat already started");
+    transcriptHeld = false;
     const owner = reserve();
     chatDebug(deps, owner.identity, `chat opened (existing session, mode=${mode})`);
     setState(lifecycleEvent(lifecycle, { type: "spawnStarted" }, deps), turn);
@@ -635,7 +730,12 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   ): () => void {
     if (replaying) replayingSessions.add(sessionId);
     restoreInFlight = true;
+    const token = {};
+    restoreWindowToken = token;
     return () => {
+      // A superseded attempt's late cleanup never clears a newer window.
+      if (restoreWindowToken !== token) return;
+      restoreWindowToken = undefined;
       restoreInFlight = false;
       // All replay is sent before the response; a window still open here is a
       // truncated replay and must not keep gating later state.
@@ -663,6 +763,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     owner.sessionId = sessionId;
     drainPending(owner);
     const preReplay = reducer.snapshot();
+    const preFacts = captureSessionFacts();
     subagents.beginChildStaging(mode === "load"); // Per-child pre-RPC capture
     if (mode === "load") ctx.beginCursorReplay();
     const op = { controller: new AbortController() }; owner.operation = op;
@@ -673,6 +774,15 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     // each announced child's opens with its replayed announcement.
     const replaying = mode === "load" && protocolVersionOf(owner) === 2;
     const closeRestoreWindow = openRestoreWindow(sessionId, replaying, owner, op);
+    const attempt = registerRestoreAttempt({
+      owner,
+      sessionId,
+      intent: { kind: "historical-open", mode },
+      preReplay,
+      preFacts,
+      closeWindow: closeRestoreWindow,
+    });
+    let requestInitialAfterCancel = false;
     const openStartedAt = chatNow(deps);
     chatDebug(deps, owner.identity, `session/${mode} requested (sessionId=${sessionId})`);
     try {
@@ -714,9 +824,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       // Terminal failures (never the auth-gated retry) pin
       // request-only contexts BEFORE the rollback (live-tree chain).
       if (cancelled || !deps.isAuthIntent(error)) subagents.pinRequestOnlyContexts(owner);
-      subagents.rollbackChildStaging();
-      // Rollback: the partial replay is discarded wholesale.
-      rollbackRootStaging(preReplay);
+      attempt.rollback();
       // The session was never established, so the id is unbound on
       // every terminal path below — EXCEPT auth-required, where the
       // retained intent keeps it bound for the retry / terminal restore and
@@ -727,6 +835,8 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
         owner.pendingUpdates = [];
         emitHostRow({ type: "notice", id: nextRowId("notice"), text: messageText("load.cancelled") });
         setBinding(provisionalBinding());
+        transcriptHeld = true; // a new chat from here on
+        requestInitialAfterCancel = true;
         return;
       }
       if (deps.isAuthIntent(error)) {
@@ -751,23 +861,37 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       );
       throw error;
     } finally {
+      if (activeRestore === attempt) activeRestore = undefined;
       closeRestoreWindow();
+      if (requestInitialAfterCancel && owns(owner)) sessionOptionsCache.requestInitial(owner, initialOptionsGate);
     }
     // Owned success commits the staged restoration —
     // pending candidates become committed identity and their nodes go
     // current; grants still come only from post-success fresh state.
     subagents.commitRestoration(owner);
+    transcriptHeld = true;
     setBinding({ state: "established", sessionId, intent: { kind: "historical-open", mode } });
   }
   function teardown(cancel = false, reason: RetirementReason = "interactive-close"): Promise<void> {
     if (closing) return closing;
+    const owner = current;
+    settleRestoreForGeneration(owner);
     disposed = true;
+    if (owner !== undefined) {
+      // A child announced inside the aborted restore has no node left to be
+      // settled by the retirement sweep; settle its pending cards here.
+      for (const card of owner.interactions.filter((entry) => entry.child !== undefined)) {
+        const childId = card.child!.childId;
+        if (subagents.child(childId) === undefined) {
+          subagents.settleCancelledChild(owner, childId, "tree-retirement", true);
+        }
+      }
+    }
     ctx.syncForkActions();
     ctx.onDispose();
     clearCrashMessage();
     clearRecordMessages();
     setCreatingSession(false); // a close during creation settles the fact
-    const owner = current;
     const shouldCancel = cancel && (turn.phase === "running" || turn.phase === "waiting");
     reducer.boundary();
     // Teardown (stop/close/dispose) clears queued and next rows. Visible
@@ -840,11 +964,8 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     owner.sessionId = sessionId; // pre-bind BEFORE the RPC (replay race)
     drainPending(owner);
     const preReplay = reducer.snapshot();
+    const preFacts = captureSessionFacts();
     subagents.beginChildStaging(plan.action === "load"); // Per-child pre-RPC capture
-    // Staged replacement: aggregate meta captured alongside the
-    // timeline — a replayed session_info_update can never survive a rollback.
-    // (the capabilities gate above is the call-site authority.)
-    const preMeta = { ...ctx.sessionMeta(), options: sessionOptionsCache.sessionOptions() };
     if (plan.action === "load") {
       // The replay builds a FRESH timeline; commit keeps it only on owned
       // success, so the retained transcript is replaced, never duplicated
@@ -860,6 +981,14 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     // arriving before (and during) the response stage with this attempt.
     const replaying = plan.action === "load" && protocolVersionOf(owner) === 2;
     const closeRestoreWindow = openRestoreWindow(sessionId, replaying, owner, op);
+    const attempt = registerRestoreAttempt({
+      owner,
+      sessionId,
+      intent: { kind: "reconnect-restore" },
+      preReplay,
+      preFacts,
+      closeWindow: closeRestoreWindow,
+    });
     const restoreStartedAt = chatNow(deps);
     chatDebug(deps, owner.identity, `session/${plan.action} requested (reconnect restore, sessionId=${sessionId})`);
     try {
@@ -880,12 +1009,20 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
         for (const patch of reducer.closeOpenRuns()) emitOp(patch.op);
       }
       reducer.boundary();
-      // Retained-transcript reconnect shows NO earlier-messages notice —
-      // that notice belongs to the historical resumeExisting path only.
+      if (plan.action === "resume" && !transcriptHeld) {
+        emitHostRow({
+          type: "notice",
+          id: nextRowId("notice"),
+          text: messageText("session.earlier-unavailable"),
+          tone: "warning",
+          subLine: messageText("session.earlier-unavailable-detail"),
+        });
+      }
       sessionOptionsCache.adoptOpened(owner, response);
       // Owned success commits the staged restoration before
       // the binding flips — controls enable only from post-success state.
       subagents.commitRestoration(owner);
+      transcriptHeld = true;
       setBinding({ state: "established", sessionId, intent: { kind: "reconnect-restore" } });
     } catch (error) {
       logSessionRpcFailure(owner, plan.action, error, {
@@ -899,15 +1036,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       // Terminal failures (never the auth-gated retry) pin
       // request-only contexts BEFORE the rollback (live-tree chain).
       if (cancelledEarly || !deps.isAuthIntent(error)) subagents.pinRequestOnlyContexts(owner);
-      subagents.rollbackChildStaging();
-      rollbackRootStaging(preReplay);
-      if (plan.action === "load") {
-        ctx.restoreSessionMeta(preMeta);
-        sessionOptionsCache.setSessionOptions(preMeta.options);
-      }
-      const { title: sessionTitle } = ctx.sessionMeta();
-      if (sessionTitle !== undefined) deps.onSessionInfo?.({ title: sessionTitle });
-      deps.onSessionInfo?.({ meta: true });
+      attempt.rollback();
       const cancelled = cancelledEarly;
       if (cancelled) {
         // An explicit failed restore, so the recovery card offers Retry and
@@ -947,6 +1076,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
         { gone: "session.gone-restore", failed: "session.restore-failed" },
       );
     } finally {
+      if (activeRestore === attempt) activeRestore = undefined;
       closeRestoreWindow();
     }
   }
@@ -1010,6 +1140,9 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       const prevSessionId = retainedSessionId(old);
       // The user signed in outside this host and reconnects from the sign-in gate.
       const fromGate = lifecycle.phase === "auth-required" || atSignInGate();
+      // A superseding reconnect ends the old generation's staged restore
+      // synchronously, before the new generation captures its base.
+      settleRestoreForGeneration(old);
       const owner = reserve();
       ctx.syncForkActions();
       chatLog(deps, owner.identity, "info", `reconnect started (previousSessionBound=${prevSessionId !== undefined})`);
@@ -1045,9 +1178,9 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
           sessionOptionsCache.requestInitial(owner, initialOptionsGate);
         }
         if (init !== undefined && prevSessionId !== undefined) {
-          // v2: a crash recovery replays the transcript; v1 keeps its
-          // retained-transcript resume preference.
-          const plan = planRestoration(init.capabilities, prevSessionId, protocolVersionOf(owner) === 2);
+          // v2: a crash recovery replays the transcript; v1 prefers resume
+          // only while this chat still holds its transcript.
+          const plan = planRestoration(init.capabilities, prevSessionId, protocolVersionOf(owner) === 2 || !transcriptHeld);
           if (plan.action !== "none") {
             await restoreOnReconnect(owner, plan);
             return;
@@ -1089,7 +1222,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
         const plan = planRestoration(
           owner.capabilities ?? { sessionResume: false, loadSession: false },
           sessionId,
-          protocolVersionOf(owner) === 2,
+          protocolVersionOf(owner) === 2 || !transcriptHeld,
         );
         if (plan.action === "none") {
           setBinding({ state: "failed-open", sessionId, reason: "unsupported", intent });

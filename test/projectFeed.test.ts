@@ -2,7 +2,8 @@
 // all subscribers, and what a client does with the frames.
 
 import assert from "node:assert/strict";
-import { activeChildRows, compareGroups, type ProjectGroup } from "../src/agentOverview/projectFeed.js";
+import { activeChildRows, compareGroups, projectCardOf, type ProjectGroup } from "../src/agentOverview/projectFeed.js";
+import type { CardSummary } from "../src/agentOverview/contract.js";
 import type { SubagentTreeRow } from "../src/agentOverview/treeProjection.js";
 import { createProjectFeed } from "../src/client/projectFeed.js";
 import type { ClientSocket } from "../src/client/ports.js";
@@ -37,6 +38,14 @@ describe("project feed cards", () => {
   it("orders projects by name without regard to case, then by directory", () => {
     const groups = [["beta", "/1"], ["Alpha", "/2"], ["alpha", "/1"]].map(([name, directory]) => ({ name: name!, directory: directory! }));
     assert.deepEqual(groups.sort(compareGroups).map(group => group.name + group.directory), ["alpha/1", "Alpha/2", "beta/1"]);
+  });
+
+  it("keeps the scheduled count out of the cross-project feed", () => {
+    const card = {
+      chatId: "c", title: "T", agentDisplayName: "A", primary: "ready", permittedActions: [], queued: 0, scheduled: 3,
+    } as unknown as Omit<CardSummary, "unread" | "draft">;
+    const out = projectCardOf(card, []) as unknown as Record<string, unknown>;
+    assert.equal("scheduled" in out, false);
   });
 });
 

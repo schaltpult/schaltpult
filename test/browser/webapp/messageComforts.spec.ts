@@ -100,6 +100,82 @@ test("comments on lines of the changes go into one message", async ({ page }) =>
   } finally { await ctx.dispose(); }
 });
 
+test("a comment draft follows the selected lines and another file", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await agentServer({
+    configPrefix: "acp-comment-move-config-", projectPrefix: "acp-comment-move-project-", cleanup: true,
+    agents: [agent("v2", "v2Agent.ts", { ACP_V2_AGENT_CHILD: "1" })],
+  });
+  try {
+    await openChat(page, ctx.server.url, ctx.project, "v2");
+    await send(page, "please show diffs");
+    await expect(page.locator("#app .row.tool", { hasText: "+1" }).first()).toBeVisible();
+    await viewMenu(page, "review-changes");
+    const panel = page.locator("[data-role=review-panel]");
+    const diff = panel.locator(".diff-unified").first();
+    const form = panel.locator("[data-role=review-comment-form]");
+
+    await diff.locator(".diff-line[data-op='+']").first().click();
+    await expect(form.locator("textarea")).toBeFocused();
+    await page.keyboard.type("keep this text");
+    await page.keyboard.press("Shift+Tab");
+    await expect(diff).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(diff).toBeFocused();
+    await expect(form.locator("textarea")).toHaveValue("keep this text");
+    await expect(diff.locator(".diff-line[data-selected]")).toHaveCount(1);
+
+    // Escape and Cancel discard; an empty form closes with the arrows.
+    await form.locator("textarea").click();
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await expect(panel).toHaveCount(1);
+    await diff.locator(".diff-line[data-op='+']").first().click();
+    await expect(form.locator("textarea")).toBeFocused();
+    await page.keyboard.type("discard me");
+    await page.keyboard.press("Escape");
+    await expect(form).toHaveCount(0);
+    await diff.locator(".diff-line[data-op='+']").first().click();
+    await expect(form.locator("textarea")).toHaveValue("");
+    await page.keyboard.type("cancel me");
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await expect(form).toHaveCount(0);
+    await diff.locator(".diff-line[data-op='+']").first().click();
+    await expect(form.locator("textarea")).toHaveValue("");
+    await page.keyboard.press("Shift+Tab");
+    await expect(diff).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(form).toHaveCount(0);
+  } finally { await ctx.dispose(); }
+});
+
+test("a comment draft moves to a line of another file", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await agentServer({
+    configPrefix: "acp-comment-file-config-", projectPrefix: "acp-comment-file-project-", cleanup: true,
+    agents: [agent("v2", "v2Agent.ts", { ACP_V2_AGENT_CHILD: "1" })],
+  });
+  try {
+    await openChat(page, ctx.server.url, ctx.project, "v2");
+    await send(page, "please show diffs in two files");
+    await expect(page.locator("#app .row.tool", { hasText: "+2" }).first()).toBeVisible();
+    await viewMenu(page, "review-changes");
+    const panel = page.locator("[data-role=review-panel]");
+    await expect(panel.locator(".review-file")).toHaveCount(2);
+    const files = panel.locator(".review-file");
+    const form = panel.locator("[data-role=review-comment-form]");
+    await files.nth(0).locator(".diff-line[data-op='+']").first().click();
+    await expect(form.locator("textarea")).toBeFocused();
+    await page.keyboard.type("carry this over");
+    await files.nth(1).locator(".diff-line[data-op='+']").first().click();
+    await expect(files.nth(0).locator("[data-role=review-comment-form]")).toHaveCount(0);
+    await expect(files.nth(1).locator("[data-role=review-comment-form] textarea")).toHaveValue("carry this over");
+    await files.nth(1).locator("[data-role=review-comment-form]").getByRole("button", { name: "Cancel" }).click();
+    await files.nth(1).locator(".diff-line[data-op='+']").first().click();
+    await expect(form.locator("textarea")).toHaveValue("");
+  } finally { await ctx.dispose(); }
+});
+
 test("a chat stays unread until it is opened, and the sound follows the switch", async ({ page }) => {
   test.setTimeout(60_000);
   const ctx = await agentServer({

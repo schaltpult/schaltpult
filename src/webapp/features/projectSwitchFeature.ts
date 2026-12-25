@@ -3,7 +3,7 @@
 // belongs to each project, and the new app knows nothing of the old one.
 
 import type { ClientHttp, KeyValueStore } from "../../client/ports.js";
-import { writeSwitchTarget, type SwitchTarget } from "../../client/switchTarget.js";
+import { clearSwitchTarget, writeSwitchTarget, type SwitchTarget } from "../../client/switchTarget.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { fieldsOf } from "../../util/guards.js";
 
@@ -57,18 +57,20 @@ export function createProjectSwitchFeature(ctx: ProjectSwitchFeatureCtx): Projec
     if (!writeSwitchTarget(ctx.storage, target)) {
       return { kind: "refused", reason: "this browser stores nothing for the page; open the project in a new tab" };
     }
+    const previous = ctx.session.selection;
     // The stored chat belongs to the old project.
     ctx.clearStoredChat();
     ctx.rememberProject(target.projectId, answer.canonicalDir);
-    const { selection } = ctx.session;
     ctx.flushChatAnchor();
     // Whatever is typed or sent from here on would reach nobody.
     const takeInput = ctx.holdInput();
     try {
-      if (selection.kind === "present") await ctx.release(selection.projectId);
+      if (previous.kind === "present") await ctx.release(previous.projectId);
       ctx.restart(target, answer.canonicalDir);
     } catch (error) {
       takeInput();
+      clearSwitchTarget(ctx.storage);
+      if (previous.kind === "present") ctx.rememberProject(previous.projectId, previous.canonicalDir);
       throw error;
     }
     return { kind: "leaving" };

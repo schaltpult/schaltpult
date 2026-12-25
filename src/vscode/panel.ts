@@ -35,6 +35,7 @@ import { createViewContext } from "../application/viewContext.js";
 import {
   armRestartGuarded,
   restartRefusedNotice,
+  runRestartPort,
 } from "../application/chatCommands.js";
 import type { LaunchState, PanelUiState, RecoveryState } from "./panelTypes.js";
 import {
@@ -191,7 +192,7 @@ export function createPanel(
   /** The welcome flow's launcher/consent slots, shared by reference with the welcome handlers. */
   const launch: LaunchState = { pendingEntry: undefined, pendingContinuation: undefined, launcher: undefined };
   /** The recovery flow's armed confirmation, shared by reference with the recovery handlers. */
-  const recoveryState: RecoveryState = { pendingNewSessionChatId: undefined };
+  const recoveryState: RecoveryState = { pendingNewSessionChatId: undefined, restartRefusalPosted: false };
   /** Host-mirrored composer height — survives WebviewView
    * disposal (the webview's setState does not); the sentinel distinguishes
    * "never set" from "user set it to exactly 120" for the belt-2 adopt. */
@@ -263,7 +264,10 @@ export function createPanel(
     restart: async (chatId) => {
       // The guarded service reconnect, as the server's restart port: current agent definition,
       // consent and flush first; an absent or unconsented definition spawns nothing.
-      await deps.chatService.reconnect(chatId);
+      await runRestartPort(chatId, () => deps.chatService.reconnect(chatId), notice => {
+        recoveryState.restartRefusalPosted = true;
+        post(notice);
+      });
     },
     log: deps.log,
   });
@@ -849,6 +853,7 @@ export function createPanel(
       // The shared authority revalidates eligibility itself; arming
       // is refused for idle/unknown chats with zero effects.
       if (!armRestart(chatId, "overview/restart-request")) return;
+      recoveryState.restartRefusalPosted = false;
       // Deliberate user action: reveal the named confirmation surface in
       // Chat (synchronous coordinator activation; the lease's captured
       // generation is revalidated again at confirm).

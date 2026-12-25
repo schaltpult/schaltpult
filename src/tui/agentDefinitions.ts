@@ -15,10 +15,9 @@ import type { Dialog, MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine, literalText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import type { PromptRow } from "./views/promptPanel.js";
+import { OFFLINE_COMMAND_NOTICE as OFFLINE } from "./offlineNotice.js";
 
 const OTHER = "another client";
-const OFFLINE = "Not connected to the server. Nothing was changed.";
-const LOST = "The connection was lost before the server answered. Look at the list to see whether it was changed.";
 
 export type AgentDefinitionsPort = {
   post(message: Record<string, unknown>): void;
@@ -243,8 +242,8 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
     disconnected(): void {
       asked = false;
       const draft = saving();
-      if (draft !== undefined) { draft.saving = false; draft.problem = LOST; }
-      if (removal?.state.at === "waiting") removal.state = { at: "done", text: LOST };
+      if (draft !== undefined) { draft.saving = false; draft.problem = COPY.lost; }
+      if (removal?.state.at === "waiting") removal.state = { at: "done", text: COPY.lost };
     },
   };
 }

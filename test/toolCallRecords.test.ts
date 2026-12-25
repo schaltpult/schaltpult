@@ -236,6 +236,21 @@ describe("tool call records (item 16)", () => {
     assert.equal(records.toolCwd("c1", "k1", "call_a"), "/ws/a", "an invalid patched cwd never erases it");
   });
 
+  it("replaces a tool row on a typed patch while keeping its receipt cwd", () => {
+    const records = createToolCallRecords();
+    records.noteFrame({
+      t: "snapshot", chatId: "c1", childId: "k1", rev: 1,
+      items: [{ ...toolItem("i1", "call_a"), receiptCwd: "/ws/a", terminals: [{ terminalId: "t1" }] }],
+    });
+    records.noteFrame({
+      t: "op", chatId: "c1", childId: "k1", rev: 2,
+      op: { kind: "patch", id: "i1", patch: { ...toolItem("i1", "call_a"), receiptCwd: "/ws/wrong" } },
+    });
+    const item = records.itemsFor("c1", "k1")[0]!;
+    assert.equal("terminals" in item, false, "a deleted field does not stay across a whole-row patch");
+    assert.equal(records.toolCwd("c1", "k1", "call_a"), "/ws/a", "the earlier receipt cwd is kept");
+  });
+
   it("resolves pending and settled permission-card locations from full-state frames", () => {
     const records = createToolCallRecords();
     records.noteFrame({

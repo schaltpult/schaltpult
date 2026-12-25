@@ -78,7 +78,7 @@ describe("chat location: sidebar <-> editor tab", () => {
       const focusBefore = h.commandCalls.filter((c) => c.command === FOCUS).length;
       h.tab()!.dispose(); // the user's X
       await flushTwice();
-      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), "sidebar", "X counts as moving to the sidebar");
+      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), undefined, "X remembers nothing: the setting decides in the next window");
       assert.equal(keyValues(h).at(-1), false);
       assert.equal(h.commandCalls.filter((c) => c.command === FOCUS).length, focusBefore, "no focus command");
       h.reResolve();
@@ -321,7 +321,7 @@ describe("chat location: sidebar <-> editor tab", () => {
       h.panel.location.setDefaultLocation("sidebar");
       await flushTwice();
       assert.equal(oldTab.disposed, true, "the tab closes");
-      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), "sidebar");
+      assert.equal(h.workspaceState.get(CHAT_LOCATION_STATE_KEY), undefined, "the setting decides, nothing is remembered");
       assert.equal(h.panel.location.location(), "sidebar");
       const focusBefore = h.commandCalls.filter((c) => c.command === FOCUS).length;
       h.panel.location.setDefaultLocation("editor");
@@ -435,6 +435,35 @@ describe("chat location state machine", () => {
     assert.equal(f.values.get(CHAT_LOCATION_STATE_KEY), "editor", "the chosen surface is remembered");
     assert.equal(f.controller.usesEditorDefault(), false);
     assert.deepEqual(f.keys, [false, true]);
+    f.controller.dispose();
+  });
+
+  it("an editor default opens the tab again when a remembered tab was not restored", async () => {
+    const f = fakeLocation("editor", { defaultLocation: "editor" });
+    f.controller.start();
+    assert.equal(f.controller.usesEditorDefault(), false, "the restored tab is still awaited");
+    await sleep(30);
+    assert.equal(f.controller.usesEditorDefault(), true, "the Chat view opens the tab, not the sidebar chat");
+    await f.controller.moveToSidebar();
+    assert.equal(f.controller.usesEditorDefault(), false, "an explicit move to the sidebar wins");
+    f.controller.dispose();
+  });
+
+  it("closing the tab keeps the sidebar for this window only; the default decides in the next one", async () => {
+    const f = fakeLocation(undefined, { defaultLocation: "editor" });
+    f.controller.start();
+    await f.controller.reveal();
+    f.surfaces[0]!.panel.dispose();
+    assert.equal(f.controller.location(), "sidebar");
+    assert.equal(f.controller.usesEditorDefault(), false, "the Chat view does not reopen the tab");
+    await f.controller.reveal();
+    assert.equal(f.surfaces.length, 1);
+    assert.ok(f.calls.includes("focus"), "revealing shows the sidebar");
+    assert.equal(f.values.get(CHAT_LOCATION_STATE_KEY), undefined, "nothing is remembered");
+    await f.controller.openInEditor();
+    assert.equal(f.controller.location(), "editor", "opening the tab again ends the exception");
+    await f.controller.moveToSidebar();
+    assert.equal(f.values.get(CHAT_LOCATION_STATE_KEY), "sidebar", "an explicit move is remembered");
     f.controller.dispose();
   });
 

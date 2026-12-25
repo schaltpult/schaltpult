@@ -204,7 +204,7 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
     expect(calls.length).toBe(1, "one toast for the simultaneous hidden attention");
     // The snapshot count is whatever had arrived at offer time (public toasts
     // are immutable; live counts stay in the overview) — 1 or 2 here.
-    expect(calls[0]!.message).toMatch(/request(s)? need your answer/);
+    expect(calls[0]!.message).toMatch(/request(s)? needs? your answer/);
     expect(calls[0]!.items).toEqual(["Open conversation"]);
 
     // Same-episode growth never reissues the pending toast.

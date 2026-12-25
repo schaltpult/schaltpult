@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publisher": "schaltpult-dev",
   "icon": "media/marketplace-icon.png",
   "license": "AGPL-3.0-or-later",
@@ -437,7 +437,7 @@
             "Open the chat in an editor tab."
           ],
           "default": "sidebar",
-          "markdownDescription": "Where the chat opens by default. `sidebar` shows it in the Chat view in the sidebar; `editor` opens it in an editor tab. In a workspace with no remembered location, revealing the chat uses this default, and opening the Chat view with `editor` moves it into a tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing this setting applies immediately without taking focus and replaces the workspace's remembered location. Malformed values fall back to `sidebar`."
+          "markdownDescription": "Where the chat opens by default. `sidebar` shows it in the Chat view in the sidebar; `editor` opens it in an editor tab. In a workspace with no remembered location, revealing the chat uses this default, and opening the Chat view with `editor` moves it into a tab. **Open Chat in Editor** and **Move Chat to Sidebar** remember the location for that workspace; closing the tab shows the chat in the sidebar only until the window is reloaded. Changing this setting applies immediately without taking focus and overrides the workspace's remembered location. Malformed values fall back to `sidebar`."
         },
         "schaltpult.logLevel": {
           "order": 12,

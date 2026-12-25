@@ -235,7 +235,8 @@ function positionOverlay(inst: OptionPickerInstance): void {
   inst.list.style.maxHeight = `${Math.min(240, Math.max(0, rect.top - 8))}px`;
 }
 
-function render(inst: OptionPickerInstance, resetActive: boolean): void {
+function render(inst: OptionPickerInstance, resetActive: boolean, revealActive = false): void {
+  const scrollTop = inst.list.scrollTop;
   const tokens = filterTokens(inst.query);
   const advertised = new Set(inst.picker.values.map((v) => v.value));
   const favorited = new Set(
@@ -324,6 +325,8 @@ function render(inst: OptionPickerInstance, resetActive: boolean): void {
   // aria-activedescendant is written from the ids created in this same pass.
   inst.popup.setActive(inst.open && inst.activeValue !== null ? idOf.get(inst.activeValue) : undefined);
   if (inst.open && inst.variant === "overlay") positionOverlay(inst);
+  if (!resetActive) inst.list.scrollTop = scrollTop;
+  if (revealActive && inst.activeValue !== null) rowOf.get(inst.activeValue)?.scrollIntoView({ block: "nearest" });
 }
 
 function closeList(inst: OptionPickerInstance, keepInput = false): void {
@@ -433,7 +436,7 @@ export function createOptionPicker(opts: OptionPickerOptions): { root: HTMLEleme
       const index = nav.findIndex((v) => v.value === inst.activeValue);
       const next = stepIndex(key, index, nav.length, { wrap: true });
       if (next !== undefined) inst.activeValue = nav[next]!.value;
-      render(inst, false);
+      render(inst, false, true);
       return;
     }
     if (key === "Home" || key === "End") {
@@ -442,7 +445,7 @@ export function createOptionPicker(opts: OptionPickerOptions): { root: HTMLEleme
       else render(inst, true);
       const next = stepIndex(key, 0, inst.nav.length, { wrap: true });
       if (next !== undefined) inst.activeValue = inst.nav[next]!.value;
-      render(inst, false);
+      render(inst, false, true);
       return;
     }
     if (key === "Enter") {

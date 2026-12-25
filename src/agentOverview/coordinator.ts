@@ -31,7 +31,7 @@ import type {
   OverviewSnapshot,
   OverviewTurnHealth,
 } from "./contract.js";
-import { buildRootSnapshot, cardConfirmationOf, type RootFacts } from "./rootsProjection.js";
+import { buildRootSnapshot, cardConfirmationOf, scheduledPromptCount, type RootFacts } from "./rootsProjection.js";
 import { createExpansionState } from "./expansion.js";
 import { createIdleGroupExpansionState } from "./expansion.js";
 import { flattenSubagentRows, type SubagentTreeView } from "./treeProjection.js";
@@ -276,6 +276,8 @@ export function createOverviewCoordinator(
     // only the child view is display (the root transcript is not shown).
     return view !== undefined && view.isDisplayed?.(chatId, currentChildId) === true;
   }
+  /** Not displayed, or the panel is hidden: the user cannot see the change. */
+  const unseen = (chatId: string): boolean => !displayed(chatId) || !visible();
 
   // §11.1 shared presentation state
   const elicitationInputs = new Map<string, Map<string, unknown>>();
@@ -419,6 +421,7 @@ export function createOverviewCoordinator(
         // Host-computed queued count rides the card
         // projection (the aggregate owns every queue fact).
         queued: entry.chat.queuedProjection().count,
+        scheduled: scheduledPromptCount(entry.chat),
         background: state.background.length,
         permittedActions: permittedActionsOf(entry),
         ...(stalledHealth.has(entry.chatId) ? { health: stalledHealth.get(entry.chatId) } : {}),
@@ -515,6 +518,13 @@ export function createOverviewCoordinator(
   function flag(chatId: string, itemId: string | null): void {
     if (deps.registry.get(chatId) === undefined) return;
     if (display.flagUnread(chatId, itemId)) view?.unreadFlagged?.(chatId);
+  }
+
+  /** A hidden panel flags only new pending attention, never a settlement. */
+  function flagInteractionChange(chatId: string): void {
+    if (!unseen(chatId)) return;
+    if (!visible() && (deps.registry.get(chatId)?.chat.pendingInteractions().length ?? 0) === 0) return;
+    flag(chatId, null);
   }
 
   function dropSettledInputs(chatId: string): void {
@@ -898,7 +908,7 @@ export function createOverviewCoordinator(
       },
       onStateChange: (state: CoordinatorStatePayload) => {
         creatingSession.set(chatId, state.creatingSession);
-        if ((!displayed(chatId) || !visible()) && state.lifecycle.phase !== "closed") {
+        if (unseen(chatId) && state.lifecycle.phase !== "closed") {
           flag(chatId, null);
         }
         publish();
@@ -910,7 +920,7 @@ export function createOverviewCoordinator(
       },
       onInteractionsChange: () => {
         dropSettledInputs(chatId); // Resolved/cancelled input is void
-        if (!displayed(chatId)) flag(chatId, null);
+        flagInteractionChange(chatId);
         publish();
         view?.onInteractionsChange(chatId);
       },

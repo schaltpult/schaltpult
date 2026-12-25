@@ -262,4 +262,5 @@ export const AGENT_MANAGEMENT_COPY = {
   inert: "Nothing to confirm — the removal plan is no longer pending.",
   retryRemoval: "Retry removal with the current revision",
   changed: (other: OtherClient): string => `Configuration changed in ${other}. Your edits are kept.`,
+  lost: "The connection was lost before the server answered. Look at the list to see whether it was changed.",
 } as const;

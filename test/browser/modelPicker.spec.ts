@@ -313,6 +313,52 @@ test.describe("39-03 model combobox (built renderer)", () => {
     }
   });
 
+  test("(21) keyboard navigation reveals the active row and a push keeps the list scroll", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1000, height: 560 } });
+    const r = await openRenderer(ctx);
+    try {
+      await chat(r);
+      await openPanel(r);
+      await panelInput(r).click();
+      await expect(panelList(r)).toBeVisible();
+      const pageBefore = await r.page.evaluate(() => window.scrollY);
+      await panelInput(r).press("End");
+      const end = await panelList(r).evaluate((el) => {
+        const active = el.querySelector(".model-picker-option-active") as HTMLElement;
+        const list = el.getBoundingClientRect();
+        const row = active.getBoundingClientRect();
+        return { scrollTop: el.scrollTop, listTop: list.top, listBottom: list.bottom, rowTop: row.top, rowBottom: row.bottom };
+      });
+      expect(end.scrollTop).toBeGreaterThan(0);
+      expect(end.rowTop).toBeGreaterThanOrEqual(end.listTop - 1);
+      expect(end.rowBottom).toBeLessThanOrEqual(end.listBottom + 1);
+      expect(await r.page.evaluate(() => window.scrollY)).toBe(pageBefore);
+
+      const scrollBefore = end.scrollTop;
+      await meta(r, {
+        sessionOptions: {
+          source: "configOptions",
+          options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
+        },
+      });
+      await expect.poll(() => panelList(r).evaluate((el) => el.scrollTop)).toBe(scrollBefore);
+
+      await panelInput(r).press("Home");
+      await expect(panelOptions(r).filter({ hasText: "Model 0" })).toHaveClass(/model-picker-option-active/);
+      const home = await panelList(r).evaluate((el) => {
+        const active = el.querySelector(".model-picker-option-active") as HTMLElement;
+        const list = el.getBoundingClientRect();
+        const row = active.getBoundingClientRect();
+        return { rowTop: row.top, rowBottom: row.bottom, listTop: list.top, listBottom: list.bottom };
+      });
+      expect(home.rowTop).toBeGreaterThanOrEqual(home.listTop - 1);
+      expect(home.rowBottom).toBeLessThanOrEqual(home.listBottom + 1);
+      assertNoErrors(r);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   test("(19) the status-bar Mode picker opens upward above its input and commits option-select", async ({ browser }) => {
     const sessions = [
       {

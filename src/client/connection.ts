@@ -197,6 +197,9 @@ export function createConnection(ctx: ConnectionCtx): Connection {
 
   /** One socket and its events, opened again for every reconnect. */
   function openSocket(): void {
+    // An outstanding selection belonged to the previous connection: never let
+    // it reject the new connection's first presentation.
+    ctx.navigation.release();
     // Events arrive only after this call returned, so `ws` is always assigned.
     const ws: ClientSocket = ctx.openClientSocket({
       message: data => frameRouter.route(ws, data),

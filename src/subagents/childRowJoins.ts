@@ -4,7 +4,7 @@
 
 import type { ChildRowJoin } from "../agentOverview/treeProjection.js";
 import type { PendingInteraction } from "../wire/interactionTypes.js";
-import { type TreeState, ancestorChain } from "./associations.js";
+import { type TreeState, ancestorChain, chainsEqual } from "./associations.js";
 import { childWorkStateView, type ChildNode } from "./childNode.js";
 import { childCancelAuthorized, type CancelFacts } from "./cancellation.js";
 import { UNCONFIRMED as UNCONFIRMED_VIEW } from "./workState.js";
@@ -22,63 +22,71 @@ export function buildChildRowJoins({ tree, children, rootSessionId, interactions
   const sessionNode = new Map<string, ChildNode>();
   for (const node of children.values()) sessionNode.set(node.childSessionId, node);
   /** depth + ancestor titles/ids computed once for each join shape. */
-  const ancestorFields = (chain: string[], childIdOf: (sessionId: string) => string | undefined) => {
+  const ancestorFields = (
+    chain: string[],
+    childIdOf: (sessionId: string) => string | undefined,
+    titleOf: (sessionId: string) => string | undefined = (sessionId) => sessionNode.get(sessionId)?.displayTitle(),
+  ) => {
     const ancestors = chain.slice(1, -1);
     return {
       depth: chain.length - 1,
-      ancestorTitles: ancestors.map((sid) => sessionNode.get(sid)?.displayTitle() ?? ""),
+      ancestorTitles: ancestors.map((sid) => titleOf(sid) ?? ""),
       ancestorIds: ancestors.map((sid) => childIdOf(sid) ?? ""),
     };
   };
-  const records = [...tree.children.values()].sort((a, b) => a.lifetime - b.lifetime);
-  // EVERY historical node joins after the
-  // sweep — the retained nodes (historical, never deleted) carry their own
-  // retained work-state when the live record table was retired, and the
-  // inactive group takes historical children regardless of their last
-  // outcome (idle evidence keeps its label; the rest render unlabeled).
-  // When the live table is empty, ancestor child ids resolve through
-  // the retained entries (retireGeneration captured each chain).
-  const childIdByRetainedSession = new Map<string, string>();
-  for (const [sid, rec] of tree.children) childIdByRetainedSession.set(sid, rec.childId);
-  if (tree.children.size === 0) {
-    for (const r of tree.retained) {
-      if (!childIdByRetainedSession.has(r.chain[0])) childIdByRetainedSession.set(r.chain[0], r.childId);
+  const retainedByChildId = new Map(tree.retained.map((r) => [r.childId, r]));
+  const retainedEntryFor = (chain: string[], sessionId: string) => {
+    const index = chain.indexOf(sessionId);
+    if (index >= 0) {
+      const suffix = chain.slice(index);
+      const exact = tree.retained.find((r) => r.chain[0] === sessionId && chainsEqual(r.chain, suffix));
+      if (exact !== undefined) return exact;
     }
-  }
-  const historicalJoins: ChildRowJoin[] = tree.children.size === 0
-    ? [...children.values()]
-        .filter((n) => n.snapshot().historical)
-        .map((n) => {
-          // After the sweep the live table is empty, so
-          // ancestorChain on it collapses to [childSessionId]. The chain
-          // was captured on the node's record at retireGeneration — join
-          // from the retained entry so depth/ancestors survive.
-          const chain = tree.retained.find((r) => r.childId === n.childId)?.chain
-            ?? ancestorChain(tree, n.childSessionId, rootSessionId);
-          const evidence = n.lastWorkState() ?? UNCONFIRMED_VIEW;
-          // An inactive row without a confirmed idle outcome
-          // renders NO state label — never "Unconfirmed", never stale.
-          const suppress = evidence.kind !== "idle";
-          const retainedState = workStateLabel(childWorkStateView(evidence, n));
-          return {
-            childId: n.childId,
-            sessionId: n.childSessionId,
-            parentSessionId: chain[1] ?? rootSessionId,
-            announcementOrder: n.lifetime,
-            title: n.displayTitle(),
-            state: retainedState,
-            ...(suppress ? { suppressStateLabel: true } : {}),
-            ...ancestorFields(chain, (sid) => childIdByRetainedSession.get(sid)),
-            unread: n.viewState().unreadMarker !== undefined,
-            needsInput: false,
-            ...(n.snapshot().historical ? { historical: true } : {}),
-            // A retired child is an inactive member regardless
-            // of its last outcome — and never carries a cancel grant.
-            inactiveConfirmed: true,
-            cancelPermitted: false,
-          } satisfies ChildRowJoin;
-        })
-    : [];
+    return tree.retained.find((r) => r.chain[0] === sessionId);
+  };
+  // The live record first: it is the row this session id has in the list.
+  const retainedChildIdFor = (chain: string[], sessionId: string): string | undefined =>
+    tree.children.get(sessionId)?.childId ?? retainedEntryFor(chain, sessionId)?.childId;
+  const retainedTitleFor = (chain: string[], sessionId: string): string | undefined =>
+    children.get(retainedChildIdFor(chain, sessionId) ?? "")?.displayTitle() ?? retainedEntryFor(chain, sessionId)?.title;
+
+  const records = [...tree.children.values()].sort((a, b) => a.lifetime - b.lifetime);
+  const liveChildIds = new Set(records.map((record) => record.childId));
+  const liveSessionIds = new Set(tree.children.keys());
+  // EVERY historical node without a live record joins, always — the retained
+  // nodes (historical, never deleted) carry their own retained work-state when
+  // the live record table was retired, and the inactive group takes historical
+  // children regardless of their last outcome (idle evidence keeps its label;
+  // the rest render unlabeled). Chains and ancestor ids resolve through the
+  // retained entries unless the ancestor's session is live again.
+  const historicalJoins: ChildRowJoin[] = [...children.values()]
+    .filter((n) => n.snapshot().historical && !liveChildIds.has(n.childId) && !liveSessionIds.has(n.childSessionId))
+    .map((n) => {
+      const retained = retainedByChildId.get(n.childId);
+      const chain = retained?.chain ?? ancestorChain(tree, n.childSessionId, rootSessionId);
+      const evidence = n.lastWorkState() ?? UNCONFIRMED_VIEW;
+      // An inactive row without a confirmed idle outcome
+      // renders NO state label — never "Unconfirmed", never stale.
+      const suppress = evidence.kind !== "idle";
+      const retainedState = workStateLabel(childWorkStateView(evidence, n));
+      return {
+        childId: n.childId,
+        sessionId: n.childSessionId,
+        parentSessionId: chain[1] ?? rootSessionId,
+        announcementOrder: retained?.lifetime ?? n.lifetime,
+        title: n.displayTitle(),
+        state: retainedState,
+        ...(suppress ? { suppressStateLabel: true } : {}),
+        ...ancestorFields(chain, (sid) => retainedChildIdFor(chain, sid), (sid) => retainedTitleFor(chain, sid)),
+        unread: n.viewState().unreadMarker !== undefined,
+        needsInput: false,
+        ...(n.snapshot().historical ? { historical: true } : {}),
+        // A retired child is an inactive member regardless
+        // of its last outcome — and never carries a cancel grant.
+        inactiveConfirmed: true,
+        cancelPermitted: false,
+      } satisfies ChildRowJoin;
+    });
   const joins: ChildRowJoin[] = records.flatMap((record): ChildRowJoin[] => {
     const node = children.get(record.childId);
     const facts = factsFor(record.childId);

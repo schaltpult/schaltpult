@@ -4,6 +4,7 @@
 // event (copy, severity, lifetime and dismissibility come from the catalog).
 
 import { CATALOG } from "./catalog.js";
+import { boundedKeyPart } from "./keyPart.js";
 import type { CatalogEntry, CatalogParams } from "./catalog.js";
 import type {
   MessageAction,
@@ -44,7 +45,7 @@ export function scopeKey(scope: MessageScope): string {
     case "chat":
       return scope.childId === undefined ? `chat:${scope.chatId}` : `chat:${scope.chatId}:${scope.childId}`;
     case "field":
-      return `field:${scope.chatId ?? scope.projectId ?? "-"}:${scope.field}`;
+      return `field:${scope.chatId ?? scope.projectId ?? "-"}:${boundedKeyPart(scope.field)}`;
   }
 }
 

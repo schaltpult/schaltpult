@@ -10,9 +10,13 @@ import { historyPage } from "../src/tui/agentRows.js";
 import { createCompletion } from "../src/tui/completion.js";
 import { readDesktopImage } from "../src/tui/desktopClipboard.js";
 import { createFailedWork } from "../src/tui/failedWork.js";
+import { chatMenu, type MenuHost } from "../src/tui/chatMenu.js";
+import { createChatFeed } from "../src/client/chatFeed.js";
+import { createChatMemory } from "../src/presentation/chatMemory.js";
 import { START_LOCK_FILE, takeStartLock } from "../src/tui/startLock.js";
 import { createTheme } from "../src/tui/theme.js";
 import { PromptPanel } from "../src/tui/views/promptPanel.js";
+import { quitQuestion } from "../src/tui/runningWork.js";
 
 describe("terminal client guards", () => {
   it("a click cannot answer a question that has just appeared, also without the focus", () => {
@@ -92,7 +96,7 @@ describe("terminal client guards", () => {
   it("an undelivered message is asked for once after a reconnect, and a gone chat is named", () => {
     const posted: Record<string, unknown>[] = [];
     const told: string[] = [];
-    const failed = createFailedWork({ chatId: () => "c1", post: message => { posted.push(message); }, recovered() {}, tell: text => { told.push(text); }, changed() {} });
+    const failed = createFailedWork({ chatId: () => "c1", post: message => { posted.push(message); }, recovered() {}, live: () => true, tell: text => { told.push(text); }, changed() {} });
     const receive = (frame: Record<string, unknown>): void => failed.frames.get(frame.t as string)!.handle({ chatId: "c1", ...frame });
     const rows = [{ itemId: "i1", sequence: 1, text: "hello", attachments: [], outcome: "failed" }];
     receive({ t: "failed-work", rows });
@@ -111,5 +115,60 @@ describe("terminal client guards", () => {
     receive({ t: "failed-work-outcome", kind: "refused", reason: "not-presented", recoveryId, itemId: "i1" });
     assert.equal(failed.first()?.busy, false);
     assert.deepEqual(told, ["That conversation is no longer open. The failed message is still listed."]);
+  });
+});
+
+describe("the chat menu's turn actions", () => {
+  it("offers Restart the agent only for a live phase, and Stop this turn also while waiting", () => {
+    const feed = createChatFeed();
+    feed.apply({ t: "view", view: "show-chat", chatId: "c", cwd: "/", sessionOptions: { source: "none" } } as never);
+    const client = {
+      feed,
+      cards: () => [],
+      command: () => true,
+      projectCommand: () => true,
+      openChat: () => true,
+      openChild: () => true,
+      messages: () => [],
+    } as unknown as TuiClient;
+    const memory = createChatMemory();
+    const host = {
+      memory: () => memory,
+      keys: { name: (action: string) => action },
+      displayMode: () => "normal",
+      waiting: () => 0,
+      keptTexts: () => [],
+    } as unknown as MenuHost;
+    const page = chatMenu(client, createTheme({}), host);
+    const labels = (): string[] => page.entries().map(entry => entry.label);
+
+    feed.apply({ t: "turn", chatId: "c", phase: "waiting" } as never);
+    assert.ok(labels().includes("Stop this turn"));
+    assert.equal(labels().includes("Restart the agent…"), false, "no restart while the agent waits on a question");
+
+    feed.apply({ t: "turn", chatId: "c", phase: "running" } as never);
+    assert.ok(labels().includes("Stop this turn"));
+    assert.ok(labels().includes("Restart the agent…"));
+  });
+});
+
+describe("the question before quitting", () => {
+  const ask = (own: boolean, running: number, scheduled: number, multipleProjects: boolean): string =>
+    quitQuestion({ own, running, scheduled, multipleProjects, again: "Ctrl+C" });
+  const hint = "The menu can keep the server running.";
+
+  it("names running chats and scheduled messages, and keeps the keep-server hint", () => {
+    assert.equal(ask(false, 0, 0, false), "Press Ctrl+C again to quit.");
+    assert.equal(ask(true, 0, 0, false), "Press Ctrl+C again to quit.");
+    assert.equal(ask(true, 1, 0, false), `1 running chat will stop. Press Ctrl+C again to quit. ${hint}`);
+    assert.equal(ask(true, 2, 1, false), `2 running chats will stop, and 1 scheduled message will not be sent on time. Press Ctrl+C again to quit. ${hint}`);
+    assert.equal(ask(true, 0, 2, false), `2 scheduled messages will not be sent on time. Press Ctrl+C again to quit. ${hint}`);
+    assert.equal(ask(false, 0, 2, false), "Press Ctrl+C again to quit.");
+  });
+
+  it("keeps the several-projects sentence and adds the scheduled part", () => {
+    assert.equal(ask(true, 0, 0, true), `Chats in all projects will stop. Press Ctrl+C again to quit. ${hint}`);
+    assert.equal(ask(true, 0, 2, true), `Chats in all projects will stop, and 2 scheduled messages will not be sent on time. Press Ctrl+C again to quit. ${hint}`);
+    assert.equal(ask(true, 1, 2, true), `1 running chat will stop, and 2 scheduled messages will not be sent on time. Press Ctrl+C again to quit. ${hint}`);
   });
 });

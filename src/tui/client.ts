@@ -48,6 +48,7 @@ import type { SavedPromptsRequest } from "../chat/savedPrompts.js";
 import type { PermissionRulesAnswer, SavedPromptsAnswer } from "../wire/protocol.js";
 import { createUnreadLine } from "./unreadLine.js";
 import { createAgentDefinitions, type AgentDefinitions } from "./agentDefinitions.js";
+import { OFFLINE_COMMAND_NOTICE } from "./offlineNotice.js";
 
 export type Project = { projectId: string; canonicalDir: string };
 
@@ -112,6 +113,8 @@ export type TuiClient = {
   readonly project: Project;
   start(): void;
   connection(): ConnectionState;
+  /** Whether a request can go out, also before the server showed anything. */
+  usable(): boolean;
   overview(): OverviewSnapshot | undefined;
   /** The chats of all projects, as the server last told. */
   projects(): ProjectFeedState;
@@ -119,7 +122,8 @@ export type TuiClient = {
   messages(): readonly UserMessage[];
   /** What the chat region shows when there is no chat; the server's sentence. */
   emptyText(): string | undefined;
-  openChat(chatId: string): void;
+  /** False when the connection could not carry the activation. */
+  openChat(chatId: string): boolean;
   /** Send a command about the displayed chat. */
   command(command: string, extra?: Readonly<Record<string, unknown>>): boolean;
   /** Start a chat; the server answers with a consent question or the chat. */
@@ -142,7 +146,8 @@ export type TuiClient = {
   queuedText(id: string): Promise<string | undefined>;
   /** The first row that arrived while the user did not look. */
   unreadRow(): string | undefined;
-  openChild(chatId: string, childId: string): void;
+  /** False when the connection could not carry the activation. */
+  openChild(chatId: string, childId: string): boolean;
   /** Saved sessions of the project's agents, once the server listed them. */
   history(): AgentsSnapshot | undefined;
   /** The agents and saved sessions of the other projects. */
@@ -182,7 +187,6 @@ const PAINT_MS = 50;
 const SILENT_OFFLINE_COMMANDS: ReadonlySet<string> = new Set([
   "chat/draft", "chat/partial-form", "roots/ack", "chat/anchor", "child/viewport",
 ]);
-const OFFLINE_COMMAND_NOTICE = "Not connected to the server. Nothing was changed.";
 
 export function createTuiClient(options: TuiClientOptions): TuiClient {
   const { link, project, timers } = options;
@@ -610,6 +614,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     chatId: () => session.currentChatId,
     post: message => commands.postToHost(message as Parameters<typeof commands.postToHost>[0]),
     recovered: (chatId, text) => bridge.emit({ t: "draft-recovered", chatId, text, source: "recovery" }),
+    live: () => connectionState() === "live",
     tell: options.tell,
     changed: () => changed(),
   });
@@ -697,10 +702,16 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     return true;
   }
 
-  function openChat(chatId: string): void {
+  function openChat(chatId: string): boolean {
+    // Not "live": in a project that shows no chat yet, this makes it live.
+    if (!client.connectionIsUsable()) {
+      options.tell(OFFLINE_COMMAND_NOTICE);
+      return false;
+    }
     navigation.request(chatId);
     const fromChild = feed.model.session.childSelection?.chatId === chatId;
     commands.postToHost({ command: fromChild ? "child/select" : "overview/activate", chatId });
+    return true;
   }
 
   return {
@@ -708,6 +719,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     project,
     start: () => tab.startAuthorized(),
     connection: connectionState,
+    usable: () => client.connectionIsUsable(),
     overview: () => connection.lastOverviewSnapshot,
     projects: projectFeed.state,
     agentProjects,
@@ -752,8 +764,13 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     },
     unreadRow: unread.row,
     openChild(chatId, childId) {
+      if (!client.connectionIsUsable()) {
+        options.tell(OFFLINE_COMMAND_NOTICE);
+        return false;
+      }
       navigation.request(chatId);
       commands.postToHost({ command: "overview/select-child", chatId, childId });
+      return true;
     },
     history: () => agentProjects.own().snapshot,
     projectCommand: (command, extra = {}) => {

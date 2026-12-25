@@ -9,10 +9,7 @@
 // Validation is the shared pure module (elicitationForm.ts) — the HOST
 // re-validates every answer; outbound answers carry primitives only.
 
-import type {
-  ElicitationFieldView,
-  PendingInteractionCard,
-} from "../wire/protocol.js";
+import type { PendingInteractionCard } from "../wire/protocol.js";
 import { initialFormValues, validateFormAnswer } from "../presentation/elicitationForm.js";
 import { activeElement, h } from "./dom.js";
 import type { PartialFormValues } from "../application/partialForms.js";
@@ -171,6 +168,7 @@ export function createInteractionForms(opts: {
     formStates,
     answered,
     formStateFor,
+    formValues,
     validateNow,
     finishAnswer,
     updateActive,
@@ -300,17 +298,21 @@ export function createInteractionForms(opts: {
     return st;
   }
 
-  /** Shared pure validation (elicitationForm.ts) over the current entry state
-   * plus declared defaults — display honesty only; the host re-validates. */
-  function validateNow(fields: ElicitationFieldView[], required: string[]): Record<string, string> {
-    const st = state.pendingElicitations[0];
-    if (st === undefined) return {};
-    const values: Record<string, unknown> = {};
-    for (const f of fields) {
-      const v = ownValue(formStates.get(st.interactionId)?.values, f.name) ?? f.defaultValue;
-      if (v !== undefined) values[f.name] = v;
+  /** The exact values the card sends: the state already holds the defaults. */
+  function formValues(c: PendingElicitationCard): Record<string, unknown> {
+    const values = formStates.get(c.interactionId)?.values;
+    const content: Record<string, unknown> = {};
+    for (const f of c.fields ?? []) {
+      const v = ownValue(values, f.name);
+      if (v !== undefined) content[f.name] = v;
     }
-    const result = validateFormAnswer(fields, required, values);
+    return content;
+  }
+
+  /** Shared pure validation (elicitationForm.ts) over the values that would be
+   * sent — display honesty only; the host re-validates. */
+  function validateNow(c: PendingElicitationCard): Record<string, string> {
+    const result = validateFormAnswer(c.fields ?? [], c.required ?? [], formValues(c));
     return result.ok ? {} : result.errors;
   }
 

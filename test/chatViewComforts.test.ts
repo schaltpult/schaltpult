@@ -76,6 +76,18 @@ describe("chat view comforts", () => {
     assert.equal(commands(dom, "chat/new-chat")[0]?.chatId, "c");
   });
 
+  it("clears the box-in-use note when a turn starts, even when the notice stays the same", () => {
+    const dom = open({ usage: { used: 90, size: 100 }, availableCommands: [{ name: "compact", description: "Shorten" }] });
+    const bar = role(dom, "context-notice")!;
+    type(dom, "a draft");
+    role(dom, "context-compact")!.click();
+    assert.match(textOf(bar), /Send or clear your message first/);
+    type(dom, "");
+    dom.receive({ t: "turn", chatId: "c", phase: "running", ready: true });
+    assert.match(textOf(bar), /90% full/);
+    assert.doesNotMatch(textOf(bar), /Send or clear/);
+  });
+
   it("says at the unread mark what came, and opens the changed files from it", () => {
     const dom = open({ showUnseenMarker: true });
     dom.receive({

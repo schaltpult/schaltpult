@@ -515,9 +515,12 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   /** The one zero-ACP activation path — a card click, a search
    * result and a strip row all record the navigation epoch and post this intent.
    * Nothing here answers, launches, closes or sends a session frame. */
-  function requestRootActivation(chatId: string): void {
+  function requestRootActivation(chatId: string): boolean {
+    // Not "live": in a project that shows no chat yet, this makes it live.
+    if (!connectionFeature.connectionIsUsable()) return false;
     navigation.request(chatId);
     postToHost({ command: "overview/activate", chatId });
+    return true;
   }
 
   /** Reset-all dialog and the restart choreography (the server owns the guard). */
@@ -1345,6 +1348,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     duplicate,
     failed,
     diagnostics,
+    configuration,
     chatHead,
     hostMessages,
     bridgeListeners,

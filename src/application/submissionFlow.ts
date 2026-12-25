@@ -113,7 +113,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
   ): Promise<SubmitPromptOutcome> {
     const entry = deps.registry.get(chatId);
     if (!entry) return { status: "unknown-chat" };
-    const hadSession = entry.chat.state().sessionId !== undefined;
+    const firstPrompt = entry.chat.firstPromptPending();
     // Recorded when the prompt goes out, not when the turn ends: a v1 prompt
     // answers only after the whole turn, and a crash or shutdown during a long
     // first turn must still leave the session in the history.
@@ -121,7 +121,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     const recordSession = (): void => {
       const sessionId = entry.chat.state().sessionId;
       if (sessionId === undefined) return;
-      if (!hadSession && !recorded) {
+      if (firstPrompt && !recorded) {
         deps.history?.onSessionNew(entry.agentName, entry.cwd, sessionId, text);
       } else {
         deps.history?.onActivity(entry.agentName, entry.cwd, sessionId);
@@ -135,7 +135,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
       return {
         status: "sent",
         chatId,
-        firstPrompt: !hadSession,
+        firstPrompt,
         ...(notices !== undefined && notices.length > 0 ? { attachmentNotices: notices } : {}),
       };
     } catch (error) {

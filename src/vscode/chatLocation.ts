@@ -53,11 +53,13 @@ export type ChatLocationDeps = {
 };
 
 export type ChatLocationController = {
-  /** The effective location: the remembered one, else the setting default. */
+  /** The effective location: the sidebar after the tab was closed in this window, else the
+   * remembered one, else the setting default. */
   location(): ChatLocation;
   /** True while an editor tab is the chat surface. */
   hasTab(): boolean;
-  /** True while the workspace has no remembered location and the default is the editor. */
+  /** True when resolving the Chat view should open the tab: the default is the editor, the
+   * user has not moved the chat to the sidebar or closed its tab, and no tab is attached or awaited. */
   usesEditorDefault(): boolean;
   /** Set the context key from the remembered location; call once at activation. */
   start(): void;
@@ -84,6 +86,8 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
   const { log } = deps;
   let remembered = readRemembered(deps.state.get(CHAT_LOCATION_STATE_KEY));
   let defaultLocation: ChatLocation = deps.defaultLocation ?? "sidebar";
+  /** The user closed the tab: the sidebar has the chat until the window is reloaded. */
+  let tabClosed = false;
   let tab: ChatSurface | undefined;
   let tabListener: { dispose(): void } | undefined;
   let latched = false;
@@ -100,8 +104,12 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
     }
   }
 
-  function persist(next: ChatLocation): void {
+  const effective = (): ChatLocation => tabClosed ? "sidebar" : remembered ?? defaultLocation;
+
+  /** `undefined` forgets the location: the setting decides in the next window. */
+  function persist(next: ChatLocation | undefined): void {
     remembered = next;
+    tabClosed = false;
     if (latched) return;
     Promise.resolve(deps.state.update(CHAT_LOCATION_STATE_KEY, next)).catch((error) =>
       log.warn(`chat location: could not remember location: ${String(error)}`));
@@ -138,7 +146,8 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
     // Window/extension shutdown disposes tabs too; that is not the user closing it.
     if (shuttingDown) return;
     log.info("chat location: tab closed, editor -> sidebar");
-    persist("sidebar");
+    persist(undefined);
+    tabClosed = true;
     void setKey(false); // the sidebar view returns without taking focus
   }
 
@@ -163,10 +172,10 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
     adopt(created, undefined);
   }
 
-  async function moveToSidebar(options?: { focus?: boolean }): Promise<void> {
+  async function toSidebar(remember: ChatLocation | undefined, focus: boolean): Promise<void> {
     clearGrace();
     if (tab !== undefined) log.info("chat location: editor -> sidebar");
-    persist("sidebar");
+    persist(remember);
     // The tab is retired before the key flips: the flip can resolve the sidebar view
     // before setContext settles, and that resolve must find no tab.
     const old = forgetTab();
@@ -176,13 +185,17 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
     }
     // The key flips before the focus command, or the view would still be hidden.
     await setKey(false);
-    if (options?.focus !== false) await deps.focusSidebar();
+    if (focus) await deps.focusSidebar();
   }
 
+  const moveToSidebar = (options?: { focus?: boolean }): Promise<void> =>
+    toSidebar("sidebar", options?.focus !== false);
+
   return {
-    location: () => remembered ?? defaultLocation,
+    location: effective,
     hasTab: () => tab !== undefined,
-    usesEditorDefault: () => remembered === undefined && defaultLocation === "editor",
+    usesEditorDefault: () => defaultLocation === "editor" && effective() === "editor"
+      && tab === undefined && graceTimer === undefined,
     start() {
       if (remembered !== "editor") {
         void setKey(false);
@@ -209,7 +222,7 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
         else persist("editor");
         return;
       }
-      void moveToSidebar({ focus: false });
+      void toSidebar(undefined, false);
     },
     moveToSidebar,
     reveal() {
@@ -217,7 +230,7 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
         tab.reveal(false);
         return Promise.resolve();
       }
-      if (remembered === "editor" || (remembered === undefined && defaultLocation === "editor")) {
+      if (effective() === "editor") {
         // The grace period ended with the sidebar showing and no restored
         // tab: keep the chat where the user can see it. A default editor has
         // no restored tab to await: revealing opens the tab.

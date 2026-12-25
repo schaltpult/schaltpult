@@ -22,7 +22,7 @@ import { APP_RESET_ALL_COMMAND, validateAppResetIntent } from "../wire/intentVal
 import type { ResetOutcome } from "../application/resetAll.js";
 import type { AuthorityVerdict } from "./authority/types.js";
 import { createAuthorityFacts } from "./authority/authorityFacts.js";
-import { childCancelEffect } from "../application/chatCommands.js";
+import { childCancelEffect, runRestartPort } from "../application/chatCommands.js";
 import { buildAuthCard } from "./authCard.js";
 import type { StandaloneAuthDescription } from "./standaloneAuth.js";
 import { randomBytes } from "node:crypto";
@@ -71,7 +71,6 @@ import { createDispatchBoundary } from "./dispatchBoundary.js";
 import { createRefusalAnswers } from "./refusalAnswers.js";
 import { createConnectionAccess } from "./connectionAccess.js";
 import { createConnectionProjections } from "./connectionProjections.js";
-import { noticeFrame } from "../messages/noticeFrames.js";
 import { chatOfMessage } from "../messages/messageActions.js";
 import { createCardObserver } from "../messages/cardMessages.js";
 import {
@@ -85,7 +84,6 @@ import { PROJECT_FEED_FEATURE } from "../agentOverview/projectFeed.js";
 import { createProjectFeedSource, type ProjectFeedSource } from "./projectFeed.js";
 import { createProjectFeedHandlers } from "./handlers/projectFeed.js";
 import { dispatchAuthorized, type HandlerFamilyModules } from "./handlers/index.js";
-import { errorMessage } from "../util/errorMessage.js";
 import { isPlainObject } from "../util/guards.js";
 
 /** 53: host-side resolution of one stored transcript
@@ -203,19 +201,18 @@ function attachView(
       return conn.rootsPresentation?.titleOf(chatId) ?? entry?.agentName ?? chatId;
     },
     restart: async chatId => {
-      const application = pendingRuntime()?.application();
-      if (application === undefined || application.registry.get(chatId) === undefined) {
-        throw new ReconnectRefusedError("unknown-chat", `Reconnect refused: chat ${chatId} is no longer live.`);
-      }
-      try {
+      // The restart port is where a refusal becomes visible; confirmRestart
+      // maps the rethrow to "stale" and consumes the lease.
+      await runRestartPort(chatId, async () => {
+        const application = pendingRuntime()?.application();
+        if (application === undefined || application.registry.get(chatId) === undefined) {
+          throw new ReconnectRefusedError("unknown-chat", `Reconnect refused: chat ${chatId} is no longer live.`);
+        }
         await application.service.reconnect(chatId);
-      } catch (error) {
-        // The restart port is where a refusal becomes visible; confirmRestart
-        // maps the rethrow to "stale" and consumes the lease.
+      }, notice => {
         conn.restartRefusalPosted = true;
-        post(noticeFrame("recovery.restart-failed", { reason: errorMessage(error) }, { chatId, tone: "error" }));
-        throw error;
-      }
+        post(notice);
+      });
     },
     log,
   });

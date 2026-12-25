@@ -1,6 +1,6 @@
 import { renderMarkdown } from "./markdown";
 import { formatCreatedAt } from "./createdAt";
-import { validateImageBlock } from "./imageIngress.js";
+import { validateImageBlock, type ImageBlockVerdictAccept } from "./imageIngress.js";
 import { parseAvailableCommands, parseConfigOptions } from "../domain/acpProjection.js";
 import {
   isNormalizedUpdate,
@@ -52,9 +52,9 @@ import type {
   UserItem,
 } from "./types.js";
 
-/** `[image]`-style labels for non-text content blocks. */
+/** `[image]`-style labels for non-text content blocks. An agent may send block types we do not know: name them, at a bounded length. */
 function placeholderLabel(blockType: string): string {
-  return `[${blockType}]`;
+  return `[${blockType.replace(/\s+/g, " ").slice(0, 64)}]`;
 }
 
 export function createTimelineReducer(
@@ -284,15 +284,16 @@ export function createTimelineReducer(
     return { type: "thought", id, text, html: render(text), ...identity };
   }
 
-  /** v2 whole-message text: text blocks concatenate, other blocks stay visible
-   * as their own labels instead of being silently dropped. */
-  function messageTextOf(blocks: readonly NormalizedContentBlock[]): string {
-    let text = "";
-    for (const block of blocks) {
-      if (block.type === "text" && typeof block.text === "string") text += block.text;
-      else if (typeof block.type === "string" && block.type.length > 0) text += placeholderLabel(block.type);
-    }
-    return text;
+  /** True when an already shown image row came from exactly this block. */
+  function imageRowMatchesBlock(row: ImageItem, block: NormalizedContentBlock): boolean {
+    if (typeof block.data !== "string" || block.data.length === 0) return false;
+    const comma = row.src.indexOf(",");
+    if (!row.src.startsWith("data:") || comma < 0 || !row.src.slice(0, comma).endsWith(";base64")) return false;
+    const mime = row.src.slice("data:".length, comma - ";base64".length);
+    const declaredRaw = block.mimeType;
+    const declared = typeof declaredRaw === "string" ? declaredRaw.replace(/[\r\n\t]/g, " ").slice(0, 64) : "";
+    if (declared.length > 0 && declared !== mime) return false;
+    return row.src.slice(comma + 1) === block.data;
   }
 
   /** Absent IDs cannot distinguish adjacent same-kind messages; use content/turn boundaries, not text or timing guesses.
@@ -302,7 +303,7 @@ export function createTimelineReducer(
     const kind = chunk.role;
     const block = chunk.append;
     if (block.type !== "text") {
-      if (!["image", "audio", "resource_link", "resource"].includes(block.type)) return null;
+      if (typeof block.type !== "string" || block.type.trim() === "") return null;
       boundary();
       const owner = chunk.messageId !== undefined ? { messageId: chunk.messageId, messageRole: kind } : {};
       const appendOwned = (item: ImageItem | PlaceholderItem): Envelope => {
@@ -470,37 +471,217 @@ export function createTimelineReducer(
     return envelope({ kind: "patch", id: item.id, patch: { ...item } });
   }
 
-  /** v2 whole-message upsert (V5): replaces or clears the keyed entity. An
-   *  empty-content primer for an unseen id creates the row at this position so
-   *  later chunks append to it. `keep` changes no row content. */
+  /** v2 whole-message upsert (V5): replaces or clears the keyed entity's rows
+   * in place. Images become image rows (or labelled reject rows), other
+   * non-text blocks become placeholder rows, and text blocks share one text
+   * row; unchanged rows are reused with their ids. */
   function applyMessageUpsert(update: NormalizedMessage, v2Semantics: boolean): Envelope | null {
     const echo = applyMessageEcho(update);
     if (echo !== null) return echo;
     if (!v2Semantics || update.messageId === undefined) return null;
-    const key = messageKey(update.role, update.messageId);
-    const existing = messages.get(key);
     if (update.content.kind === "keep") return null;
-    const text = update.content.kind === "set" ? messageTextOf(update.content.value) : "";
-    if (existing === undefined) {
+    const key = messageKey(update.role, update.messageId);
+    const existingText = messages.get(key);
+    if (existingText !== undefined && existingText.type !== update.role) return null;
+    const existingRows = [...(messageRows.get(key) ?? [])];
+    if (existingText !== undefined && !existingRows.includes(existingText)) existingRows.push(existingText);
+
+    type TextSlot = { kind: "text" };
+    type ImageSlot = { kind: "image"; block: NormalizedContentBlock };
+    type PlaceholderSlot = { kind: "placeholder"; label: string };
+    type Slot = TextSlot | ImageSlot | PlaceholderSlot;
+    type SlotResult =
+      | { kind: "reuseText" }
+      | { kind: "newText" }
+      | { kind: "reuseRow"; row: ImageItem | PlaceholderItem }
+      | { kind: "newImage"; accept: ImageBlockVerdictAccept["accept"] }
+      | { kind: "newPlaceholder"; label: string; reason?: string };
+
+    const slots: Slot[] = [];
+    let targetText = "";
+    if (update.content.kind === "clear") {
+      slots.push({ kind: "text" });
+    } else {
+      let textSlot: TextSlot | undefined;
+      for (const block of update.content.value) {
+        if (block.type === "text") {
+          if (typeof block.text !== "string") continue;
+          targetText += block.text;
+          if (textSlot === undefined) {
+            textSlot = { kind: "text" };
+            slots.push(textSlot);
+          }
+          continue;
+        }
+        if (block.type === "image") {
+          slots.push({ kind: "image", block });
+        } else if (typeof block.type === "string" && block.type.trim() !== "") {
+          slots.push({ kind: "placeholder", label: placeholderLabel(block.type) });
+        }
+      }
+    }
+    // Without content the message still takes its place, so later chunks append here.
+    if (slots.length === 0 && existingRows.length === 0) slots.push({ kind: "text" });
+    const owner = { messageId: update.messageId, messageRole: update.role };
+
+    const existingImages = existingRows.filter((row): row is ImageItem => row.type === "image");
+    const usedImages = new Set<ImageItem>();
+    const matchedImages = new Map<ImageSlot, ImageItem>();
+    for (const slot of slots) {
+      if (slot.kind !== "image") continue;
+      const match = existingImages.find((row) => !usedImages.has(row) && imageRowMatchesBlock(row, slot.block));
+      if (match !== undefined) {
+        usedImages.add(match);
+        matchedImages.set(slot, match);
+      }
+    }
+    let refund = 0;
+    for (const row of existingImages) if (!usedImages.has(row)) refund += row.size;
+    if (refund !== 0) budgetAdd(-refund);
+    const imageVerdicts = new Map<ImageSlot, ReturnType<typeof validateImageBlock>>();
+    for (const slot of slots) {
+      if (slot.kind !== "image" || matchedImages.has(slot)) continue;
+      const verdict = validateImageBlock(slot.block, { usedBytes: budgetUsed() });
+      if ("accept" in verdict) budgetAdd(verdict.accept.size);
+      imageVerdicts.set(slot, verdict);
+    }
+
+    const existingPlaceholders = existingRows.filter((row): row is PlaceholderItem => row.type === "placeholder");
+    const usedPlaceholders = new Set<PlaceholderItem>();
+    const placeholderKey = (label: string, reason: string | undefined): string => `${label}\u0000${reason ?? ""}`;
+    const matchPlaceholder = (label: string, reason: string | undefined): PlaceholderItem | undefined => {
+      const wanted = placeholderKey(label, reason);
+      const found = existingPlaceholders.find((row) =>
+        !usedPlaceholders.has(row) && placeholderKey(row.label, row.reason) === wanted);
+      if (found !== undefined) usedPlaceholders.add(found);
+      return found;
+    };
+    const results = new Map<Slot, SlotResult>();
+    for (const slot of slots) {
+      if (slot.kind === "text") {
+        results.set(slot, existingText !== undefined ? { kind: "reuseText" } : { kind: "newText" });
+        continue;
+      }
+      if (slot.kind === "image") {
+        const matched = matchedImages.get(slot);
+        if (matched !== undefined) {
+          results.set(slot, { kind: "reuseRow", row: matched });
+          continue;
+        }
+        const verdict = imageVerdicts.get(slot)!;
+        if ("accept" in verdict) {
+          results.set(slot, { kind: "newImage", accept: verdict.accept });
+          continue;
+        }
+        const match = matchPlaceholder(verdict.reject.label, verdict.reject.reason);
+        results.set(slot, match !== undefined
+          ? { kind: "reuseRow", row: match }
+          : { kind: "newPlaceholder", label: verdict.reject.label, reason: verdict.reject.reason });
+        continue;
+      }
+      const match = matchPlaceholder(slot.label, undefined);
+      results.set(slot, match !== undefined
+        ? { kind: "reuseRow", row: match }
+        : { kind: "newPlaceholder", label: slot.label });
+    }
+
+    const removed = new Set<TimelineItem>();
+    for (const row of existingImages) if (!usedImages.has(row)) removed.add(row);
+    for (const row of existingPlaceholders) if (!usedPlaceholders.has(row)) removed.add(row);
+    const removedRows = existingRows.filter((row) => removed.has(row));
+    const textChanged = existingText !== undefined && existingText.text !== targetText;
+    const newRowsNeeded = [...results.values()].some(
+      (result) => result.kind === "newText" || result.kind === "newImage" || result.kind === "newPlaceholder",
+    );
+    if (!textChanged && !newRowsNeeded && removedRows.length === 0) return null;
+
+    let pending: Envelope | null = null;
+    const flushPending = (): void => {
+      if (pending !== null) {
+        onPresent?.(pending);
+        pending = null;
+      }
+    };
+    const pushOp = (op: TimelineOp): void => {
+      flushPending();
+      pending = envelope(op);
+    };
+    const beforeNewRow = (): void => {
+      flushPending();
       boundary();
-      const item = createMessageItem(update.role, text, update.messageId);
-      if (update.role === "user" && turnUserIdentity !== update.messageId) {
-        beginUserTurn();
-        turnUserIdentity = update.messageId;
+    };
+    const syncKeyRows = (): void => {
+      const rowsFor = items.filter((item) => {
+        const ref = messageRefOf(item);
+        return ref !== undefined && messageKey(ref.role, ref.messageId) === key;
+      });
+      if (rowsFor.length === 0) {
+        messageRows.delete(key);
+        messages.delete(key);
+        return;
       }
-      bindMessageRow(update.role, update.messageId, item);
-      if (item.type === "thought") {
-        active = { type: "text", identity: { type: "explicit", value: update.messageId }, item };
-      }
-      return append(item);
-    }
-    if (existing.type !== update.role) return null;
+      messageRows.set(key, rowsFor);
+      const last = lastMessageRowOf(rowsFor);
+      if (last !== undefined) messages.set(key, last);
+      else messages.delete(key);
+    };
+
     flushPresentation();
-    existing.text = text;
-    if (existing.type === "agent" || existing.type === "thought") {
-      existing.html = render(existing.text);
+    if (textChanged && existingText !== undefined) {
+      existingText.text = targetText;
+      if (existingText.type === "agent" || existingText.type === "thought") {
+        existingText.html = render(existingText.text);
+      }
+      pushOp({ kind: "patch", id: existingText.id, patch: { ...existingText } });
     }
-    return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+    if (removedRows.length > 0) {
+      for (const row of removedRows) {
+        const index = items.indexOf(row);
+        if (index >= 0) items.splice(index, 1);
+      }
+      syncKeyRows();
+      for (const row of removedRows) pushOp({ kind: "remove", id: row.id });
+    }
+    for (const slot of slots) {
+      const result = results.get(slot)!;
+      if (result.kind === "reuseText" || result.kind === "reuseRow") continue;
+      if (result.kind === "newText") {
+        if (update.role === "user" && turnUserIdentity !== update.messageId) {
+          beginUserTurn();
+          turnUserIdentity = update.messageId;
+        }
+        beforeNewRow();
+        const item = createMessageItem(update.role, targetText, update.messageId);
+        accept(item);
+        items.push(item);
+        syncKeyRows();
+        if (item.type === "thought") {
+          active = { type: "text", identity: { type: "explicit", value: update.messageId }, item };
+        }
+        pushOp({ kind: "append", item });
+      } else if (result.kind === "newImage") {
+        beforeNewRow();
+        const item: ImageItem = { type: "image", id: nextId("img"), ...result.accept, ...owner };
+        accept(item);
+        items.push(item);
+        syncKeyRows();
+        pushOp({ kind: "append", item });
+      } else {
+        beforeNewRow();
+        const item: PlaceholderItem = {
+          type: "placeholder",
+          id: nextId("ph"),
+          ...(result.reason !== undefined ? { reason: result.reason } : {}),
+          label: result.label,
+          ...owner,
+        };
+        accept(item);
+        items.push(item);
+        syncKeyRows();
+        pushOp({ kind: "append", item });
+      }
+    }
+    return pending;
   }
 
   /** Tri-state raw detail: `clear` removes the field (v2 null); on creation a
@@ -589,9 +770,8 @@ export function createTimelineReducer(
     else delete item.canCancel;
   }
 
-  /** Patch every row that references this terminal; the first envelope is
-   *  returned and the rest go through the presentation seam like other
-   *  out-of-band patches. */
+  /** Patch every row that references this terminal; the last envelope is
+   *  returned and the earlier ones go through the presentation seam in order. */
   function refreshTerminalRows(terminalId: string): Envelope | null {
     const out: Envelope[] = [];
     for (const item of items) {
@@ -601,8 +781,8 @@ export function createTimelineReducer(
       out.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
     }
     if (out.length === 0) return null;
-    for (const extra of out.slice(1)) onPresent?.(extra);
-    return out[0]!;
+    for (const extra of out.slice(0, -1)) onPresent?.(extra);
+    return out[out.length - 1]!;
   }
 
   /** Apply a normalized tool upsert to an existing or fresh row. Cleared
@@ -792,8 +972,13 @@ export function createTimelineReducer(
     const existing = plans.get(plan.planId);
     if (existing !== undefined) {
       existing.entries = entries;
-      if (markdownHtml !== undefined) existing.markdownHtml = markdownHtml;
-      else delete existing.markdownHtml;
+      if (markdownHtml !== undefined) {
+        existing.markdownHtml = markdownHtml;
+        existing.markdown = markdownValue;
+      } else {
+        delete existing.markdownHtml;
+        delete existing.markdown;
+      }
       return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
     }
     const item: PlanItem = {
@@ -802,7 +987,7 @@ export function createTimelineReducer(
       entries,
       emptyLabel: "No plan items",
       ...(plan.agentOwned === true ? { planId: plan.planId } : {}),
-      ...(markdownHtml !== undefined ? { markdownHtml } : {}),
+      ...(markdownValue !== undefined && markdownHtml !== undefined ? { markdownHtml, markdown: markdownValue } : {}),
     };
     plans.set(plan.planId, accept(item));
     items.push(item);

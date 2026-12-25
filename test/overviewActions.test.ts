@@ -528,7 +528,7 @@ describe("browser per-root action hints (52-04, HEALTH-02)", () => {
       cwd: "/w",
       chat: {
         state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: root.turn }),
-        queuedProjection: () => ({ count: 0 }),
+        queuedProjection: () => ({ count: 0, items: [] }),
         pendingInteractions: () => [],
         connectionIdentity: () => undefined,
         sessionTitle: () => undefined,

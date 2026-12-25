@@ -59,7 +59,16 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
           .filter((e) => e.agentName === agentName)
           .map((e) => e.chatId);
         const shownChatId = focusedChatId();
-        const survivor = coordinator.neighborAfter(shownChatId); // §7.4
+        // §7.4: the nearest chat that is not being closed (next then previous).
+        const closing = new Set(chatIds);
+        const live = deps.registry.all();
+        const shownAt = live.findIndex((entry) => entry.chatId === shownChatId);
+        let survivor: string | undefined;
+        if (shownAt >= 0) {
+          const next = live.slice(shownAt + 1).find((entry) => !closing.has(entry.chatId));
+          const previous = live.slice(0, shownAt).reverse().find((entry) => !closing.has(entry.chatId));
+          survivor = next?.chatId ?? previous?.chatId;
+        }
         for (const chatId of chatIds) {
           // Close BEFORE clearing identity (doClose ordering) — the
           // aggregate's closed/idle events must still reach onChatState so the
@@ -70,8 +79,11 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
           opRouter.forget(chatId);
           coordinator.settleCloseConfirmation(chatId);
           panelInitiatedClose.add(chatId); // This flow owns the transition
-          await deps.registry.close(chatId); // standard teardown, exactly once
-          panelInitiatedClose.delete(chatId);
+          try {
+            await deps.registry.close(chatId); // standard teardown, exactly once
+          } finally {
+            panelInitiatedClose.delete(chatId);
+          }
           if (wasFocused) {
             // The registry cleared focus on close — the derived owner
             // facts follow for free; only the context key needs a reset.
@@ -140,11 +152,15 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
       },
       showWelcome,
       refreshWelcome,
-      afterRemoval: (closedIds, shownChatId, survivor) => {
-        if (ui().view === "show-chat" && closedIds.includes(shownChatId)) {
+      afterRemoval: (closedIds, _shownChatId, survivor) => {
+        const current = ui();
+        const closedView =
+          (current.view === "show-chat" || current.view === "show-child") &&
+          closedIds.includes(current.chatId);
+        if (closedView) {
           if (survivor !== undefined && deps.registry.get(survivor)) focusChat(survivor);
           else showWelcome();
-        } else if (ui().view !== "show-chat") {
+        } else if (current.view === "welcome") {
           refreshWelcome();
         }
       },

@@ -12,9 +12,11 @@ export const SEND_LATER_COPY = {
   in: "In",
   today: "Today at",
   tomorrow: "Tomorrow at",
+  on: "On",
   when: "When to send",
   amount: "How many",
   unit: "Minutes or hours",
+  date: "Date",
   time: "Time",
   minutes: "minutes",
   hours: "hours",
@@ -26,13 +28,14 @@ export const SEND_LATER_COPY = {
   note: "Schaltpult must keep running, and the chat must stay open. If the agent is busy then, the message is queued.",
   empty: "Write a message first.",
   badAmount: "Enter a number from 1 to 999.",
+  badDate: "Enter a date, for example 2027-01-05.",
   badTime: "Enter a time, for example 18:30.",
   passed: "This time has passed.",
   example: "For example: 20m, 2h, 18:30, tomorrow 8:00",
 } as const;
 
 export type Moment = { at: number } | { problem: string };
-export type WhenKind = "in" | "today" | "tomorrow";
+export type WhenKind = "in" | "today" | "tomorrow" | "on";
 
 export function inAmount(now: number, amount: string, unit: "minutes" | "hours"): Moment {
   const count = /^\s*\d{1,3}\s*$/.test(amount) ? Number(amount) : 0;
@@ -40,15 +43,56 @@ export function inAmount(now: number, amount: string, unit: "minutes" | "hours")
   return { at: now + count * (unit === "hours" ? 3_600_000 : 60_000) };
 }
 
-export function atTime(now: number, day: "today" | "tomorrow", time: string): Moment {
+function parseClock(time: string): { hours: number; minutes: number } | undefined {
   const match = /^\s*(\d{1,2})[:.](\d{2})\s*$/.exec(time);
-  const hours = Number(match?.[1]);
-  const minutes = Number(match?.[2]);
-  if (match === null || hours > 23 || minutes > 59) return { problem: SEND_LATER_COPY.badTime };
+  if (match === null) return undefined;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  return hours > 23 || minutes > 59 ? undefined : { hours, minutes };
+}
+
+function calendarDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** The local calendar day of `at`, as YYYY-MM-DD. */
+export function dayOf(at: number): string {
+  return calendarDay(new Date(at));
+}
+
+/** Whether `at` falls after tomorrow in local time and needs its own date. */
+export function needsDate(at: number, now: number): boolean {
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return calendarDay(new Date(at)) > calendarDay(tomorrow);
+}
+
+export function atTime(now: number, day: "today" | "tomorrow", time: string): Moment {
+  const clock = parseClock(time);
+  if (clock === undefined) return { problem: SEND_LATER_COPY.badTime };
   const date = new Date(now);
   if (day === "tomorrow") date.setDate(date.getDate() + 1);
-  date.setHours(hours, minutes, 0, 0);
+  date.setHours(clock.hours, clock.minutes, 0, 0);
   return date.getTime() <= now ? { problem: SEND_LATER_COPY.passed } : { at: date.getTime() };
+}
+
+/** A local calendar date (YYYY-MM-DD) and a time, as an instant. */
+export function atDate(now: number, day: string, time: string): Moment {
+  const match = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/.exec(day);
+  if (match === null) return { problem: SEND_LATER_COPY.badDate };
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const date = Number(match[3]);
+  const when = new Date(2000, 0, 1);
+  when.setFullYear(year, month - 1, date);
+  when.setHours(0, 0, 0, 0);
+  if (when.getFullYear() !== year || when.getMonth() !== month - 1 || when.getDate() !== date) {
+    return { problem: SEND_LATER_COPY.badDate };
+  }
+  const clock = parseClock(time);
+  if (clock === undefined) return { problem: SEND_LATER_COPY.badTime };
+  when.setHours(clock.hours, clock.minutes, 0, 0);
+  return when.getTime() <= now ? { problem: SEND_LATER_COPY.passed } : { at: when.getTime() };
 }
 
 /** One line of text, for the terminal: `20m`, `2 hours`, `18:30`, `tomorrow 8:00`. */

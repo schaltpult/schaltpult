@@ -162,6 +162,8 @@ export interface PlanItem extends TimelineStamp {
   emptyLabel: string;
   /** v2 markdown plan: host-rendered through the agent-text sanitizer. */
   markdownHtml?: string;
+  /** v2 markdown plan source (kept beside markdownHtml for the Markdown export). */
+  markdown?: string;
   /** v2: the agent-owned planId; absent on v1 rows (v1 keys are synthetic). */
   planId?: string;
 }

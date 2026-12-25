@@ -8,6 +8,7 @@
 // strip diff baseline lives in `ctx.childState`, a record owned by createPanel
 // and shared by reference (the live child-facts patch reads it too).
 
+import { createRestoreRollbackWatch } from "../presentation/restoreRollback.js";
 import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
 import type { PanelDeps } from "./panelTypes.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
@@ -102,6 +103,7 @@ export type PanelPresentationCtx = {
 };
 
 export function createPanelPresentation(ctx: PanelPresentationCtx) {
+  const rollbackWatch = createRestoreRollbackWatch();
   const {
     deps, childState, messageCenter, presenter, operationDelivery, launch, display, coordinator, opRouter,
     recoveryState, panelInitiatedClose, recoveryCtl, attachmentNotices, statusSink, viewContext, mgmt,
@@ -290,11 +292,41 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     );
   }
 
+  /** Install one fresh base for the focused chat after a crash interrupted a
+   * restoring generation (the server's presentResumedChat equivalent). */
+  function representRestoredChat(chatId: string): void {
+    const entry = deps.registry.get(chatId);
+    if (entry === undefined) return;
+    presenter.installSnapshot(operationDelivery, () => {
+      const snap = deps.facts.snapshot(chatId) ?? entry.chat.snapshot();
+      presenter.postSnapshot(operationDelivery, post, () => opRouter.snapshotted(chatId, snap.rev), chatId, snap, null);
+    });
+    const state = entry.chat.state();
+    presenter.replayTurn(chatId, state, headerOf(chatId)?.stateWord ?? null, deps.setTurnInProgress, post);
+    postInteractions(chatId);
+    postQueuedPrompts(chatId);
+    postAttachments(chatId);
+    postSessionMeta(chatId);
+    postAuthCard(chatId);
+    postRecovery(chatId);
+    postRestart(chatId);
+    postTurnHealth(chatId);
+    ctx.attention?.evaluate();
+  }
+
   function onChatState(chatId: string, state: ChatStateFacts): void {
     // Unread flagging for unseen lifecycle flips is the
     // coordinator's decision (it interposes on this seam); the panel keeps
     // the strip/turn/overlay presentation. Stderr and crash rows arrive as
     // hostAppend envelopes, so the emit seam sees those.
+    if (
+      rollbackWatch.rolledBack(chatId, state)
+      && chatId === focusedChatId()
+      && visibleViewOf(ctx.flow.flow).view === "show-chat"
+    ) {
+      representRestoredChat(chatId);
+      return;
+    }
     if (chatId === focusedChatId() && visibleViewOf(ctx.flow.flow).view === "show-chat") {
       postRecovery(chatId);
       postRestart(chatId); // Offer follows the turn phase

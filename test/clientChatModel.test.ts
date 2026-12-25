@@ -95,6 +95,19 @@ describe("client chat model", () => {
     assert.equal(model.session.sendNowOffered, true, "an absent fact keeps the last one");
   });
 
+  it("waiting is part of a turn: only leaving idle starts a new one", () => {
+    const model = shown();
+    const next = (phase: string): boolean => applyTurn(model, turn(phase))!.newTurn;
+    assert.equal(next("waiting"), true, "idle -> waiting starts a turn");
+    assert.equal(next("running"), false, "waiting -> running is the same turn");
+    assert.equal(next("waiting"), false, "running -> waiting is the same turn");
+    assert.equal(next("cancelRequested"), false, "waiting -> cancelRequested is the same turn");
+    assert.equal(next("idle"), false, "the turn ends");
+    assert.equal(next("waiting"), true, "a later turn starts a new one");
+    assert.equal(next("idle"), false);
+    assert.equal(next("running"), true);
+  });
+
   it("an options push confirms, keeps or drops each optimistic pick", () => {
     const model = shown();
     const push = (sessionOptions: ReturnType<typeof modelOption>) =>

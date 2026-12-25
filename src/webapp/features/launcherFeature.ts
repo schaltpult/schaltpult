@@ -362,7 +362,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       return false;
     }
     const firstMessage = launcherFirstMessage.value;
-    const startId = firstMessage.length > 0 ? mintActionId() : undefined;
+    const startId = firstMessage.trim().length > 0 ? mintActionId() : undefined;
     if (startId !== undefined) launcherPendingPrompt = { text: firstMessage, startId };
     launcherStartPending = true;
     launcherStart.disabled = true;

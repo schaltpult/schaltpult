@@ -29,6 +29,13 @@ export function writeSwitchTarget(storage: KeyValueStore, target: SwitchTarget):
   }
 }
 
+/** Drop the target so that a reload stays in the current project. */
+export function clearSwitchTarget(storage: KeyValueStore): void {
+  try {
+    storage.removeItem(SWITCH_TARGET_KEY);
+  } catch { /* storage is a hint only */ }
+}
+
 /** Read the target and forget it: it counts for one start only. */
 export function takeSwitchTarget(storage: KeyValueStore): SwitchTarget | undefined {
   try {

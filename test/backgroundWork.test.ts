@@ -38,6 +38,24 @@ describe("background work projection", () => {
     ]);
   });
 
+  it("bounds long agent ids in row keys without changing short printable ones", () => {
+    const long = "x".repeat(300);
+    const items = projectBackgroundWork([
+      { type: "terminal", terminalId: long },
+      { type: "tool_call", toolCallId: long },
+      { type: "subagent", sessionId: long },
+    ], nothing);
+    for (const item of items) {
+      assert.ok(item.key.length <= 200, item.key);
+      assert.equal(/[\u0000-\u001f\u007f]/.test(item.key), false);
+    }
+    assert.notEqual(items[0]!.key, items[1]!.key);
+    assert.deepEqual(
+      projectBackgroundWork([{ type: "terminal", terminalId: "t" }, { type: "tool_call", toolCallId: "c" }], nothing).map((item) => item.key),
+      ["terminal:t", "tool:c"],
+    );
+  });
+
   it("keeps a row for work the chat has not seen", () => {
     const items = projectBackgroundWork([{ type: "terminal", terminalId: "t" }, { type: "tool_call", toolCallId: "c" }, { type: "subagent", sessionId: "s" }], nothing);
     assert.deepEqual(items.map((item) => item.label), ["Terminal", "Tool call", "Subagent"]);

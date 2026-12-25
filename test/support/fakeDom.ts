@@ -155,7 +155,13 @@ export class Element {
    * each child's `parent` so detached nodes (e.g. harvested cache rows)
    * report isConnected === false, like a real DOM. */
   get textContent(): string { return this.text; }
-  set textContent(v: string) { this.text = v; for (const c of this.children) c.parent = undefined; this.children = []; }
+  set textContent(v: string) {
+    this.text = v;
+    // Real-DOM parity: clearing a scroll container clamps its scroll position.
+    if (this.children.length > 0) this.scrollTop = 0;
+    for (const c of this.children) c.parent = undefined;
+    this.children = [];
+  }
 
   get className(): string { return [...this.classes].join(" "); }
   set className(v: string) { this.classes = new Set(v.split(/\s+/).filter(Boolean)); }

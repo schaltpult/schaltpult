@@ -53,6 +53,8 @@ export type QueueDeliveryCtx = {
   lifecycle(): LifecycleState;
   turn(): TurnState;
   binding(): SessionBinding;
+  /** True until a prompt is actually sent in a session this chat created. */
+  firstPromptPending(): boolean;
   protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
   nextQueueId(): string;
   emitRecord(record: RecordSpec): void;
@@ -349,7 +351,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     readonly owner: GenerationOwner;
     readonly item: QueuedPromptItem;
     readonly protocol: "v1" | "v2";
-    readonly hadSession: boolean;
+    readonly firstPrompt: boolean;
     readonly kind: "queued" | "next";
   };
   /** The withdrawn exit: the user withdrew the queued row before insertion. */
@@ -555,7 +557,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     owner: GenerationOwner,
     head: QueuedPromptItem,
     actionId: string | undefined,
-    hadSession: boolean,
+    firstPrompt: boolean,
     clearDelivering: () => void,
   ): void {
     const deferred = deferredRestoreOf(deliveryCell.get());
@@ -572,7 +574,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     try {
       const sessionId = owner.sessionId; // may have just been created by this delivery
       if (ctx.owns(owner) && sessionId !== undefined) {
-        ctx.deps.onQueuedDelivery?.({ text: head.text, firstPrompt: !hadSession, sessionId });
+        ctx.deps.onQueuedDelivery?.({ text: head.text, firstPrompt, sessionId });
       }
       // Settle under the acceptance owner regardless of
       // ownership — a delivery that completed during teardown still settles.
@@ -593,7 +595,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
   }
 
   function settleQueuedDelivery(attempt: QueuedDeliveryAttempt): Promise<void> {
-    const { owner, item: head, protocol, hadSession } = attempt;
+    const { owner, item: head, protocol, firstPrompt } = attempt;
     const actionId = head.actionId;
     const v2 = protocol === "v2";
     // A held-prompt cancel is a silent drop: no failed-work row for this head.
@@ -633,7 +635,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
             if (v2) deliveryCell.transition((state) => markDeliverySent(state, head));
             const sessionId = owner.sessionId; // may have just been created by this delivery
             if (sessionId !== undefined) {
-              ctx.deps.onQueuedSent?.({ text: head.text, firstPrompt: !hadSession, sessionId });
+              ctx.deps.onQueuedSent?.({ text: head.text, firstPrompt, sessionId });
             }
           },
         });
@@ -645,7 +647,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
         return;
       }
       if (delivered) {
-        settleQueuedDelivered(owner, head, actionId, hadSession, clearDelivering);
+        settleQueuedDelivered(owner, head, actionId, firstPrompt, clearDelivering);
       }
       // The next item attempts immediately on fail-drop (idle, no
       // operation) or waits for this delivery's own settle otherwise.
@@ -700,7 +702,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
       owner,
       item,
       protocol: deliveryProtocolOf(owner),
-      hadSession: owner.sessionId !== undefined,
+      firstPrompt: ctx.firstPromptPending(),
       kind,
     });
     queuedDelivery = attempt;

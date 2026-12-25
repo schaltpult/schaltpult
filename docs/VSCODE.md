@@ -278,8 +278,12 @@ surface.
   for a 4-second grace period while VS Code restores the tab. If no tab
   arrives, the sidebar is shown; the remembered location stays `editor`, and a
   later reveal focuses the already-visible sidebar instead of opening a tab.
-- Closing the tab with its X writes the sidebar location back without taking
-  focus. Window shutdown or extension disposal is not treated as the user
+  With `schaltpult.defaultChatLocation` set to `editor`, the Chat view opens a
+  new tab instead, without taking focus.
+- Closing the tab with its X shows the chat in the sidebar without taking
+  focus, until the window is reloaded. It clears the remembered location, so
+  `schaltpult.defaultChatLocation` decides in the next window; only **Move Chat
+  to Sidebar** remembers the sidebar. Window shutdown or extension disposal is not treated as the user
   closing the tab and leaves the location unchanged. A failed tab creation
   falls back to the sidebar, logs an error and remembers nothing.
 - The chat tab has no retained hidden context: showing it again replays the
@@ -297,7 +301,7 @@ configuration layering (user/profile, workspace, workspace folder).
 |---|---|---|
 | `schaltpult.agents` | — (no shipped default) | Agent definitions: name → `{ command, args?, env?, displayName?, protocol?, hiddenOptions? }`. Literal argv, no shell. `protocol` is `v1`, `v2` or `auto` (default `v1`). `hiddenOptions` hides session option ids from that agent's options UI (display only). |
 | `schaltpult.defaultWorkingDirectory` | `""` | Default working directory for agent sessions. Empty: sole workspace folder, picker on multi-root, native folder dialog when no workspace folder is open. |
-| `schaltpult.defaultChatLocation` | `sidebar` | Where the chat opens in a workspace with no remembered location: `sidebar` shows the Chat view in the side bar; `editor` opens an editor tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing the setting applies immediately without taking focus and replaces the workspace's remembered location. Malformed values fall back to `sidebar`. |
+| `schaltpult.defaultChatLocation` | `sidebar` | Where the chat opens in a workspace with no remembered location: `sidebar` shows the Chat view in the side bar; `editor` opens an editor tab. **Open Chat in Editor** and **Move Chat to Sidebar** remember the location for that workspace; closing the tab shows the chat in the sidebar only until the window is reloaded. Changing the setting applies immediately without taking focus and overrides the workspace's remembered location. Malformed values fall back to `sidebar`. |
 | `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to **Schaltpult Traffic**. Frames can include sensitive content. |
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` renders a card per request; `allowAll` auto-answers with the agent's first allow option and records an audit card. A per-chat toggle can override it for one chat. |
 | `schaltpult.busySendMode` | `queue` | Busy-send mode on ACP v2 while busy: `queue` holds until the turn ends; `sendNow` sends immediately and lets the agent decide to insert or hold. The send-action button and Alt+Enter send with the other mode. Hidden on ACP v1/unknown, where messages always queue. |
@@ -383,7 +387,9 @@ location. During reset-all these reactions are quiesced.
 - **Removing.** **Remove Agent** is a row action (the palette entry shows a
   hint). An entry is removed from its defining scope after confirmation,
   stating the affected live chats and stopping them through the normal
-  teardown before the settings write.
+  teardown before the settings write. If the shown chat, or a subagent of it,
+  was one of them, the nearest chat of another agent is shown, else the welcome
+  view. An open form stays.
   A stale confirmation or a write failure is reported and never half-applied.
 - **Consent.** The first launch of an exact `(agent, command, args, env)`
   identity shows the inline consent card in the Chat surface: the exact argv
@@ -864,7 +870,8 @@ process and no child chat.
   immediately.`); only **Restart now** retires the captured generation. Arming
   revalidates current launch authority first (current agent definition and
   consent); a refusal shows one error and arms nothing. Confirm revalidates
-  the captured generation. A stale or repeated confirmation has no effect.
+  the captured generation. A stale or repeated confirmation restarts nothing
+  and says so; a restart that fails posts the reason instead.
 - **Reconnect** (`chat/reconnect`, crash row **Reconnect**) restores the same
   chat: it uses the current effective agent definition and existing consent
   (showing the consent card for the updated definition when needed), then
@@ -893,7 +900,8 @@ process and no child chat.
 ## Attention, unread and notifications
 
 - **Unread** is a host-owned per-chat presentation fact. A chat becomes unread
-  when content arrives while it is not displayed in a visible Chat; the
+  when content or a request arrives while it is not displayed in a visible
+  Chat, also when it is the selected chat and the panel is hidden; the
   overview card shows an unread dot, and the first display replays the
   first-unseen marker position for the transcript scroll. Displaying a root
   never clears a child's unread; a displayed child clears only its own. Because
@@ -912,7 +920,7 @@ process and no child chat.
   Bursts never stack or replace a toast; dismissal suppresses that episode
   (a new episode offers again after the outstanding promise settles). **Open
   conversation** revalidates the live owner and reveals the owning root or
-  child view. Presenter failure is logged, never treated as dismissal; when no
+  child view: the root when it asks itself, else the subagent that asks. Presenter failure is logged, never treated as dismissal; when no
   Chat surface can be reached, requests are retained or cancelled only through
   the shared reachability rule.
 - **Host messages.** Sticky/transient messages live in the host MessageCenter

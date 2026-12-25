@@ -109,6 +109,9 @@ function makeHarness(options: {
     binding: () => binding,
     setBinding: (next) => { binding = next; },
     setCreatingSession: () => {},
+    firstPromptPending: () => owner.sessionId === undefined,
+    markSessionCreated: () => {},
+    markPromptSent: () => {},
     protocolVersionOf: (o) => o.connection?.peer.protocolVersion,
     nextQueueId: () => `queued-${++seq}`,
     sessionOptionsCache: {

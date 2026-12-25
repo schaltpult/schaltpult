@@ -258,6 +258,40 @@ describe("U02: send semantics through the mounted composer", () => {
     assert.equal(sends[0]!.text, "にほんご");
   });
 
+  it("whitespace-only text counts as empty without attachments and is sent unchanged with one", () => {
+    const r = renderer(false);
+    chat(r);
+    const el = input(r);
+    el.value = "  \n\t ";
+    el.dispatch("input");
+    el.dispatch("keydown", { key: "Enter" });
+    button(r).dispatch("click");
+    assert.equal(r.sent.filter((m) => m.command === "chat/send").length, 0);
+    assert.equal(el.value, "  \n\t ", "the whitespace draft stays in the box");
+
+    r.receive({
+      t: "chat-attachments", chatId: "c", supported: true,
+      attachments: [{ id: "att-1", name: "keep.txt", size: 4 }],
+    } as never);
+    el.dispatch("keydown", { key: "Enter" });
+    const sends = r.sent.filter((m) => m.command === "chat/send");
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0]!.text, "  \n\t ", "the text is sent unchanged, not trimmed");
+    assert.deepEqual(sends[0]!.attachmentIds, ["att-1"]);
+  });
+
+  it("sends text with other characters unchanged, not trimmed", () => {
+    const r = renderer(false);
+    chat(r);
+    const el = input(r);
+    el.value = "  hello  ";
+    el.dispatch("input");
+    el.dispatch("keydown", { key: "Enter" });
+    const sends = r.sent.filter((m) => m.command === "chat/send");
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0]!.text, "  hello  ");
+  });
+
   it("an active turn keeps the input editable; Enter sends (host queues); the button becomes Stop", () => {
     const r = renderer(false);
     chat(r);

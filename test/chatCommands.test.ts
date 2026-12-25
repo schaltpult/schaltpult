@@ -261,6 +261,17 @@ describe("chatCommands answerElicitation", () => {
     assert.deepEqual(resolved, [{ id: "e-1", result: { action: "accept", content: { name: "ada" } } }]);
   });
 
+  it("a blank optional number is omitted from the content the agent receives", () => {
+    const fields = [
+      { name: "name", label: "Name", control: "text" as const, required: true },
+      { name: "count", label: "Count", control: "number" as const, required: false },
+    ];
+    const { chat, resolved } = chatWith([FORM("e-1", { fields, required: ["name"] })]);
+    const outcome = answerElicitation(chat, { interactionId: "e-1", action: "accept", content: { name: "ada", count: "" } }, ROOT);
+    assert.deepEqual(outcome, { kind: "settled" });
+    assert.deepEqual(resolved, [{ id: "e-1", result: { action: "accept", content: { name: "ada" } } }]);
+  });
+
   it("an invalid accept settles cancelled and names the failing fields", () => {
     const { chat, resolved } = chatWith([FORM("e-1")]);
     const outcome = answerElicitation(chat, { interactionId: "e-1", action: "accept", content: {} }, ROOT);

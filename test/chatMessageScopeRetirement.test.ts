@@ -64,6 +64,25 @@ describe("chat message scope retirement — VS Code panel host", () => {
     }
   });
 
+  it("doClose announces the user's title captured before retirement", async () => {
+    const h = loadHostPanel();
+    try {
+      const chatId = await startChat(h);
+      h.panel.overviewActions.rename(chatId, "My Conversation");
+      await flushTwice();
+      h.panel.overviewActions.closeRequest(chatId);
+      await waitFor(() => (h.registry.get(chatId) === undefined ? true : undefined));
+      await flushTwice();
+      assert.equal(
+        h.panel.messages.get("stop:panel")?.text,
+        "Stopped My Conversation. No other conversation is open; showing the new-conversation launcher.",
+        "the stop sentence uses the user's title, not the fallback after retire",
+      );
+    } finally {
+      h.dispose();
+    }
+  });
+
   it("agent removal (teardownAgentChats) clears the removed chats' messages", async () => {
     const h = loadHostPanel(undefined, undefined, {
       removeAgent: async () => ({ ok: true, target: "user", apply: async () => ({}) }),

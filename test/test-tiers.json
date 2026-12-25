@@ -8,7 +8,7 @@
   ],
   "counts": {
     "P": 1857,
-    "E": 6117,
+    "E": 6247,
     "R": 0
   },
   "defaulted": [],
@@ -216,6 +216,7 @@
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > 07-01 retire releases pending capture ownership for that chat (WR-03/IN-04)": "E",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > 07-01 strict shared gate: an absent predicate or a detached view is NOT display — emissions flag unread (WR-02)": "E",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > 07-01 strict shared gate: state and interaction changes of a covered current chat flag unread (WR-02)": "E",
+      "agentOverviewCoordinator (06.3-05 §16.2 group 2) > a hidden panel flags unread for a displayed chat's new pending request (same rule as state changes)": "E",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > attaches to the chatService exactly once and routes chatRegistered through activation": "P",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > cross-conversation leakage: inputs are keyed per chat and never bleed (AO-07)": "P",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > dispose unsubscribes without detaching application ingestion": "P",
@@ -224,6 +225,7 @@
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > rapid A→B→A activation ends on A — last activation wins, generations increase": "P",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > routine refresh / duplicate events never create unread for the displayed conversation (§8.1)": "E",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > same-chat generation bump (AO-12 / 8ab8a65): re-focusing the closing chat still selects the neighbor": "E",
+      "agentOverviewCoordinator (06.3-05 §16.2 group 2) > settling a request while the panel is hidden does not newly mark either hidden chat": "E",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > snapshot publication fires on every §11.5 source and dedups equal content": "P",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > snapshot(): creation-order cards with ordinals, unread/draft flags, explicit selection, counts": "P",
       "agentOverviewCoordinator (06.3-05 §16.2 group 2) > stale continuation for an older generation produces zero effects (§7.3/§11.1)": "P",
@@ -270,6 +272,7 @@
       "agentOverviewCoordinator nextInput over pendingOwners (21-05, ATTN-05) > root-own request first, then descendants pre-order; a descendant-only pending owner opens the CHILD transcript": "E",
       "agentOverviewCoordinator nextInput over pendingOwners (21-05, ATTN-05) > round-robin continuity across owner shapes: a settled child drops out and the cycle continues after the last visited": "E",
       "agentOverviewCoordinator queued card projection (17-03 QUEUE-06) > card.queued comes from the aggregate's queuedProjection; onQueuedChange republishes": "E",
+      "agentOverviewCoordinator queued card projection (17-03 QUEUE-06) > card.scheduled counts scheduled rows only and republishes when it changes": "E",
       "agentOverviewCoordinator routing/capture races (06.3-07 §15.3 step 4) > activation A→B requests a capture of A tagged (A, gen); the matching reply commits, a late (A, gen-1) reply is inert (§11.3)": "P",
       "agentOverviewCoordinator routing/capture races (06.3-07 §15.3 step 4) > capture replies carrying action-shaped fields are rejected with zero effects (T-06.3-12)": "P",
       "agentOverviewCoordinator routing/capture races (06.3-07 §15.3 step 4) > historical-open background completion with a newer user selection in between: the newer selection survives (§12/AO-13)": "P",
@@ -416,7 +419,11 @@
       "agent removal (AGT-03, D-07..D-10) > removal of the focused chat still posts the success notice and agent_removed telemetry (WR-01)": "E",
       "agent removal (AGT-03, D-07..D-10) > removing the focused chat hands focus to a survivor; other agents keep streaming": "P",
       "agent removal (AGT-03, D-07..D-10) > zero live chats still confirms before the delete, with the plain message (D-08)": "E",
-      "edit (D-06) > edit opens the form pre-filled; a renamed save carries deleteOldKey (D-06)": "E"
+      "edit (D-06) > edit opens the form pre-filled; a renamed save carries deleteOldKey (D-06)": "E",
+      "panel agent-management removal wiring > a subagent view of a closed chat hands off to the survivor (flow and posted view agree)": "E",
+      "panel agent-management removal wiring > panelInitiatedClose.delete runs in finally when teardown throws": "E",
+      "panel agent-management removal wiring > refreshes welcome only when it is shown and leaves open forms and other views alone": "E",
+      "panel agent-management removal wiring > survivor is the nearest chat not being closed (next in order, else previous)": "E"
     },
     "test/agentRequestScope.test.ts": {
       "agent request session scope > elicitation: accepts the current owner session": "P",
@@ -732,7 +739,9 @@
       "attention reachability > notification failure alone retains each request while Chat remains recreatable": "E",
       "attention reachability > registering one card that fails construction cancels only that request; siblings stay pending": "E",
       "attention reachability > repeated evaluations cancel each hidden id at most once and retention logs at most once per episode": "E",
-      "attention reachability > sign-in attention with no pending request is never cancelled, only logged": "E"
+      "attention reachability > sign-in attention with no pending request is never cancelled, only logged": "E",
+      "panel attention Open revalidation (root vs subagent requests) > a subagent-only request opens the child, not the root": "E",
+      "panel attention Open revalidation (root vs subagent requests) > when the root and a subagent both ask, the root stays first": "E"
     },
     "test/audioSniff.test.ts": {
       "sniffAudioMime: the advertised format matrix > accepts AAC ADIF as audio/aac": "E",
@@ -916,6 +925,7 @@
       "background work and closing a chat > puts the count on the overview card only while there is work": "E",
       "background work and closing a chat > says what is still running": "E",
       "background work and closing a chat > still renews when something else changed while work finished": "E",
+      "background work projection > bounds long agent ids in row keys without changing short printable ones": "E",
       "background work projection > keeps a row for work the chat has not seen": "E",
       "background work projection > names every listed entry, known or not, in the agent's order": "E"
     },
@@ -1108,6 +1118,7 @@
       "39-03 model combobox (built renderer) > (15) a message-area click right of the picker band is inert": "E",
       "39-03 model combobox (built renderer) > (19) the status-bar Mode picker opens upward above its input and commits option-select": "E",
       "39-03 model combobox (built renderer) > (20) the composer picker width follows its displayed value": "E",
+      "39-03 model combobox (built renderer) > (21) keyboard navigation reveals the active row and a push keeps the list scroll": "E",
       "39-03 model combobox (built renderer) > (6) two-stage Escape: the list closes first, the panel only on the second press": "E",
       "39-03 model combobox (built renderer) > (7) a session-meta push keeps the query, the open list and the active selection": "E",
       "39-03 model combobox (built renderer) > (8) the status-bar picker survives a push with query, node identity and focus intact": "E",
@@ -1146,6 +1157,7 @@
       "the host-armed confirmation names the chat; Keep waiting disarms without effects": "E"
     },
     "test/browser/reviewPanel.spec.ts": {
+      "keeps an open comment form's focus, caret and selection when its file redraws": "E",
       "lists every changed file with its diffs, follows new edits and returns to the chat": "E"
     },
     "test/browser/scrollRestore.spec.ts": {
@@ -1535,6 +1547,8 @@
     },
     "test/browser/webapp/messageComforts.spec.ts": {
       "a chat stays unread until it is opened, and the sound follows the switch": "E",
+      "a comment draft follows the selected lines and another file": "E",
+      "a comment draft moves to a line of another file": "E",
       "comments on lines of the changes go into one message": "E",
       "completes files, quotes a selection and keeps prompts": "E"
     },
@@ -2316,6 +2330,7 @@
     "test/chatComforts.test.ts": {
       "a chat as Markdown > offers nothing without a message, and a name every file system takes": "P",
       "a chat as Markdown > starts a new list under a heading when a row between tools had no text": "E",
+      "a chat as Markdown > writes a plan's markdown source when present and the checklist otherwise": "E",
       "a chat as Markdown > writes both sides and one line per tool, without output, logs or reasoning": "P",
       "a message in an editor tab > keeps the text in the tab when the box cannot take it": "P",
       "a message in an editor tab > puts the saved text into the box without the editor's last line break": "P",
@@ -2331,6 +2346,7 @@
       "saved messages > removes what is saved when the setting is off, and saves nothing": "P"
     },
     "test/chatCommands.test.ts": {
+      "chatCommands answerElicitation > a blank optional number is omitted from the content the agent receives": "E",
       "chatCommands answerElicitation > a child-owned card answers for its own child only": "E",
       "chatCommands answerElicitation > a valid accept, a decline and a cancel settle": "E",
       "chatCommands answerElicitation > accept re-validates against the captured form and settles the rebuilt values": "E",
@@ -2492,6 +2508,8 @@
       "chat location state machine > after the grace period, revealPanel focuses the visible sidebar and opens no tab": "E",
       "chat location state machine > after the grace period, revealPanel opens the tab when the sidebar is not visible": "E",
       "chat location state machine > an editor default keeps the sidebar available until reveal opens the tab": "E",
+      "chat location state machine > an editor default opens the tab again when a remembered tab was not restored": "E",
+      "chat location state machine > closing the tab keeps the sidebar for this window only; the default decides in the next one": "E",
       "chat location state machine > during the grace period, revealPanel opens the tab": "E",
       "chat location state machine > the tab is retired before the key flips, so a racing sidebar resolve gets the chat": "P",
       "chat location: sidebar <-> editor tab > a default editor opens the tab when the Chat view resolves": "E",
@@ -2521,6 +2539,7 @@
       "chat message scope retirement — VS Code panel host > a natural close (closed lifecycle, not doClose) clears its messages when the registry drops it": "E",
       "chat message scope retirement — VS Code panel host > a teardown failure clears the stale chat messages and keeps the stop-close-failed warning": "E",
       "chat message scope retirement — VS Code panel host > agent removal (teardownAgentChats) clears the removed chats' messages": "E",
+      "chat message scope retirement — VS Code panel host > doClose announces the user's title captured before retirement": "E",
       "chat message scope retirement — VS Code panel host > doClose clears the chat's messages and keeps the stop outcome visible": "E",
       "chat message scope retirement — standalone server host > clears a chat's scope when it leaves the registry and keeps app messages, stop outcomes and teardown warnings": "E"
     },
@@ -2587,6 +2606,25 @@
     "test/chatRestoreCancel.test.ts": {
       "cancelled reconnect restore > keeps the retained session retryable, and the next retry establishes it": "E"
     },
+    "test/chatRestoreReconnect.test.ts": {
+      "reconnect/restore rollback fixes > H1: a crash during a replaying load keeps the old transcript and facts (request fails after the crash)": "E",
+      "reconnect/restore rollback fixes > H1: a crash during a replaying load keeps the old transcript and facts (request fails before the crash)": "E",
+      "reconnect/restore rollback fixes > H1: a crash during a replaying v2 load restores the child rows": "E",
+      "reconnect/restore rollback fixes > H1: a crash during a replaying v2 load restores the transcript and session facts": "E",
+      "reconnect/restore rollback fixes > H1: a crash during the first load discards the partial replay before the crash row": "E",
+      "reconnect/restore rollback fixes > H1: a superseding reconnect rolls the old attempt back before the new generation and never touches it after": "E",
+      "reconnect/restore rollback fixes > H1: the hosts re-present a rolled-back transcript once per interrupted restore": "E",
+      "reconnect/restore rollback fixes > H2: a chat that goes on as a new one after a cancelled load resumes later without the notice": "E",
+      "reconnect/restore rollback fixes > H2: a second failed reconnect still loads instead of resuming": "E",
+      "reconnect/restore rollback fixes > H2: a v1 reconnect with no transcript held resumes only when load is not offered and shows the unavailable notice": "E",
+      "reconnect/restore rollback fixes > H3: a failed restore after that current child state still rolls back": "E",
+      "reconnect/restore rollback fixes > H3: v2 child state between the root's replay_complete and the response commits the node as current": "E",
+      "reconnect/restore rollback fixes > H4: a auth-required failure rolls the establishment session facts back and notifies the view": "E",
+      "reconnect/restore rollback fixes > H4: a cancel failure rolls the establishment session facts back and notifies the view": "E",
+      "reconnect/restore rollback fixes > H4: a error failure rolls the establishment session facts back and notifies the view": "E",
+      "reconnect/restore rollback fixes > H4: a gone failure rolls the establishment session facts back and notifies the view": "E",
+      "reconnect/restore rollback fixes > H5: answering a request that outlived its turn never resolves the later turn's pending count": "E"
+    },
     "test/chatService.test.ts": {
       "chatService (06.2-21, A08/R02) > current agent definition reconnect (42-02) > a current tuple without consent refuses as consent-required and spawns nothing": "P",
       "chatService (06.2-21, A08/R02) > current agent definition reconnect (42-02) > a refused reconnect logs its reason once at error": "E",
@@ -2618,8 +2656,11 @@
       "chatService (06.2-21, A08/R02) > submission uncertainty (49-06) > a pre-request budget failure settles failed/pre-delivery and never emits the echo": "P",
       "chatService (06.2-21, A08/R02) > submission uncertainty (49-06) > a transport close after the prompt RPC settles uncertain with exactly one prompt request": "P",
       "chatService (06.2-21, A08/R02) > submission uncertainty (49-06) > an agent internal error after the prompt RPC keeps the user echo as the record": "E",
+      "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > a cancelled first send after session/new leaves the next prompt as the first prompt for history": "E",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > a queued first prompt records the session when it is sent, not when its turn ends": "E",
+      "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > a queued prompt after a cancelled first send creates the history entry when it is sent": "E",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > a rejected prompt is a failed outcome — the failure is a host-aggregate timeline row": "E",
+      "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > an opened session stays as today: prompts record activity only, never a new session": "E",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > close during pending setup tears the chat down; a retry may reserve the same triple again": "P",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > submit/close of an unknown chat are explicit unknown outcomes, never throws": "E",
       "chatService (06.2-21, A08/R02) > submitPrompt / closeConversation (A08, R07) > the first prompt records session/new once with the prompt text; later prompts record activity only": "E"
@@ -2709,6 +2750,7 @@
     "test/chatViewComforts.test.ts": {
       "chat view comforts > asks for the files again once the connection is there": "E",
       "chat view comforts > asks the host for a new chat from the context notice": "E",
+      "chat view comforts > clears the box-in-use note when a turn starts, even when the notice stays the same": "E",
       "chat view comforts > offers the files of the chat after an @ and puts the chosen one into the text": "E",
       "chat view comforts > says at the unread mark what came, and opens the changed files from it": "E",
       "chat view comforts > warns once about a full context window and runs the agent's command": "E"
@@ -2896,9 +2938,20 @@
       "child recovery renderer (56-10, SUB-12) — scoped inert banner > replaces the sentence in the same element on a kind change and clears and hides it for kind none": "E",
       "child recovery renderer (56-10, SUB-12) — scoped inert banner > starts a re-presentation from host facts: the banner is absent until a fresh frame restates it": "E"
     },
+    "test/childRowJoins.test.ts": {
+      "child row joins: historical nodes > a retained child is listed under the new child that took its parent's session id": "E",
+      "child row joins: historical nodes > a retained child's chain falls back to a live parent with a new child id": "E",
+      "child row joins: historical nodes > a retained child's chain resolves to its parent live again under the same session id": "E",
+      "child row joins: historical nodes > joins every historical node without a live record even after a new live child arrives": "E",
+      "child row joins: historical nodes > shows a child announced again during a restore once, as the live record": "E"
+    },
     "test/childRows.test.ts": {
       "child rows: descendant rollup > counts each child once across partitions": "E",
       "child rows: descendant rollup > is absent when nothing needs attention": "E",
+      "child rows: hidden parents hide nested groups and children > a selected child at depth 3 keeps itself, its ancestors and the groups on its path visible": "E",
+      "child rows: hidden parents hide nested groups and children > all expanded: every group and child is visible": "E",
+      "child rows: hidden parents hide nested groups and children > nothing expanded: parents hidden by their collapsed idle groups hide their nested groups and children": "E",
+      "child rows: hidden parents hide nested groups and children > only the first expanded: its child shows, everything below remains hidden": "E",
       "child rows: idle groups and historical rows > carries historical rows and never a cancel grant": "E",
       "child rows: idle groups and historical rows > computes the group parent key from the parent branch identity": "E",
       "child rows: idle groups and historical rows > drops group rows from the real selection set": "E",
@@ -2940,6 +2993,7 @@
       "child strip breadcrumb current crumb (browser-supplied fact, 56-18) > renders no aria-current on any crumb when the fact is absent (native byte-identity)": "E"
     },
     "test/childToolReceipt.test.ts": {
+      "child tool receipt cwd decoration (BH-9) > decorates a whole-row tool patch with its receipt cwd": "E",
       "child tool receipt cwd decoration (BH-9) > decorates an append tool op from the receipt context without touching patches": "E",
       "child tool receipt cwd decoration (BH-9) > decorates snapshot tool items from their own receipt, then effective dir, then root": "E",
       "child tool receipt cwd decoration (BH-9) > ignores unusable cwds and leaves the field absent when nothing valid is in scope": "E"
@@ -3007,7 +3061,8 @@
       "client chat model > recovery and restart report only the transition that arms a confirmation": "P",
       "client chat model > switching chats resets the chat's facts but keeps recovery facts of the chat they name": "P",
       "client chat model > transcript frames belong to the displayed child or to the root, never both": "P",
-      "client chat model > turn frames carry the cancel identity and report readiness and new turns": "P"
+      "client chat model > turn frames carry the cancel identity and report readiness and new turns": "P",
+      "client chat model > waiting is part of a turn: only leaving idle starts a new one": "E"
     },
     "test/clientConnection.test.ts": {
       "shared client connection without a DOM > binds its project, becomes live on the first base and forwards frames": "P",
@@ -3016,6 +3071,7 @@
       "shared client connection without a DOM > ends in the signed-out state when the session is gone": "P",
       "shared client connection without a DOM > leaves for good: the server's close ends the release and nothing reconnects": "E",
       "shared client connection without a DOM > reconnects, resumes the mounted chat and never repeats a lost send": "P",
+      "shared client connection without a DOM > releases a pending navigation request before a new socket handles a frame": "E",
       "shared client connection without a DOM > stops retrying after another tab took over": "P"
     },
     "test/clientFile.test.ts": {
@@ -3052,7 +3108,8 @@
     "test/clientTranscript.test.ts": {
       "client transcript > a repeated append replaces the row instead of doubling it": "P",
       "client transcript > appends, patches and removes by id and keeps the arrival order": "P",
-      "client transcript > ignores ops for unknown rows and rows without an id": "P"
+      "client transcript > ignores ops for unknown rows and rows without an id": "P",
+      "client transcript > replaces a whole row on a typed patch and merges a partial patch": "E"
     },
     "test/cloneAuthority.test.ts": {
       "clone authority: tab/clone is connection-level > accepts a ticket on an unbound connection with an explicit null project": "P",
@@ -3221,6 +3278,7 @@
       "51-06 shared acceptance boundary (COMP-01) > a second activation while pending sends nothing": "E",
       "51-06 shared acceptance boundary (COMP-01) > accepted clears the captured text and chips once and restores editability": "P",
       "51-06 shared acceptance boundary (COMP-01) > refused keeps the text and restores editability": "E",
+      "51-06 shared acceptance boundary (COMP-01) > treats whitespace-only text as empty until an attachment is present, and never trims other text": "E",
       "51-06 shared acceptance boundary (COMP-01) > unconfirmed keeps the text and lets a newer draft win": "E",
       "51-06 shared queue surfaces (QUEUE-02/04) > a cancelable sent row offers Cancel and emits chat/queue-remove for its id": "E",
       "51-06 shared queue surfaces (QUEUE-02/04) > a delivering row shows Sending now and offers no remove": "E",
@@ -3286,6 +3344,8 @@
     },
     "test/composer.sendLater.test.ts": {
       "composer: send later > edits the text; the time stays, and a push does not take the typed text away": "E",
+      "composer: send later > offers a date only for a row after tomorrow, and keeps its day when only the time changes": "E",
+      "composer: send later > offers no date choice for a new message or a row due today or tomorrow": "E",
       "composer: send later > opens the editor on the whole text of a long message": "E",
       "composer: send later > sends the message with an absolute time": "E",
       "composer: send later > shows a scheduled row apart from the queue, with its actions": "E"
@@ -3328,6 +3388,8 @@
       "U02: send semantics through the mounted composer > Send click clears the input only on an accepted send (draft survives a blocked one)": "E",
       "U02: send semantics through the mounted composer > an IME-composing Enter neither sends nor prevents default; a plain Enter still sends": "E",
       "U02: send semantics through the mounted composer > an active turn keeps the input editable; Enter sends (host queues); the button becomes Stop": "E",
+      "U02: send semantics through the mounted composer > sends text with other characters unchanged, not trimmed": "E",
+      "U02: send semantics through the mounted composer > whitespace-only text counts as empty without attachments and is sent unchanged with one": "E",
       "round 3: composer reason link (item 6) > needs-answer is a button that scrolls the open card into view and focuses its first control": "E",
       "round 3: composer reason link (item 6) > other reasons keep the plain text line": "E"
     },
@@ -3411,6 +3473,15 @@
       "settings command authority (SET-01/02/04) > refuses unauthorized, unbound and foreign-project settings writes": "P",
       "settings command authority (SET-01/02/04) > refuses unknown envelope keys with the has-unknown-key diagnostic": "E",
       "settings command authority (SET-01/02/04) > refuses unknown settings keys and non-enum approval values": "E"
+    },
+    "test/configurationFeature.test.ts": {
+      "configuration feature: Use current > refreshes the raw JSON textarea on the conflict card path": "E",
+      "configuration feature: Use current > refreshes the raw JSON textarea on the notice path": "E",
+      "configuration feature: Use current > refuses a lossy current value without adopting revisions or saying it used it": "E",
+      "configuration feature: disconnected pending work > ends a pending editor load and shows the list again": "E",
+      "configuration feature: disconnected pending work > ends a pending save, keeps the form visible and the typed values": "E",
+      "configuration feature: disconnected pending work > ends a pending use-current refresh without discarding the draft": "E",
+      "configuration feature: disconnected pending work > ends removal preparation and pending removal confirmation without leaving the plan open": "E"
     },
     "test/confirmationState.test.ts": {
       "confirmationState (8C) > arms a removal plan and only confirms the exact planned agent": "P",
@@ -3608,7 +3679,9 @@
     "test/diagnosticsDetails.test.ts": {
       "Details opens the diagnostics drawer at the entry (3B) > a ref the ring no longer holds says so; no ref asks for nothing": "E",
       "Details opens the diagnostics drawer at the entry (3B) > an already-open drawer re-reads the ring first, and a later frame moves the mark": "E",
-      "Details opens the diagnostics drawer at the entry (3B) > marks and scrolls to the entry named by the ref once the drawer has it": "E"
+      "Details opens the diagnostics drawer at the entry (3B) > marks and scrolls to the entry named by the ref once the drawer has it": "E",
+      "diagnostics drawer reads again when the connection is ready > re-reads diagnostics and traffic only while the drawer is open — never the report": "E",
+      "diagnostics drawer reads again when the connection is ready > sends nothing until the host accepts commands": "E"
     },
     "test/diagnosticsFilter.test.ts": {
       "diagnostics presentation predicate > derives filter category, chip label and tone from kind and outcome": "P",
@@ -4129,9 +4202,12 @@
       "files view content (53-03) > clears the previous selection on an unspecified-path read refusal (IN-06)": "E",
       "files view content (53-03) > does not issue a second read when the open file is selected again": "E",
       "files view content (53-03) > drops a stale files/content for a superseded selection (53-WR-03)": "P",
+      "files view content (53-03) > keeps the asked line when the same file is read twice (narrow open + refresh)": "E",
+      "files view content (53-03) > keeps the line mark on a plain refresh of an open marked file": "E",
       "files view content (53-03) > keeps valid root rows and renders a refused nested folder under its row (53-WR-01)": "E",
       "files view content (53-03) > labels a loading file by its trailing segment when the name contains a backslash (1E basename)": "E",
       "files view content (53-03) > opens a file with no marker and the past-end announcement when the stored line is gone": "E",
+      "files view content (53-03) > removes the line mark when the file is chosen again without a line or another file is opened": "E",
       "files view content (53-03) > renders a tabular gutter and one marker for a stored line, then scrolls it into view": "E",
       "files view content (53-03) > renders file text as inert nodes, never markup": "E",
       "files view content (53-03) > renders the whole-tree state only for a refused root listing": "E",
@@ -4492,6 +4568,7 @@
       "history command refusals are catalog failures (4G) > the confirmation asks with the Forget/Cancel buttons; a dismissal is cancelled without a message": "P"
     },
     "test/historyDiscoveryCoordinator.test.ts": {
+      "history discovery coordinator: catalog removal > closes the removed agent's listing and clears its slot and in-flight marking; re-adding starts clean": "E",
       "history discovery coordinator: ensureListing > leaves an in-flight listing alone (single branch, no second expand)": "E",
       "history discovery coordinator: ensureListing > never re-runs an errored listing — Retry stays the explicit path": "E",
       "history discovery coordinator: ensureListing > replaces a slot that no longer owns the current target (stale agent definition)": "E",
@@ -4608,6 +4685,10 @@
       "S-3 shared intent verdict helpers > nonEmptyString > returns a non-empty string": "P"
     },
     "test/interactionForms.test.ts": {
+      "J1/J2: the values validated are the values sent, and blanks stay blank > omits a blank number from the two-step review and sends values from the same form state": "E",
+      "J1/J2: the values validated are the values sent, and blanks stay blank > refuses a cleared required number locally instead of sending an empty value": "E",
+      "J1/J2: the values validated are the values sent, and blanks stay blank > still sends an untouched default": "E",
+      "J1/J2: the values validated are the values sent, and blanks stay blank > stores an emptied number as an empty string and keeps it empty when the card is drawn from partial form values": "E",
       "PAR-047: settled-card provenance through the shared renderer > renders no source line for a prototype-key source value": "E",
       "U03: interactionForms native accessible semantics (06.2-25) > B15: property names with '.', space, quotes or '#' still show errors and aria-invalid without throwing": "E",
       "U03: interactionForms native accessible semantics (06.2-25) > disposes its cards when the view leaves the chat": "E",
@@ -4702,7 +4783,8 @@
       "launcher feature (compiled module via shared fakeDom) > sends no startId when the launcher start carries no first message": "E",
       "launcher feature (compiled module via shared fakeDom) > sends the first message only to the chat its own start created": "E",
       "launcher feature (compiled module via shared fakeDom) > sends the first message through chat/send when the new conversation is presented, and keeps it on failure": "E",
-      "launcher feature (compiled module via shared fakeDom) > starts from Enter on a focused card and from the Start button": "E"
+      "launcher feature (compiled module via shared fakeDom) > starts from Enter on a focused card and from the Start button": "E",
+      "launcher feature (compiled module via shared fakeDom) > treats a whitespace-only first message as none and sends other text unchanged": "E"
     },
     "test/layoutShell.test.ts": {
       "U05 short-pane explicit allocation (06.2-26) > fitting never rewrites the preferred composer height (renderer trace)": "E",
@@ -4753,6 +4835,13 @@
       "lineDiff (UI refresh stage 3c) > stays at the cap boundary": "E",
       "lineDiff (UI refresh stage 3c) > the trailing-newline edge adds nothing and a real blank line does": "E",
       "lineDiff (UI refresh stage 3c) > two distant changes give two hunks": "E"
+    },
+    "test/literalText.test.ts": {
+      "literal text > exports control patterns with global and unicode flags": "E",
+      "literal text > keeps emoji sequences readable": "E",
+      "literal text > keeps terminal cleaning free of the control characters": "E",
+      "literal text > replaces lone surrogates with U+FFFD": "E",
+      "literal text > writes out the default-ignorable characters, also above U+FFFF": "E"
     },
     "test/localServer.test.ts": {
       "local server record > does not trust, or give the key to, a program on the port of a dead server": "E",
@@ -5098,6 +5187,8 @@
       "modelPicker — pointer activation guard > ignores a right-button pointerdown": "E",
       "modelPicker — pointer activation guard > lets a touch tap commit exactly once through the click fallback": "E",
       "modelPicker — pointer activation guard > prevents the mousedown default on rows and on the Clear action": "E",
+      "modelPicker — scrolling the active row and keeping list scroll > keeps the list's scroll position across a host push and a favorite redraw": "E",
+      "modelPicker — scrolling the active row and keeping list scroll > scrolls the active row into view with block: nearest after Arrow and Home/End": "E",
       "modelPicker — sync, focus loss and accessible name > (a) a focused, closed input follows a pushed currentValue (WR-01)": "E",
       "modelPicker — sync, focus loss and accessible name > (b) focusout to an element outside the component closes the list (WR-03)": "E",
       "modelPicker — sync, focus loss and accessible name > (c) focusout that stays inside the component (the star) keeps the list open (WR-03)": "E",
@@ -5449,7 +5540,9 @@
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/restart-request > an agent definition gone from the effective catalog arms nothing and shows one error": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > recovery/restart-request > with the agent definition in the catalog and consented it arms and posts the confirmation": "E",
       "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > restart through the overview card and the confirm > a confirm after the consent was withdrawn spawns nothing (the guarded service reconnect)": "E",
-      "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > restart through the overview card and the confirm > overview Restart with the agent definition gone from the catalog arms nothing and shows one error": "E"
+      "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > restart through the overview card and the confirm > a failed restart port posts recovery.restart-failed with the reason and suppresses the stale warning": "E",
+      "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > restart through the overview card and the confirm > overview Restart with the agent definition gone from the catalog arms nothing and shows one error": "E",
+      "panel chat commands unified on server behaviour, group B (N-1, user decision 2026-12-11) > restart through the overview card and the confirm > overview restart failure posts the reason notice and the next overview arming clears the refusal": "E"
     },
     "test/panelChatCommandsUnified.test.ts": {
       "panel chat commands unified on server behaviour (N-1, user decision 2026-12-11) > chat/elicitation-answer > a child form answered from the child view settles through the displayed child's owner": "E",
@@ -5620,6 +5713,7 @@
     "test/panelReconnect.test.ts": {
       "VS Code chat/reconnect restores the same chat > a changed agent definition shows consent and, once granted, reconnects the same chat and session": "E",
       "VS Code chat/reconnect restores the same chat > a consent-required session reopen keeps the cwd and session through the consent fallback": "E",
+      "VS Code chat/reconnect restores the same chat > a crash during a replaying restore re-presents the rolled-back transcript before the crash row": "E",
       "VS Code chat/reconnect restores the same chat > keeps the chat in the registry when the reconnect's initialize fails, then restores the same session": "E",
       "VS Code chat/reconnect restores the same chat > keeps the non-default cwd and session without starting a new chat or opening the folder picker": "E",
       "VS Code chat/reconnect restores the same chat > posts one recovery.reconnect-failed notice when the reconnect is refused": "E"
@@ -5760,6 +5854,7 @@
     "test/permissionRules.test.ts": {
       "always-allow rules > binds a rule to the agent definition, the project and its directory": "P",
       "always-allow rules > has no rules and says so when the list cannot be read, and leaves it alone": "P",
+      "always-allow rules > keeps a rule's identity independent of how its text is written out": "E",
       "always-allow rules > keeps the frame as sent, and none for an id used twice": "P",
       "always-allow rules > reads in this project > asks when a file is outside, missing or not certain": "P",
       "always-allow rules > reads in this project > asks when the raw input names a place outside, in any field": "P",
@@ -5949,6 +6044,7 @@
       "project membership and projections > tracks membership, ordinal, title, requests and child revisions without a subscriber": "E"
     },
     "test/projectFeed.test.ts": {
+      "project feed cards > keeps the scheduled count out of the cross-project feed": "E",
       "project feed cards > lists only subagents that run or wait, and counts only listed ancestors": "E",
       "project feed cards > orders projects by name without regard to case, then by directory": "E",
       "project feed in a client > forgets the groups when an older server took over": "E",
@@ -5997,6 +6093,7 @@
       "project switch of the web app > asks before unsaved edits are lost": "E",
       "project switch of the web app > ignores a second switch while one runs, and after it": "E",
       "project switch of the web app > opens the project, sends the reading position, frees its place and starts again, in this order": "E",
+      "project switch of the web app > removes the stored target and remembers the old project when restart fails": "E",
       "project switch of the web app > stays where it is when nothing can be stored, and can try again": "E",
       "project switch of the web app > stays where it is when the project is gone, and can try again": "E",
       "project switch of the web app > stays where it is when the request fails, and can try again": "E",
@@ -6275,6 +6372,7 @@
     "test/receiptsFeature.test.ts": {
       "receipts feature: resume push settles the pending composer send > a receipt for another action or chat changes nothing": "E",
       "receipts feature: resume push settles the pending composer send > accepted clears the composer only when the text is unchanged": "E",
+      "receipts feature: resume push settles the pending composer send > an offline restore activation releases the row instead of leaving it busy": "E",
       "receipts feature: resume push settles the pending composer send > failed is refused, keeps the draft and lists the rejected row once": "E",
       "receipts feature: resume push settles the pending composer send > live accepted also clears only an unchanged draft and stays silent when not unconfirmed": "E",
       "receipts feature: resume push settles the pending composer send > sent clears only an unchanged composer and acknowledges the record": "E",
@@ -6357,6 +6455,7 @@
     },
     "test/reducerV2Content.test.ts": {
       "v2 plans (V5) > keeps multiple plans keyed by planId and replaces only the named one": "P",
+      "v2 plans (V5) > keeps the markdown source beside markdownHtml and clears both when the plan becomes a list": "E",
       "v2 plans (V5) > keeps unknown statuses/priorities as raw text and labels cancelled": "E",
       "v2 plans (V5) > removes one plan row with the existing remove op": "E",
       "v2 plans (V5) > renders a markdown plan through the same sanitizer as agent text": "P",
@@ -6367,18 +6466,31 @@
       "v2 timeline messages (V5) > creates a row on an empty-content primer and appends later chunks to it": "E",
       "v2 timeline messages (V5) > ends each thought run when a new v2 row starts": "E",
       "v2 timeline messages (V5) > keys chunks by role and keeps each entity at its first-seen position": "P",
+      "v2 timeline messages (V5) > names a block type it does not know, from chunks and from whole messages": "E",
       "v2 timeline messages (V5) > renders non-text whole-message blocks as visible labels, never drops them": "E",
       "v2 timeline messages (V5) > replaces an entity in place without moving it past later rows": "E",
       "v2 timeline messages (V5) > replaces content after chunks, clears the row, and leaves it on keep": "P",
       "v2 tool content chunks (V5) > appends a diff content chunk to the tool's blocks": "E",
       "v2 tool content chunks (V5) > appends chunk items and lets a later upsert replace the whole content": "P",
-      "v2 tool content chunks (V5) > creates an unseen tool call from its first content chunk": "E"
+      "v2 tool content chunks (V5) > creates an unseen tool call from its first content chunk": "E",
+      "v2 whole-message rows with images and placeholders (K5) > a client transcript fed by the emitted envelopes equals snapshot() with consecutive revisions": "E",
+      "v2 whole-message rows with images and placeholders (K5) > a message followed by a tool row updates in place and leaves the tool row alone": "E",
+      "v2 whole-message rows with images and placeholders (K5) > a rejected image becomes a placeholder row, costs no budget, and repeats as a no-op": "E",
+      "v2 whole-message rows with images and placeholders (K5) > a removed image is removed with a remove op and refunds its bytes": "E",
+      "v2 whole-message rows with images and placeholders (K5) > an image already shown at the budget cap is not double-counted or rejected": "E",
+      "v2 whole-message rows with images and placeholders (K5) > an image chunk first then the whole message reuses the image row and adds text after it": "E",
+      "v2 whole-message rows with images and placeholders (K5) > changed text around an unchanged image patches only the text row and keeps ids": "E",
+      "v2 whole-message rows with images and placeholders (K5) > keeps message anchors (row/first/last) and the open thought run right": "E",
+      "v2 whole-message rows with images and placeholders (K5) > the same whole message after chunks is a no-op (reuses rows, no patch)": "E",
+      "v2 whole-message rows with images and placeholders (K5) > whole [text, image, text] matches its chunked rows: text row then image row": "E"
     },
     "test/refusalMessages.test.ts": {
       "refusal messages (4F) > attachment refusals > uri-only marks the composer; named handles mark their chip": "P",
       "refusal messages (4F) > captured bodies > a copied outcome raises nothing": "P",
       "refusal messages (4F) > captured bodies > a diff refusal is one chat entry with the fixed sentence": "P",
       "refusal messages (4F) > captured bodies > a raw refusal and a failed copy outcome share the fixed Copy failed sentence": "P",
+      "refusal messages (4F) > captured bodies > bounds an attachment id and an option field id in their keys": "E",
+      "refusal messages (4F) > captured bodies > bounds long or non-printable tool ids so the message stays dismissible": "E",
       "refusal messages (4F) > captured bodies > keys every diff side of one call separately": "P",
       "refusal messages (4F) > files drawer > builds one project-scoped entry per request and path, carrying the drawer sentence": "P",
       "refusal messages (4F) > files drawer > keeps a nested folder and a stored-location refusal distinct": "P",
@@ -6537,6 +6649,7 @@
     },
     "test/rootsProjection.test.ts": {
       "rootsProjection (47-04) > attention inputs mirror the card projection and count unsettled requests": "E",
+      "rootsProjection (47-04) > carries the scheduled message count only when there are some": "E",
       "rootsProjection (47-04) > carries the truthful activity time only when one exists (E2)": "P",
       "rootsProjection (47-04) > carries unsettled request kinds only, dropping settled ones": "E",
       "rootsProjection (47-04) > counts: needs-input includes sign-in-required; working/errors/closing are truthful": "P",
@@ -6558,7 +6671,8 @@
       "rootsPresentation (47-04, NAV-02) > never projects a discovery operation: only facts membership becomes a card": "E",
       "rootsPresentation (47-04, NAV-02) > projects no creating-session state before the state fact arrives or when it is false": "E",
       "rootsPresentation (47-04, NAV-02) > projects the shared creatingSession fact as Creating session / Preparing the first message": "E",
-      "rootsPresentation (47-04, NAV-02) > prunes a root's read state with the other per-connection transients": "E"
+      "rootsPresentation (47-04, NAV-02) > prunes a root's read state with the other per-connection transients": "E",
+      "rootsPresentation (47-04, NAV-02) > puts the scheduled count on a card only when there are some": "E"
     },
     "test/round2Composer.test.ts": {
       "round 2 composer polish (R2-4) > refreshed guidance names the starting agent, then turns ready; native keeps the shipped copy": "E",
@@ -6628,7 +6742,10 @@
       "search feature (compiled module via shared fakeDom) > typing renders the empty-result block and the cleared status": "E"
     },
     "test/sendLater.test.ts": {
+      "send later: times > keeps local calendar fields across daylight saving": "E",
+      "send later: times > offers a date only after tomorrow, and keeps the calendar day": "E",
       "send later: times > reads one line of text": "P",
+      "send later: times > refuses an invalid date, a bad time and a past moment": "E",
       "send later: times > refuses what is no time, and a time that has passed": "P",
       "send later: times > says when, and why a message was not sent": "P",
       "send later: times > turns an amount or a time of today or tomorrow into an instant": "P"
@@ -6851,7 +6968,7 @@
       "phase 56 child navigation (real server, real agent) > toggles host-owned branch and idle-group disclosure and survives a republish": "E"
     },
     "test/serverChildRecovery.test.ts": {
-      "phase 56 child recovery (real server, real agent) > demotes a displayed child that left the tree in place with the unreachable banner": "E",
+      "phase 56 child recovery (real server, real agent) > demotes a displayed child that was not replayed in place with the unavailable banner": "E",
       "phase 56 child recovery (real server, real agent) > keeps an un-replayed retained child historical with content and unavailable without it after a successful load": "E",
       "phase 56 child recovery (real server, real agent) > never merges, clears or revives a request-only context when a coincident child id is re-announced under another parent": "E",
       "phase 56 child recovery (real server, real agent) > rolls a failed load back, keeps the request-only context and answers it exactly once": "E",
@@ -8510,6 +8627,7 @@
       "child reasoning elapsed clock normal boundaries > freezes after plan at 75000ms, including later runs and remounts": "E"
     },
     "test/subagents/recovery.test.ts": {
+      "historical children after a reconnect (item 7) > a new live subagent keeps the swept historical children visible and unique": "E",
       "per-child staging/rollback + request-only e2e (23-03, RCVY-05) > RCVY-05 (request-only reconcile): a later successful restore reconciles ONLY by generation + retained-chain equality — never childId coincidence": "E",
       "per-child staging/rollback + request-only e2e (23-03, RCVY-05) > RCVY-05 (request-only): a live request for a child announced during a FAILED restore is retained, unconfirmed, grantless — and settles exactly once at retirement": "E",
       "per-child staging/rollback + request-only e2e (23-03, RCVY-05) > RCVY-05: interleaved live child content mid-restore is retained exactly once after rollback": "E",
@@ -8964,6 +9082,7 @@
       "tool call records (item 16) > ignores malformed frames without throwing": "E",
       "tool call records (item 16) > keeps child scopes separate and a root presentation drops the chat's child scopes": "E",
       "tool call records (item 16) > keeps each child tool item's receipt cwd across dir changes, appends and patches": "E",
+      "tool call records (item 16) > replaces a tool row on a typed patch while keeping its receipt cwd": "E",
       "tool call records (item 16) > resolves pending and settled permission-card locations from full-state frames": "E",
       "tool call records (item 16) > stores a snapshot's tool items, patches them with ops and resolves locations": "E",
       "tool call records (item 16) > switching the presented root chat drops the previous chat's scopes, child cwds and permissions": "E"
@@ -9095,6 +9214,7 @@
     "test/toolRowPresentation.test.ts": {
       "tool row refreshed presentation (UI refresh stage 3b) > a failed row keeps its visible pill": "E",
       "tool row refreshed presentation (UI refresh stage 3b) > a kind change swaps the icon in place and keeps the row and toggle nodes": "E",
+      "tool row refreshed presentation (UI refresh stage 3b) > a whole-row tool patch replaces the hidden and last tool copies": "E",
       "tool row refreshed presentation (UI refresh stage 3b) > the chevron swaps in place on toggle and the toggle node is never re-created": "E",
       "tool row refreshed presentation (UI refresh stage 3b) > the hidden-failure notice is gated and keeps the glyph for forced colors": "E"
     },
@@ -9248,7 +9368,10 @@
       "terminal client guards > completion lists only directories that a listing has shown": "P",
       "terminal client guards > only one client has the start lock, and one left behind does not block": "P",
       "terminal client guards > tells a too large clipboard image, a silent program and no image apart": "P",
-      "terminal client guards > the saved sessions stop loading when the list has arrived empty": "P"
+      "terminal client guards > the saved sessions stop loading when the list has arrived empty": "P",
+      "the chat menu's turn actions > offers Restart the agent only for a live phase, and Stop this turn also while waiting": "E",
+      "the question before quitting > keeps the several-projects sentence and adds the scheduled part": "E",
+      "the question before quitting > names running chats and scheduled messages, and keeps the keep-server hint": "E"
     },
     "test/tuiListView.test.ts": {
       "the list of the terminal client > filters a tree by the words of a row and of the rows above it": "E",
@@ -9294,11 +9417,17 @@
       "terminal client: what can be quoted > splits an answer into paragraphs and keeps a code block whole": "E"
     },
     "test/tuiOfflineCommands.test.ts": {
+      "terminal client: offline commands and pending picks > a failed-work action chosen offline sends nothing and the row stays usable": "E",
       "terminal client: offline commands and pending picks > clears a pending pick when the connection stops being live": "E",
       "terminal client: offline commands and pending picks > keeps the composer text when its chat ended while the tab was away": "E",
+      "terminal client: offline commands and pending picks > keeps the discard confirmation usable after an offline discard": "E",
+      "terminal client: offline commands and pending picks > opens the first chat of a project that shows none yet": "E",
+      "terminal client: offline commands and pending picks > releases a navigation request made just before the connection loss": "E",
+      "terminal client: offline commands and pending picks > reopenChat waits offline without showing a notice or losing the chat": "E",
       "terminal client: offline commands and pending picks > says nothing changed for a chosen offline command, keeps background edits silent, and keeps the send refusal": "E",
       "terminal client: offline commands and pending picks > sends once the connection is live again and does not tell": "E",
-      "terminal client: offline commands and pending picks > tells for an offline project command too": "E"
+      "terminal client: offline commands and pending picks > tells for an offline project command too": "E",
+      "terminal client: offline commands and pending picks > tells for openChat and openChild chosen offline and records no navigation request": "E"
     },
     "test/tuiOptions.test.ts": {
       "terminal client options > connects to a named server and leaves its paths alone": "P",
@@ -9335,6 +9464,14 @@
       "terminal client: several projects > offers a new chat in the other project from its header": "E",
       "terminal client: several projects > says that a chat elsewhere waits, and goes there from the menu": "E",
       "terminal client: several projects > works in a narrow terminal": "E"
+    },
+    "test/tuiPrompts.test.ts": {
+      "terminal prompts: elicitation forms > stores an emptied number as an empty string, keeps it out of the review, and shows it blank after a rebuild": "E"
+    },
+    "test/tuiQuit.test.ts": {
+      "terminal client: quitting with an own server > keeps the draft in the kept texts after quitting with \"keep the server\"": "E",
+      "terminal client: quitting with an own server > keeps the draft in the kept texts after quitting with \"usual\"": "E",
+      "terminal client: quitting with an own server > warns about scheduled messages before quitting": "E"
     },
     "test/tuiSanitize.test.ts": {
       "terminal text cleaning > cleans C1 forms": "P",
@@ -9598,7 +9735,8 @@
       "watchdog > pure clock transitions > meaningful progress just before expiry resets the eligible budget": "E",
       "watchdog > pure clock transitions > the descendant wait survives settle but dies with retire and dispose": "E",
       "watchdog > pure clock transitions > threshold changes recompute against eligible elapsed; disable clears immediately": "E",
-      "watchdog > pure clock transitions > two owners are fully independent (separate instances, separate clocks)": "E"
+      "watchdog > pure clock transitions > two owners are fully independent (separate instances, separate clocks)": "E",
+      "watchdog: v2 whole-message upserts > agent message and thought upserts count when new or changed; repeats and user messages do not": "E"
     },
     "test/watchdog.progressContract.e2e.test.ts": {
       "watchdog contract gaps (32 gap audit) > C-2: a changed announcement description resets the budget": "E",
@@ -9704,11 +9842,15 @@
       "webapp tab lifecycle restore detail loads (B4) > keeps the restored project and chat when the configuration refresh rejects": "E"
     },
     "test/webappTransientReset.test.ts": {
+      "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a card opens the first chat of a project that shows none yet": "E",
+      "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a closed diagnostics drawer sends nothing when the connection is live again": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a refused activation releases the pending request so a host-chosen show-chat is accepted": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a settings change while reconnecting is refused and reverted, and the same key saves once live": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a socket drop during a settings save clears the pending status and in-flight key so saving works again": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > a socket drop during launcher Start reopens the pre-start launcher without replaying the start": "E",
+      "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > an offline conversation activation sends nothing and records no request": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > an offline welcome/click releases its start locally and the re-presented old chat gets no first message": "P",
+      "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > an open diagnostics drawer re-reads diagnostics and traffic once the connection is live again": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > an open prompt search says the connection is gone and asks again once it is live": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > connection loss releases the pending request so the reconnected host-chosen show-chat is accepted": "E",
       "webapp connection-loss transient resets (compiled createApp via shared fakeDom) > ending a chat drops its page-side tool records and changed-file marks": "E"

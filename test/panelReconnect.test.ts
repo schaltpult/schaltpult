@@ -294,4 +294,52 @@ describe("VS Code chat/reconnect restores the same chat", () => {
       await dispose(h);
     }
   });
+  it("a crash during a replaying restore re-presents the rolled-back transcript before the crash row", async () => {
+    let rejectLoad!: (error: Error) => void;
+    let loadStarted = false;
+    const h = loadHostPanel((getMock) => ({
+      initialize: LOAD_CAPS,
+      loadSession: () => {
+        loadStarted = true;
+        const mock = getMock();
+        mock.emitSessionUpdate("s1", { sessionUpdate: "session_info_update", title: "Replay title" } as never);
+        mock.emitSessionUpdate("s1", {
+          sessionUpdate: "agent_message_chunk",
+          messageId: "p1",
+          content: { type: "text", text: "replayed" },
+        } as never);
+        return new Promise((_resolve, reject) => { rejectLoad = reject; });
+      },
+    }));
+    try {
+      const chatId = await startChat(h);
+      await h.receive({ command: "chat/send", chatId, text: "hello" });
+      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await flushTwice();
+      const before = h.posts.length;
+      const reconnecting = h.registry.get(chatId)!.chat.reconnect();
+      await waitFor(() => loadStarted);
+      await flushTwice();
+      h.toolsFor(chatId).crash({ code: 1, signal: null, stderr: "boom" });
+      await flushTwice();
+      rejectLoad(new Error("closed"));
+      await reconnecting.catch(() => undefined);
+      await flushTwice();
+
+      const posts = h.posts.slice(before);
+      const snapshotIndex = posts.findIndex((post) => post.t === "snapshot");
+      const crashIndex = posts.findIndex((post) => post.t === "op" && JSON.stringify(post).includes('"type":"crash"'));
+      assert.ok(snapshotIndex >= 0, "one fresh base is installed");
+      assert.ok(crashIndex > snapshotIndex, "the crash row follows the restored base");
+      const snapshot = posts[snapshotIndex] as { items: Array<{ text?: string }> };
+      assert.ok(snapshot.items.some((item) => item.text === "turn 1"), "the pre-replay transcript is back");
+      assert.equal(snapshot.items.some((item) => item.text === "replayed"), false, "the staged replay is gone");
+      const chat = h.registry.get(chatId)!.chat;
+      assert.equal(chat.sessionTitle(), undefined, "the replayed title was rolled back");
+      assert.equal(chat.state().binding.state, "failed-open");
+    } finally {
+      await dispose(h);
+    }
+  });
+
 });

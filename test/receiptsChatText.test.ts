@@ -28,7 +28,7 @@ function setup(composerText: (chatId: string) => string | undefined, currentChat
     setSelectionTitle: () => {},
     postToHost: () => {},
     deliverLocal: message => { local.push(message); },
-    requestRootActivation: () => {},
+    requestRootActivation: () => true,
     disposeChatView: () => {},
     forgetRevision: () => {},
     bridge: createEmitter<[unknown]>({ snapshot: false }),

@@ -315,6 +315,8 @@ export type LaunchState = {
 /** Chat with an armed new-session confirmation (consumed once). */
 export type RecoveryState = {
   pendingNewSessionChatId: string | undefined;
+  /** The restart port posted recovery.restart-failed for this activation. */
+  restartRefusalPosted: boolean;
 };
 
 /** The renderer-facing slots the ui and webview families share with createPanel: the host-mirrored

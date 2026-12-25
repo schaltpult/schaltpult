@@ -28,6 +28,7 @@ function root(overrides: Partial<RootFacts> = {}): RootFacts {
     unread: false,
     hasDraft: false,
     queued: 0,
+    scheduled: 0,
     background: 0,
     ...overrides,
   };
@@ -173,5 +174,18 @@ describe("rootsProjection (47-04)", () => {
     assert.deepEqual(carried, ["permission", "elicitation-url"]);
     assert.equal(JSON.stringify(snapshot.cards[0]).includes("example.test/secret"), false);
     assert.equal(JSON.stringify(snapshot.cards[0]).includes("rm -rf"), false);
+  });
+
+  it("carries the scheduled message count only when there are some", () => {
+    const snapshot = buildRootSnapshot({
+      roots: [
+        root({ chatId: "scheduled", ...({ scheduled: 2 } as unknown as Partial<RootFacts>) }),
+        root({ chatId: "plain", cwd: "/work/two" }),
+      ],
+      selection: none,
+    });
+    const cards = snapshot.cards as unknown as readonly { scheduled?: number }[];
+    assert.equal(cards[0]!.scheduled, 2);
+    assert.equal("scheduled" in cards[1]!, false);
   });
 });

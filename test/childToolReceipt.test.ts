@@ -72,4 +72,18 @@ describe("child tool receipt cwd decoration (BH-9)", () => {
     const agentAppend = { kind: "append", item: { type: "agent", id: "a1" } };
     assert.equal(decorateChildAppendOp(agentAppend, node, "/ws/root"), agentAppend);
   });
+
+  it("decorates a whole-row tool patch with its receipt cwd", () => {
+    const node = nodeOf({ call: { cwd: "/ws/receipt" } }, { cwd: "/ws/effective" });
+    const patch = { kind: "patch", id: "i1", patch: tool("i1", "call") };
+    const decorated = decorateChildAppendOp(patch, node, "/ws/root");
+    assert.equal(JSON.stringify(decorated), JSON.stringify({
+      kind: "patch",
+      id: "i1",
+      patch: tool("i1", "call", { receiptCwd: "/ws/receipt" }),
+    }));
+    assert.equal("receiptCwd" in patch.patch, false, "the source patch is not mutated");
+    const agentPatch = { kind: "patch", id: "a1", patch: { type: "agent", id: "a1" } };
+    assert.equal(decorateChildAppendOp(agentPatch, node, "/ws/root"), agentPatch);
+  });
 });

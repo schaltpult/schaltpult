@@ -48,3 +48,43 @@ test("lists every changed file with its diffs, follows new edits and returns to 
     expect(r.pageErrors()).toEqual([]);
   } finally { await ctx.close(); }
 });
+
+test("keeps an open comment form's focus, caret and selection when its file redraws", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 700, height: 800 } });
+  const r = await openRenderer(ctx);
+  try {
+    await r.showChat();
+    let rev = 1;
+    const push = (item: Record<string, unknown>) => r.receive({ t: "op", chatId: "c1", rev: rev++, op: { kind: "append", item } });
+    await push(tool("t1", "/ws/src/a.ts", "new line\n"));
+    await r.page.locator("[data-role=view-menu-toggle]").first().click();
+    await r.page.locator("[data-role=review-changes]").click();
+    const panel = r.page.locator("[data-role=review-panel]");
+    await panel.locator(".diff-line[data-op='+']").first().click();
+    const textarea = panel.locator("[data-role=review-comment-form] textarea");
+    await expect(textarea).toBeFocused();
+    await r.page.keyboard.type("rename this");
+    for (let i = 0; i < 4; i++) await r.page.keyboard.press("Shift+ArrowLeft");
+    const before = await textarea.evaluate((el) => {
+      const area = el as HTMLTextAreaElement;
+      return { start: area.selectionStart, end: area.selectionEnd };
+    });
+    expect(before).toEqual({ start: 7, end: 11 });
+
+    await r.receive({
+      t: "op", chatId: "c1", rev: rev++,
+      op: { kind: "patch", id: "t1", patch: tool("t1", "/ws/src/a.ts", "changed line\n") },
+    });
+    await expect(panel.locator(".diff-line[data-op='+']").first()).toHaveText(/changed line/);
+    await expect(textarea).toHaveValue("rename this");
+    await expect(textarea).toBeFocused();
+    const after = await textarea.evaluate((el) => {
+      const area = el as HTMLTextAreaElement;
+      return { start: area.selectionStart, end: area.selectionEnd };
+    });
+    expect(after).toEqual(before);
+    expect(r.pageErrors()).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});

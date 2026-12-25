@@ -112,7 +112,7 @@ export type SubagentTree = {
   trackChildFrame(node: ChildNode, messageId: string | undefined, replay: (node: ChildNode) => void): void;
   beginChildStaging(replace: boolean): void;
   abandonChildStaging(): void;
-  rollbackChildStaging(): void;
+  rollbackChildStaging(discardReplay?: boolean): void;
   pinRequestOnlyContexts(owner: GenerationOwner): void;
   commitRestoration(owner: GenerationOwner): void;
   invalidateForRecovery(
@@ -441,7 +441,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
    * its pre-RPC snapshot; window frames with fresh messageIds (live content)
    * re-apply, replayed historical chunks never re-append onto retained
    * content. The pinned request-only context survives. */
-  function rollbackChildStaging(): void {
+  function rollbackChildStaging(discardReplay = false): void {
     const staging = childStaging;
     childStaging = undefined;
     if (staging === undefined) return;
@@ -457,10 +457,12 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       if (pinned !== undefined) node.setRequestOnly(pinned);
       const history = staging.seen.get(childId) ?? new Set<string>();
       const retainedIds = new Set(history);
-      for (const frame of staging.frames.get(childId) ?? []) {
-        if (staging.replace && (frame.messageId === undefined || history.has(frame.messageId))) continue;
-        if (frame.messageId !== undefined) retainedIds.add(frame.messageId);
-        frame.replay(node);
+      if (!discardReplay) {
+        for (const frame of staging.frames.get(childId) ?? []) {
+          if (staging.replace && (frame.messageId === undefined || history.has(frame.messageId))) continue;
+          if (frame.messageId !== undefined) retainedIds.add(frame.messageId);
+          frame.replay(node);
+        }
       }
       childMessageIds.set(childId, retainedIds);
     }
@@ -469,7 +471,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       stagingTree: staging.tree,
       stagedTree,
       replace: staging.replace,
-      frames: staging.frames,
+      frames: discardReplay ? new Map() : staging.frames,
       seen: staging.seen,
       childSessionIdOf: (childId) => children.get(childId)?.childSessionId,
       requestOnlyChains: [...children.values()].flatMap((node) => {
@@ -539,7 +541,9 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     const committedIds: string[] = [];
     tree = commitRestorationState(tree);
     for (const record of tree.children.values()) {
-      if (record.restored !== "committed") continue;
+      // A current state report outside the restore window clears `restored`;
+      // its node is current too, not a skipped replay-only candidate.
+      if (record.restored !== "committed" && record.restored !== undefined) continue;
       const node = children.get(record.childId);
       if (node !== undefined && node.snapshot().historical) {
         node.markCurrent();

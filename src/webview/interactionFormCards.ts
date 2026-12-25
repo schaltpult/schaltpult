@@ -32,7 +32,8 @@ export type InteractionFormCardsPort = {
   readonly formStates: Map<string, { values: Record<string, unknown>; review: boolean }>;
   readonly answered: Set<string>;
   formStateFor(c: PendingElicitationCard): { values: Record<string, unknown>; review: boolean };
-  validateNow(fields: ElicitationFieldView[], required: string[]): Record<string, string>;
+  formValues(c: PendingElicitationCard): Record<string, unknown>;
+  validateNow(c: PendingElicitationCard): Record<string, string>;
   finishAnswer(interactionId: string): boolean;
   updateActive(force?: boolean): void;
   getUrlOpenFailures(): Record<string, string>;
@@ -43,7 +44,7 @@ export type InteractionFormCardsPort = {
 
 export function createInteractionFormCards(port: InteractionFormCardsPort) {
   const {
-    opts, intents, formStates, answered, formStateFor, validateNow, finishAnswer,
+    opts, intents, formStates, answered, formStateFor, formValues, validateNow, finishAnswer,
     updateActive, getUrlOpenFailures, fieldInputId, fieldErrorId, fieldGroupName,
   } = port;
 
@@ -61,7 +62,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
     legend.textContent = f.label;
     fs.appendChild(legend);
     const choices = h("div", "choices");
-    const v = ownValue(formStates.get(c.interactionId)?.values, f.name) ?? f.defaultValue;
+    const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
     let firstInput: HTMLElement | undefined;
     for (const option of f.options ?? []) {
       const pick = h("label", "choice-row");
@@ -125,7 +126,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       box.dataset.fieldName = f.name;
       if (f.required) box.setAttribute("aria-required", "true");
       box.setAttribute("aria-describedby", fieldErrorId(c.interactionId, f.name));
-      const v = ownValue(formStates.get(c.interactionId)?.values, f.name) ?? f.defaultValue;
+      const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
       box.checked = v === true;
       box.addEventListener("change", () => { const st = formStateFor(c); st.values[f.name] = box.checked; opts.onFormChange?.(c.interactionId, st.values); });
       const text = h("span");
@@ -149,14 +150,14 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
     input.dataset.fieldName = f.name;
     if (f.required) input.setAttribute("aria-required", "true");
     input.setAttribute("aria-describedby", fieldErrorId(c.interactionId, f.name));
-    const v = ownValue(formStates.get(c.interactionId)?.values, f.name) ?? f.defaultValue;
+    const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
     if (f.control === "number") {
       input.value = v === undefined ? "" : String(v);
       if (f.minimum !== undefined) input.setAttribute("min", String(f.minimum));
       if (f.maximum !== undefined) input.setAttribute("max", String(f.maximum));
       input.addEventListener("input", () => {
         const st = formStateFor(c);
-        if (input.value === "") delete st.values[f.name]; else st.values[f.name] = Number(input.value);
+        st.values[f.name] = input.value === "" ? "" : Number(input.value);
         opts.onFormChange?.(c.interactionId, st.values);
       });
     } else {
@@ -194,7 +195,6 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
 
   function buildFormCard(c: PendingElicitationCard): HTMLElement {
     const fields = c.fields ?? [];
-    const required = c.required ?? [];
     const fieldElements = new Map<string, FieldElements>();
     const st = formStateFor(c);
     const card = h("div", "elicitation-card");
@@ -213,11 +213,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       return true;
     };
     const acceptContent = (): Record<string, unknown> | undefined => {
-      const content: Record<string, unknown> = {};
-      for (const f of fields) {
-        const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
-        if (v !== undefined) content[f.name] = v;
-      }
+      const content = formValues(c);
       return Object.keys(content).length > 0 ? content : undefined;
     };
     const focusFirstInvalid = (errors: Record<string, string>): void => {
@@ -239,7 +235,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       review.appendChild(title);
       for (const f of fields) {
         const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
-        if (v === undefined) continue;
+        if (v === undefined || v === "") continue;
         const line = h("div", "mono");
         line.textContent = reviewLine(f, v);
         review.appendChild(line);
@@ -283,7 +279,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       }
       send.addEventListener("click", () => {
         if (answered.has(c.interactionId)) return;
-        const errors = validateNow(fields, required);
+        const errors = validateNow(c);
         if (Object.keys(errors).length > 0) {
           applyErrors(fieldElements, fields, errors); // in place — edits retained
           focusFirstInvalid(errors);

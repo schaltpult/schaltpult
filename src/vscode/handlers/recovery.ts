@@ -125,16 +125,23 @@ export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<
       "recovery/restart-request": (intent) => {
         // Arm the host-owned confirmation lease (captures chat + generation) only under current
         // launch authority; the confirm-time reconnect stays authoritative.
-        if (ctx.armRestart(intent.chatId, "recovery/restart-request")) ctx.postRestart(intent.chatId);
+        if (ctx.armRestart(intent.chatId, "recovery/restart-request")) {
+          ctx.recovery.restartRefusalPosted = false;
+          ctx.postRestart(intent.chatId);
+        }
         return;
       },
       "recovery/restart-confirm": (intent) => {
         // Consume the lease, then retire the captured generation without
         // waiting for the hung prompt; the projection follows the restart.
+        const refusalBefore = ctx.recovery.restartRefusalPosted;
+        ctx.recovery.restartRefusalPosted = false;
         void ctx.recoveryCtl.confirmRestart(intent.chatId).then((outcome) => {
-          // The panel restart port posts no refusal notice of its own.
-          const notice = restartConfirmNotice(outcome, false);
+          // The restart port already posted a refusal verbatim; never add
+          // a second notice for the same activation.
+          const notice = restartConfirmNotice(outcome, refusalBefore || ctx.recovery.restartRefusalPosted);
           if (notice !== undefined) ctx.post({ ...notice, chatId: intent.chatId });
+          ctx.recovery.restartRefusalPosted = false;
           if (ctx.deps.registry.get(intent.chatId) === undefined) return;
           ctx.postRestart(intent.chatId);
           if (intent.chatId === ctx.focusedChatId() && ctx.ui().view === "show-chat") {
@@ -145,6 +152,7 @@ export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<
       },
       "recovery/restart-cancel": (intent) => {
         ctx.recoveryCtl.cancelRestart(intent.chatId); // no effects beyond disarming
+        ctx.recovery.restartRefusalPosted = false;
         ctx.postRestart(intent.chatId);
         return;
       },

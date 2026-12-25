@@ -19,6 +19,7 @@ export function root(chatId: string, overrides: Partial<RootFacts> = {}): RootFa
     unread: false,
     hasDraft: false,
     queued: 0,
+    scheduled: 0,
     background: 0,
     ...overrides,
   };

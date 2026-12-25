@@ -96,7 +96,7 @@ The **Files** control in the header opens a **read-only** browser for the select
 
 Failed, empty and replaced tool output stays inspectable. A failed row opens once, and explicit choices survive streaming. Edit diffs are shown from the host's stored tool item, read-only.
 
-**Review changes** in the View menu (the eye) lists every file the chat's tools changed, with all diffs in one place. Changes made by shell commands or subagents are not in it. VS Code and the terminal client have the same page. Click a line to comment on it; **Put … comments into the message** then adds all comments with their files and lines.
+**Review changes** in the View menu (the eye) lists every file the chat's tools changed, with all diffs in one place. Changes made by shell commands or subagents are not in it. VS Code and the terminal client have the same page. Click a line to comment on it; **Put … comments into the message** then adds all comments with their files and lines. A comment you are still writing follows the lines you choose, also into another file.
 
 - Raw input and output are capped at 100 KB; a capped field shows `... truncated at 100 KB` and its Copy is disabled.
 - Copy uses the browser clipboard, which needs a secure context. Loopback qualifies. On a plain-HTTP network address the page falls back to the legacy copy command and reports `Copy failed` if that is refused too.

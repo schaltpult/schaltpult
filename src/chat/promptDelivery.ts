@@ -67,6 +67,12 @@ export type PromptDeliveryCtx = {
   binding(): SessionBinding;
   setBinding(next: SessionBinding): void;
   setCreatingSession(next: boolean): void;
+  /** True until a prompt is actually sent in a session this chat created. */
+  firstPromptPending(): boolean;
+  /** `session/new` succeeded; no prompt has gone out in the session yet. */
+  markSessionCreated(): void;
+  /** Mark that a prompt reached the wire handover. */
+  markPromptSent(): void;
   protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
   nextQueueId(): string;
   readonly sessionOptionsCache: Pick<SessionOptionsCache, "initialConfigOptions" | "adoptNewSession">;
@@ -221,6 +227,7 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         ctx.setCreatingSession(false);
         abandonIfSuperseded();
         owner.sessionId = session.sessionId;
+        ctx.markSessionCreated();
         ctx.setBinding({ state: "established", sessionId: session.sessionId, intent: { kind: "first-send" } });
         chatLog(ctx.deps, owner.identity, "info", `session ready (mode=new, sessionId=${session.sessionId}) in ${chatNow(ctx.deps) - newSessionStartedAt}ms`);
         // v2: a setup response replaces lists from updates that arrived
@@ -579,6 +586,7 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         const handoff = directHandoff;
         queueDelivery.markDirectSent(handoff);
       }
+      ctx.markPromptSent();
       try { options?.onSent?.(); } catch (error) { ctx.deps.log.warn(`chatAggregate: prompt sent callback failed: ${errorMessage(error)}`); }
       chatDebug(
         ctx.deps,

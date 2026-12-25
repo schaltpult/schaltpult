@@ -8,7 +8,7 @@
 
 import { createAttentionController, type AttentionController } from "../host/attentionController.js";
 import { revalidateOpen } from "../subagents/attention.js";
-import { projectCard, type PendingRequest } from "../agentOverview/projection.js";
+import { pendingRequestKindsOf, projectCard } from "../agentOverview/projection.js";
 import { provisionalBinding } from "../connection/sessionBinding.js";
 import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
@@ -87,6 +87,9 @@ export function createPanelAttention(port: PanelAttentionPort): {
       const state = chat.state?.();
       const tree = chat.subagentTree?.();
       const rows = tree ? flattenSubagentRows(tree) : [];
+      const pending = chat.pendingInteractions?.() ?? [];
+      // Root-scoped requests only — child-owned cards ride the descendants tree.
+      const rootPending = pendingRequestKindsOf(undefined, () => pending);
       const outcome = revalidateOpen({
         chatId,
         generation: identity.generation,
@@ -96,10 +99,9 @@ export function createPanelAttention(port: PanelAttentionPort): {
           binding: state!.binding ?? provisionalBinding(),
           creatingSession: false,
           stopping: false,
-          pendingRequests: (chat.pendingInteractions?.() ?? []).map((i): PendingRequest =>
-            i.kind === "permission" ? { kind: "permission" } : { kind: "elicitation-form" }),
+          pendingRequests: rootPending,
         }).primary,
-        ownPendingRequests: (chat.pendingInteractions?.() ?? []).length,
+        ownPendingRequests: rootPending.length,
         ownUnread: false,
         descendants: rows.map((r) => ({
           childId: r.childId,

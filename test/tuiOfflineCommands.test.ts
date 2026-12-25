@@ -9,10 +9,15 @@ import { createTuiClient } from "../src/tui/client.js";
 import { createMemoryStore, type ServerLink } from "../src/tui/nodePorts.js";
 import type { ClientSocket, ClientTimers, SocketEvents } from "../src/client/ports.js";
 import type { HostMessage } from "../src/wire/protocol.js";
+import { reopenChatWhenUsable } from "../src/tui/app.js";
+import { createPrompts } from "../src/tui/prompts.js";
+import { createTheme } from "../src/tui/theme.js";
+import { DISCARD_LABEL, DISCARD_PROMPT } from "../src/presentation/failedWorkCopy.js";
+import type { PromptModel, PromptRow } from "../src/tui/views/promptPanel.js";
 
 type FakeSocket = ClientSocket & { readonly sent: string[]; readonly events: SocketEvents; finish(code?: number): void };
 
-function setup(initialText = "") {
+function setup(initialText = "", shown = true) {
   const sockets: FakeSocket[] = [];
   const scheduled: Array<{ handle: number; run: () => void; cancelled: boolean }> = [];
   let nextHandle = 0;
@@ -86,8 +91,15 @@ function setup(initialText = "") {
     socket.events.message(JSON.stringify({ type: "session/status", status: "authorized" }));
     socket.events.message(JSON.stringify({ t: "view", view: "show-chat", chatId: "c", cwd: "/" }));
   };
-  live(first);
-  return { client, sockets, first, live, told, kept, composerFrames, scheduled };
+  if (shown) live(first);
+  const reconnect = async (): Promise<FakeSocket> => {
+    for (let i = 0; i < 20 && sockets.length < 2; i++) {
+      for (const entry of scheduled.splice(0)) if (!entry.cancelled) entry.run();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    return sockets[1]!;
+  };
+  return { client, sockets, first, live, reconnect, told, kept, composerFrames, scheduled };
 }
 
 describe("terminal client: offline commands and pending picks", () => {
@@ -144,6 +156,109 @@ describe("terminal client: offline commands and pending picks", () => {
     h.client.feed.model.session.pendingPicks = { model: "m2" };
     h.first.finish();
     assert.deepEqual(h.client.feed.model.session.pendingPicks, {});
+  });
+
+  it("tells for openChat and openChild chosen offline and records no navigation request", async () => {
+    const h = setup();
+    h.first.finish();
+    h.told.length = 0;
+    const before = h.first.sent.length;
+    assert.equal(h.client.openChat("other"), false);
+    assert.equal(h.client.openChild("other", "kid"), false);
+    assert.deepEqual(h.told, ["Not connected to the server. Nothing was changed.", "Not connected to the server. Nothing was changed."]);
+    assert.equal(h.first.sent.length, before);
+
+    const second = await h.reconnect();
+    h.live(second);
+    assert.equal(h.client.connection(), "live");
+  });
+
+  it("releases a navigation request made just before the connection loss", async () => {
+    const h = setup();
+    assert.equal(h.client.openChat("other"), true);
+    h.first.finish();
+    const second = await h.reconnect();
+    h.live(second);
+    assert.equal(h.client.connection(), "live");
+  });
+
+  it("opens the first chat of a project that shows none yet", () => {
+    const h = setup("", false);
+    h.first.events.message(JSON.stringify({ type: "session/status", status: "authorized" }));
+    assert.equal(h.client.connection(), "connecting");
+    assert.equal(h.client.openChat("c"), true);
+    assert.deepEqual(h.told, []);
+    assert.ok(h.first.sent.some(data => (JSON.parse(data) as { command?: string }).command === "overview/activate"));
+  });
+
+  it("reopenChat waits offline without showing a notice or losing the chat", () => {
+    const pending: { chatId: string | undefined } = { chatId: "c" };
+    let usable = false;
+    const opened: string[] = [];
+    const feed = { surface: () => "none", model: { session: { currentChatId: "" } } };
+    const client = {
+      usable: () => usable,
+      overview: () => ({}),
+      cards: () => [{ chatId: "c" }],
+      feed,
+      openChat: (chatId: string) => { opened.push(chatId); return true; },
+    };
+    reopenChatWhenUsable(pending, client, chatId => { opened.push(chatId); });
+    assert.equal(opened.length, 0, "nothing opens while offline");
+    assert.equal(pending.chatId, "c", "the chat to reopen is kept");
+
+    usable = true;
+    reopenChatWhenUsable(pending, client, chatId => { opened.push(chatId); });
+    assert.deepEqual(opened, ["c"]);
+    assert.equal(pending.chatId, undefined);
+  });
+
+  it("a failed-work action chosen offline sends nothing and the row stays usable", async () => {
+    const h = setup();
+    const rows = { t: "failed-work", chatId: "c", rows: [{ itemId: "i1", text: "x", outcome: "failed", attachments: [], sequence: 1 }] };
+    h.first.events.message(JSON.stringify(rows));
+    assert.ok(h.client.failed.first());
+    h.first.finish();
+    h.told.length = 0;
+    h.client.failed.discard("i1");
+    assert.deepEqual(h.told, ["Not connected to the server. Nothing was changed."]);
+    assert.equal(h.client.failed.first()?.busy, false, "no request is held while offline");
+
+    const second = await h.reconnect();
+    h.live(second);
+    second.events.message(JSON.stringify({ ...rows, live: true }));
+    h.told.length = 0;
+    h.client.failed.discard("i1");
+    assert.deepEqual(h.told, []);
+    assert.ok(second.sent.some(data => (JSON.parse(data) as { command?: string }).command === "failed/discard"));
+  });
+
+  it("keeps the discard confirmation usable after an offline discard", async () => {
+    const h = setup();
+    const rows = { t: "failed-work", chatId: "c", rows: [{ itemId: "i1", text: "x", outcome: "failed", attachments: [], sequence: 1 }] };
+    h.first.events.message(JSON.stringify(rows));
+    const prompts = createPrompts(h.client, createTheme({}));
+    type Choice = Extract<PromptRow, { kind: "choice" }>;
+    const choice = (model: PromptModel, label: string): Choice => {
+      const row = model.rows.find((candidate): candidate is Choice => candidate.kind === "choice" && candidate.label === label);
+      assert.ok(row, `choice ${label}`);
+      return row;
+    };
+    choice(prompts.current()!, `${DISCARD_LABEL}…`).run();
+    assert.equal(prompts.current()!.title, DISCARD_PROMPT);
+    h.first.finish();
+    h.told.length = 0;
+    choice(prompts.current()!, DISCARD_LABEL).run();
+    assert.deepEqual(h.told, ["Not connected to the server. Nothing was changed."]);
+    assert.equal(h.client.failed.first()?.busy, false);
+    const still = prompts.current()!;
+    assert.equal(still.title, DISCARD_PROMPT, "the confirmation stays usable");
+    assert.ok(choice(still, "Keep"));
+    assert.ok(choice(still, DISCARD_LABEL));
+
+    const second = await h.reconnect();
+    h.live(second);
+    assert.equal(h.client.connection(), "live");
   });
 
   it("keeps the composer text when its chat ended while the tab was away", () => {

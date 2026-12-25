@@ -103,6 +103,26 @@ describe("51-06 shared acceptance boundary (COMP-01)", () => {
     assert.equal(button.disabled, false, "never the native disabled property");
   });
 
+  it("treats whitespace-only text as empty until an attachment is present, and never trims other text", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    const input = inputOf(mounted.root);
+    type(input, " \t\n ");
+    enter(input);
+    assert.equal(frames(mounted, "chat/send").length, 0, "whitespace alone emits nothing");
+
+    mounted.update({ t: "chat-attachments", chatId: "c", supported: true, attachments: [{ id: "a1", name: "notes.txt", kind: "file" }] });
+    enter(input);
+    const sends = frames(mounted, "chat/send");
+    assert.equal(sends.length, 1);
+    assert.equal(sends[0]!.text, " \t\n ", "the text is sent unchanged");
+    assert.deepEqual(sends[0]!.attachmentIds, ["a1"]);
+
+    mounted.update({ t: "submission-state", chatId: "c", state: "accepted" });
+    type(input, "  hello  ");
+    enter(input);
+    assert.equal(frames(mounted, "chat/send").at(-1)!.text, "  hello  ");
+  });
+
   it("a second activation while pending sends nothing", () => {
     const mounted = mountChat({ sharedQueue: true });
     mounted.update({ t: "turn", chatId: "c", phase: "running", ready: true });

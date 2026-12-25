@@ -92,6 +92,7 @@ type FakeRoot = {
   ordinal?: number;
   pending?: readonly unknown[];
   queued?: number;
+  scheduled?: number;
   health?: unknown;
   creatingSession?: boolean;
   /** Omit the shared aggregate state, as before the first onStateChange. */
@@ -134,7 +135,12 @@ function fakeRuntime(roots: readonly FakeRoot[], registryOnly: readonly FakeRoot
         ...(root.sessionId !== undefined ? { sessionId: root.sessionId } : {}),
         binding: root.binding,
       }),
-      queuedProjection: () => ({ count: root.queued ?? 0 }),
+      queuedProjection: () => ({
+        count: root.queued ?? 0,
+        items: Array.from({ length: root.scheduled ?? 0 }, (_, i) => ({
+          id: `scheduled-${i}`, preview: "later", truncated: false, attachments: 0, state: "scheduled", sendAt: 1,
+        })),
+      }),
       pendingInteractions: () => root.pending ?? [],
       connectionIdentity: () => undefined,
       sessionTitle: () => undefined,
@@ -180,6 +186,19 @@ describe("rootsPresentation (47-04, NAV-02)", () => {
     assert.ok(snapshot !== undefined);
     assert.deepEqual(snapshot.cards.map((card) => card.chatId), ["root-1"]);
     assert.equal(JSON.stringify(snapshot).includes("discovery-1"), false);
+  });
+
+  it("puts the scheduled count on a card only when there are some", () => {
+    const { runtime } = fakeRuntime([
+      { chatId: "one", scheduled: 2 },
+      { chatId: "two", cwd: "/work/two" },
+    ]);
+    const presentation = createRootsPresentation({ runtime });
+    const snapshot = presentation.snapshot();
+    assert.ok(snapshot !== undefined);
+    const cards = snapshot.cards as unknown as readonly { scheduled?: number }[];
+    assert.equal(cards[0]!.scheduled, 2);
+    assert.equal("scheduled" in cards[1]!, false);
   });
 
   it("dedups identical successive snapshots and re-projects changed content", () => {

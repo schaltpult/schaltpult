@@ -86,7 +86,8 @@ server of the same user on this computer.
 
 Otherwise a server that the client started ends with the client, also when the
 client is killed: the server watches an IPC channel and retires its agents when it
-closes. Quitting names the number of running chats first. A joined or remote
+closes. Quitting first names the number of running chats and of scheduled
+messages that will not be sent on time. A joined or remote
 server keeps running.
 
 With `--server` the client asks for a user name and password, or for a login
@@ -370,8 +371,10 @@ use the file at the same time.
 The server also saves drafts and queued messages of open chats (see
 `docs/WEBAPP.md`, **Unsent messages over a restart**). They come back when you
 open the session again: the draft in the message box, the queue paused. So this
-client keeps no copy of a draft that its own server saves, and removes its copy
-of a text that comes back into the message box. "Saving messages…" in the menu
+client keeps no copy of a draft that its own server saves when it stops, and
+removes its copy of a text that comes back into the message box. A server that
+keeps running does not offer drafts again, so after **Quit, but keep the server
+running** they are in `tui-unsent.json`. "Saving messages…" in the menu
 turns the server's saving off; then all drafts go to `tui-unsent.json` as before.
 
 ## Subagents

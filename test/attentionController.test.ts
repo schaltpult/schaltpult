@@ -113,7 +113,7 @@ describe("attention controller", () => {
     w.ctl.evaluate();
     assert.equal(w.shown.length, 1);
     assert.deepEqual(w.shown[0]!.actions, [OPEN_ACTION]);
-    assert.match(w.shown[0]!.message, /Conversation a: 1 request need your answer/);
+    assert.match(w.shown[0]!.message, /Conversation a: 1 request needs your answer/);
 
     w.set("a", { requests: 3 });
     w.ctl.evaluate();

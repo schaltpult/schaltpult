@@ -664,3 +664,43 @@ describe("optionPicker — generic picker without favorites", () => {
     assert.equal(m.root.querySelectorAll(".model-picker-star").length, 0, "stars removed");
   });
 });
+
+describe("modelPicker — scrolling the active row and keeping list scroll", () => {
+  it("scrolls the active row into view with block: nearest after Arrow and Home/End", () => {
+    const m = mount();
+    m.input.focus();
+    m.input.dispatch("focus");
+    m.input.dispatch("keydown", { key: "ArrowDown" });
+    let active = activeRow(m.root)!;
+    assert.equal(active.querySelector(".model-picker-option-label")!.textContent, "Gemini 2.5 Pro");
+    assert.deepEqual(active.scrollCalls.at(-1), { block: "nearest" });
+    assert.equal(active.scrollConnected.at(-1), true);
+
+    m.input.dispatch("keydown", { key: "End" });
+    active = activeRow(m.root)!;
+    assert.equal(active.querySelector(".model-picker-option-label")!.textContent, "Qwen3 Coder");
+    assert.deepEqual(active.scrollCalls.at(-1), { block: "nearest" });
+
+    m.input.dispatch("keydown", { key: "Home" });
+    active = activeRow(m.root)!;
+    assert.equal(active.querySelector(".model-picker-option-label")!.textContent, "Claude Opus 4.1");
+    assert.deepEqual(active.scrollCalls.at(-1), { block: "nearest" });
+
+    m.input.dispatch("keydown", { key: "ArrowUp" });
+    active = activeRow(m.root)!;
+    assert.equal(active.querySelector(".model-picker-option-label")!.textContent, "Qwen3 Coder", "ArrowUp wraps");
+    assert.deepEqual(active.scrollCalls.at(-1), { block: "nearest" });
+  });
+
+  it("keeps the list's scroll position across a host push and a favorite redraw", () => {
+    const m = mount();
+    m.input.focus();
+    m.input.dispatch("focus");
+    m.list.scrollTop = 120;
+    updatePicker(m, { values: [...VALUES, { value: "g3", label: "Gemini 3 Pro", group: "Google" }] });
+    assert.equal(m.list.scrollTop, 120, "a host push keeps the scroll position");
+    m.list.scrollTop = 77;
+    updatePicker(m, {}, ["m1"]);
+    assert.equal(m.list.scrollTop, 77, "a favorite-star redraw keeps the scroll position");
+  });
+});

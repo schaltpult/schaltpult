@@ -241,7 +241,7 @@ export class ChatRow implements Component {
 
 const ENTITIES: Readonly<Record<string, string>> = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&#x27;": "'", "&nbsp;": " ", "&amp;": "&" };
 
-/** The readable text of a host-rendered plan; its source is not on the wire. */
+/** The readable text of a host-rendered plan; the source rides the row for exports. */
 function textOfHtml(html: string): string {
   return html
     .replace(/<li[^>]*>/g, "- ")

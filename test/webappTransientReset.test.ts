@@ -293,6 +293,50 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     assert.equal(h.byId("chat-region-title")?.textContent, "Host choice", "the host-chosen view was presented");
   });
 
+  it("a card opens the first chat of a project that shows none yet", async () => {
+    const h = createHarness();
+    const socket = await h.authSocket();
+    socket.emitMessage(overviewFrame([cardOf("first", "First")]));
+    await settle();
+    h.env.dispatchDocument("keydown", { key: "k", code: "KeyK", ctrlKey: true });
+    await settle();
+    const option = h.find(el => el.classList.contains("palette-option")
+      && el.dataset.kind === "conversation"
+      && el.querySelector(".palette-title")?.textContent === "First");
+    assert.ok(option, "the palette lists the conversation");
+    option!.click();
+    await settle();
+    assert.ok(h.sentCommands(socket).some(frame => frame.command === "overview/activate" && frame.chatId === "first"));
+  });
+
+  it("an offline conversation activation sends nothing and records no request", async () => {
+    const h = createHarness();
+    const socket = await h.authSocket();
+    socket.emitMessage(overviewFrame([cardOf("stale", "Stale"), cardOf("host-choice", "Host choice")]));
+    await settle();
+    socket.emitClose(1006);
+    await settle();
+
+    h.env.dispatchDocument("keydown", { key: "k", code: "KeyK", ctrlKey: true });
+    await settle();
+    const option = h.find(el => el.classList.contains("palette-option")
+      && el.dataset.kind === "conversation"
+      && el.querySelector(".palette-title")?.textContent === "Stale");
+    assert.ok(option, "the palette lists the conversation while offline");
+    option!.click();
+    await settle();
+
+    const next = await h.waitForReconnectSocket();
+    next.emitMessage(showChat("host-choice"));
+    await settle();
+    assert.equal(h.byId("chat-region-title")?.textContent, "Host choice", "the host-chosen view was presented");
+    assert.equal(
+      h.sentCommands(next).some(frame => frame.command === "overview/activate"),
+      false,
+      "the offline activation was never sent later",
+    );
+  });
+
   it("a socket drop during launcher Start reopens the pre-start launcher without replaying the start", async () => {
     const h = createHarness();
     const socket = await h.authSocket();
@@ -531,5 +575,39 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     socket.emitMessage({ t: "stop/ended", chatId: "chat-a" });
     await settle();
     assert.equal(mark(), undefined, "the ended chat's records and changed marks are dropped");
+  });
+
+  it("an open diagnostics drawer re-reads diagnostics and traffic once the connection is live again", async () => {
+    const h = createHarness();
+    const socket = await h.authSocket();
+    const reads = (handle: SocketHandle): string[] =>
+      h.sentCommands(handle)
+        .map((frame) => frame.command)
+        .filter((command): command is string => command === "diagnostics/read" || command === "traffic/read");
+    socket.emitClose(1006);
+    await settle();
+    const toggle = h.byId("strip-diagnostics");
+    assert.ok(toggle, "the diagnostics toggle exists");
+    toggle!.click();
+    await settle();
+    assert.deepEqual(reads(socket), [], "no read while the connection is not ready");
+
+    const next = await h.waitForReconnectSocket();
+    assert.deepEqual(reads(next), ["diagnostics/read", "traffic/read"], "the ready connection re-reads them");
+    assert.equal(
+      h.sentCommands(next).some((frame) => frame.command === "report/read"),
+      false,
+      "the configuration report stays an explicit action",
+    );
+  });
+
+  it("a closed diagnostics drawer sends nothing when the connection is live again", async () => {
+    const h = createHarness();
+    const socket = await h.authSocket();
+    const next = await h.reconnectSocket(socket);
+    assert.equal(
+      h.sentCommands(next).some((frame) => frame.command === "diagnostics/read" || frame.command === "traffic/read"),
+      false,
+    );
   });
 });

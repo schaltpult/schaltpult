@@ -120,7 +120,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     return row;
   }
 
-  function section(file: ChangedFile, open: boolean): HTMLElement {
+  function section(file: ChangedFile, open: boolean): { node: HTMLElement; restoreFocus(): boolean } {
     const el = h("section", "review-file");
     el.dataset.path = file.shownPath;
     const heading = h("h3", "review-file-heading");
@@ -140,6 +140,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     toggle.setAttribute("aria-controls", body.id);
     el.append(heading, body);
     let mounted = false;
+    let restore: (() => void) | undefined;
     const apply = (next: boolean): void => {
       toggle.setAttribute("aria-expanded", String(next));
       mark.textContent = next ? "▾" : "▸";
@@ -147,7 +148,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       if (!next || mounted) return;
       mounted = true;
       for (const edit of file.edits) body.append(editNode(edit));
-      comments?.attach(file.shownPath, body);
+      restore = comments?.attach(file.shownPath, body);
     };
     toggle.addEventListener("click", () => {
       const next = body.hidden !== false;
@@ -155,7 +156,14 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       apply(next);
     });
     apply(open);
-    return el;
+    return {
+      node: el,
+      restoreFocus() {
+        if (restore === undefined) return false;
+        restore();
+        return true;
+      },
+    };
   }
 
   /** Files that did not change keep their nodes, and so scroll and focus. */
@@ -174,11 +182,13 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
         next.set(file.shownPath, known);
         continue;
       }
-      const node = section(file, choices.get(file.shownPath) ?? review.files.length <= OPEN_FILES);
       const hadFocus = known !== undefined && known.root.contains(document.activeElement);
+      const built = section(file, choices.get(file.shownPath) ?? review.files.length <= OPEN_FILES);
+      const node = built.node;
       if (known !== undefined) known.root.replaceWith(node);
       else refs.list.append(node);
-      if (hadFocus) node.querySelector<HTMLElement>(".review-file-toggle")?.focus();
+      const restored = built.restoreFocus();
+      if (hadFocus && !restored) node.querySelector<HTMLElement>(".review-file-toggle")?.focus();
       next.set(file.shownPath, { root: node, signature });
     }
     for (const [path, old] of sections) if (!next.has(path)) old.root.remove();

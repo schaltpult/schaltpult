@@ -101,6 +101,15 @@ describe("a chat as Markdown", () => {
     ].join("\n\n") + "\n");
   });
 
+  it("writes a plan's markdown source when present and the checklist otherwise", () => {
+    const text = chatMarkdown([
+      { type: "user", text: "q" },
+      { type: "plan", entries: [], markdown: "# Notes\n\n- one", markdownHtml: "<h1>Notes</h1>" },
+      { type: "plan", entries: [{ content: "step", status: "pending", statusLabel: "pending" }] },
+    ], { title: "t", agent: "A" });
+    assert.equal(text, "# t\n\n## You\n\nq\n\n## A\n\n# Notes\n\n- one\n\n- [ ] step\n");
+  });
+
   it("offers nothing without a message, and a name every file system takes", () => {
     assert.equal(hasMessages([{ type: "notice", text: "x" }]), false);
     assert.equal(hasMessages([{ type: "user", text: "x" }]), true);

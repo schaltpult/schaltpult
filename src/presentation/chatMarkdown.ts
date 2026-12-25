@@ -68,7 +68,7 @@ export function chatMarkdown(items: readonly object[], about: { title: string; a
         break;
       case "agent": say(agent, textOf(row.text)); break;
       case "tool": say(agent, toolLine(row), true); break;
-      case "plan": say(agent, planLines(row.entries)); break;
+      case "plan": say(agent, typeof row.markdown === "string" ? row.markdown : planLines(row.entries)); break;
       case "image": say(agent, `*Image: ${lineOf(row.alt) || "without a description"}*`); break;
       case "sessionMessage": say(agent, quoted([lineOf(row.label), textOf(row.content)].filter(part => part !== "").join("\n\n"))); break;
       case "notice":

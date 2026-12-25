@@ -13,6 +13,7 @@ import type { ReceiptView } from "../application/submissionReceipts.js";
 import type { SubmissionAcceptanceRecord } from "../application/submissionAcceptance.js";
 import type { createChatViewPresenter } from "../presentation/chatViewPresenter.js";
 import { projectQueuedPrompts, projectSessionMeta, sendNowFactsOf } from "../presentation/chatSemantics.js";
+import { createRestoreRollbackWatch } from "../presentation/restoreRollback.js";
 import { decorateChildAppendOp } from "../presentation/childToolReceipt.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
@@ -171,6 +172,7 @@ export type FactsSubscriptionCtx = {
 };
 
 export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsSubscriptionState) {
+  const rollbackWatch = createRestoreRollbackWatch();
   function bindProjectFacts(projectId: string): void {
     ctx.conn.boundProjectId = projectId;
     ctx.agentsSession.clearStatuses();
@@ -519,6 +521,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       return;
     },
     onStateChange: (event, runtime, application) => {
+      const rolledBack = rollbackWatch.rolledBack(event.chatId, event.args[0]);
       // The open-in-chat suffix follows the registry and a chat's own
       // session id, so every tab re-projects on a state change (deduped).
       ctx.port.postAgents();
@@ -554,6 +557,11 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       // V9 (D6c): the Retry gate follows the live connection's version.
       ctx.port.refreshFailedRetry(event.chatId);
       const state = event.args[0];
+      if (rolledBack) {
+        ctx.conn.recoveryConfirmations = clearResync(ctx.conn.recoveryConfirmations);
+        ctx.port.representIfPresented(event.chatId);
+        return;
+      }
       // The restoration window keeps the retained
       // transcript mounted. Its ops belong to the retiring generation, so
       // drop the delivery until the binding reaches a terminal state; no

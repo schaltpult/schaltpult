@@ -437,7 +437,7 @@ function fakeRuntime(root: FakeRoot) {
     cwd: "/work",
     chat: {
       state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle" }, creatingSession: false }),
-      queuedProjection: () => ({ count: 0 }),
+      queuedProjection: () => ({ count: 0, items: [] }),
       pendingInteractions: () => [],
       connectionIdentity: () => undefined,
       sessionTitle: () => undefined,

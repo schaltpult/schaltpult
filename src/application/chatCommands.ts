@@ -711,6 +711,27 @@ export function restartConfirmNotice(
   return noticeFrame("recovery.restart-stale", undefined, { tone: "warning" });
 }
 
+/** `recovery/restart-failed`: a failed restart-port reconnect, shown once with the reason. */
+export function restartFailedNotice(error: unknown, chatId: string): NoticeFrame {
+  return noticeFrame("recovery.restart-failed", { reason: errorMessage(error) }, { chatId, tone: "error" });
+}
+
+/** Run one restart port's reconnect. A failure is posted once through
+ * `onFailure`, then rethrown so confirmRestart maps it to "stale" and the
+ * confirm handler suppresses the duplicate stale warning. */
+export async function runRestartPort(
+  chatId: string,
+  reconnect: () => Promise<void>,
+  onFailure: (notice: NoticeFrame) => void,
+): Promise<void> {
+  try {
+    await reconnect();
+  } catch (error) {
+    onFailure(restartFailedNotice(error, chatId));
+    throw error;
+  }
+}
+
 /** `chat/reconnect` failure: one visible notice on the same chat. */
 export function reconnectFailedNotice(
   outcome: ReconnectConsentOutcome,

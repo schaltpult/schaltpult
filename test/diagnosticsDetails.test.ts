@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createDiagnosticsFeature } from "../src/webapp/features/diagnosticsFeature.js";
 import { Element, minimalContext } from "./support/fakeDom.js";
 
-function boot() {
+function boot(socketOpen: () => boolean = () => true) {
   const env = minimalContext();
   const previous = (globalThis as { document?: unknown }).document;
   (globalThis as { document?: unknown }).document = env.context.document;
@@ -21,7 +21,7 @@ function boot() {
     recentRecords: () => [],
     lastOverviewSnapshot: () => undefined,
     postToHost: (message: Record<string, unknown>) => { sent.push(message); },
-    socketOpen: () => true,
+    socketOpen,
   } as never);
   feature.mount();
   return {
@@ -34,6 +34,48 @@ function boot() {
 
 const entry = (seq: number, kind: string, extra: Record<string, unknown> = {}) => ({
   seq, at: "2026-12-10T10:00:00.000Z", projectId: "p", kind, outcome: "o", detail: "d", text: "t", ...extra,
+});
+
+describe("diagnostics drawer reads again when the connection is ready", () => {
+  const ready = (feature: ReturnType<typeof createDiagnosticsFeature>) =>
+    (feature as unknown as { onConnectionReady(): void }).onConnectionReady();
+
+  it("re-reads diagnostics and traffic only while the drawer is open — never the report", () => {
+    const t = boot();
+    try {
+      t.feature.open();
+      assert.deepEqual(t.sent.map((m) => m.command), ["diagnostics/read", "traffic/read"]);
+      ready(t.feature);
+      assert.deepEqual(
+        t.sent.map((m) => m.command),
+        ["diagnostics/read", "traffic/read", "diagnostics/read", "traffic/read"],
+        "both reads repeat on reconnect; the report stays explicit",
+      );
+      assert.equal(t.sent.some((m) => m.command === "report/read"), false);
+      t.feature.close();
+      const before = t.sent.length;
+      ready(t.feature);
+      assert.equal(t.sent.length, before, "a closed drawer sends nothing");
+    } finally {
+      t.restore();
+    }
+  });
+
+  it("sends nothing until the host accepts commands", () => {
+    let open = false;
+    const t = boot(() => open);
+    try {
+      t.feature.open();
+      assert.equal(t.sent.length, 0, "the socket is not ready yet");
+      ready(t.feature);
+      assert.equal(t.sent.length, 0, "still closed: no read");
+      open = true;
+      ready(t.feature);
+      assert.deepEqual(t.sent.map((m) => m.command), ["diagnostics/read", "traffic/read"]);
+    } finally {
+      t.restore();
+    }
+  });
 });
 const frame = (entries: unknown[]) => ({ t: "diagnostics", projectId: "p", entries, truncated: { project: 0, chat: 0 } });
 

@@ -615,6 +615,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     if (feed.surface() !== "chat") return [];
     const { session, compose, interactions } = feed.model;
     const working = isLivePhase(session.turnPhase) || session.turnPhase === "waiting";
+    const restartable = isLivePhase(session.turnPhase);
     const header = feed.header();
     const account = header?.account;
     const scheduled = compose.queuedPrompts.items.filter(item => item.state === "scheduled").length;
@@ -637,6 +638,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       ...((header?.backgroundItems?.length ?? 0) === 0 ? [] : [{ id: "background", label: "Background work…", mark: cleanLine(header?.backgroundText ?? ""), open: backgroundPage }]),
       ...(working ? [
         { id: "stop-turn", label: "Stop this turn", run: command("chat/cancel-turn", session.turnIdentity ?? {}) },
+      ] : []),
+      ...(restartable ? [
         { id: "restart", label: "Restart the agent…", run: command("recovery/restart-request") },
       ] : []),
       ...(session.crashed && session.crashSeen ? [{ id: "reconnect", label: "Reconnect the agent", run: command("chat/reconnect") }] : []),

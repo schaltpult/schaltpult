@@ -25,7 +25,6 @@ const RESEARCHER_SESSION = "smoke-child-researcher";
 
 const REQUEST_ONLY_COPY =
   "This request is still available, but this subagent's earlier work was not restored. Answer it here or open an ancestor.";
-const UNREACHABLE_COPY = "This subagent view cannot be shown. Open an ancestor to continue.";
 const UNAVAILABLE_COPY = "This subagent's transcript is unavailable.";
 const STAGING_COPY = "Restoring this conversation. This subagent's current work is not confirmed.";
 
@@ -501,7 +500,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
       "retained content is not claimed unavailable");
   });
 
-  it("demotes a displayed child that left the tree in place with the unreachable banner", async function () {
+  it("demotes a displayed child that was not replayed in place with the unavailable banner", async function () {
     this.timeout(240_000);
     await start({ SUB_RESUME: "1", SUB_RESTORE: "ok" });
     assert.ok(client !== undefined && server !== undefined);
@@ -521,8 +520,8 @@ describe("phase 56 child recovery (real server, real agent)", () => {
       from,
     );
     assert.equal(demoted.childId, silentId, "the displayed child is demoted in place");
-    const banner = await waitForRecovery(client, silentId, "unreachable", "the unreachable banner", from);
-    assert.equal(banner.text, UNREACHABLE_COPY);
+    const banner = await waitForRecovery(client, silentId, "unavailable", "the unavailable banner", from);
+    assert.equal(banner.text, UNAVAILABLE_COPY);
     await waitForCards(client, chatId, from, cards => cards.length === 0, "the empty interaction set after demotion");
     assert.deepEqual(showChatFrames(client, chatId, from), [], "a demoted child stays on the child view");
   });

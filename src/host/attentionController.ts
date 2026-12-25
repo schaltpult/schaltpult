@@ -115,8 +115,8 @@ export function createAttentionController(ports: AttentionPorts): AttentionContr
         ? `${title}: sign-in required — ${obs.requests} request(s) waiting`
         : `${title}: sign-in required`;
     }
-    const noun = obs.requests === 1 ? "request" : "requests";
-    return `${title}: ${obs.requests} ${noun} need your answer`;
+    const one = obs.requests === 1;
+    return `${title}: ${obs.requests} ${one ? "request needs" : "requests need"} your answer`;
   }
 
   /** Offer through the public presenter. Returns false when the adapter is

@@ -26,6 +26,19 @@ describe("client transcript", () => {
     assert.equal(transcript.items().length, 1);
   });
 
+  it("replaces a whole row on a typed patch and merges a partial patch", () => {
+    const transcript = createTranscript();
+    transcript.replace({
+      items: [{ type: "plan", id: "p", entries: [], emptyLabel: "No plan items", markdownHtml: "<p>old</p>" } as never],
+    });
+    transcript.apply({ kind: "patch", id: "p", patch: { type: "plan", id: "p", entries: [], emptyLabel: "No plan items" } as never });
+    assert.equal(transcript.get("p")!.type, "plan");
+    assert.equal("markdownHtml" in transcript.get("p")!, false, "a field the reducer deleted does not stay");
+    transcript.apply({ kind: "patch", id: "p", patch: { turnMs: 5 } as never });
+    assert.equal((transcript.get("p") as { turnMs?: number }).turnMs, 5);
+    assert.deepEqual((transcript.get("p") as { entries?: unknown }).entries, [], "a partial patch still merges");
+  });
+
   it("ignores ops for unknown rows and rows without an id", () => {
     const transcript = createTranscript();
     transcript.replace({ items: [row("a"), { type: "agent" }] });

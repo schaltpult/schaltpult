@@ -34,6 +34,8 @@ export type DiagnosticsFeature = {
   handleReportMessage(message: Record<string, unknown>): void;
   readonly frames: ReadonlyMap<string, ShellFrameHandler>;
   open(): void;
+  /** The connection is ready again: re-read the open drawer's sections. */
+  onConnectionReady(): void;
   /**
    * "Details" on a message: mark and scroll to the entry whose sequence is `ref`
    * once the drawer has it. `refresh` re-reads the ring first (the drawer was
@@ -245,15 +247,20 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     diagnosticsPanel.hidden = true;
   }
 
+  /** Read the diagnostics ring and traffic log only while the drawer is open
+   * and the host accepts commands; the report stays an explicit action. */
+  function readOpenDrawer(): void {
+    if (diagnosticsPanel.hidden || !ctx.socketOpen()) return;
+    ctx.postToHost({ command: "diagnostics/read" });
+    ctx.postToHost({ command: "traffic/read" });
+  }
+
   function openDiagnostics(): void {
     // Main used to test `diagnosticsPanel.hidden` before calling; the check
     // lives here now that the panel is private to the feature.
     if (!diagnosticsPanel.hidden) return;
     diagnosticsPanel.hidden = false;
-    if (ctx.socketOpen()) {
-      ctx.postToHost({ command: "diagnostics/read" });
-      ctx.postToHost({ command: "traffic/read" });
-    }
+    readOpenDrawer();
   }
 
   /** The ring sequence "Details" asked for; applied by the next render. */
@@ -390,6 +397,7 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     handleReportMessage,
     frames,
     open: openDiagnostics,
+    onConnectionReady: readOpenDrawer,
     focusEntry(ref, refresh) {
       if (ref === undefined) return;
       state.pendingFocusSeq = ref;

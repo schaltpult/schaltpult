@@ -72,7 +72,10 @@ export function createTranscript(): Transcript {
         install(rows.filter((_, position) => position !== at));
         return { kind: "remove", id: op.id };
       }
-      rows[at] = { ...rows[at]!, ...op.patch, id: op.id } as TimelineItem;
+      const patch = (op.patch ?? {}) as { type?: unknown } & Record<string, unknown>;
+      rows[at] = typeof patch.type === "string"
+        ? { ...(patch as object), id: op.id } as TimelineItem
+        : { ...rows[at]!, ...op.patch, id: op.id } as TimelineItem;
       return { kind: "patch", id: op.id };
     },
   };
