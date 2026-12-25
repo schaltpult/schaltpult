@@ -410,11 +410,19 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     // A line that stood between two tool rows kept them from folding.
     if (changed) syncToolRuns();
   }
+  /** Outside of an op. A line can come in above the reader, and `apply` only
+   * makes up for rows that grow; at the bottom it follows. */
+  function placeReceipts(): void {
+    if (disposed) return;
+    settle();
+    if (nearBottom()) apply(syncReceipts);
+    else withScrollAnchor(syncReceipts);
+  }
   /** Now, or soon while a history streams in. */
   function receiptsChanged(item: object | undefined): void {
     if (receiptRows === undefined || !changesReceipts(item, turnRunning)) return;
     if (turnRunning || item === undefined || (item as Item).turnMs !== undefined) syncReceipts();
-    else receiptTimer ??= setTimeout(() => apply(syncReceipts), RECEIPT_MS);
+    else receiptTimer ??= setTimeout(placeReceipts, RECEIPT_MS);
   }
   /** The last programmatic reading target — its temporary
    * `tabindex="-1"` is released on the next activation. */
@@ -1515,7 +1523,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       // A turn that begins leaves the line before it: the message that ends the
       // earlier turn can come later, and a line that went and came back would
       // move a reader who is just above the end to the end.
-      if (receiptRows !== undefined && !running) apply(syncReceipts);
+      if (receiptRows !== undefined && !running) placeReceipts();
     },
     revealRow,
     copyOutcome(chatId, toolCallId, field, outcome) {

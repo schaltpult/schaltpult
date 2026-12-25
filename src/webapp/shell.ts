@@ -6,6 +6,7 @@
 
 import type { AgentsIntent } from "../agentsView/contract.js";
 import type { OverviewIntent, OverviewSelection } from "../agentOverview/contract.js";
+import { SIDEBAR_COPY } from "../client/chatSidebar.js";
 import type { ChatDisplay } from "../client/ackGate.js";
 import type { ConnectionState } from "../client/reconnect.js";
 import { FILES_MAX_WIDTH, FILES_MIN_WIDTH } from "../files/contract.js";
@@ -35,6 +36,8 @@ import {
 import { CHAT_MIN, SEPARATOR_SIZE } from "./splitMetrics.js";
 import { buildChatBody, buildMessageBar, type ShellView, buildChatHead, buildDrawer, buildFilesColumn, buildHeader, buildRail } from "./shellRegions.js";
 
+/** What the right column shows. */
+export type RightTab = "chat" | "files";
 export type DrawerKey = "agents" | "running" | "files" | "projects" | "settings" | "agent-management" | "diagnostics";
 
 /** What the shell's message bar asks of the composition root. */
@@ -68,6 +71,8 @@ export type ShellHandlers = {
   /** The composition root performs the open (side effects + Escape stack). */
   onOpenDrawer?(which: DrawerKey): void;
   onOpenShortcuts?(): void;
+  /** The right column opened, closed or shows its other tab. */
+  onRightChange?(): void;
   /** The drawer's own Close button and scrim ask the composition root to close.
    * A widen crossing asks the same, but the region stays open in the
    * shell column, so the reason distinguishes it from a user close. */
@@ -94,6 +99,7 @@ export type ShellRegions = {
   readonly files: HTMLElement;
   readonly filesResize: HTMLElement;
   readonly filesToggle: HTMLButtonElement;
+  readonly sidebarToggle: HTMLButtonElement;
   readonly stripFiles: HTMLButtonElement;
   readonly chatBody: HTMLElement;
   readonly chatMount: HTMLElement;
@@ -187,8 +193,17 @@ export type ShellController = {
   drawerKey(): DrawerKey | undefined;
   sizes(): ShellSizes;
   setSizes(next: ShellSizes): void;
-  /** Open/close the Files column (width optionally clamped on apply). */
+  /** Open/close the right column (width optionally clamped on apply). */
   setFiles(open: boolean, width?: number): void;
+  /** The tab of the right column, whether that is open or not. */
+  rightTab(): RightTab;
+  setRightTab(tab: RightTab): void;
+  /** What its button does: open the column or drawer with this tab, or close it. */
+  toggleRight(tab: RightTab): void;
+  /** Is this tab on the screen, in the column or in the drawer? */
+  rightShows(tab: RightTab): boolean;
+  /** The right column stands where the conversation was, or in the drawer over it. */
+  rightCoversChat(): boolean;
   dispose(): void;
 };
 
@@ -243,7 +258,7 @@ function setVar(node: HTMLElement, name: string, value: string): void {
   else style[name] = value;
 }
 
-function isNarrow(): boolean {
+export function isNarrow(): boolean {
   try {
     return typeof window !== "undefined" && typeof window.matchMedia === "function"
       && window.matchMedia("(max-width: 600px)").matches;
@@ -280,7 +295,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   const {
     chat, chatHead, chatTitle, chatStateChip, chatStateDot, chatStateText, chatSubtitle, subtitleAgent,
     subtitleSep, subtitleProject, viewMenuToggle, viewMenu, viewMenuBody, chatActions, stop, newConversation,
-    duplicateTab, filesToggle, chatHeadMore,
+    duplicateTab, sidebarToggle, filesToggle, chatHeadMore,
   } = buildChatHead();
 
   const {
@@ -302,7 +317,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   const regions: ShellRegions = {
     header, headerActions, headerMore, rail, agents, agentsMount, running, runningMount,
     runningSearch, searchRow, searchInput, searchClose, searchStatus, searchResults,
-    chat, files: filesRegion, filesResize, filesToggle, stripFiles,
+    chat, files: filesRegion, filesResize, filesToggle, sidebarToggle, stripFiles,
     chatBody, chatMount, scrim,
     chatEmpty, launcher, login,
     pendingRequests, pendingRequestList, pendingRequestsOverflow, pendingRequestsStatus,
@@ -322,6 +337,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   let currentProjectPath: string | undefined;
   let installedControls: HTMLElement | undefined;
   let openKey: DrawerKey | undefined;
+  let rightTab: RightTab = "files";
+  filesRegion.dataset.tab = rightTab;
   let openHome: { parent: HTMLElement; ref: Element | null } | undefined;
   let invoker: HTMLElement | undefined;
   let currentSurface: "launcher" | "empty" | "chat" | "login" = "chat";
@@ -397,8 +414,9 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     filesResize.setAttribute("aria-valuemax", String(filesMax));
     filesResize.setAttribute("aria-valuenow", String(Math.round(files.width)));
     filesResize.setAttribute("aria-valuetext", `${Math.round(files.width)} pixels`);
-    filesToggle.setAttribute("aria-expanded", String(sizes.filesOpen));
-    stripFiles.setAttribute("aria-expanded", String(sizes.filesOpen));
+    filesToggle.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "files"));
+    sidebarToggle.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "chat"));
+    stripFiles.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "files"));
   }
 
   function persistSizes(): void {
@@ -414,7 +432,36 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   function drawerSection(key: DrawerKey): { label: string; element: HTMLElement } | undefined {
     if (key === "agents") return { label: "Agents", element: agents };
     if (key === "running") return { label: "Running agents", element: running };
+    if (key === "files" && rightTab === "chat") return { label: SIDEBAR_COPY.title, element: filesRegion };
     return drawerSections.get(key);
+  }
+
+  function labelDrawer(label: string): void {
+    drawerTitle.textContent = label;
+    // 6.3: the close control is a ghost icon; its old visible text stays as the
+    // accessible name.
+    drawerClose.setAttribute("aria-label", `Close ${label}`);
+    drawerClose.title = `Close ${label}`;
+    drawer.setAttribute("aria-label", label);
+  }
+
+  function setRightTab(tab: RightTab): void {
+    if (tab === rightTab) return;
+    rightTab = tab;
+    filesRegion.dataset.tab = tab;
+    if (openKey === "files") labelDrawer(drawerSection("files")!.label);
+    applySizes();
+    args.on.onRightChange?.();
+  }
+
+  function toggleRight(tab: RightTab): void {
+    const isOpen = isNarrow() ? openKey === "files" : sizes.filesOpen;
+    if (isOpen && tab !== rightTab) return setRightTab(tab);
+    setRightTab(tab);
+    // The composition root closes the drawer when it is asked again.
+    if (isNarrow()) args.on.onOpenDrawer?.("files");
+    else setSizes({ ...sizes, filesOpen: !sizes.filesOpen });
+    args.on.onRightChange?.();
   }
 
   function openDrawer(key: DrawerKey): void {
@@ -426,12 +473,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     const siblings = Array.from(parent.children);
     const index = siblings.indexOf(section.element);
     openHome = { parent, ref: (index >= 0 ? siblings[index + 1] : undefined) ?? null };
-    drawerTitle.textContent = section.label;
-    // 6.3: the close control is a ghost icon; its old visible text stays as the
-    // accessible name.
-    drawerClose.setAttribute("aria-label", `Close ${section.label}`);
-    drawerClose.title = `Close ${section.label}`;
-    drawer.setAttribute("aria-label", section.label);
+    labelDrawer(section.label);
     const heading = regionHeading(section.element);
     heading?.classList.add("sr-only");
     drawer.append(drawerHead, section.element);
@@ -768,6 +810,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   // The mobile chat head's one overflow control reuses the real button handlers.
   const chatHeadMenuItems: readonly ActionMenuItem[] = [
     { label: "View options", icon: () => icon("eye", 14), run: () => { if (!viewMenuToggle.hidden) openViewMenu(); } },
+    { label: SIDEBAR_COPY.title, icon: () => icon("panel-right", 14), run: () => sidebarToggle.click() },
     { label: "Files", icon: () => icon("folder-tree", 14), run: () => filesToggle.click() },
     { label: "End", icon: () => icon("x", 14), run: () => { if (!stop.hidden) stop.click(); } },
     { label: "New", icon: () => icon("plus", 14), run: () => newConversation.click() },
@@ -804,15 +847,10 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     }
   }
   // Desktop toggles the column; narrow opens the drawer that hosts it.
-  const onFilesTrigger = (): void => {
-    if (isNarrow()) {
-      args.on.onOpenDrawer?.("files");
-      return;
-    }
-    setSizes({ ...sizes, filesOpen: !sizes.filesOpen });
-  };
+  const onFilesTrigger = (): void => toggleRight("files");
   filesToggle.addEventListener("click", onFilesTrigger);
   stripFiles.addEventListener("click", onFilesTrigger);
+  sidebarToggle.addEventListener("click", () => toggleRight("chat"));
   drawerClose.addEventListener("click", () => args.on.onCloseDrawer?.());
   scrim.addEventListener("click", () => args.on.onCloseDrawer?.());
   newConversation.addEventListener("click", () => args.on.onNewConversation?.());
@@ -953,7 +991,13 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
         filesOpen: open,
         ...(width === undefined ? {} : { filesWidth: width }),
       });
+      args.on.onRightChange?.();
     },
+    rightTab: () => rightTab,
+    setRightTab,
+    toggleRight,
+    rightShows: tab => tab === rightTab && !filesRegion.hidden,
+    rightCoversChat: () => openKey === "files" || body.dataset.files === "takeover",
     dispose() {
       try {
         if (typeof window.removeEventListener === "function") window.removeEventListener("resize", onViewportResize);

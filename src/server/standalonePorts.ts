@@ -7,7 +7,7 @@ import { spawnAgent } from "../connection/spawn.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { connectTransport } from "../connection/transport.js";
 import { client } from "@agentclientprotocol/sdk/unstable";
-import { registerAgentRequestHandlers, type ClientProfile } from "../connection/connection.js";
+import { registerAgentRequestHandlers, SESSION_CAPABILITIES, type ClientProfile } from "../connection/connection.js";
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
 import { createV1Peer } from "../protocol/v1/peer.js";
 import type { PermissionRules } from "../chat/permissionRules.js";
@@ -72,7 +72,7 @@ export function browserClientProfile(
     clientInfo: { name: BROWSER_CLIENT_NAME, version: clientVersion },
     clientCapabilities: {
       ...(support.form || support.url ? { elicitation } : {}),
-      session: { cursors: {}, rewind: {} },
+      session: SESSION_CAPABILITIES,
       subagents: {},
     },
   };

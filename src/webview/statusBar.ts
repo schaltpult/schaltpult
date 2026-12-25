@@ -8,9 +8,8 @@ import type { UsageView } from "../wire/protocol.js";
 import { getOwnValue } from "../storage/dictionary.js";
 import { backgroundIndicator } from "./backgroundList.js";
 import { contextText, contextTitle, hasUsageText, windowOf } from "../presentation/usageText.js";
-import { buildOptionsPanel } from "../presentation/sessionOptions.js";
-import type { OptionsCategory, PanelPicker } from "../presentation/sessionOptions.js";
-import { createOptionPicker, disposeOptionPicker, updateOptionPicker } from "./optionPicker.js";
+import { buildOptionsPanel, takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
+import { createOptionControl, disposeOptionControl, isToggleControl, OPTION_FOCUS_SELECTOR, updateOptionControl, type OptionControlOptions } from "./optionControl.js";
 import { icon } from "./icons.js";
 import type { FieldRef } from "../messages/model.js";
 import type {
@@ -76,25 +75,31 @@ function syncBackgroundText(bar: HTMLElement, text: string | undefined, cb: Stat
   existing.textContent = value;
 }
 
-/** Mount one session control with the shared picker. Only Model carries
- * favorites; every other category omits the capability (no stars/group). */
-function buildControl(
-  category: OptionsCategory,
+/** What a session control shows. Only Model carries favorites; every other
+ * category omits the capability (no stars/group). */
+function controlOptions(
+  category: OptionsCategory | undefined,
   picker: PanelPicker,
   state: StatusBarState,
   cb: StatusBarCallbacks,
-): HTMLElement {
-  const favorites = category === "Model"
+): OptionControlOptions {
+  const favorites = takesFavorites(category, picker)
     ? { values: getOwnValue(state.favorites, picker.id) ?? [], toggle: cb.onToggleFavorite }
     : undefined;
-  const root = createOptionPicker({
+  return {
     picker,
     pendingValue: getOwnValue(state.pendingPicks, picker.id),
     intents: { select: cb.onSelect },
     ...(favorites !== undefined ? { favorites } : {}),
     variant: "overlay",
     emptyLabel: category === "Model" ? "No models match" : "No matching options",
-  }).root;
+    // The refreshed bar has the name before the control.
+    toggleText: state.presentation === "refreshed" ? "state" : "name",
+  };
+}
+
+function buildControl(category: OptionsCategory, picker: PanelPicker, state: StatusBarState, cb: StatusBarCallbacks): HTMLElement {
+  const root = createOptionControl(controlOptions(category, picker, state, cb));
   root.classList.add("session-control");
   return root;
 }
@@ -202,7 +207,7 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
   const structural =
     (hasPendingNote !== (pending && !suppressedPending))
     || controlEls.length !== pickers.length
-    || controlEls.some((c, i) => c.dataset.configId !== pickers[i].id)
+    || controlEls.some((c, i) => c.dataset.configId !== pickers[i].id || isToggleControl(c) !== (pickers[i].toggle === true))
     || (suppressedPending ? opener != null : opener == null)
     || (opener != null && opener.disabled === (blocks.length > 0 && !pending));
   if (structural) {
@@ -211,11 +216,11 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
     const focusedId = controlEls.find((c) => active !== null && active !== undefined && c.contains(active))?.dataset.configId;
     const removed = focusedId !== undefined && !pickers.some((p) => p.id === focusedId);
     // Drop the mounted pickers with the bar they belong to.
-    for (const control of controlEls) disposeOptionPicker(control);
+    for (const control of controlEls) disposeOptionControl(control);
     const fresh = buildStatusBar(state, cb);
     bar.replaceWith(fresh);
     if (removed) {
-      const next = fresh.querySelector(".session-control")?.querySelector(".model-picker-input") as HTMLElement | null | undefined;
+      const next = fresh.querySelector(".session-control")?.querySelector(OPTION_FOCUS_SELECTOR) as HTMLElement | null | undefined;
       if (next != null) next.focus();
       else (fresh.querySelector("[data-role='options-opener']") as HTMLElement | null)?.focus();
     }
@@ -234,18 +239,7 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
       label.textContent = picker.name;
       label.setAttribute("title", picker.name);
     }
-    const category = pickerCategory(blocks, picker.id);
-    const favorites = category === "Model"
-      ? { values: getOwnValue(state.favorites, picker.id) ?? [], toggle: cb.onToggleFavorite }
-      : undefined;
-    updateOptionPicker(control, {
-      picker,
-      pendingValue: getOwnValue(state.pendingPicks, picker.id),
-      intents: { select: cb.onSelect },
-      ...(favorites !== undefined ? { favorites } : {}),
-      variant: "overlay",
-      emptyLabel: category === "Model" ? "No models match" : "No matching options",
-    });
+    updateOptionControl(control, controlOptions(pickerCategory(blocks, picker.id), picker, state, cb));
   }
   syncMarkers(pickers, controlEls, cb);
 }
@@ -272,7 +266,7 @@ export type StatusBarState = {
   backgroundText?: string;
 };
 export type StatusBarCallbacks = {
-  onSelect: (configId: string, value: string) => void;
+  onSelect: (configId: string, value: string) => boolean | void;
   onToggleFavorite: (configId: string, value: string, favorite: boolean) => void;
   onOpenOptions: () => void;
   onOpenBackground: (opener: HTMLElement) => void;

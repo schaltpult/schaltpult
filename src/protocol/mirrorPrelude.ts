@@ -5,7 +5,7 @@
 // The SDK's 2.13.1 rewrite of that file changed only its performance; the prelude keeps
 // the 2.12.1 implementation and test/protocolFreeze.test.ts holds the
 // mirror at parity with the installed SDK.
-// SDK integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==  (must equal TESTED_SDK_INTEGRITY in test/sdkPin.ts)
+// SDK integrity: sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==  (must equal TESTED_SDK_INTEGRITY in test/sdkPin.ts)
 
 import * as z from "zod/v4";
 

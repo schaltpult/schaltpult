@@ -16,6 +16,8 @@ import { takeStartLock } from "./startLock.js";
 import { createTheme } from "./theme.js";
 import { prepareTuiSettings, readTuiSettings } from "./tuiSettings.js";
 
+const EDITOR_SIGNAL_MS = 1000;
+
 function readOptions(): Options {
   try {
     return parseOptions(process.argv.slice(2), process.env, process.cwd());
@@ -86,11 +88,13 @@ function main(): void {
   for (const problem of settings.problems) log(`${settingsPath}: ${problem}`);
 
   const opener = desktopOpener(process.env);
-  /** The editor has the terminal, so its Ctrl+C is not for this client. */
+  /** The editor has the terminal, so its Ctrl+C is not for this client. Both get
+   * the signal, and the editor's end can be seen first. Later a Ctrl+C is a key. */
   let editing = false;
+  let editorEnded = -Infinity;
   const edit = async (path: string): Promise<void> => {
     editing = true;
-    try { await editFile(path); } finally { editing = false; }
+    try { await editFile(path); } finally { editing = false; editorEnded = performance.now(); }
   };
   const app = createApp({
     terminal: new ProcessTerminal(),
@@ -146,7 +150,7 @@ function main(): void {
   process.on("unhandledRejection", crash);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     process.on(signal, () => {
-      if (signal === "SIGINT" && editing) return;
+      if (signal === "SIGINT" && (editing || performance.now() - editorEnded < EDITOR_SIGNAL_MS)) return;
       app.quit().catch(crash);
     });
   }

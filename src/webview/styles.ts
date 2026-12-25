@@ -435,6 +435,9 @@ export const PANEL_RULES = `
   /* 39-03: the shared model combobox — one component, two list variants */
   .model-picker { position: relative; display: flex; flex-direction: column; min-width: 0; }
   .model-picker-input { background: var(--vscode-input-background, var(--vscode-dropdown-background)); color: var(--vscode-input-foreground, inherit); border: 1px solid var(--vscode-input-border, var(--ui-border-dropdown)); border-radius: var(--ui-radius-sm); font: inherit; min-height: var(--ui-control-height-sm); min-width: 120px; }
+  /* An on/off option: a checkbox with its name or its state. */
+  .option-toggle { display: inline-flex; align-items: center; gap: var(--ui-space-xs); min-height: var(--ui-control-height-sm); white-space: nowrap; cursor: pointer; }
+  .option-toggle-input { margin: 0; }
   .model-picker-list { border: 1px solid var(--ui-border); background: var(--ui-surface-widget); box-sizing: border-box; }
   /* explicit: the variant rules below set their own display */
   .model-picker-list[hidden] { display: none; }
@@ -462,7 +465,7 @@ export const PANEL_RULES = `
   @container (max-width: 280px) {
     /* 39-03: every bar picker folds into the Options overlay; the panel is
        unaffected. */
-    [data-role='status-bar'] .status-controls .model-picker { display: none; }
+    [data-role='status-bar'] .status-controls :is(.model-picker, .option-toggle) { display: none; }
     [data-role='status-bar'] .status-controls .model-picker-input { max-width: 100%; }
   }
   .ctx-meter { width: 48px; height: 3px; border-radius: var(--ui-radius-sm); overflow: hidden; background: var(--vscode-editorWidget-border, #8884); }
@@ -723,6 +726,8 @@ export const PANEL_RULES = `
      box centres: the two text sizes differ in the browser token map. */
   .composer .session-control-group > .session-control-label,
   .composer .session-control-group > .model-picker { align-self: baseline; }
+  /* A checkbox has no text baseline to share. */
+  .composer .session-control-group:has(> .option-toggle) > .session-control-label { align-self: center; }
   .composer [data-role="options-opener"] > .acp-icon { flex: none; }
 
   /* The context text is a chip when unknown, plain tnum text when known. */
@@ -800,6 +805,7 @@ export const PANEL_RULES = `
     .composer .composer-actions > [data-role="status-bar"] { order: 4; flex: 1 1 100%; }
     .composer [data-role="status-bar"] .status-controls { flex-direction: column; align-items: stretch; gap: var(--ui-space-xs); }
     .composer .status-controls .session-control-group { display: flex; flex: 1 1 auto; min-width: 0; }
+    .composer .status-controls .session-control-group > .option-toggle { display: inline-flex; }
     .composer .status-controls .session-control-group > .model-picker { display: flex; flex: 1 1 auto; min-width: 0; max-width: 100%; }
     .composer [data-role="status-bar"] .status-controls .model-picker-input { width: 100%; max-width: 100%; box-sizing: border-box; }
     .composer [data-role="status-bar"] :is(.model-picker-input, [data-role="options-opener"]) {

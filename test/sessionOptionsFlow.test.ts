@@ -565,7 +565,7 @@ describe("session options initial values on session/new", () => {
       ]),
       newSessionImpl: (params) => {
         const valueOf = (id: string, fallback: string) =>
-          params.configOptions?.find((entry) => entry.configId === id)?.value ?? fallback;
+          String(params.configOptions?.find((entry) => entry.configId === id)?.value ?? fallback);
         return newSessionResponse(1, [
           { id: "model", currentValue: valueOf("model", "x"), values: ["x", "y"] },
           { id: "reasoning", currentValue: valueOf("reasoning", "low"), values: ["low", "high"] },
@@ -733,7 +733,7 @@ describe("session options initial values on session/new", () => {
       sessionOptionsImpl: () => optionsPayload(1, [{ id: "model", currentValue: "x", values: ["x", "y"] }]),
       newSessionImpl: (params) => {
         if (fail) throw new Error("new-session-boom");
-        const value = params.configOptions?.find((entry) => entry.configId === "model")?.value ?? "x";
+        const value = String(params.configOptions?.find((entry) => entry.configId === "model")?.value ?? "x");
         return newSessionResponse(1, [{ id: "model", currentValue: value, values: ["x", "y"] }]);
       },
     });

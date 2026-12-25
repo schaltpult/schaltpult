@@ -634,6 +634,37 @@ newest first, with the first line and the position ("3 of 12"). Typing filters;
 choosing one scrolls to it and puts the focus on it. While you read further up,
 new text does not move the view. VS Code has the same list and key.
 
+### Find in this chat
+
+`Alt+K`, or **Find in this chat** in the View menu, searches the open chat or
+subagent: messages, reasoning, plans, agent logs, and the titles, input, output,
+terminals and shown diff lines of tools. The browser's own search does not see
+folded parts. `Enter` and `Shift+Enter` go to the next and previous match and
+unfold what it is in; what was only passed folds again, and the last one stays
+open when `Escape` closes the bar.
+
+"2 of 5, place 1 of 3" means the second of five messages or tools, and the first
+of three places in it. Rows that a display mode hides are only counted
+("1 hidden"). The search takes the text literally, in any case. It reads the
+Markdown source, so a word with marks inside it is not found. Answered questions
+and permissions are not searched. VS Code has the same bar and key.
+
+### This chat
+
+`Alt+I`, or the panel button above the conversation, opens "This chat" in the
+right column: context use and cost (a warning from 80 % on), the agent's latest
+plan with its progress, and running subagents and background work. Sections
+without content are left out. A click on the plan or on running work goes to it
+in the conversation, or opens the subagent; **Stop** is there where the agent
+offers it. In a subagent's view, context and plan are the subagent's, and only
+subagents are listed as running.
+
+The column has two tabs, "This chat" and "Files", and one width. In a narrow
+window it is a drawer; "This chat" is then in the menu above the conversation.
+It is closed until you open it, and the choice is kept per browser
+(`localStorage["schaltpult.chatSidebar"]`). The content comes from
+`src/client/chatSidebar.ts`, which the terminal client uses too.
+
 ### The line after a finished turn
 
 Below a finished turn one line says how long it took and how many tools it
@@ -1777,8 +1808,8 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   shown on a pending permission card; it is not a separate header button, and
   the options panel is exposed in the standalone webapp: its opener is the
   status bar's **Session options** control, the panel shares one Model
-  combobox with the status bar, and Mode, Thought and every other category
-  keep their native labeled selects.
+  combobox with the status bar, and an on/off option is a checkbox in both
+  (`src/webview/optionControl.ts`).
 - **Elicitations stay explicit.** Allow-all never answers a form or URL card;
   those settle only through an explicit Send/Confirm or Open.
 
@@ -1814,7 +1845,7 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   whole-chat **Fork chat**. While one fork is in flight, another request is
   refused. The forked session id is closed on the source connection when
   `session/close` is advertised, and the copy opens through the normal replay.
-- **Going back to a prompt.** With an agent that advertises `session/rewind`,
+- **Going back to a prompt (ACP v2).** With an agent that supports `session/rewind`,
   user prompts whose cursor offers rewind show **Edit here**. The row asks
   inline before sending anything (`Remove this message and everything after
   it? This can't be undone. Files changed since then stay as they are.`, with a

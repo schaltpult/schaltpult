@@ -84,8 +84,10 @@ async function leftRail(page: Page): Promise<{ heading: number; icon: number; pa
       const node = document.querySelector(selector) as HTMLElement | null;
       return node === null ? Number.NaN : node.getBoundingClientRect().left;
     };
+    // The tabs paint the title; the region's heading is for screen readers.
+    const tab = document.querySelector("#right-tab-chat") as HTMLElement;
     return {
-      heading: left("#files-heading"),
+      heading: tab.getBoundingClientRect().left + parseFloat(getComputedStyle(tab).paddingLeft),
       icon: left('#files-tree [role="treeitem"] .files-row-chevron'),
       path: left("#files-content-path"),
     };
@@ -439,16 +441,16 @@ test("the Files heading, tree icons and content path share one left rail at desk
     for (const width of drawer.controlWidths) expect(width).toBeGreaterThanOrEqual(32);
     expectOneLeftRail(await leftRail(page));
 
-    // The narrow in-column Files pane is where the heading actually paints; it
-    // must stay whole instead of collapsing to "F…".
+    // The tab that names the pane must stay whole in the narrow column instead
+    // of collapsing to "F…".
     await page.setViewportSize({ width: 800, height: 800 });
     await expect(page.locator("#shell-drawer")).toBeHidden();
     await page.locator("#files-toggle").click();
     await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "column");
-    await expect(page.locator("#files-heading")).toBeVisible();
+    await expect(page.locator("#right-tab-files")).toBeVisible();
     await openFile(page, "hello.txt");
     const heading = await page.evaluate(() => {
-      const node = document.querySelector("#files-heading") as HTMLElement;
+      const node = document.querySelector("#right-tab-files") as HTMLElement;
       return { text: node.textContent, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth };
     });
     expect(heading.text).toBe("Files");

@@ -2,6 +2,7 @@
 
 import { Container } from "@earendil-works/pi-tui";
 import type { Transcript, TranscriptChange } from "../../client/transcript.js";
+import { findPattern, rowHolds } from "../../presentation/findInChat.js";
 import type { TurnReceipt } from "../../presentation/turnReceipt.js";
 import type { TimelineItem } from "../../timeline/types.js";
 import type { VisibilityMode } from "../../wire/visibilityMode.js";
@@ -12,7 +13,21 @@ import { ChatRow, type RowContext } from "./chatRow.js";
  * comes and goes while the user is in another chat. */
 export type TranscriptAnchor = { readonly id: string; readonly offset: number };
 
+/** The search box over the transcript. */
+export type TranscriptFind = {
+  /** Empty while nothing is searched. */
+  query(): string;
+  /** Lines of the last draw whose rows must be found again after rows opened or closed. */
+  lines(): readonly number[];
+  /** Where those rows are now. */
+  moved(lines: readonly (number | undefined)[]): void;
+  /** Lines on the screen: rows the search opened there stay open after it. */
+  shown(): { readonly from: number; readonly to: number };
+};
+
 export class TranscriptView extends Container {
+  private query = "";
+  private pattern: RegExp | undefined;
   private readonly rows = new Map<string, ChatRow>();
   /** Everything open or closed, until the modes change. */
   private forced: boolean | undefined;
@@ -22,7 +37,7 @@ export class TranscriptView extends Container {
   private unread: string | undefined;
   private unreadAbout = "";
 
-  constructor(private readonly transcript: Transcript, context: RowContext) {
+  constructor(private readonly transcript: Transcript, context: RowContext, private readonly find?: TranscriptFind) {
     super();
     this.context = { ...context, mode: kind => this.mode(context.mode(kind)) };
     this.apply({ kind: "reset" });
@@ -41,6 +56,7 @@ export class TranscriptView extends Container {
       this.rows.delete(change.id);
     } else if (row !== undefined) {
       row.update(item);
+      if (this.pattern !== undefined) row.setFound(rowHolds(item, this.pattern));
     } else {
       const added = this.create(item);
       this.rows.set(change.id, added);
@@ -53,7 +69,31 @@ export class TranscriptView extends Container {
     row.setNotes(this.notes.get(item.id) ?? []);
     row.setReceipt(this.receipts.get(item.id));
     row.setUnread(item.id === this.unread ? this.unreadAbout : undefined);
+    if (this.pattern !== undefined) row.setFound(rowHolds(item, this.pattern));
     return row;
+  }
+
+  override render(width: number): readonly string[] {
+    const query = this.find?.query().trim() ?? "";
+    if (this.find === undefined || query === this.query) return super.render(width);
+    const places = this.find.lines().map(line => this.anchorAt(line));
+    this.search(query, this.find.shown());
+    const drawn = super.render(width);
+    this.find.moved(places.map(place => place === undefined ? undefined : this.lineOf(place)));
+    return drawn;
+  }
+
+  /** Open the rows that hold the text, and fold the others again. */
+  private search(query: string, shown: { readonly from: number; readonly to: number }): void {
+    this.query = query;
+    this.pattern = findPattern(query);
+    let top = 0;
+    for (const [id, row] of this.rows) {
+      const visible = top < shown.to && top + row.height > shown.from;
+      top += row.height;
+      const item = this.transcript.get(id);
+      row.setFound(this.pattern === undefined ? visible && "keep" : item !== undefined && rowHolds(item, this.pattern));
+    }
   }
 
   /** Open or close the details of every tool and thought. */
@@ -142,6 +182,7 @@ export class TranscriptView extends Container {
     for (const item of this.transcript.items()) {
       const row = kept.get(item.id) ?? this.create(item);
       row.update(item);
+      if (this.pattern !== undefined) row.setFound(rowHolds(item, this.pattern));
       this.rows.set(item.id, row);
       this.addChild(row);
     }

@@ -167,6 +167,53 @@ export const STANDALONE_SHELL_STYLES = `
   #shell-body[data-files="closed"] > #files-region,
   #shell-body[data-files="closed"] > #files-resize,
   #shell-body[data-files="takeover"] > #files-resize { display: none; }
+  /* Two tabs share the column: "This chat" and Files. */
+  #files-region[data-tab="chat"] > :not(#chat-sidebar-bar, #chat-sidebar),
+  #files-region[data-tab="files"] > #chat-sidebar-bar,
+  #files-region[data-tab="files"] > #chat-sidebar { display: none; }
+  /* The first label starts on the rail of the text below. */
+  #right-tabs { display: flex; flex: none; gap: 2px; margin-inline-start: calc(-1 * var(--acp-2)); }
+  .right-tab { min-height: 28px; padding: 0 var(--acp-2); border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    background: transparent; color: var(--acp-text-2); font: inherit; font-size: var(--acp-text-md); white-space: nowrap; cursor: pointer; }
+  .right-tab:hover { color: var(--acp-text); }
+  .right-tab[aria-selected="true"] { color: var(--acp-text); font-weight: 600; border-bottom-color: var(--acp-focus); }
+  .right-tab:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  /* The tab names the pane. */
+  #files-head > #right-tabs + #files-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #chat-sidebar-bar { display: flex; align-items: center; min-height: 40px; border-bottom: 1px solid var(--vscode-panel-border);
+    background: var(--vscode-editorWidget-background); }
+  #chat-sidebar-close { margin-inline-start: auto; color: var(--acp-text-2); }
+  #files-region[data-hosted="true"] #chat-sidebar-close { display: none; }
+  #chat-sidebar { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--acp-3); outline: none; font-size: var(--acp-text-md); line-height: 1.5; }
+  .chat-sidebar-title { font-weight: 600; overflow-wrap: anywhere; }
+  .chat-sidebar-about, .chat-sidebar-fact, .chat-sidebar-empty, .chat-sidebar-note { color: var(--acp-text-2); font-size: var(--acp-text-sm); }
+  .chat-sidebar-about { overflow-wrap: anywhere; }
+  .chat-sidebar-empty { margin-top: var(--acp-4); }
+  .chat-sidebar-section { margin-top: var(--acp-4); }
+  .chat-sidebar-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--acp-2); margin-bottom: var(--acp-1); }
+  .chat-sidebar-heading h3 { margin: 0; font-size: var(--acp-text-md); font-weight: 600; }
+  .chat-sidebar-meter { height: 6px; margin: var(--acp-1) 0; border-radius: 3px; overflow: hidden; background: var(--acp-surface-2); }
+  .chat-sidebar-meter-fill { height: 100%; background: var(--acp-focus); }
+  [data-full="true"] .chat-sidebar-meter-fill { background: var(--vscode-editorWarning-foreground); }
+  .chat-sidebar-warning, #chat-sidebar [data-needs-input="true"] { color: var(--vscode-editorWarning-foreground); font-size: var(--acp-text-sm); }
+  .chat-sidebar-plan { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: var(--acp-1); margin-inline: calc(-1 * var(--acp-1)); box-sizing: content-box;
+    border: 0; border-radius: var(--acp-radius-sm); background: transparent; color: var(--acp-text); font: inherit; text-align: start; cursor: pointer; }
+  .chat-sidebar-plan:hover { background: var(--acp-surface-2); }
+  .chat-sidebar-plan:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  .chat-sidebar-entry { display: flex; gap: var(--acp-2); overflow-wrap: anywhere; min-width: 0; }
+  .chat-sidebar-glyph { flex: none; }
+  .chat-sidebar-entry[data-status="completed"], .chat-sidebar-entry[data-status="cancelled"] { color: var(--acp-text-2); }
+  .chat-sidebar-entry[data-status="in_progress"] { font-weight: 600; }
+  .chat-sidebar-work { margin: 0; padding: 0; list-style: none; }
+  .chat-sidebar-work > li { display: flex; align-items: center; gap: var(--acp-2); }
+  .chat-sidebar-work .acp-btn { flex: none; }
+  .chat-sidebar-job { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: var(--acp-1); margin-inline-start: calc(-1 * var(--acp-1));
+    border: 0; border-radius: var(--acp-radius-sm); background: transparent; color: var(--acp-text); font: inherit; text-align: start; }
+  button.chat-sidebar-job { cursor: pointer; }
+  button.chat-sidebar-job:hover { background: var(--acp-surface-2); }
+  button.chat-sidebar-job:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  .chat-sidebar-job-name, .chat-sidebar-job-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-sidebar-job-about { color: var(--acp-text-2); font-size: var(--acp-text-sm); }
   #files-region { display: flex; flex-direction: column; min-width: 0; min-height: 0;
     overflow: hidden; background: var(--acp-surface); border-left: 0; }
   #files-resize { background: transparent; touch-action: none; position: relative; outline: none;
@@ -1014,7 +1061,7 @@ export const REFRESH_SHELL = `
     /* Keep the View menu in the tree and positioned against the head while
        the standalone eye toggle and action buttons are hidden. */
     #chat-head-tools { display: contents; }
-    #files-toggle, #chat-view-toggle { display: none; }
+    #files-toggle, #chat-sidebar-toggle, #chat-view-toggle { display: none; }
     #chat-actions { display: none; }
     /* The tab bar carries Projects and its own More with the rest of the
        header menu, so the header's More would only repeat it. */

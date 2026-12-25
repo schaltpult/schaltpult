@@ -78,7 +78,8 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     const decision = client.stopDecision();
     if (decision !== undefined) {
       return {
-        key: `stop:${decision.chatId}`, title: "Stop this conversation?",
+        key: `stop:${decision.chatId}`, // It can be asked for a chat that is not on the screen.
+        title: decision.chatId === feed.model.session.currentChatId ? "Stop this conversation?" : `Stop ${cleanLine(client.cards().find(card => card.chatId === decision.chatId)?.title ?? "this conversation")}?`,
         rows: [
           ...decision.consequences.map(line => text(`- ${cleanLine(line)}`)),
           choice("Keep it", () => client.answerStop(false)),

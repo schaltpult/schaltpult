@@ -14,14 +14,21 @@ export function windowOf(u: UsageView): { used: number; size: number } | null {
   return u.used !== undefined && u.size !== undefined ? { used: u.used, size: u.size } : null;
 }
 
-/** The context numbers alone: `Context used/total (P%)`, a bare token
- * count, or nothing when no number is held. Never an invented percentage. */
-function contextNumbers(u: UsageView): string {
-  if (u.used === undefined) return "";
+/** The numbers one by one, for a view with a place for each. No share without
+ * a window size: never an invented percentage. */
+export function usageParts(u: UsageView): { readonly tokens: string; readonly share?: number; readonly cost: string } {
+  const cost = u.cost === undefined ? "" : costString(u.cost);
+  if (u.used === undefined) return { tokens: "", cost };
   const w = windowOf(u);
-  if (w === null || w.size <= 0) return `${abbrevTokens(u.used)} tokens`;
-  const pct = Math.round((w.used / w.size) * 100);
-  return `Context ${abbrevTokens(w.used)}/${abbrevTokens(w.size)} (${pct}%)`;
+  if (w === null || w.size <= 0) return { tokens: `${abbrevTokens(u.used)} tokens`, cost };
+  return { tokens: `${abbrevTokens(w.used)}/${abbrevTokens(w.size)}`, share: w.used / w.size, cost };
+}
+
+/** The context numbers alone: `Context used/total (P%)`, a bare token
+ * count, or nothing when no number is held. */
+function contextNumbers(u: UsageView): string {
+  const { tokens, share } = usageParts(u);
+  return share === undefined ? tokens : `Context ${tokens} (${Math.round(share * 100)}%)`;
 }
 
 /** Whether a footer has anything to show (a record may hold no values). */

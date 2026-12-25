@@ -278,6 +278,25 @@ describe("terminal client: comforts", function () {
     await terminal.waitForNoText("Pinned, Scripted");
   });
 
+  it("keeps the keys in the search box while the chat goes on", async () => {
+    const terminal = await open();
+    const chatId = await chat(terminal, "first words", "Conversation 1");
+    terminal.press("\x1bk"); // Alt+K
+    await terminal.waitForText("Find in transcript");
+    terminal.type("wor");
+    const [, total] = /wor +\d+\/(\d+)/.exec(await terminal.waitForText(/wor +\d+\/\d+/))!;
+    server.send(chatId, "second words");
+    // The view stays at the match; the message and its answer are counted.
+    await terminal.waitForText(new RegExp(`wor +\\d+/${Number(total) + 2}`));
+    terminal.type("ds");
+    await terminal.waitForText(/ words +\d+\/\d+/);
+    terminal.press("\x1bs"); // Alt+S sends from the message box only
+    terminal.press("\x1bk");
+    await terminal.waitForNoText("Shift+Enter");
+    terminal.type("draft");
+    assert.match(await terminal.waitForText("draft"), /│ draft/);
+  });
+
   it("saves the chat as Markdown and never over another file", async () => {
     server = await startTuiServer();
     const cwd = join(server.runtime.root, "out");

@@ -98,9 +98,9 @@ export function joinTui(server: TuiServer, options: Parameters<typeof startTui>[
 export type RunningTui = { terminal: VirtualTerminal; quit(): Promise<void>; ended(): string | null | undefined };
 
 /** `ended()` is undefined while it runs, null after a requested quit. */
-export function startTui(target: Target, options: Partial<AppOptions> & { columns?: number; rows?: number } = {}): RunningTui {
-  const { columns, rows, ...rest } = options;
-  const terminal = createVirtualTerminal(columns, rows);
+export function startTui(target: Target, options: Partial<AppOptions> & { columns?: number; rows?: number; fixedColors?: boolean } = {}): RunningTui {
+  const { columns, rows, fixedColors, ...rest } = options;
+  const terminal = createVirtualTerminal(columns, rows, fixedColors);
   let ended: string | null | undefined;
   const app = createApp({
     terminal, theme: createTheme({}), target, cwd: process.cwd(),

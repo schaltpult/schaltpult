@@ -2,15 +2,9 @@
 // instance per mounted chat, opened from either indicator (header line, status
 // bar). Rows navigate; Stop is offered only where the host says it is.
 
+import { BACKGROUND_KIND_LABELS } from "../presentation/backgroundText.js";
 import { h } from "./dom.js";
 import type { BackgroundItemView } from "../wire/protocol.js";
-
-export const BACKGROUND_KIND_LABELS: Record<BackgroundItemView["kind"], string> = {
-  terminal: "Terminal",
-  tool: "Tool",
-  subagent: "Subagent",
-  other: "Task",
-};
 
 const HIDDEN_ROW_NOTE = "This item is hidden in the conversation. Show tool calls in the View menu to see it.";
 const EDGE = 8;

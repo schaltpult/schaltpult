@@ -16,6 +16,9 @@ const SHOTS: readonly Shot[] = [
   { id: "07-history", title: "Agents and sessions", caption: "The Agents pane starts chats and reopens each agent's saved sessions." },
   { id: "08-projects", title: "Projects", caption: "Open a saved project, this directory or another one." },
   { id: "09-all-projects", title: "Several projects", caption: "Running chats of every project, and which of them waits for you." },
+  { id: "10-sidebar", title: "This chat", caption: "F10 shows the chat's context use, its plan and the work that runs in the background." },
+  { id: "11-context-menu", title: "Context menu", caption: "A right click on a chat renames, pins or stops it, without opening it first." },
+  { id: "12-theme", title: "Themes", caption: "Use your terminal's own colours, or one of the web app's themes." },
 ];
 
 test.beforeAll(async () => { await writeManifest("tui", SHOTS); });
@@ -24,7 +27,7 @@ for (const scheme of ["dark", "light"] as const) {
   test(`tui screenshots ${scheme}`, async ({ browser }) => {
     test.setTimeout(120_000);
     const session = await openTuiGallery(browser, { scheme, demoEnv: { DEMO_HISTORY: "1" } });
-    const { page, press, type, waitFor, click } = session;
+    const { page, press, type, waitFor, click, rightClick } = session;
     const capture = (id: string, focus: string, lines: number): Promise<void> => captureTui(session, "screenshots", scheme, id, focus, lines);
     try {
       await capture("08-projects", "Choose a project", 10);
@@ -44,6 +47,17 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor("One test still fails");
       await waitFor(/Ready \|/);
       await capture("01-chat", "I hardened", 12);
+
+      press(KEYS.f10);
+      await waitFor(/This chat[\s\S]*Run unit tests/);
+      await capture("10-sidebar", "This chat", 14);
+      press(KEYS.escape);
+      await page.waitForTimeout(200);
+      await rightClick("Conversation 1");
+      await waitFor("Stop and close conversation");
+      await capture("11-context-menu", "Rename conversation", 10);
+      press(KEYS.escape);
+      await page.waitForTimeout(200);
 
       press(KEYS.f6);
       await waitFor("Details are shown");
@@ -89,6 +103,18 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*Needs input`));
       await page.waitForTimeout(3500); // its message leaves the screen
       await capture("09-all-projects", "Agents", 14);
+
+      // Last: the client keeps the theme.
+      press(KEYS.f5);
+      await waitFor("This terminal client…");
+      await click("This terminal client…");
+      await waitFor("Theme…");
+      await click("Theme…");
+      const theme = scheme === "dark" ? "Tokyo Night" : "Tokyo Night Day";
+      await waitFor(theme);
+      await click(`${theme}  `);
+      await waitFor(new RegExp(`${theme} +chosen`));
+      await capture("12-theme", `${theme}  `, 12);
     } finally {
       await session.dispose();
     }

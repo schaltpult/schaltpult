@@ -180,6 +180,29 @@ describe("U04: optionsView native panel controls (06.2-25)", () => {
     assert.ok(panel.find((el) => el.textContent === "applying…"), "pending affordance visible");
   });
 
+  it("an on/off option is a checkbox that stays in place, and a list replaces it when the agent changes its kind", () => {
+    const r = renderer(false);
+    const fast = (currentValue: string) => ({
+      source: "configOptions",
+      options: [{ type: "boolean", id: "fast", name: "Fast mode", currentValue, values: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] }],
+    });
+    chat(r, { sessionOptions: fast("false") });
+    r.root.find((e) => e.dataset.role === "options-opener")!.click();
+    const box = panelRow(r, "fast").querySelector("input")! as FakeElement & { checked: boolean };
+    box.checked = true;
+    box.dispatch("change");
+    assert.deepEqual({ ...r.sent.at(-1) }, { command: "chat/option-select", chatId: "c", configId: "fast", value: "true" });
+    assert.equal(panelRow(r, "fast").querySelector(".pending-label")!.textContent, "applying…");
+    pushOptions(r, fast("true"));
+    assert.equal(panelRow(r, "fast").querySelector("input"), box, "the same checkbox");
+    assert.equal(panelRow(r, "fast").querySelector(".option-toggle-text")!.textContent, "On");
+    assert.equal(panelRow(r, "fast").querySelector(".pending-label")!.textContent, "");
+    const list = { ...fast("true"), options: [{ ...fast("true").options[0], type: undefined }] };
+    pushOptions(r, list);
+    assert.ok(panelRow(r, "fast").querySelector(".model-picker-input"));
+    assert.ok(barPicker(r, "fast"));
+  });
+
   it("patches panel pickers in place by config identity — focused node survives an unrelated options push", () => {
     const r = renderer(false);
     chat(r);

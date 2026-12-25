@@ -24,8 +24,8 @@ export function canReplay(capabilities: { loadSession: boolean } | undefined): b
   return capabilities?.loadSession === true;
 }
 
-/** One initial config option entry; v2 adds `type: "id"` on the wire. */
-export type InitialConfigOption = { configId: string; value: string };
+/** One initial config option entry; the peers add the `type` their version asks for. */
+export type InitialConfigOption = { configId: string; value: string | boolean };
 
 export type NewSessionParams = {
   cwd: string;
@@ -90,7 +90,7 @@ export type SetConfigOptionParams = {
   configId: string;
   signal: AbortSignal;
 } & (
-  /** `type` discriminator from the option's advertised type (v2). */
+  /** `type` discriminator from the option's advertised type. */
   | { valueType?: "id"; value: string }
   | { valueType: "boolean"; value: boolean }
 );
@@ -116,9 +116,9 @@ export type AcpPeer = {
   /** `session/fork`: resolves with the new session's id. Callers check
    * `capabilities.sessionFork` first. */
   forkSession(params: ForkSessionParams): Promise<string>;
-  /** `session/rewind`: the agent stops running work, reports `session_rewound`, then
+  /** v2 only: `session/rewind`. The agent stops running work, reports `session_rewound`, then
    * answers. Only for a cursor that advertises `rewind`. */
-  rewindSession(params: RewindSessionParams): Promise<void>;
+  rewindSession?(params: RewindSessionParams): Promise<void>;
   /** `session/set_title`: resolves with the title the agent stored, which it may
    * have normalized. Callers check `capabilities.sessionTitle` first. */
   setTitle(sessionId: string, title: string, signal?: AbortSignal): Promise<string>;

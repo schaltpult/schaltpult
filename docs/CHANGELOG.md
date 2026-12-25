@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
+### Added
+
+- **Find in this chat** (`Alt+K`, or the menu) in the web app and VS Code:
+  searches messages, tools and reasoning, goes from match to match and unfolds
+  what a match is folded in.
+- **This chat**, a pane beside the conversation in the web app and the terminal
+  client: context use and cost, the agent's plan with its progress, and running
+  subagents and background work, with **Stop** where the agent offers it. A click
+  goes to the plan, the tool or the subagent. `Alt+I` shows and hides it. The
+  terminal shows it by itself from 140 columns on while there is a plan or
+  something runs; the web app has it as a tab beside Files.
+- Terminal client: the transcript search also finds text in folded tools and
+  thoughts, has the keys `F12` and `Alt+K` beside `Ctrl+Shift+F`, and is in the
+  menu.
+- Terminal client: `F10` also shows and hides "This chat", because zellij uses
+  `Alt+I` and `Alt+K` itself. 
+- On/off options of an agent, such as a fast mode, are shown and can be switched
+  in every client: a checkbox beside the other session options, and in the
+  terminal client an entry that `Enter` switches. They work with ACP v1 and v2.
+- Terminal client: a right click, or `Alt+M`, on a chat, agent or saved session
+  opens a menu with what can be done with it, such as rename, pin or stop a chat
+  that is not open, or edit and remove an agent.
+- Terminal client: the web app's six themes, with text and background colours,
+  under "This terminal client" in the menu. The terminal's own colours stay the
+  default.
+
+### Changed
+
+- Going back to an earlier message (**Edit here**) now needs an agent that uses
+  ACP v2. The protocol dropped it from v1. Forking still works with both.
+- Updated the ACP SDK to 2.16.1 and the Markdown parser to 18.4.4.
+
+### Fixed
+
+- Terminal client: `Ctrl+C` in the external editor no longer closes the client
+  now and then.
+- An agent that reports token counts no longer adds an "Unsupported update"
+  warning to the chat.
+- Web app and VS Code: in a browser without its own scroll anchoring, the line
+  after a finished turn no longer moves the text you are reading when it comes
+  in above it.
+- Terminal client: while the transcript search is open, an update of the chat no
+  longer moves the keys to the message box, and `Esc` closes the search instead
+  of asking to stop the agent.
+
 ## [0.12.0] - 2026-12-25
 
 ### Fixed
@@ -309,7 +356,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.12.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.13.0...main
+[0.13.0]: https://github.com/schaltpult/schaltpult/compare/0.12.0...0.13.0
 [0.12.0]: https://github.com/schaltpult/schaltpult/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/schaltpult/schaltpult/compare/0.10.0...0.11.0
 [0.10.0]: https://github.com/schaltpult/schaltpult/compare/0.9.1...0.10.0

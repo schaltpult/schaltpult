@@ -51,7 +51,7 @@ export function fakePeer(
     listSessions: async () => ({ sessions: [] }),
     closeSession: async () => {},
     forkSession: async () => "s1-fork",
-    rewindSession: async () => {},
+    ...(version === 2 ? { rewindSession: async () => {} } : {}),
     setTitle: async (_sessionId, title) => title,
     prompt: async (): Promise<PromptResult> => ({ accepted: {}, completion: "response", stopReason: "end_turn" }),
     cancel: async () => {},

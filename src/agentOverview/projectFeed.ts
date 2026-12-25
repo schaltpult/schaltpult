@@ -51,7 +51,7 @@ const ACTIVE_WORK: ReadonlySet<string> = new Set(["running", "needs-input", "can
 
 /** Idle and historical subagents are left out, and an ancestor that is left out
  * does not count for the depth. */
-export function activeChildRows(rows: readonly SubagentTreeRow[]): ProjectChildRow[] {
+export function activeChildRows(rows: readonly Pick<SubagentTreeRow, "childId" | "title" | "stateLabel" | "workStateTag" | "needsInput" | "historical" | "ancestorIds">[]): ProjectChildRow[] {
   const active = rows.filter(row => row.historical !== true && (row.needsInput || ACTIVE_WORK.has(row.workStateTag)));
   const listed = new Set(active.map(row => row.childId));
   return active.map(row => ({

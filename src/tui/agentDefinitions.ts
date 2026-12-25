@@ -14,6 +14,7 @@ import { SCOPE_LABELS } from "../presentation/scopeLabels.js";
 import type { Dialog, MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine, literalText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
+import { words } from "./questions.js";
 import type { PromptRow } from "./views/promptPanel.js";
 import { OFFLINE_COMMAND_NOTICE as OFFLINE } from "./offlineNotice.js";
 
@@ -250,8 +251,6 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
 
 export type AgentDefinitionsHost = { close(): void; newChat(): void };
 
-const words = (text: string): PromptRow => ({ kind: "text", text });
-
 /** The form for one agent; without a name for a new one. */
 export function agentForm(agents: AgentDefinitions, theme: Theme, host: AgentDefinitionsHost, name?: string): Dialog {
   const opened = agents.draftOf(name);
@@ -356,29 +355,30 @@ function removalDialog(agents: AgentDefinitions, host: AgentDefinitionsHost, nam
   };
 }
 
+/** What can be done with one definition. */
+export function agentDefinitionPage(agents: AgentDefinitions, theme: Theme, host: AgentDefinitionsHost, name: string): MenuPage {
+  const entry = (): ConfigurationEntry | undefined => agents.entryOf(name);
+  return {
+    title: cleanLine(name),
+    empty: "This agent definition no longer exists.",
+    note: () => (["global", "project"] as const).flatMap(scope => {
+      const layer = entry()?.layers[scope];
+      return layer === undefined ? [] : [`${SCOPE_LABELS[scope]}: ${cleanLine(definitionSummary(layer.agentDefinition))}.`];
+    }).join(" "),
+    entries: () => {
+      const { global, project } = entry()?.layers ?? {};
+      if (global === undefined && project === undefined) return [];
+      return [
+        { id: "edit", label: agents.hasDraft(name) ? "Go on editing…" : "Edit…", ask: () => agentForm(agents, theme, host, name) },
+        ...(project === undefined ? [] : [{ id: "remove-project", label: "Remove from this project…", ask: () => removalDialog(agents, host, name, "project") }]),
+        ...(global === undefined ? [] : [{ id: "remove-global", label: "Remove for all projects…", ask: () => removalDialog(agents, host, name, "global") }]),
+      ];
+    },
+  };
+}
+
 export function agentDefinitionsPage(agents: AgentDefinitions, theme: Theme, host: AgentDefinitionsHost): MenuPage {
   agents.read();
-
-  function agentPage(name: string): MenuPage {
-    const entry = (): ConfigurationEntry | undefined => agents.entryOf(name);
-    return {
-      title: cleanLine(name),
-      empty: "This agent definition no longer exists.",
-      note: () => (["global", "project"] as const).flatMap(scope => {
-        const layer = entry()?.layers[scope];
-        return layer === undefined ? [] : [`${SCOPE_LABELS[scope]}: ${cleanLine(definitionSummary(layer.agentDefinition))}.`];
-      }).join(" "),
-      entries: () => {
-        const { global, project } = entry()?.layers ?? {};
-        if (global === undefined && project === undefined) return [];
-        return [
-          { id: "edit", label: agents.hasDraft(name) ? "Go on editing…" : "Edit…", ask: () => agentForm(agents, theme, host, name) },
-          ...(project === undefined ? [] : [{ id: "remove-project", label: "Remove from this project…", ask: () => removalDialog(agents, host, name, "project") }]),
-          ...(global === undefined ? [] : [{ id: "remove-global", label: "Remove for all projects…", ask: () => removalDialog(agents, host, name, "global") }]),
-        ];
-      },
-    };
-  }
 
   return {
     title: COPY.title,
@@ -391,7 +391,7 @@ export function agentDefinitionsPage(agents: AgentDefinitions, theme: Theme, hos
       { id: "add", label: agents.hasDraft(undefined) ? `${COPY.add}: go on…` : `${COPY.add}…`, ask: () => agentForm(agents, theme, host) },
       ...(agents.facts()?.entries ?? []).map((entry): MenuEntry => ({
         id: `agent:${entry.name}`, label: cleanLine(entry.agentDefinition.displayName ?? "") || cleanLine(entry.name), mark: SCOPE_LABELS[entry.scope],
-        detail: cleanLine(definitionSummary(entry.agentDefinition)), open: () => agentPage(entry.name),
+        detail: cleanLine(definitionSummary(entry.agentDefinition)), open: () => agentDefinitionPage(agents, theme, host, entry.name),
       })),
     ],
   };

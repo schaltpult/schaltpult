@@ -287,6 +287,9 @@ export type ClientProfile = Readonly<{
   clientCapabilities: NonNullable<InitializeRequest["clientCapabilities"]>;
 }>;
 
+/** What every host of the client supports in a v1 session. */
+export const SESSION_CAPABILITIES = { cursors: {}, configOptions: { boolean: {} } };
+
 /**
  * Sends `initialize`, validates the response, records capabilities, and logs
  * the agent greeting. On a version mismatch or malformed response the
@@ -298,7 +301,7 @@ export async function initializeConnection(
   deps: InitializeDeps,
   clientVersion: string,
   profile: ClientProfile = {
-    clientCapabilities: { auth: { terminal: true }, elicitation: { form: {}, url: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
+    clientCapabilities: { auth: { terminal: true }, elicitation: { form: {}, url: {} }, session: SESSION_CAPABILITIES, subagents: {} },
     clientInfo: { name: "vscode-schaltpult", version: clientVersion },
   },
 ): Promise<InitializeResult> {

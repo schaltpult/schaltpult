@@ -194,9 +194,11 @@ the chat, send a message, or go away again and miss something new.
 | `Ctrl+R` | Search what you sent before, in any chat of the project |
 | `Alt+E` | Write the message in your editor |
 | `Alt+O` | Model and other options of this chat |
+| `Alt+M` | What you can do with the selected chat, agent or session; the same as a right click on it. Elsewhere: with the open chat |
+| `F10`, `Alt+I` | Show or hide "This chat": context use, plan and running work |
 | `Up` | In an empty message box: earlier messages |
 | `PgUp`, `PgDn`, `Ctrl+Home`, `End` | Scroll |
-| `Ctrl+Shift+F` | Search the transcript |
+| `F12`, `Alt+K`, `Ctrl+Shift+F` | Find a text in this chat, also in folded tools and thoughts; `Enter`, `Shift+Enter`: next, previous match |
 | Letters in a menu, in "Find a chat" or in the Agents pane | Show only the entries with these words; `Ctrl+U` empties the filter, in the Agents pane also `Esc` |
 | `Ctrl+F` in the list of models | Make the model a favourite, or no longer |
 | `Esc` | Close the top window; leave a subagent; twice: stop the turn |
@@ -205,6 +207,34 @@ the chat, send a message, or go away again and miss something new.
 The function keys come first because zellij and tmux setups take many `Ctrl`
 keys. All of them are defined in `src/tui/keymap.ts`, from which the help and
 the status line are drawn.
+
+**zellij** uses `Alt+I`, `Alt+J`, `Alt+K` and `Alt+O` itself, except in its locked
+mode (`Ctrl+G`). Use `F10` and `F12` there; your messages (`Alt+J`) and the
+options (`Alt+O`) are also in the menu, `F5`.
+
+### Find in this chat
+
+`F12`, `Alt+K` or the menu opens a search box over the transcript. While it is open,
+tools and thoughts whose folded part holds the text are unfolded. When it closes,
+those on the screen stay open and the others fold again. What a display mode
+hides is not searched. Many terminals cannot send `Ctrl+Shift+F`, or use it
+themselves.
+
+### This chat
+
+A pane at the right with the context use and cost (a warning from 80 % on), the
+agent's latest plan with its progress, and what runs: subagents and background
+work. From 140 columns on it stands beside the conversation and comes by itself
+while there is a plan or something runs. `F10`, `Alt+I`, or "Sidebar: context, plan
+and running work" in the menu (`F5`), hides it, or shows it also without either. In a narrower
+terminal the key opens it in a window.
+
+A click on the plan or on running work goes to it in the conversation, or opens
+the subagent; **Stop** is there where the agent offers it. With the keyboard:
+`Tab` to the pane, `Up` and `Down`, then `Enter` to go there or `S` to stop. The
+border can be dragged, and a double click restores its 34 columns. The choice
+and the width are kept in `tui-view.json`. In a subagent's view, context and plan
+are the subagent's, and only subagents are listed as running.
 
 ### Filter of the Agents pane
 
@@ -222,6 +252,20 @@ selected entry, and the next arrow key goes on from that entry. "This terminal
 client" in the menu turns the scrollbars off; the chat then shows its own only
 while it scrolls.
 
+### Themes
+
+"This terminal client", then "Theme…" in the menu offers the web app's themes:
+Catppuccin Mocha, Macchiato, Frappé and Latte, Tokyo Night and Tokyo Night Day.
+A choice shows at once and is kept in `tui-view.json`. Without one, the client
+uses the terminal's own colours. Besides text it colours borders, the selected
+row, and added and removed lines.
+
+A theme also changes the terminal's background and usual text colour while the
+client has the screen. They go back when it quits, crashes or opens your editor;
+only a hard kill leaves them, and `reset` or a new terminal then helps. A
+terminal that does not change its background keeps its own colours, and the
+client says so. Without 24-bit colour the nearest of 256 colours are used.
+
 ### Your own keys and colours
 
 `tui-settings.json` in the state root is written by hand; "This terminal
@@ -229,21 +273,22 @@ client" in the menu opens it in your editor. It is read at the start.
 
 ```json
 {
-  "keys": { "menu": "ctrl+g", "find": ["f10", "alt+f"] },
+  "keys": { "menu": "ctrl+g", "find": ["f11", "alt+w"] },
   "colors": { "accent": "blue", "error": 208 }
 }
 ```
 
-- **Actions:** `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `details`,
-  `nextInput`, `projects`, `focus`, `sendOther`, `pasteImage`, `close`, `quit`,
-  `previousMessage`, `nextMessage`, `earlierMessages`, `writeInEditor`,
-  `follow`. An action in the file has only the keys given there.
+- **Actions:** `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `rowMenu`,
+  `options`, `sidebar`, `details`, `nextInput`, `projects`, `focus`, `sendOther`,
+  `pasteImage`, `close`, `quit`, `previousMessage`, `nextMessage`,
+  `ownMessages`, `findInChat`, `earlierMessages`, `writeInEditor`, `follow`,
+  `lineUp`, `lineDown`. An action in the file has only the keys given there.
 - **Keys:** function keys, keys with `ctrl`, `alt` or `super`, and `shift` with
   an arrow or paging key. Keys that type text, and those that quit or close, are
   refused for other actions.
 - **Colours:** `accent`, `success`, `warning`, `error`; a name of the
   terminal's 16 colours (`blue`, `bright-blue`, `default`) or a number from 0 to
-  255. `NO_COLOR` wins.
+  255. They count before those of a theme. `NO_COLOR` wins over both.
 - An entry that cannot be used is named at the start and in the log, and the
   usual value stays. The reset keeps this file.
 
@@ -254,6 +299,19 @@ presses a key named in the status line. The wheel scrolls the transcript or
 moves in a list. Dragging selects text and copies it with OSC 52 on release, if
 the terminal allows that. Links open with a click. Most terminals keep their
 own selection on `Shift`+drag.
+
+A right click on a row opens a menu at the pointer. `Esc` or a click beside it
+closes it.
+
+- **Chat:** the actions of the web app's `…` menu: rename, mark as unread, pin,
+  cancel the turn, restart, stop and close, a new chat with its agent, and the
+  next chat that needs input. The chat need not be open. A chat of another
+  project can only be opened.
+- **Agent:** a new chat; in the open project also edit and remove its definition.
+- **Saved session:** open, copy its id, and forget it where that is possible.
+- **Subagent, project header:** open it; start a chat in the project or fold it.
+
+Some terminals keep the right button for a menu of their own; use `Alt+M` there.
 
 ## Chat workflow
 
@@ -285,7 +343,8 @@ own selection on `Shift`+drag.
 - **Session options.** The line below the message box shows the model and the
   other options the agent named. Click one to choose another value. `Alt+O` or
   `/options` opens all of them on one page: Enter unfolds the values below an
-  option, and letters find a value of any option.
+  option, and letters find a value of any option. Enter switches an on/off
+  option directly, also in the menu.
   `/model` opens the list of models, filtered as you type; `/model opus` starts
   with that filter. These two commands stay in the client, also when the agent
   has a command of the same name; until the agent named its options they go to it.
@@ -345,7 +404,7 @@ own selection on `Shift`+drag.
 - **Options.** Model, mode and the agent's other options are in the menu.
   Automatic approval applies to one chat and is shown as a warning.
 - **Fork and rewind.** Where the agent offers it: fork the whole chat, fork at
-  one message, or go back before one of your messages. Going back asks first;
+  one message, or go back before one of your messages (ACP v2 only). Going back asks first;
   the message returns to the box. Changed files stay as they are.
 - **Rename**, **sign in**, **sign out**, **restart** and **stop** are in the
   menu. Stopping asks first when work or unsent text would be lost.
@@ -463,6 +522,8 @@ chat state, submission and formatting are shared with the web app in
 | `test/tuiChat.test.ts` | Writing, questions, options, stop, failures |
 | `test/tuiMenu.test.ts` | Menu, mouse, subagents, sessions, forks, files, unsent text |
 | `test/tuiComforts.test.ts` | Jumping, editor, earlier messages, pins, Markdown, new text, notifications, last place |
+| `test/tuiTheme.test.ts` | Themes: colours, choice, giving the terminal its colours back |
+| `test/tuiRowMenu.test.ts` | Context menus of chats, agents and sessions |
 | `test/tuiAgents.test.ts` | Agent definitions: add, edit, conflict with another client, removal |
 | `test/tuiMessageComforts.test.ts` | Saved prompts, quotes, comments on changes, unread mark, what came while away |
 | `test/tuiClipboard.test.ts` | The clipboard image over OSC 5522: support, chunks, stalled packets, refusals |
@@ -477,6 +538,7 @@ chat state, submission and formatting are shared with the web app in
   control characters can be changed only in the web app. They stay as they are
   when another field is saved.
 - OSC 5522 was tested against its specification, not with a real kitty.
+- Themes were tested with an emulated terminal, not with each real one.
 - Images are shown as text. Files cannot be dropped on the terminal.
 - HTTP only; no TLS.
 - A client that joined the server of another terminal client loses it when that

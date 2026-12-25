@@ -14,11 +14,15 @@ export type VirtualTerminal = Terminal & {
   type(text: string): void;
   /** Click the last place on the screen that shows `text`, once it does. */
   click(text: string): Promise<void>;
+  /** The same with the right button. */
+  rightClick(text: string): Promise<void>;
   /** Paste as a terminal does, in one piece. */
   paste(text: string): void;
   resize(columns: number, rows: number): void;
   /** Everything ever written, for checks on raw sequences. */
   written(): string;
+  /** The usual text and background colour now. */
+  colors(): Promise<{ text: string; background: string }>;
   /** Every status reported to the terminal (OSC 7501). */
   statuses(): readonly ProgramStatus[];
   /** Is the alternate screen up? */
@@ -44,16 +48,43 @@ async function waitForScreen(read: () => Promise<string>, right: (screen: string
   }
 }
 
-export function createVirtualTerminal(columns = 120, rows = 30): VirtualTerminal {
+/** `fixedColors`: like a terminal that ignores the request for other colours. */
+export function createVirtualTerminal(columns = 120, rows = 30, fixedColors = false): VirtualTerminal {
   const emulator = new Emulator({ cols: columns, rows, allowProposedApi: true, scrollback: 5000 });
   let raw = "";
   let input: ((data: string) => void) | undefined;
   const statuses: ProgramStatus[] = [];
   let resized: (() => void) | undefined;
   const write = (data: string): void => { raw += data; emulator.write(data); };
+  const PROFILE = { 10: "rgb:cc/cc/cc", 11: "rgb:00/00/00" } as const;
+  const colors: { 10: string; 11: string } = { ...PROFILE };
+  let asked = false;
+  for (const which of [10, 11] as const) {
+    emulator.parser.registerOscHandler(which, data => {
+      if (data === "?") { asked = true; input?.(`\x1b]${which};${colors[which]}\x07`); }
+      else if (!fixedColors) colors[which] = data;
+      return true;
+    });
+    emulator.parser.registerOscHandler(100 + which, () => { colors[which] = PROFILE[which]; return true; });
+  }
+  // It ends the answers to a question about colours.
+  emulator.parser.registerCsiHandler({ final: "c" }, () => {
+    if (asked) input?.("\x1b[?62;c");
+    asked = false;
+    return true;
+  });
   const settled = (): Promise<void> => new Promise(resolve => emulator.write("", resolve));
   const lines = (from: number, count: number): string[] =>
     Array.from({ length: count }, (_, row) => emulator.buffer.active.getLine(from + row)?.translateToString(true, 0, emulator.cols) ?? "");
+
+  async function pressOn(text: string, button: number): Promise<void> {
+    // The place can be redrawn since the caller saw it, e.g. a list row that
+    // is cut while its chat starts.
+    const rows = (await waitForScreen(() => terminal.text(), screen => screen.includes(text), `something to click: ${text}`)).split("\n");
+    const row = rows.map(line => line.includes(text)).lastIndexOf(true);
+    for (const end of ["M", "m"]) terminal.press(`\x1b[<${button};${rows[row]!.indexOf(text) + 1};${row + 1}${end}`);
+  }
+
   const terminal: VirtualTerminal = {
     start(onInput, onResize) { input = onInput; resized = onResize; },
     stop() { input = undefined; resized = undefined; },
@@ -72,13 +103,8 @@ export function createVirtualTerminal(columns = 120, rows = 30): VirtualTerminal
     setProgress: () => {},
     setProgramStatus: status => { statuses.push(status); },
     statuses: () => statuses,
-    async click(text) {
-      // The place can be redrawn since the caller saw it, e.g. a list row that
-      // is cut while its chat starts.
-      const rows = (await waitForScreen(() => terminal.text(), screen => screen.includes(text), `something to click: ${text}`)).split("\n");
-      const row = rows.map(line => line.includes(text)).lastIndexOf(true);
-      for (const end of ["M", "m"]) terminal.press(`\x1b[<0;${rows[row]!.indexOf(text) + 1};${row + 1}${end}`);
-    },
+    click: text => pressOn(text, 0),
+    rightClick: text => pressOn(text, 2),
     paste: text => terminal.press(`\x1b[200~${text}\x1b[201~`),
     async screen() {
       await settled();
@@ -91,6 +117,7 @@ export function createVirtualTerminal(columns = 120, rows = 30): VirtualTerminal
     type: text => { for (const character of text) input?.(character); },
     resize(nextColumns, nextRows) { emulator.resize(nextColumns, nextRows); resized?.(); },
     written: () => raw,
+    async colors() { await settled(); return { text: colors[10], background: colors[11] }; },
     alternate: () => emulator.buffer.active.type === "alternate",
     scrollbackText: () => lines(0, emulator.buffer.active.length).join("\n"),
   };

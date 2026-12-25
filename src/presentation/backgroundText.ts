@@ -28,6 +28,13 @@ export function childCostLine(u: UsageView): string {
   return u.cost !== undefined ? `Cost: ${costString(u.cost)}` : CHILD_COST_UNKNOWN_LABEL;
 }
 
+export const BACKGROUND_KIND_LABELS: Readonly<Record<BackgroundItemView["kind"], string>> = {
+  terminal: "Terminal",
+  tool: "Tool",
+  subagent: "Subagent",
+  other: "Task",
+};
+
 /** v2: the one host-built background indicator string. Empty means the
  *  latest state_update reported no background work (or none at all). */
 export function backgroundTaskText(count: number): string {

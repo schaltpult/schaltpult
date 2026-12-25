@@ -187,12 +187,12 @@ it and run `node server/main.js`; no build step is needed.
   over), and **Fork from here** under a reply copies through that reply.
   The agent announces the positions; without announced positions the whole chat
   can still be forked when the agent supports it.
-- **Go back to a prompt.** With an agent that advertises `session/rewind`,
-  **Edit here** on a prompt asks first, stops running work, removes the prompt
-  and everything after it in this chat, and puts the prompt back into the
-  composer above any text already typed. Files changed since then stay as they
-  are, attachments are not carried over, and a waiting queue stays paused. A
-  rewind the agent makes on its own is applied too.
+- **Go back to a prompt.** With an ACP v2 agent that advertises
+  `session/rewind`, **Edit here** on a prompt asks first, stops running work,
+  removes the prompt and everything after it in this chat, and puts the prompt
+  back into the composer above any text already typed. Files changed since then
+  stay as they are, attachments are not carried over, and a waiting queue stays
+  paused. A rewind the agent makes on its own is applied too.
 - **Add to chat.** In VS Code, the context menus of the editor and the explorer and
   the light bulb at a problem add a selection, files or problems to the message.
 - **Background tasks.** On ACP v2, a `N background tasks` indicator opens a list

@@ -222,7 +222,7 @@ The Chat view hosts the shared chat renderer:
   display modes, **Review changes** (every file the chat's tools changed, with
   a **Review diff** editor per edit; see `docs/WEBAPP.md`), your previous and
   next message (`Alt+Up`, `Alt+Down`), **Your messages in this chat** (`Alt+J`,
-  a list to go to one), **Search earlier messages**, **Save as
+  a list to go to one), **Find in this chat** (`Alt+K`), **Search earlier messages**, **Save as
   Markdown** (VS Code's save dialog), **Write in an editor tab** (saving the tab
   puts the text into the message box; nothing goes to disk), **Saved prompts**, **Fork chat** while the agent offers one, and the **Agent
   account** section when the agent reports status or accepts sign-out.
@@ -566,6 +566,7 @@ not — reopening a session re-establishes it through the agent's load/resume.
   the confirmation card and Stop renews the confirmation.
 - **Session options, commands, favorites.** Session options come from the
   captured view, or the per-agent options cache before the first capture.
+  A list of values is a combobox, an on/off option a checkbox.
   `Schaltpult: Set Agent Mode` / `Set Agent Model` open a Quick Pick over the
   focused chat's picker values and share the in-pane option state machine
   (failure rolls back and surfaces a field error; hidden options produce the
@@ -617,7 +618,7 @@ not — reopening a session re-establishes it through the agent's load/resume.
   whole-chat **Fork chat**. While one fork is in flight, another request is
   refused. The forked session id is closed on the source connection when
   `session/close` is advertised, and the copy opens through the normal replay.
-- **Going back to a prompt.** With an agent that advertises `session/rewind`,
+- **Going back to a prompt (ACP v2).** With an agent that supports `session/rewind`,
   user prompts whose cursor offers rewind show **Edit here**. The row asks
   inline before sending anything (`Remove this message and everything after
   it? This can't be undone. Files changed since then stay as they are.`, with a
@@ -1125,7 +1126,7 @@ overlay.
   captured diffs are read-only views, not the file editor's own document.
 - **No client-side privileged services.** The client never advertises
   `fs.readTextFile`/`fs.writeTextFile`, client `terminal/*`, plan/session
-  notices/compaction (v1), Boolean config options or MCP server configuration.
+  notices/compaction (v1) or MCP server configuration.
   Agent file access and edits are the agent's own tools. The extension is not an
   OS sandbox: agents run with the user's OS permissions.
 - **No automatic continuity.** There is no automatic agent startup, prompt

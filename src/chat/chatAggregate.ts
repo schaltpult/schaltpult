@@ -419,9 +419,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   function forkPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
     return forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: protocolVersionOf(owner) === 1 });
   }
-  /** The prompts the conversation can go back to. Needs no replay: the chat stays open. */
+  /** The prompts the conversation can go back to (v2 only). Needs no replay: the chat stays open. */
   function rewindPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
-    const points = forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: protocolVersionOf(owner) === 1, capability: "rewind" });
+    if (owner.connection?.peer.rewindSession === undefined) return new Map();
+    const points = forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: false, capability: "rewind" });
     for (const [rowId, point] of points) if (point.action !== "edit") points.delete(rowId);
     return points;
   }
@@ -1404,9 +1405,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         return { ok: false, reason: "another operation is in progress" };
       }
       // The offer is re-read here; the click is never the authority.
+      const { peer } = owner.connection;
       const cursorId = rewindPoints(owner).get(rowId)?.cursorId;
       const row = reducer.rows().find((item) => item.id === rowId);
-      if (cursorId === undefined || row?.type !== "user") {
+      if (cursorId === undefined || row?.type !== "user" || peer.rewindSession === undefined) {
         return { ok: false, reason: "the agent no longer offers this" };
       }
       const promptText = promptTextOf(row);
@@ -1420,7 +1422,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         else promptDelivery.pauseQueueOnStop(owner);
         syncForkActions();
         lc.publishState();
-        await owner.connection.peer.rewindSession({ sessionId: owner.sessionId, cursorId, signal: owner.cancellation.signal });
+        await peer.rewindSession({ sessionId: owner.sessionId, cursorId, signal: owner.cancellation.signal });
         // An agent that answered without the update still removed the history.
         if (owns(owner) && forkCursors.has(cursorId)) applyRewound(owner, cursorId);
         return { ok: true, promptText };

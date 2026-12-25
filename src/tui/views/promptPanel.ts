@@ -153,7 +153,7 @@ export class PromptPanel implements Component, Focusable {
     }
     const label = row.kind === "option" ? `${row.mark} ${row.label}` : row.label;
     return wrapTextWithAnsi(label, Math.max(1, width - 2)).map((text, line) => ({
-      text: `${line === 0 ? lead : "  "}${current && this.isFocused ? theme.reverse(text) : text}`, row: index,
+      text: `${line === 0 ? lead : "  "}${current && this.isFocused ? theme.selected(text) : text}`, row: index,
     }));
   }
 

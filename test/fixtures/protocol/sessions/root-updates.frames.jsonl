@@ -1,4 +1,4 @@
-{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"auth":{"terminal":true},"elicitation":{"form":{},"url":{}},"session":{"cursors":{},"rewind":{}},"subagents":{}},"clientInfo":{"name":"vscode-schaltpult","version":"0.0.0-test"}}}
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"auth":{"terminal":true},"elicitation":{"form":{},"url":{}},"session":{"cursors":{},"configOptions":{"boolean":{}}},"subagents":{}},"clientInfo":{"name":"vscode-schaltpult","version":"0.0.0-test"}}}
 {"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/home/buz/proj","mcpServers":[]}}
 {"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{},"agentInfo":{"name":"mock","version":"0"},"authMethods":[]}}
 {"jsonrpc":"2.0","id":1,"result":{"sessionId":"s1"}}

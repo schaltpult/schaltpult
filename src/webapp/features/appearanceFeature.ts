@@ -4,7 +4,6 @@
 
 import {
   browserStorage,
-  isThemeId,
   readDensity,
   readTheme,
   readThemeMapping,
@@ -18,7 +17,7 @@ import {
   type ThemeChoice,
   type ThemeMapping,
 } from "../appearance.js";
-import { THEMES, type ThemeId } from "../../webview/standalone/tokens.js";
+import { isThemeId, THEMES, type ThemeId } from "../../presentation/themes.js";
 
 /** The pre-shell apply is main's appearance leaf pair; the settings shell
  * arrives later as the `mountPanel` argument. */

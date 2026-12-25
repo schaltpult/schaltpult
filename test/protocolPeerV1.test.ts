@@ -161,10 +161,9 @@ describe("V1 AcpPeer wire calls", () => {
     }]);
   });
 
-  it("rewindSession sends session/rewind with the cursor", async () => {
-    const { conn, calls } = recordingConnection(() => ({}));
-    await makePeer(conn).rewindSession({ sessionId: "s1", cursorId: "cur" });
-    assert.deepEqual(calls.map((call) => [call.method, call.params]), [["session/rewind", { sessionId: "s1", cursorId: "cur" }]]);
+  it("has no rewindSession: session/rewind is v2 only", () => {
+    const { conn } = recordingConnection(() => ({}));
+    assert.equal(makePeer(conn).rewindSession, undefined);
   });
 
   it("forkSession sends session/fork, with a cursor only when one is given", async () => {
@@ -226,6 +225,18 @@ describe("V1 AcpPeer wire calls", () => {
       params: { sessionId: "s1", configId: "model", value: "fast" },
       options: { cancellationSignal: signal },
     }]);
+  });
+
+  it("sends an on/off value with its type, also for a new session", async () => {
+    const { conn, calls } = recordingConnection(() => ({ sessionId: "s1", configOptions: [] }));
+    const peer = makePeer(conn);
+    const signal = new AbortController().signal;
+    await peer.setConfigOption({ sessionId: "s1", configId: "fast", value: false, valueType: "boolean", signal });
+    await peer.newSession({ cwd: "/w", signal, configOptions: [{ configId: "fast", value: true }, { configId: "model", value: "x" }] });
+    assert.deepEqual(calls.map((call) => call.params), [
+      { sessionId: "s1", configId: "fast", type: "boolean", value: false },
+      { cwd: "/w", mcpServers: [], configOptions: [{ configId: "fast", type: "boolean", value: true }, { configId: "model", value: "x" }] },
+    ]);
   });
 
   it("authenticate sends the methodId", async () => {

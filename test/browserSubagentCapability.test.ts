@@ -11,14 +11,14 @@ describe("browser subagent capability (56-15, T-56-43)", () => {
   it("advertises subagents together with both delivered elicitation modes", () => {
     assert.deepEqual(browserClientProfile("9.9.9").clientCapabilities, {
       elicitation: { form: {}, url: {} },
-      session: { cursors: {}, rewind: {} },
+      session: { cursors: {}, configOptions: { boolean: {} } },
       subagents: {},
     });
   });
 
   it("advertises subagents alone when no elicitation mode is delivered", () => {
     assert.deepEqual(browserClientProfile("9.9.9", DISABLED).clientCapabilities, {
-      session: { cursors: {}, rewind: {} },
+      session: { cursors: {}, configOptions: { boolean: {} } },
       subagents: {},
     });
   });
@@ -26,11 +26,11 @@ describe("browser subagent capability (56-15, T-56-43)", () => {
   it("keeps every partial elicitation configuration and the clientInfo unchanged", () => {
     assert.deepEqual(
       browserClientProfile("9.9.9", { form: true, url: false }).clientCapabilities,
-      { elicitation: { form: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
+      { elicitation: { form: {} }, session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} },
     );
     assert.deepEqual(
       browserClientProfile("9.9.9", { form: false, url: true }).clientCapabilities,
-      { elicitation: { url: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
+      { elicitation: { url: {} }, session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} },
     );
     assert.deepEqual(browserClientProfile("9.9.9", ENABLED).clientInfo, {
       name: "schaltpult-standalone-webapp",

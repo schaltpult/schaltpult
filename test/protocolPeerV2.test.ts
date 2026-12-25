@@ -67,7 +67,7 @@ describe("v2 AcpPeer (V4)", () => {
 
   it("rewindSession sends session/rewind with the cursor", async () => {
     const { conn, calls } = fakePeer({ "session/rewind": () => ({}) });
-    await createV2Peer(conn, profile, deps).rewindSession({ sessionId: "s1", cursorId: "cur" });
+    await createV2Peer(conn, profile, deps).rewindSession!({ sessionId: "s1", cursorId: "cur" });
     assert.deepEqual(calls.map((call) => [call.method, call.params]), [["session/rewind", { sessionId: "s1", cursorId: "cur" }]]);
   });
 

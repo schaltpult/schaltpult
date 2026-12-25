@@ -4,6 +4,7 @@
 
 import { hasMessages, chatMarkdown, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
 import { REVIEW_COPY } from "../presentation/changeReview.js";
+import { FIND_COPY } from "../presentation/findInChat.js";
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
@@ -13,12 +14,13 @@ import type { InteractionCapabilities } from "./interactionForms.js";
 import { isImeComposing } from "./ime.js";
 import { keyText, onMac, pressed } from "./shortcuts.js";
 
-/** At most one panel covers the transcript. */
+/** At most one panel covers the transcript, and none covers the find bar. */
 function closePanels(viewState: ChatViewState): void {
   viewState.handles.reviewPanel?.close();
   viewState.handles.promptSearch?.close();
   viewState.handles.savedPrompts?.close();
   viewState.handles.ownPrompts?.close();
+  viewState.handles.findBar?.close();
 }
 
 export function jumpToMessage(viewState: ChatViewState, direction: "previous" | "next"): void {
@@ -49,12 +51,23 @@ export function openOwnPrompts(viewState: ChatViewState): void {
   viewState.handles.ownPrompts.open();
 }
 
+export function openFind(viewState: ChatViewState): void {
+  if (viewState.handles.findBar === null) return;
+  if (!viewState.handles.findBar.isOpen()) closePanels(viewState);
+  viewState.handles.findBar.open();
+}
+
+export const findAction = (viewState: ChatViewState): ViewMenuAction => ({
+  role: "find-in-chat", label: FIND_COPY.action, help: `${FIND_COPY.help} (${keyText("findInChat")})`,
+  opens: true, run: () => openFind(viewState),
+});
+
 export const reviewAction = (viewState: ChatViewState): ViewMenuAction => ({
   role: "review-changes", label: REVIEW_COPY.action, help: "Every file this chat's tools changed, with the diffs",
   opens: true, run: () => openReview(viewState),
 });
 
-/** The items of a root chat; a subagent offers only its changes. */
+/** The items of a root chat; a subagent offers only the search and its changes. */
 export function chatMenuActions(ctx: {
   viewState: ChatViewState;
   capabilities: InteractionCapabilities;
@@ -63,6 +76,7 @@ export function chatMenuActions(ctx: {
   const { viewState, capabilities } = ctx;
   const items = (): readonly object[] => viewState.handles.timelineView?.items() ?? [];
   return [
+    findAction(viewState),
     reviewAction(viewState),
     { role: "previous-message", label: "Your previous message", help: keyText("previousMessage"), run: () => jumpToMessage(viewState, "previous") },
     { role: "next-message", label: "Your next message", help: keyText("nextMessage"), run: () => jumpToMessage(viewState, "next") },
@@ -101,6 +115,9 @@ export function handleChatKey(viewState: ChatViewState, capabilities: Interactio
     if (onMac() && typeof field?.value === "string" && field.value !== "") return;
     event.preventDefault();
     jumpToMessage(viewState, previous ? "previous" : "next");
+  } else if (pressed("findInChat", event) && viewState.handles.findBar !== null) {
+    event.preventDefault();
+    openFind(viewState);
   } else if (pressed("ownPrompts", event) && viewState.handles.ownPrompts !== null) {
     event.preventDefault();
     openOwnPrompts(viewState);

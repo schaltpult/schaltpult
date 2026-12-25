@@ -6,9 +6,9 @@
 import type {
   CardSummary,
   ChildRowSummary,
-  OverviewPermittedAction,
   OverviewSnapshot,
 } from "../agentOverview/contract.js";
+import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
 import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
@@ -517,29 +517,17 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     closeMenu();
     const card = ui.pendingCards.find((c) => c.chatId === chatId);
     if (!card) return;
-    const permitted: readonly OverviewPermittedAction[] = card.permittedActions;
-    const actions: { label: string; run(): void }[] = [];
-    if (permitted.includes("rename")) actions.push({ label: "Rename conversation", run: () => startRename(chatId) });
-    if (permitted.includes("mark-unread") && !card.unread) {
-      actions.push({ label: "Mark as unread", run: () => intents.markUnread(chatId) });
-    }
-    if (permitted.includes("pin")) {
-      const pinned = card.pinned === true;
-      actions.push({ label: pinned ? "Unpin conversation" : "Pin conversation to the top", run: () => intents.pin(chatId, !pinned) });
-    }
-    if (permitted.includes("cancel-turn")) {
-      actions.push({ label: "Cancel turn", run: () => intents.cancelTurn(chatId) });
-    }
-    if (permitted.includes("restart-request")) {
-      actions.push({ label: "Restart conversation…", run: () => intents.restartRequest(chatId) });
-    }
-    if (permitted.includes("stop-and-close")) {
-      actions.push({ label: "Stop and close conversation", run: () => intents.closeRequest(chatId) });
-    }
-    if (permitted.includes("new-with-agent")) {
-      actions.push({ label: "New conversation with this agent", run: () => intents.start(chatId) });
-    }
-    actions.push({ label: "Go to next conversation needing input", run: () => intents.nextInput(chatId) });
+    const runs: Readonly<Record<CardActionId, () => void>> = {
+      rename: () => startRename(chatId),
+      "mark-unread": () => intents.markUnread(chatId),
+      pin: () => intents.pin(chatId, card.pinned !== true),
+      "cancel-turn": () => intents.cancelTurn(chatId),
+      "restart-request": () => intents.restartRequest(chatId),
+      "stop-and-close": () => intents.closeRequest(chatId),
+      "new-with-agent": () => intents.start(chatId),
+      "next-input": () => intents.nextInput(chatId),
+    };
+    const actions = cardActions(card).map(({ id, label }) => ({ label, run: runs[id] }));
 
     ui.openActionMenu = createActionMenu({
       opener: els.menuButton,

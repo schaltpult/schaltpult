@@ -299,31 +299,34 @@ test("the four pane title bands share one baseline at 1440", async ({ page }) =>
     await openChat(page, ctx.server.url, ctx.project);
     await page.locator("#files-toggle").click();
     await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "column");
-    await expect(page.locator("#files-heading")).toBeVisible();
+    await expect(page.locator("#right-tab-files")).toBeVisible();
 
     const geometry = await page.evaluate(() => {
-      const ids = ["agents-heading", "running-heading", "chat-region-title", "files-heading"];
+      const ids = ["agents-heading", "running-heading", "chat-region-title", "right-tab-files"];
       return ids.map(id => {
         const title = document.getElementById(id) as HTMLElement;
         const header = (title.closest(".region-head") ?? title.parentElement) as HTMLElement;
-        const rect = title.getBoundingClientRect();
         const band = header.getBoundingClientRect();
-        return { id, top: rect.top, height: rect.height, offset: rect.top - band.top, header: band.height };
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const text = range.getBoundingClientRect();
+        const middle = text.top + text.height / 2;
+        return { id, middle, height: title.getBoundingClientRect().height, offset: middle - band.top, header: band.height };
       });
     });
 
     // One title band: every header (including its 1px bottom border) is the same
-    // 41px box, and every heading is the same 24px box at the same offset inside
-    // its band, so the titles read as one line rather than four baselines.
+    // 41px box, every heading is the same 24px box, and all texts, with the tab
+    // that names the right column, stand at the same height in their band.
     for (const item of geometry) {
-      expect(item.height, `${item.id} title box`).toBeCloseTo(24, 0);
+      if (item.id !== "right-tab-files") expect(item.height, `${item.id} title box`).toBeCloseTo(24, 0);
       expect(item.header, `${item.id} header height`).toBeCloseTo(41, 0);
     }
     const offsets = geometry.map(item => item.offset);
     expect(Math.max(...offsets) - Math.min(...offsets), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
     // The rail stacks Running agents below Agents, so only the three titles on
     // the shell body's top line can share an absolute y; those must.
-    const topLine = geometry.filter(item => item.id !== "running-heading").map(item => item.top);
+    const topLine = geometry.filter(item => item.id !== "running-heading").map(item => item.middle);
     expect(Math.max(...topLine) - Math.min(...topLine), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
   } finally { await ctx.dispose(); }
 });

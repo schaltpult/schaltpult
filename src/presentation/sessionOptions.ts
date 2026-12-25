@@ -15,6 +15,8 @@ export type OptionsCategory = "Mode" | "Model" | "Thought" | "Other";
 type PickerValue = { value: string; label: string; description?: string; group?: string };
 
 type OptionsPicker = {
+  /** An on/off option: `values` are "true" and "false". */
+  toggle?: true;
   /** configId, or "mode" for the single legacy-modes picker. */
   id: string;
   name: string;
@@ -45,15 +47,16 @@ export function categoryOf(category: string | undefined): OptionsCategory {
  * spec's designated selector), in array order; else the first option in the
  * panel category (`model_config` shares "Model" with `model`) — the
  * panel-equivalent fallback, so an agent with only `model_config` still
- * gets a picker.
+ * gets a picker. An on/off option chooses no model.
  */
 export function findCategoryOption(
   options: readonly ConfigOptionView[],
   kind: "mode" | "model",
 ): ConfigOptionView | undefined {
   const label = CATEGORY_LABELS[kind];
-  return options.find((o) => o.category === kind)
-    ?? options.find((o) => categoryOf(o.category) === label);
+  const choices = kind === "model" ? options.filter((o) => o.type !== "boolean") : options;
+  return choices.find((o) => o.category === kind)
+    ?? choices.find((o) => categoryOf(o.category) === label);
 }
 
 /**
@@ -119,6 +122,11 @@ export function orderPicksByAdvertised(
 /** One picker of the options panel (a config option or the model picker). */
 export type PanelPicker = ReturnType<typeof buildOptionsPanel>["blocks"][number]["pickers"][number];
 
+/** Only choices of the Model category can be favourites, not its switches. */
+export function takesFavorites(category: OptionsCategory | undefined, picker: { toggle?: true }): boolean {
+  return category === "Model" && picker.toggle !== true;
+}
+
 /** Canonical panel view. `pending` = nothing captured yet (provisional
  * chat); source "none" is the no-options fallback (opener disabled).
  * `cached` pre-fills the pending state only. */
@@ -154,6 +162,7 @@ export function buildOptionsPanel(
     const category = categoryOf(option.category);
     const pickers = byCategory.get(category) ?? [];
     pickers.push({
+      ...(option.type === "boolean" ? { toggle: true as const } : {}),
       id: option.id,
       name: option.name,
       ...(option.description !== undefined ? { description: option.description } : {}),

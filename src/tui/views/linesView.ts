@@ -120,7 +120,7 @@ export class LinesView implements Component, Focusable {
       if (chosen !== undefined) {
         lines = lines.map((line, index) => {
           const row = this.picks[index];
-          return row === undefined || row.pick < chosen.first || row.pick > chosen.last ? line : this.options.theme.reverse(stripVTControlCharacters(line));
+          return row === undefined || row.pick < chosen.first || row.pick > chosen.last ? line : this.options.theme.selected(stripVTControlCharacters(line));
         });
       }
     }

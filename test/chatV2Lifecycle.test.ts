@@ -325,7 +325,7 @@ describe("v2 chat lifecycle (V4)", () => {
     const options = f.chat.sessionOptions();
     assert.equal(options?.source, "configOptions");
     if (options?.source === "configOptions") {
-      assert.deepEqual(options.options.map((option) => option.id), ["mode"], "boolean options are withheld this round");
+      assert.deepEqual(options.options.map((option) => option.id), ["mode", "verbose"]);
       assert.equal(options.options[0]!.category, "mode");
     }
     assert.deepEqual(f.chat.availableCommands()?.map((command) => command.name), ["test"]);

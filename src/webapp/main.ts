@@ -25,6 +25,7 @@ import { createSearchFeature } from "./features/searchFeature.js";
 import { createDuplicateFeature } from "./features/duplicateFeature.js";
 import { createDisplayModesFeature } from "./features/displayModesFeature.js";
 import { createFailedWorkFeature } from "./features/failedWorkFeature.js";
+import { createChatSidebarFeature, type ChatSidebarFeature } from "./features/chatSidebarFeature.js";
 import { createFilesFeature } from "./features/filesFeature.js";
 import { createSettingsFeature } from "./features/settingsFeature.js";
 import { createResetFeature } from "./features/resetFeature.js";
@@ -121,11 +122,14 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     awaitingNextInput: false,
   };
   const connection = createConnectionRecord();
+  /** Built once the frames and the git branch have a source. */
+  let sidebar: ChatSidebarFeature | undefined;
   const shell = createShell({
     root,
     on: {
       onOpenDrawer: (key: DrawerKey) => openShellDrawer(key),
       onOpenShortcuts: () => shortcuts.open(),
+      onRightChange: () => sidebar?.rightChanged(),
       onCloseDrawer: (reason) => closeShellDrawer(true, reason),
       onNewConversation: () => launcher.open(),
       // The one message bar: its view, names and shell-owned callbacks.
@@ -460,7 +464,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     escapeStack.open("drawer");
     shell.openDrawer(key);
     if (key === "projects") projects.syncProjectFormState();
-    if (key === "files") files.openInDrawer();
+    if (key === "files" && shell.rightTab() === "files") files.openInDrawer();
     if (key === "settings" && !settings.isOpen()) settings.open();
     if (key === "diagnostics") diagnostics.open();
     if (key === "agent-management") configuration.openInDrawer();
@@ -491,7 +495,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     shell.closeDrawer(restoreFocus);
     // A programmatic widening crossing always returns focus to the
     // Files toggle, never to whatever happened to be active when it opened.
-    if (reason === "widen" && key === "files") shell.regions.filesToggle.focus();
+    if (reason === "widen" && key === "files") (shell.rightTab() === "chat" ? shell.regions.sidebarToggle : shell.regions.filesToggle).focus();
     ack.scheduleMeasure();
   }
 
@@ -694,8 +698,17 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const projectBranch = createProjectBranch({
     http: scope.http, timers: scope.timers,
     projectId: () => session.selection.kind === "present" && document.visibilityState === "visible" ? session.selection.projectId : undefined,
-    changed: () => shell.setBranch(projectBranch.text()),
+    changed: () => { shell.setBranch(projectBranch.text()); sidebar?.refresh(); },
   });
+  sidebar = createChatSidebarFeature({
+    signal: scope.signal, shell, session, files, storage: browserStorage(),
+    card: chatId => connection.lastOverviewSnapshot === undefined ? undefined : cardById(connection.lastOverviewSnapshot.cards, chatId),
+    branch: () => projectBranch.text(),
+    goToRow: (rowId, terminalId) => chatView?.goToRow(rowId, terminalId) === true,
+    closeDrawer: () => closeShellDrawer(false),
+    postToHost,
+  });
+  bridgeListeners.on(frame => { if (typeof frame === "object" && frame !== null) sidebar?.noteFrame(frame as Record<string, unknown>); });
   scope.onDispose(() => projectBranch.dispose());
   document.addEventListener("visibilitychange", () => projectBranch.refresh(), { signal: scope.signal });
   let ownAgents: AgentsSnapshot | undefined;
@@ -797,6 +810,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   let launcherNext = switchTarget?.launcher === true;
   overviewListeners.on(() => {
     groupsChanged();
+    sidebar?.refresh();
     if (!launcherNext) return;
     launcherNext = false;
     // The first list arrives with the chat this tab showed here last.
@@ -883,6 +897,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         session.currentChildId !== undefined ? { childId: session.currentChildId } : undefined,
       );
     }
+    sidebar?.refresh();
     // The presented root's own requests are never strip rows.
     search.renderPendingStrip();
     // The form sections point at the presented chat (setSelection refreshed the bar's view).

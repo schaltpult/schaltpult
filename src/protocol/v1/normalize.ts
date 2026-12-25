@@ -166,8 +166,9 @@ export function normalizeV1Update(raw: unknown, context: V1NormalizeContext): No
     case "cursor_update":
       return typeof update.cursorId === "string" ? [{ kind: "cursor", update }] : [];
 
-    case "session_rewound":
-      return typeof update.cursorId === "string" ? [{ kind: "rewound", cursorId: update.cursorId }] : [];
+    case "token_usage":
+      // Token counts of one model call; no surface shows them.
+      return [];
 
     default:
       return [{ kind: "unknown", variant: update.sessionUpdate, update }];

@@ -178,6 +178,35 @@ describe("terminal client: chats", function () {
     await terminal.waitForNoText('"debug": true');
   });
 
+  it("finds a text in folded tools, goes from match to match and closes without stopping anything", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "diffs");
+    await terminal.waitForText("+1 -1");
+    say(terminal, "echo-chunks");
+    await terminal.waitForText("Ready |");
+    terminal.press("\x1bk"); // Alt+K
+    await terminal.waitForText("Find in transcript");
+    terminal.type("\"debug\"");
+    const found = await terminal.waitForText('"debug": true');
+    assert.match(found, /1\/2/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("2/2");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("1/2");
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("1/2");
+    // The place where the search ended stays open.
+    const after = await terminal.waitForText('"debug": true');
+    assert.doesNotMatch(after, /again to stop/);
+    terminal.press(KEYS.f5);
+    await terminal.waitForText("Letters: filter");
+    terminal.type("Find in this chat");
+    await terminal.waitForText("Filter: Find in this chat");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Find in transcript");
+  });
+
   it("fills a form, refuses a wrong value and sends the answer after a review", async () => {
     const terminal = await open({ rows: 50 });
     await start(terminal, "Smoke");
@@ -352,6 +381,25 @@ describe("terminal client: chats", function () {
     await terminal.waitForNoText("Session options");
     say(terminal, "/options");
     await terminal.waitForText("Session options");
+  });
+
+  it("switches an on/off option without a list of values", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "hello");
+    await terminal.waitForText("Verbose: Off");
+    terminal.press("\x1bo");
+    await terminal.waitForText(/Verbose +Off(?! ▾)/);
+    terminal.type("verb");
+    await terminal.waitForText("Filter: verb");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Verbose +On/);
+    await terminal.waitForNoText("(changing)");
+    assert.doesNotMatch(await terminal.text(), /[○●] O(n|ff)/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText(/Verbose +Off/);
+    terminal.press(KEYS.escape);
+    await terminal.waitForText("Verbose: Off");
   });
 
   it("offers a message back that was refused for a sign-in", async () => {

@@ -48,13 +48,13 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Capability (client) | `fs.readTextFile` / `fs.writeTextFile` | ✓ | — | removed | ✓ | ❌ | Deliberately not implemented for security reasons: exposing client-side file read/write would let an agent access host files outside the user-visible tool/permission path, so no fs handlers or capability are advertised. |
 | Capability (client) | `terminal` (client `terminal/*` execution) | ✓ | — | removed | ✓ | ❌ | No client terminal handlers or capability advertisement. |
 | Capability (client) | `plan` (opt-in for `plan_update`/`plan_removed`) | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1. v1 mirror accepts the variants but the normalizer maps them to unknown/diagnostic; v2 plan ops work without a capability. |
-| Capability (client) | `session.configOptions.boolean` | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1 (peer throws on boolean). v2 boolean options are parsed and wire-settable but filtered out of the UI (see config options row). |
+| Capability (client) | `session.configOptions.boolean` | ✓ | ✓ | removed | ✓ | ✅ | Advertised on v1 by every host; v2 needs no capability. |
 | Capability (client) | `session.notices` | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1; v1 `notice` becomes an unsupported-update diagnostic row. v2 notices work (see notices row). |
 | Capability (client) | `session.compaction` | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1; v2 compaction updates are parsed but never rendered. |
 | Capability (client) | `subagents` | ✓ | ✓ | removed (baseline) | ✓ | ✅ | Advertised on v1 by both hosts; v2 subagent updates handled without a capability. |
 | Capability (client) | `session.promptSuggestions` | — | draft | — | draft | ❌ | RFD only; not advertised, no UI. |
 | Capability (client) | `session.cursors` | — | draft | — | draft | ✅ | Advertised on v1 (`session: { cursors: {} }`), where agents send cursors only on request; see `cursor_update`. |
-| Capability (client) | `session.rewind` | — | draft | — | draft | ✅ | Advertised by both hosts on v1 and v2, so agents send rewind positions and `session_rewound`. |
+| Capability (client) | `session.rewind` | — | — | — | draft | ✅ | v2 only (removed from the v1 draft in SDK 2.16). Advertised by both hosts, so agents send rewind positions and `session_rewound`. |
 | Capability (client) | `session.commands.skill` | — | — | — | draft | ❌ | RFD only. |
 | Capability (client) | Capability omission and object support-marker semantics | ✓ | — | ✓ | ✓ | ✅ | Presence checks (v2) and strict boolean checks (v1) implemented in capability mapping. |
 | Capability (agent) | `loadSession` | ✓ | — | removed | — | ✅ | Gates v1 `session/load`; v2 maps `capabilities.session` presence to replay-capable resume. |
@@ -98,9 +98,9 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Session | Workspace root set and root security | ✓ | — | ✓ | — | 🟡 | cwd tracked; no client fs/terminal execution to gate; attachment path containment is symlink-resolved. |
 | Config options | `configOptions` select options (flat list) | ✓ | ✓ | ✓ | ✓ | ✅ | Picker panel; `session/set_config_option` id-valued; response replaces complete state. |
 | Config options | Grouped select options (v1 `group`; v2 `groupId`) | ✓ | ✓ | ✓ | ✓ | ✅ | Groups flattened with group labels. |
-| Config options | Boolean config options | ✓ | ✓ | ✓ (baseline) | ✓ | 🟡 | v2 parses booleans and the wire supports `type:"boolean"`, but the options projection filters to `type:"select"` so no boolean control renders; v1 rejects/drops booleans. |
+| Config options | Boolean config options | ✓ | ✓ | ✓ (baseline) | ✓ | ✅ | A checkbox in the status bar and the options panel, a switch in the terminal client. Inside the client the value is `"true"`/`"false"`; the peers send a boolean. |
 | Config options | Option categories (`mode`, `model`, `model_config`, `speed`, `thought_level`, custom) | ✓ | ✓ | ✓ | ✓ | ✅ | mode/model/model_config/thought_level mapped to panel groups; speed/unknown fall into Other. |
-| Config options | `session/set_config_option` (v1 `value`; v2 required `type` discriminator) | ✓ | ✓ | ✓ | ✓ | ✅ | Select path used; v2 boolean wire path exists but has no caller/UI. |
+| Config options | `session/set_config_option` (v1 `value`; v2 required `type` discriminator) | ✓ | ✓ | ✓ | ✓ | ✅ | Lists send an id, on/off options `type:"boolean"` on both versions. |
 | Config options | `config_option_update` (complete replacement list) | ✓ | ✓ | ✓ | ✓ | ✅ | Replaces options; legacy `current_mode_update` ignored when config options are active. |
 | Config options | Session modes (`modes`, `session/set_mode`, `current_mode_update`) | ✓ | — | removed | — | ✅ | v1 legacy picker supported when configOptions absent (never both); v2 has no modes. |
 | Config options | Option ordering and unknown option types ignored | ✓ | — | ✓ | — | ✅ | Select-only, unknown types ignored. |
@@ -119,7 +119,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Prompt | `notice` session updates | ✓ | ✓ | ✓ (baseline) | ✓ | 🟡 | v2 handled via message center (not a timeline row; replayed notices suppressed); v1 not advertised → unsupported-update diagnostic. |
 | Prompt | Session compaction (`compaction_update`, `compaction_summary_chunk`) | ✓ | ✓ | ✓ (baseline) | ✓ | ❌ | v2 normalized but reducer drops silently; no rendering or capability on v1. |
 | Prompt | `usage_update` (`used`, `size`, `cost`; v2 patch semantics) | ✓ | ✓ | ✓ | ✓ | ✅ | Both versions; v2 tri-state; cost shown where reported; root v2 idle `usage` field is dropped. |
-| Prompt | Token usage (`token_usage`, `cumulativeUsage`) | — | draft | — | draft | ❌ | RFD draft only. |
+| Prompt | Token usage (`token_usage`, `cumulativeUsage`) | — | draft | — | draft | ❌ | RFD draft only. `token_usage` updates are ignored. |
 | Prompt | Slash commands (`available_commands_update`; v2 setup `availableCommands`) | ✓ | — | ✓ | — | ✅ | v1 updates (`parseAvailableCommands`); v2 setup responses (`parseAvailableCommandsV2`: `type:"command"` and `input.type:"text"` only) and v2 updates (shared parser). |
 | Prompt | v2 slash command types (`command`, `skill`, custom) and input types | — | — | ✓ | ✓ (skill draft) | 🟡 | Normalized entries keep their `type` and `otherTypes` is recorded, but `otherTypes` has no consumer: the reducer feeds v2 update entries through the v1 `parseAvailableCommands`, which does not check `type`, so a `skill`/custom command from `available_commands_update` is shown; the setup-response path does filter to `type:"command"`. Non-text inputs hide the hint. |
 | Prompt | Slash command input hint | ✓ | — | ✓ | — | ✅ | Text hint shown in composer slash UI. |
@@ -227,7 +227,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | RFD / draft | Session archive/unarchive (`session/archive`, `session/unarchive`, `archived` list filter) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Session status (`session/status`) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Session cursors (`cursor_update`) | — | draft | — | draft | ✅ | Positions for `session/fork` only (`src/chat/forkCursors.ts`): placed on user/agent rows; tool-call anchors serve the end of the chat; compaction anchors are not placed. Row actions exist only where the agent announces a position. On v1 a prompt sent here gets "Edit in new chat" from the position after the entity before it, so the first prompt has none unless the agent anchors a position directly before it. |
-| RFD / draft | Session rewind (`session/rewind`, `session_rewound`) | — | draft | — | draft | ✅ | "Edit here" on prompts whose cursor offers `rewind`: asks first, stops running work, removes the prompt and everything after it, and puts the prompt back into the composer. Queued prompts stay paused. A rewind the agent makes itself is applied too. Attachments are not carried over, files are not restored, and subagents started by the removed history stay listed. |
+| RFD / draft | Session rewind (`session/rewind`, `session_rewound`) | — | — | — | draft | ✅ | v2 only. "Edit here" on prompts whose cursor offers `rewind`: asks first, stops running work, removes the prompt and everything after it, and puts the prompt back into the composer. Queued prompts stay paused. A rewind the agent makes itself is applied too. Attachments are not carried over, files are not restored, and subagents started by the removed history stay listed. |
 | RFD / draft | Custom LLM providers (`providers/list`, `providers/set`, `providers/disable`) | — | draft | — | draft | ❌ | Capability flag parsed only. |
 | RFD / draft | MCP over ACP (`mcp/message`, `type:"acp"` MCP server, `-32004`) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Proxy chains (`proxy/initialize`, `proxy/successor`) | — | draft | — | draft | ❌ | Not implemented. |
@@ -235,7 +235,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 
 ## Headline gaps and oddities
 
-- **Gaps by feature**: no client filesystem/terminal methods (correctly not advertised), no session deletion, no MCP server configuration, no `additionalDirectories` or `systemPrompt`, no compaction rendering, no boolean config option control, no plan operations on v1.
+- **Gaps by feature**: no client filesystem/terminal methods (correctly not advertised), no session deletion, no MCP server configuration, no `additionalDirectories` or `systemPrompt`, no compaction rendering, no plan operations on v1.
 - **v1 capability mismatch**: v1 advertises `subagents` but not `plan`, `session.notices`, or `session.compaction`; the v1 mirror still accepts the associated update variants, so they land as `Unsupported update` diagnostic rows.
 - **v2 partial surfaces**: `tool_call_update.name` and `terminal_update.size` are parsed but not rendered, `session` tool-content references show as a generic label, and root idle-state `usage` is dropped.
 - **v2 slash commands**: `available_commands_update` entries go through the shared v1 parser without filtering `type`, so `skill`/custom commands are shown as slash commands; setup responses do filter to `type:"command"`, and `otherTypes` is computed but never read.

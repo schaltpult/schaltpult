@@ -504,6 +504,10 @@ describe("normalizeV2Update", () => {
     assert.deepEqual(normalize({ sessionUpdate: "session_rewound" }), []);
   });
 
+  it("token_usage is dropped", () => {
+    assert.deepEqual(normalize({ sessionUpdate: "token_usage", usage: { totalTokens: 3 } }), []);
+  });
+
   it("cursor_update becomes a cursor with the raw update; one without an id is dropped", () => {
     const update = { sessionUpdate: "cursor_update", cursorId: "c1", capabilities: { fork: {} } };
     assert.deepEqual(normalize(update), [{ kind: "cursor", update }]);

@@ -77,7 +77,7 @@ describe("terminal client guards", () => {
 
   it("the saved sessions stop loading when the list has arrived empty", () => {
     let history: { rows: [] } | undefined;
-    const page = historyPage({ history: () => history } as unknown as TuiClient, createTheme({}), { close() {}, copy() {} });
+    const page = historyPage({ history: () => history } as unknown as TuiClient, createTheme({}), { close() {}, copy() {}, newChat() {}, startChat() {} });
     const empty = page.empty as () => string;
     assert.equal(empty(), "Loading…");
     history = { rows: [] };

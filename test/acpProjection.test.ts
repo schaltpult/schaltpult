@@ -97,8 +97,8 @@ describe("acpProjection (R04/A07 canonical pure module)", () => {
         expected: [],
       },
       {
-        label: "non-select type",
-        input: [{ id: "b", name: "B", type: "boolean", currentValue: true, options: [] }],
+        label: "unknown type, and on/off without a boolean value",
+        input: [{ id: "b", name: "B", type: "slider", currentValue: true, options: [] }, { id: "c", name: "C", type: "boolean", currentValue: "true" }],
         expected: [],
       },
       {
@@ -113,7 +113,7 @@ describe("acpProjection (R04/A07 canonical pure module)", () => {
       },
       {
         label: "valid option survives next to malformed entries",
-        input: [null, MODE_OPTION, { id: "b", name: "B", type: "boolean", currentValue: true }],
+        input: [null, MODE_OPTION, { id: "b", name: "B", type: "boolean" }],
         expected: [{
           id: "mode",
           name: "Mode",

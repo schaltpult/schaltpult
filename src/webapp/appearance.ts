@@ -4,7 +4,7 @@
 // keys, the stored values and the applied attribute live here as the one
 // source of truth.
 
-import { THEMES, type ThemeId } from "../webview/standalone/tokens.js";
+import { isThemeId, type ThemeId } from "../presentation/themes.js";
 
 export type ThemeChoice = ThemeId | "system";
 export type DensityChoice = "compact" | "comfortable";
@@ -29,12 +29,6 @@ export const DEFAULT_LIGHT_THEME: ThemeId = "latte";
 /** Compact is today's geometry, so only Comfortable is stored. */
 export const DENSITY_STORAGE_KEY = "schaltpult.density";
 const DENSITY_STORED_COMFORTABLE = "comfortable";
-
-const THEME_IDS: ReadonlySet<string> = new Set(THEMES.map(theme => theme.id));
-
-export function isThemeId(value: string | null | undefined): value is ThemeId {
-  return value !== null && value !== undefined && THEME_IDS.has(value);
-}
 
 /** The subset of `Storage` this module touches. A missing or hostile storage
  * (private mode, a disabled cookie jar) degrades to the defaults. */

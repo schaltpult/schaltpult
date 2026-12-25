@@ -68,6 +68,16 @@ The first line names the project, its git branch and its directory. Below it, th
 - **Pin this chat to the top** in the menu keeps a chat first in the list, in the web app and VS Code too.
 - In every menu, type letters to filter the entries. Click `☆` beside a model to make it a favourite.
 
+### This chat
+
+A pane at the right shows what the open chat is doing. Sections without content are left out.
+
+- **Context**: how full the context window is and what the chat has cost, with a warning from 80 % on.
+- **Plan**: the agent's latest plan and how many steps are done. Click it to go to the plan in the conversation.
+- **Running**: subagents and background work. Click one to open the subagent or go to the tool, and **Stop** to end it where the agent offers that.
+
+From 140 columns on, the pane comes by itself while there is a plan or something runs. <Kbd>F10</Kbd>, <Kbd>Alt+I</Kbd> or **Sidebar** in the menu hides it, or shows it at any time; in a narrower terminal it opens as a window. Drag its border to resize it. With the keyboard, go to it with <Kbd>Tab</Kbd>, choose with <Kbd>Up</Kbd> and <Kbd>Down</Kbd>, and press <Kbd>Enter</Kbd> to go there or <Kbd>s</Kbd> to stop.
+
 ### Several projects at once
 
 You work in one project at a time, but the chat list covers every project with a running chat and the **Agents** pane lists every saved project. Chats keep running when you go to another project, and your unsent text waits for you there.
@@ -102,10 +112,18 @@ You work in one project at a time, but the chat list covers every project with a
 | <Kbd>Ctrl+R</Kbd> | Search what you sent before, in any chat of the project |
 | <Kbd>Alt+E</Kbd> | Write the message in your editor |
 | <Kbd>Alt+O</Kbd> | Model and other options of this chat |
+| <Kbd>Alt+M</Kbd> | What you can do with the selected chat, agent or session, like a right click |
 | <Kbd>/</Kbd>, <Kbd>@</Kbd> | Complete an agent command, a project file |
-| <Kbd>Ctrl+Shift+F</Kbd> | Search the transcript |
+| <Kbd>F12</Kbd>, <Kbd>Alt+K</Kbd> | Find a text in this chat, also in folded tools and thoughts |
+| <Kbd>F10</Kbd>, <Kbd>Alt+I</Kbd> | Show or hide [This chat](#this-chat): context use, plan and running work |
 | <Kbd>Esc</Kbd> twice | Stop the turn |
 | <Kbd>Ctrl+C</Kbd> twice | Quit |
+
+In zellij, <Kbd>Alt+I</Kbd>, <Kbd>Alt+J</Kbd>, <Kbd>Alt+K</Kbd> and <Kbd>Alt+O</Kbd> belong to zellij unless it is in locked mode (<Kbd>Ctrl+G</Kbd>). Use <Kbd>F10</Kbd> and <Kbd>F12</Kbd>, or the menu.
+
+### Themes
+
+Choose **This terminal client**, then **Theme…** in the menu to use one of the web app's themes: Catppuccin Mocha, Macchiato, Frappé or Latte, Tokyo Night or Tokyo Night Day. It changes the text and the background at once, and your terminal gets its own colours back when you quit or open your editor. If your terminal cannot change its background, the client says so and keeps the terminal's colours.
 
 ### Your own keys and colours
 
@@ -113,16 +131,24 @@ Choose **This terminal client**, then **Edit your keys and colours…** in the m
 
 ```json
 {
-  "keys": { "menu": "ctrl+g", "find": ["f10", "alt+f"] },
+  "keys": { "menu": "ctrl+g", "find": ["f11", "alt+w"] },
   "colors": { "accent": "blue", "error": 208 }
 }
 ```
 
-The actions are `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `details`, `nextInput`, `projects`, `focus`, `sendOther`, `pasteImage`, `close`, `quit`, `previousMessage`, `nextMessage`, `earlierMessages`, `writeInEditor` and `follow`. The colours are `accent`, `success`, `warning` and `error`, each a terminal colour name or a number from 0 to 255. The client names an entry that it cannot use and keeps the usual value.
+The actions are `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `rowMenu`, `details`, `nextInput`, `projects`, `focus`, `options`, `sidebar`, `ownMessages`, `findInChat`, `sendOther`, `pasteImage`, `close`, `quit`, `previousMessage`, `nextMessage`, `earlierMessages`, `writeInEditor`, `follow`, `lineUp` and `lineDown`. The colours are `accent`, `success`, `warning` and `error`, each a terminal colour name or a number from 0 to 255; they count before those of a theme. The client names an entry that it cannot use and keeps the usual value.
 
 ## Mouse
 
 Click a chat, a menu entry, an answer, a tool call, a link or a key name in the last line. The wheel scrolls. Drag to select text; it is copied on release if your terminal allows it. Most terminals keep their own selection on <Kbd>Shift</Kbd> and drag.
+
+Right-click a row for a menu at the pointer:
+
+- **A chat**, also one that is not open: rename, mark as unread, pin, cancel its turn, restart, stop and close, or start another chat with its agent.
+- **An agent**: start a chat, edit its definition or remove it.
+- **A saved session**: open it, copy its id, or forget it where that is possible.
+
+<Kbd>Esc</Kbd> or a click beside the menu closes it. If your terminal keeps the right button for itself, select the row and press <Kbd>Alt+M</Kbd>.
 
 ## Chats
 
@@ -133,7 +159,7 @@ Click a chat, a menu entry, an answer, a tool call, a link or a key name in the 
 - **Your editor.** <Kbd>Alt+E</Kbd> opens the message in `$VISUAL` or `$EDITOR`. Close the editor to put the text back into the box.
 - **Save as Markdown…** writes the conversation to a new file.
 - **Options.** Model, mode and the agent's other options are in the menu, and so is automatic approval for this chat.
-- **Fork and rewind.** Where the agent offers it, fork the whole chat, fork at one message, or go back before one of your messages. Going back asks first and puts the message back into the box. Changed files stay as they are.
+- **Fork and rewind.** Where the agent offers it, fork the whole chat, fork at one message, or go back before one of your messages (ACP v2 agents only). Going back asks first and puts the message back into the box. Changed files stay as they are.
 - **Rename, sign in, restart, stop and close** are in the menu too. Closing asks first when work or unsent text would be lost.
 
 ## Questions from the agent
@@ -160,7 +186,7 @@ Subagents are listed under their chat. Open one to read its transcript and answe
 
 ## History
 
-The line below the message box shows the model and the other options of the chat. Click one to change it, or press <Kbd>Alt+O</Kbd> or `/options` for all of them on one page: <Kbd>Enter</Kbd> unfolds an option's values, a choice folds them away again, and typing finds a value of any option, even a folded one. `/model` opens the list of models; type to filter it, or start with a word, as in `/model opus`.
+The line below the message box shows the model and the other options of the chat. Click one to change it, or press <Kbd>Alt+O</Kbd> or `/options` for all of them on one page: <Kbd>Enter</Kbd> unfolds an option's values, a choice folds them away again, an on/off option switches directly, and typing finds a value of any option, even a folded one. `/model` opens the list of models; type to filter it, or start with a word, as in `/model opus`.
 
 **Agent definitions…** in the menu adds, edits and removes agents, for all projects or for this one; **Add agent…** also stands in the list of a new chat. Text you typed stays when you close the form with <Kbd>Esc</Kbd>. If another client changed the same agent meanwhile, you choose which version stays.
 

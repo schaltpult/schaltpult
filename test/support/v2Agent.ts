@@ -990,8 +990,9 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       received.newSession.push({ sessionId, request });
       sessions.push(sessionId);
       const applied = configOptions.map((option) => {
-        const pick = request.configOptions?.find((entry) => entry.configId === option.configId && entry.type === "id");
+        const pick = request.configOptions?.find((entry) => entry.configId === option.configId);
         const loose = option as unknown as { type: string; options?: unknown };
+        if (loose.type === "boolean" && pick?.type === "boolean" && typeof pick.value === "boolean") return { ...option, currentValue: pick.value } as SessionConfigOption;
         if (pick === undefined || loose.type !== "select" || typeof pick.value !== "string") return option;
         const rawOptions = Array.isArray(loose.options) ? loose.options : [];
         const values = rawOptions.flatMap((entry) => {
@@ -1094,6 +1095,13 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       await stateUpdate(client, request.sessionId, "idle", "end_turn");
       if (failing) throw new RequestError(-32603, "resume failed after replay");
       return { configOptions, availableCommands };
+    })
+    .onRequest(methods.agent.session.setConfigOption, async ({ params }) => {
+      const index = configOptions.findIndex(option => option.configId === params.configId);
+      const option = configOptions[index];
+      if (option === undefined || typeof params.value !== typeof option.currentValue) throw new RequestError(-32602, "Unknown option or value");
+      configOptions[index] = { ...option, currentValue: params.value } as SessionConfigOption;
+      return { configOptions };
     })
     .onRequest(methods.agent.session.prompt, async ({ params, client, signal }) => {
       const request = params as { sessionId: string; prompt: ContentBlock[]; idempotencyKey?: unknown };

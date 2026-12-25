@@ -1,0 +1,59 @@
+// The context menu of a row of the chat list.
+
+import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
+import type { MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
+import type { TuiClient } from "./client.js";
+import { createQuestions } from "./questions.js";
+import { cleanLine } from "./sanitize.js";
+import type { Theme } from "./theme.js";
+import type { GroupRowTarget } from "./views/groupRows.js";
+
+/** What a row of the chat list stands for. */
+export type ChatRowTarget = GroupRowTarget | { readonly kind: "own"; readonly chatId: string; readonly childId?: string };
+
+type RowMenuHost = Pick<MenuHost, "close" | "waiting" | "nextInput" | "startChat"> & {
+  /** What a left click on the row does. */
+  open(): void;
+  newChatIn(projectId: string): void;
+};
+
+export function chatRowMenu(client: TuiClient, theme: Theme, host: RowMenuHost, target: ChatRowTarget): MenuPage {
+  const open = (label: string): MenuEntry => ({ id: "open", label, run: host.open });
+  if (target.kind === "group") {
+    return { title: "Project", entries: () => [{ id: "new", label: "New chat in this project", run: () => host.newChatIn(target.projectId) }, open("Fold or unfold")] };
+  }
+  if (target.kind === "other") {
+    return { title: "Chat of another project", note: () => "Go to its project to manage it.", entries: () => [open("Go to this chat")] };
+  }
+  const { chatId, childId } = target;
+  const card = () => client.cards().find(entry => entry.chatId === chatId);
+  if (childId !== undefined) {
+    const child = () => card()?.children?.find(entry => entry.childId === childId);
+    return {
+      title: cleanLine(child()?.title ?? "Subagent"), empty: "This subagent is gone.",
+      entries: () => { const row = child(); return row === undefined ? [] : [open(row.idleGroup === undefined ? "Open this subagent" : "Fold or unfold")]; },
+    };
+  }
+
+  const { askTitle } = createQuestions(theme, host.close);
+  const send = (command: string, extra: Readonly<Record<string, unknown>> = {}) => ({ run: () => { client.projectCommand(command, { chatId, ...extra }); } });
+  const does: Readonly<Record<CardActionId, () => Pick<MenuEntry, "run" | "ask">>> = {
+    rename: () => ({ ask: () => askTitle(card()?.title ?? "", title => { client.projectCommand("overview/rename", { chatId, title }); }) }),
+    "mark-unread": () => send("overview/mark-unread"),
+    pin: () => send("overview/pin", { pinned: card()?.pinned !== true }),
+    "cancel-turn": () => send("overview/cancel-turn"),
+    "restart-request": () => send("overview/restart-request"),
+    "stop-and-close": () => send("overview/close-request"),
+    "new-with-agent": () => ({ run: () => { const agent = card()?.agentKey; if (agent !== undefined) host.startChat(agent); } }),
+    "next-input": () => ({ run: host.nextInput }),
+  };
+  return {
+    title: cleanLine(card()?.title ?? "Chat"), empty: "This chat is closed.",
+    entries: () => {
+      const shown = card();
+      return shown === undefined ? [] : cardActions(shown)
+        .filter(({ id }) => id !== "next-input" || host.waiting() > 0)
+        .map(({ id, label }) => ({ id, label, ...does[id]() }));
+    },
+  };
+}

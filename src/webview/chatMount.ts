@@ -178,7 +178,7 @@ void everyHostTagClassified;
 void noUnknownTag;
 void noOverlap;
 
-export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
+export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; goToRow(rowId: string, terminalId?: string): boolean; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
   let disposed = false;
   let connectionLive = true;
   const viewState = createChatViewState();
@@ -1066,6 +1066,8 @@ return { update,
   refreshMarkers(): void { refreshFieldMarkers(); },
   /** The displayed chat's "Saved prompts" (the web app's command palette). */
   openSavedPrompts(): void { openSavedPrompts(viewState); },
+  /** From outside the view, as from the web app's right column. */
+  goToRow: header.revealRow,
   /** The browser shell's connection changed; the VS Code webview has none. */
   setConnectionLive(live: boolean): void {
     connectionLive = live;

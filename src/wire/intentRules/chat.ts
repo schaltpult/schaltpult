@@ -599,7 +599,7 @@ export const chatOptionFavorite: IntentRule<"chat/option-favorite"> = (raw, stat
     if (option === undefined) return reject("configId is not a known session option");
     // Favorites are a model feature — a non-Model config id would
     // persist under schaltpult.modelFavorites with no surface able to render it.
-    if (categoryOf(option.category) !== "Model") return reject("favorites are only supported for model options");
+    if (categoryOf(option.category) !== "Model" || option.type === "boolean") return reject("favorites are only supported for model options");
     if (!option.values.some((v) => v.value === raw.value)) return reject("value is not an advertised option value");
   } else {
     return reject("legacy modes have no favorite-able model picker");

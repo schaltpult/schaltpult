@@ -536,6 +536,10 @@ export function normalizeV2Update(raw: unknown): NormalizedUpdate[] {
     case "cursor_update":
       return typeof update.cursorId === "string" ? [{ kind: "cursor", update }] : [];
 
+    case "token_usage":
+      // Token counts of one model call, sent without an opt-in; no surface shows them.
+      return [];
+
     case "session_rewound":
       return typeof update.cursorId === "string" ? [{ kind: "rewound", cursorId: update.cursorId }] : [];
 

@@ -136,7 +136,7 @@ test("at 390 the chat head is one row behind one chat-actions menu", async ({ pa
     await more.click();
     const menu = page.locator("#chat-head-menu");
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem")).toHaveText(["View options", "Files", "End", "New", "Duplicate"]);
+    await expect(menu.getByRole("menuitem")).toHaveText(["View options", "This chat", "Files", "End", "New", "Duplicate"]);
 
     // View options opens the shared View menu; Escape returns focus to the
     // visible overflow button, not the hidden eye toggle.

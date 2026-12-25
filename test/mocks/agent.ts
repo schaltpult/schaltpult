@@ -62,7 +62,6 @@ export type MockAgentOverrides = {
   /** 06.2 (B02): replaces the session/close handler (default: `{}`) — a
    * never-settling override models an agent that never answers the optional
    * close RPC during shutdown. */
-  rewindSession?: (params: { sessionId: string; cursorId: string }) => Promise<void> | void;
   /** `session/fork`: absent = the new session is "s1-fork". */
   forkSession?: (params: ForkSessionRequest) => Promise<ForkSessionResponse> | ForkSessionResponse;
   closeSession?: (params: CloseSessionRequest) => Promise<unknown> | unknown;
@@ -104,7 +103,6 @@ export type MockAgent = {
     authenticate: AuthenticateRequest[];
     close: CloseSessionRequest[];
     fork: ForkSessionRequest[];
-    rewind: { sessionId: string; cursorId: string }[];
     setMode: SetSessionModeRequest[];
     setConfigOption: SetSessionConfigOptionRequest[];
     sessionOptions: SessionOptionsRequest[];
@@ -181,7 +179,6 @@ export function createMockAgent(overrides: MockAgentOverrides = {}): MockAgent {
     authenticate: [] as AuthenticateRequest[],
     close: [] as CloseSessionRequest[],
     fork: [] as ForkSessionRequest[],
-    rewind: [] as { sessionId: string; cursorId: string }[],
     setMode: [] as SetSessionModeRequest[],
     setConfigOption: [] as SetSessionConfigOptionRequest[],
     sessionOptions: [] as SessionOptionsRequest[],
@@ -247,10 +244,6 @@ export function createMockAgent(overrides: MockAgentOverrides = {}): MockAgent {
     .onRequest(methods.agent.session.fork, (ctx) => {
       received.fork.push(ctx.params);
       return overrides.forkSession?.(ctx.params) ?? { sessionId: "s1-fork" };
-    })
-    .onRequest(methods.agent.session.rewind, async (ctx) => {
-      received.rewind.push(ctx.params);
-      return (await overrides.rewindSession?.(ctx.params)) ?? {};
     })
     .onRequest(methods.agent.session.close, (ctx) => {
       // CROSS-06: observable session/close sink for capability-gating tests.

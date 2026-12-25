@@ -52,12 +52,27 @@ describe("session options", () => {
       const view = captureSessionOptions(withOptions());
       assert.equal(view.source, "configOptions");
       assert.ok(view.source === "configOptions");
-      assert.equal(view.options.length, 2, "boolean-typed entries are ignored (select-only panel)");
+      assert.deepEqual(view.options.map((o) => o.id), ["mode", "model", "brave"]);
     });
 
-    it("boolean-typed config option entries never become pickers", () => {
-      const parsed = parseConfigOptions([BOOLEAN_OPTION, MODE_OPTION]);
-      assert.deepEqual(parsed?.map((o) => o.id), ["mode"]);
+    it("an on/off option becomes a switch with the values On and Off", () => {
+      const options = parseConfigOptions([BOOLEAN_OPTION, MODE_OPTION])!;
+      const pickers = buildOptionsPanel({ source: "configOptions", options }).blocks.flatMap((block) => block.pickers);
+      assert.deepEqual(pickers.map((p) => [p.id, p.toggle, p.currentLabel]), [["mode", undefined, "Ask"], ["brave", true, "On"]]);
+    });
+
+    it("an on/off option of the model is neither the model nor a favourite", () => {
+      const [fast, model] = parseConfigOptions([{ ...BOOLEAN_OPTION, category: "model_config" }, MODEL_OPTION])!;
+      assert.equal(findCategoryOption([fast!], "model"), undefined);
+      assert.equal(findCategoryOption([fast!, model!], "model")?.id, "model");
+      const state = {
+        view: "show-chat", chatId: "c1", live: true, crashed: false, openChatIds: ["c1"], pendingCloseChatId: undefined, pendingForm: undefined,
+        pendingRemoveAgent: undefined, authFlow: undefined, pendingInteractions: [], sessionOptions: { source: "configOptions", options: [fast!] },
+      } as PanelHostState;
+      const send = (command: string, more: object) => validatePanelIntent({ command, chatId: "c1", configId: "brave", ...more }, state).accepted;
+      assert.equal(send("chat/option-favorite", { value: "true", favorite: true }), false);
+      assert.equal(send("chat/option-select", { value: "false" }), true);
+      assert.equal(send("chat/option-select", { value: "maybe" }), false);
     });
 
     it("category headers: mode/model/model_config/thought_level mapped, _-custom and unknown → Other", () => {
@@ -168,7 +183,7 @@ describe("session options", () => {
       openChatIds: ["c1"], pendingCloseChatId: undefined, pendingForm: undefined,
       pendingRemoveAgent: undefined, authFlow: undefined, pendingInteractions: [],
       sessionOptions: { source: "configOptions", options: [
-        { ...MODE_OPTION, values: [{ value: "a", label: "Ask" }, { value: "b", label: "Build" }] },
+        { ...MODE_OPTION, type: undefined, values: [{ value: "a", label: "Ask" }, { value: "b", label: "Build" }] },
       ] },
     };
     const pick = (raw: unknown, state = base) => validatePanelIntent(raw, state);
@@ -211,8 +226,8 @@ describe("session options", () => {
       openChatIds: ["c1"], pendingCloseChatId: undefined, pendingForm: undefined,
       pendingRemoveAgent: undefined, authFlow: undefined, pendingInteractions: [],
       sessionOptions: { source: "configOptions", options: [
-        { ...MODE_OPTION, values: [{ value: "a", label: "Ask" }, { value: "b", label: "Build" }] },
-        { ...MODEL_OPTION, values: [{ value: "x", label: "Small" }, { value: "y", label: "Large" }] },
+        { ...MODE_OPTION, type: undefined, values: [{ value: "a", label: "Ask" }, { value: "b", label: "Build" }] },
+        { ...MODEL_OPTION, type: undefined, values: [{ value: "x", label: "Small" }, { value: "y", label: "Large" }] },
       ] },
     };
     const pick = (raw: unknown, state = base) => validatePanelIntent(raw, state);
@@ -288,9 +303,24 @@ describe("session options", () => {
       assert.equal(meta?.sessionOptions?.source, "configOptions");
       assert.deepEqual(
         meta!.sessionOptions!.options!.map((o) => [o.id, o.currentValue]),
-        [["mode", "b"], ["model", "y"]],
-        "complete-state replacement, boolean entries ignored",
+        [["mode", "b"], ["model", "y"], ["brave", "true"]],
+        "complete-state replacement",
       );
+    });
+
+    it("an on/off option goes to the agent as a boolean", async () => {
+      const sent: unknown[] = [];
+      const h = loadHostPanel(() => ({
+        newSession: () => withOptions(),
+        setConfigOption: async (p) => {
+          sent.push(p);
+          return { configOptions: [MODE_OPTION, { ...BOOLEAN_OPTION, currentValue: false }] };
+        },
+      }));
+      const chatId = await startChatted(h);
+      await h.receive({ command: "chat/option-select", chatId, configId: "brave", value: "false" });
+      assert.deepEqual(sent, [{ sessionId: "s1", configId: "brave", type: "boolean", value: false }]);
+      assert.deepEqual(lastSessionMeta(h.posts)!.sessionOptions!.options!.map((o) => [o.id, o.currentValue]), [["mode", "a"], ["brave", "false"]]);
     });
 
     it("RPC error → rollback to the last authoritative replay + inline error notice, no timeline modal", async () => {
@@ -380,7 +410,7 @@ describe("session options", () => {
       const meta = lastSessionMeta(h.posts)!.sessionOptions!;
       assert.deepEqual(
         meta.options!.map((o) => [o.id, o.currentValue]),
-        [["mode", "b"], ["model", "x"]],
+        [["mode", "b"], ["model", "x"], ["brave", "true"]],
         "only the picked option changed; siblings keep their values",
       );
     });

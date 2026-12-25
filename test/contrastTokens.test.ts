@@ -4,7 +4,8 @@
 
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { LATTE, MOCHA, PAIRS } from "../src/webview/standalone/tokens.js";
+import { LATTE, MOCHA } from "../src/presentation/themes.js";
+import { PAIRS } from "../src/webview/standalone/tokens.js";
 
 interface ContrastApi {
   contrastRatio(a: string, b: string): number;

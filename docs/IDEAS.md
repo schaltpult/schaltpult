@@ -78,3 +78,73 @@ editor at the line, through a link such as `vscode://file/<path>:<line>`.
   user's edits.
 - Off by default and saved per browser. Refuse `javascript:`, `data:`, `file:`
   and similar link patterns.
+
+## Visible context compaction
+
+A row in the transcript when the agent compacts its context: "Compacting
+context…", then "Context compacted" with the summary folded below. *(Suggested
+2026-12-25.)*
+
+- The agent forgets a part of the conversation, and today nothing says so. It
+  completes the notice at 80% context use.
+- ACP v2 updates (`compaction_update`, `compaction_summary_chunk`) are parsed
+  already, but the reducer drops them. On v1 the capability is not advertised.
+- Check first which of the used agents send them.
+- One shared reducer and presenter for all clients; no new dependency.
+
+## Delete a session at the agent
+
+Remove a saved session at the agent (`session/delete`), not only from the local
+list as today. *(Suggested 2026-12-25.)*
+
+- Offer it only when the agent advertises it.
+- It cannot be undone, so it needs its own confirmation and words that differ
+  clearly from "forget".
+
+## Continue with another agent
+
+"Continue with…" opens a new chat with another agent and puts the conversation,
+or a chosen part of it, into the message box. *(Suggested 2026-12-25.)*
+
+- Nothing is sent by itself; the user edits and sends the text.
+- "Save as Markdown" has most of the formatting. It leaves out tool output,
+  which the other agent may need; long chats need a limit or a choice.
+- The text goes to another provider. Say so before it is sent.
+
+## Review by a second agent
+
+Send the reported changes from "Review changes" to another agent, and take its
+comments back as line comments to accept or drop. *(Suggested 2026-12-25.)*
+
+- Builds on "Continue with another agent". A first version only opens the chat
+  with the changes in the message box.
+- Matching free text to lines is the hard part.
+- "Review changes" does not hold what commands and subagents changed (D-62).
+
+## New chat in its own worktree
+
+Create a git worktree and start the agent there, so that several agents work on
+one repository without overwriting each other. *(Suggested 2026-12-25.)*
+
+- Schaltpult only reads git's files today and starts no git process. That needs
+  a new decision.
+- To decide: where worktrees are kept, who removes them, and what happens to
+  uncommitted work in them.
+- Consent, permission rules and history belong to a directory, so each worktree
+  begins without them.
+
+## More directories for a chat
+
+Let the agent work in a second folder too, such as a shared library.
+*(Suggested 2026-12-25.)*
+
+- ACP has `additionalDirectories`. The capability is read, but nothing is sent.
+- The user has to approve each folder. "Always allow" rules cover the project
+  only (D-76) and must not grow with it.
+- The decision log excludes multi-folder projects; change that entry when this
+  is built.
+
+## Undo single changes in "Review changes"
+
+- **Better not:** the page shows what tools reported, not what is on the disk
+  (D-62). An undo could damage newer edits. *(2026-12-25.)*

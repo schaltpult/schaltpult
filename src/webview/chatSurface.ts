@@ -4,6 +4,7 @@
 
 import type { ChatViewState } from "./chatViewState.js";
 import type { createChildStrip } from "./childStrip.js";
+import { createFindBar } from "./findBar.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
 import { createReviewPanel, type ReviewPanelEnv } from "./reviewPanel.js";
 import type { ViewPreferences } from "./viewPreferences.js";
@@ -51,6 +52,19 @@ export function mountReviewPanel(
   viewState.handles.reviewPanel.setWaiting(permissionPending.length + pendingElicitations.length > 0);
 }
 
+/** The search over the timeline that was just mounted, for both shells. */
+export function mountFindBar(
+  ctx: { viewState: ChatViewState; viewPrefs: ViewPreferences },
+  at: { middle: HTMLElement; timeline: HTMLElement; restoreFocus(): void },
+): void {
+  const { handles } = ctx.viewState;
+  handles.findBar = createFindBar(at.middle, {
+    items: () => handles.timelineView?.items() ?? [],
+    position: () => handles.timelineView?.anchorFromViewport(),
+    prefs: ctx.viewPrefs, transcript: at.timeline, restoreFocus: at.restoreFocus,
+  });
+}
+
 export function tearDownChatView(
   viewState: ChatViewState,
   childStrip: ReturnType<typeof createChildStrip>,
@@ -68,6 +82,8 @@ export function tearDownChatView(
   viewState.handles.savedPrompts = null;
   viewState.handles.ownPrompts?.dispose();
   viewState.handles.ownPrompts = null;
+  viewState.handles.findBar?.dispose();
+  viewState.handles.findBar = null;
   viewState.handles.quoteButton?.dispose();
   viewState.handles.quoteButton = null;
   viewState.handles.contextNotice = null;

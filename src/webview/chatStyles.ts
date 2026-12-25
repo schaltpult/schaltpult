@@ -287,6 +287,30 @@ export const CHAT_TRANSCRIPT_RULES = `
     }
     .diff-view-mode:hover { background: var(--ui-surface-widget); color: var(--ui-text); }
     .diff-view-mode[hidden] { display: none; }
+    /* "Find in this chat" floats over the transcript, beside its scrollbar. */
+    .find-bar {
+      position: absolute; z-index: 2; inset-block-start: var(--ui-space-sm);
+      inset-inline-end: calc(var(--chat-scrollbar-width, 0px) + var(--ui-space-md));
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--ui-space-xs); box-sizing: border-box;
+      max-width: calc(100% - 2 * var(--ui-space-md)); padding: var(--ui-space-xs) var(--ui-space-sm);
+      border: 1px solid var(--ui-border-strong); border-radius: var(--ui-radius-md);
+      background: var(--ui-surface-widget); color: var(--ui-text); box-shadow: var(--ui-elevation-raised);
+    }
+    .find-input {
+      flex: 1 1 12em; min-width: 5em; width: 12em; padding: var(--ui-space-xs) var(--ui-space-sm);
+      border: 0; background: transparent; color: inherit; font: inherit;
+    }
+    .find-input:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -1px; }
+    .find-count { flex: none; white-space: nowrap; color: var(--ui-text-muted); font-size: var(--ui-text-xs); }
+    .find-button {
+      display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0;
+      border: 0; border-radius: var(--ui-radius-md); background: transparent; color: inherit; cursor: pointer;
+    }
+    .find-button:hover { background: var(--ui-hover); }
+    .find-button:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -1px; }
+    [data-find-row] { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+    ::highlight(chat-find) { background-color: color-mix(in srgb, var(--ui-focus) 35%, transparent); }
+    ::highlight(chat-find-current) { background-color: #ffd33d; color: #000; }
     /* "Review changes" covers the transcript, not the composer. */
     .review-panel {
       position: absolute; inset: 0; z-index: 2;

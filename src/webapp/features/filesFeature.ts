@@ -33,6 +33,8 @@ export type FilesFeature = {
   openInDrawer(): void;
   closeFromDrawer(reason: "close" | "widen"): void;
   isOpen(): boolean;
+  /** The right column shows its other tab. */
+  leaveTab(): void;
   /** Observe one forwarded host frame for tool items and card locations. */
   noteFrame(frame: Record<string, unknown>): void;
   /** Drop all page-side records keyed by an ended chat. */
@@ -177,9 +179,11 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
   function openFilesRegion(): void {
     syncFilesProject();
     if (isNarrowViewport()) {
+      shell.setRightTab("files");
       if (shell.drawerKey() !== "files") ctx.openDrawer("files");
       return;
     }
+    shell.setRightTab("files");
     shell.setFiles(true);
     filesView.setOpen(true);
   }
@@ -245,7 +249,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     // while the region is open; never while hidden, closed or on focus/blur.
     if (filesWasHidden) {
       filesWasHidden = false;
-      if (!shell.regions.files.hidden) refreshFiles();
+      if (shell.rightShows("files")) refreshFiles();
     }
   }
 
@@ -279,7 +283,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     shell.regions.filesToggle.addEventListener("click", () => {
       if (isNarrowViewport()) return;
       syncFilesProject();
-      const open = shell.sizes().filesOpen;
+      const open = shell.rightShows("files");
       filesView.setOpen(open);
       if (open) {
         filesView.refresh();
@@ -314,7 +318,12 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     close: closeFilesRegion,
     openInDrawer,
     closeFromDrawer,
-    isOpen: () => shell.sizes().filesOpen,
+    isOpen: () => shell.sizes().filesOpen && shell.rightTab() === "files",
+    leaveTab() {
+      filesView.setOpen(false);
+      // The view hides the region it shares with the other tab.
+      shell.setSizes(shell.sizes());
+    },
     noteFrame,
     forgetChat,
     openLocation,

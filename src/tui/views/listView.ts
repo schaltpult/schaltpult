@@ -38,6 +38,8 @@ export type ListViewOptions = {
   scrollbars(): boolean;
   onOpen(id: string): void;
   onToggle?(id: string): void;
+  /** A right click on a row, or the key for its menu (then without a place). */
+  onMenu?(id: string, at?: { readonly x: number; readonly y: number }): void;
   /** Lines below the title. */
   note?(width: number): readonly string[];
   /** Letters filter the rows. "tree" also finds words of the rows above an
@@ -148,6 +150,9 @@ export class ListView implements Component, Focusable {
     this.detached = detached;
   }
 
+  /** The menu of the selected row. */
+  openRowMenu(): void { if (this.selected !== undefined) this.options.onMenu?.(this.selected); }
+
   selectedId(): string | undefined { return this.selected; }
 
   private index(): number { return this.rows.findIndex(row => row.id === this.selected); }
@@ -184,8 +189,13 @@ export class ListView implements Component, Focusable {
       this.top += Math.sign(event.wheelDelta ?? 0) * (this.rowHeight() === 2 ? 1 : 2);
       return { handled: true };
     }
-    const click = clickOf(event);
     const id = this.lineIds[event.y];
+    if (event.button === "right" && event.type === "press" && id !== undefined && this.options.onMenu !== undefined) {
+      this.selected = id;
+      this.options.onMenu(id, { x: event.screenX, y: event.screenY });
+      return { handled: true };
+    }
+    const click = clickOf(event);
     if (click === undefined || id === undefined) return undefined;
     if (click === "claim") return { handled: true };
     this.selected = id;
@@ -229,12 +239,12 @@ export class ListView implements Component, Focusable {
     for (const row of this.rows.slice(this.top, this.top + fit)) {
       const mark = row.mark ?? "";
       const markWidth = mark === "" ? 0 : visibleWidth(mark) + 1;
-      // `>` marks the open entry and reverse the selection: neither is colour only.
+      // `>` marks the open entry; the selection is reversed, or bold on the theme's bed.
       const lead = row.id === this.current ? "> " : "  ";
       const room = Math.max(1, inner - lead.length - markWidth);
       const label = truncateToWidth(row.label, room, "…", true);
       const selected = row.id === this.selected && this.focused;
-      lines.push(`${selected ? theme.reverse(lead + label) : lead + label}${mark === "" ? "" : ` ${mark}`}`);
+      lines.push(`${selected ? theme.selected(lead + label) : lead + label}${mark === "" ? "" : ` ${mark}`}`);
       this.lineIds.push(row.id);
       if (rowHeight === 2) {
         lines.push(theme.dim(truncateToWidth(`  ${row.detail ?? ""}`, inner)));

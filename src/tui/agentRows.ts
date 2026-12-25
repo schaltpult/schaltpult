@@ -8,16 +8,27 @@ import type { Dialog, MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
-import type { PromptRow } from "./views/promptPanel.js";
+import { agentDefinitionPage } from "./agentDefinitions.js";
+import { createQuestions, words } from "./questions.js";
 
-type RowHost = Pick<MenuHost, "close" | "copy">;
+type RowHost = Pick<MenuHost, "close" | "copy" | "newChat" | "startChat">;
 
 /** Where the rows of one project come from and where their commands go. */
 type Source = { readonly projectId: string; send(command: string, extra?: Readonly<Record<string, unknown>>): void };
 
-function historyRows(source: Source, theme: Theme, host: RowHost): (row: AgentsRowView) => MenuEntry {
-  const words = (value: string): PromptRow => ({ kind: "text", text: value });
-  const answer = (label: string, run: () => void = () => {}): PromptRow => ({ kind: "choice", label, run: () => { host.close(); run(); } });
+function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowHost): (row: AgentsRowView) => MenuEntry {
+  const { answer } = createQuestions(theme, host.close);
+
+  /** Definitions are edited in the open project only. */
+  function agentMenu(row: AgentsRowView, agentName: string): MenuPage {
+    const definition = source.projectId === client.project.projectId ? agentDefinitionPage(client.agentDefinitions, theme, host, agentName) : undefined;
+    if (definition !== undefined && client.agentDefinitions.facts() !== undefined) client.agentDefinitions.read();
+    return {
+      title: cleanLine(row.label),
+      ...(definition === undefined ? { note: () => "Go to its project to edit or remove this agent." } : {}),
+      entries: () => [{ id: "new", label: "New chat with this agent", run: () => host.startChat(agentName, source.projectId) }, ...(definition?.entries() ?? [])],
+    };
+  }
 
   function confirmRow(row: AgentsRowView, confirm: AgentsRowConfirm, run: () => void): Dialog {
     return () => ({
@@ -42,19 +53,17 @@ function historyRows(source: Source, theme: Theme, host: RowHost): (row: AgentsR
       ...(row.spinner === true ? { mark: theme.dim("loading") } : {}),
       stays: true,
     };
-    if (row.type === "agent") return { ...base, run: post("agents/toggle-expand") };
+    if (row.type === "agent") return { ...base, run: post("agents/toggle-expand"), ...(agentName === undefined ? {} : { menu: () => agentMenu(row, agentName) }) };
     if (row.type === "session") {
-      return {
-        ...base, stays: false,
-        open: (): MenuPage => ({
-          title: cleanLine(row.label), empty: "",
-          entries: () => [
-            ...(row.openable === false ? [] : [{ id: "open", label: "Open this session", run: post("agents/open-session", { cwd, sessionId }) }]),
-            { id: "copy", label: "Copy the session id", run: () => host.copy(sessionId ?? "") },
-            ...(row.confirm === undefined ? [] : [{ id: "forget", label: `${cleanLine(row.confirm.confirmLabel)}…`, ask: () => confirmRow(row, row.confirm!, post("agents/forget-session", { cwd, sessionId })) }]),
-          ],
-        }),
-      };
+      const open = (): MenuPage => ({
+        title: cleanLine(row.label), empty: "",
+        entries: () => [
+          ...(row.openable === false ? [] : [{ id: "open", label: "Open this session", run: post("agents/open-session", { cwd, sessionId }) }]),
+          { id: "copy", label: "Copy the session id", run: () => host.copy(sessionId ?? "") },
+          ...(row.confirm === undefined ? [] : [{ id: "forget", label: `${cleanLine(row.confirm.confirmLabel)}…`, ask: () => confirmRow(row, row.confirm!, post("agents/forget-session", { cwd, sessionId })) }]),
+        ],
+      });
+      return { ...base, stays: false, open, menu: open };
     }
     switch (row.commandHint) {
       case "schaltpult.loadMoreSessions": return { ...base, run: post("agents/load-more") };
@@ -130,15 +139,15 @@ export function historyPage(client: TuiClient, theme: Theme, host: RowHost): Men
   return {
     title: "Saved sessions by agent",
     empty: () => client.history() === undefined ? "Loading…" : "This project has no agents.",
-    entries: () => byProject(client, theme, (rows, source) => rows.map(historyRows(source, theme, host))),
+    entries: () => byProject(client, theme, (rows, source) => rows.map(historyRows(client, source, theme, host))),
   };
 }
 
 /** One line per row; an open agent also offers a new chat, and choosing a
  * session opens it. The menu page has the rarer actions. */
-export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost, startChat: (agentKey: string, projectId: string) => void): readonly MenuEntry[] {
+export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost): readonly MenuEntry[] {
   return byProject(client, theme, (rows, source) => {
-    const entry = historyRows(source, theme, host);
+    const entry = historyRows(client, source, theme, host);
     return rows.flatMap((row): MenuEntry[] => {
       const { detail: _detail, open: _open, ...base } = entry(row);
       const line: MenuEntry = { ...base, ...(row.status === undefined ? {} : { label: `${base.label}: ${cleanLine(row.status.text)}` }) };
@@ -150,7 +159,7 @@ export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost,
       }
       const { agentName } = row;
       if (row.type !== "agent" || row.expanded !== true || agentName === undefined) return [line];
-      return [line, { id: `new:${agentName}`, label: "  New chat…", level: 2, run: () => startChat(agentName, source.projectId) }];
+      return [line, { id: `new:${agentName}`, label: "  New chat…", level: 2, run: () => host.startChat(agentName, source.projectId) }];
     });
   }).map(({ detail: _detail, ...entry }) => entry);
 }

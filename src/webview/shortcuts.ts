@@ -29,6 +29,8 @@ export const SHORTCUTS = table({
   previousMessage: { group: CHAT, press: { key: "ArrowUp", alt: true }, help: "Go to your previous message" },
   nextMessage: { group: CHAT, press: { key: "ArrowDown", alt: true }, help: "Go to your next message" },
   ownPrompts: { group: CHAT, press: { key: "j", alt: true }, help: "List your messages in this chat and go to one" },
+  findInChat: { group: CHAT, press: { key: "k", alt: true }, help: "Find a text in this chat, also in folded tools and reasoning" },
+  chatSidebar: { group: CHAT, press: { key: "i", alt: true }, help: "Show or hide the context use, plan and running work of this chat" },
   earlierPrompts: { group: CHAT, press: { key: "r", alt: true }, help: "Search your earlier messages, in any chat of the project" },
   send: { group: MESSAGE, press: { key: "Enter", loose: true }, help: "Send the message, or choose the marked suggestion" },
   newLine: { group: MESSAGE, press: { key: "Enter", shift: true, loose: true }, help: "New line" },

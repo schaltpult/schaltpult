@@ -157,7 +157,7 @@ describe("banner visibility toggles (33-01 SC-1 tracer)", () => {
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
     const groups = menu.querySelectorAll(".view-menu-group");
     assert.equal(groups.length, 3, "Reasoning, Tool calls and the actions");
-    assert.equal(groups[2]!.querySelector("button")!.textContent, "Review changes");
+    assert.deepEqual(groups[2]!.querySelectorAll("button").slice(0, 2).map((b) => b.textContent), ["Find in this chat…", "Review changes"]);
     assert.deepEqual(groups.slice(0, 2).map((g) => g.getAttribute("aria-label")), ["Reasoning", "Tool calls"]);
     for (const kind of ["reasoning", "tool"] as const) {
       for (const mode of ["auto", "collapsed", "show", "hide"] as const) {
@@ -181,14 +181,14 @@ describe("banner visibility toggles (33-01 SC-1 tracer)", () => {
     assert.equal(toggle.dispatch("keydown", { key: "Enter" }), true);
     assert.equal(menu.hidden, false);
     const items = menu.querySelectorAll("button");
-    assert.equal(items.length, 16, "four modes in each of the two groups, then eight actions");
+    assert.equal(items.length, 17, "four modes in each of the two groups, then nine actions");
     assert.equal(r.document.activeElement, items[0], "the first item takes focus");
     menu.dispatch("keydown", { key: "ArrowDown" });
     assert.equal(r.document.activeElement, items[1]);
     menu.dispatch("keydown", { key: "ArrowUp" });
     assert.equal(r.document.activeElement, items[0]);
     menu.dispatch("keydown", { key: "End" });
-    assert.equal(r.document.activeElement, items[15]);
+    assert.equal(r.document.activeElement, items[16]);
     menu.dispatch("keydown", { key: "ArrowRight" });
     assert.equal(r.document.activeElement, items[0], "ArrowRight wraps across groups");
     assert.equal(menu.dispatch("keydown", { key: "Escape" }), true);

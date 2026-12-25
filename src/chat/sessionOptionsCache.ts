@@ -17,7 +17,9 @@ import {
   type SessionOptionsView,
   type SlashCommandView,
   captureSessionOptions,
+  onOffFields,
   parseConfigOptions,
+  wireOptionValue,
 } from "../domain/acpProjection.js";
 import { orderPicksByAdvertised } from "../presentation/sessionOptions.js";
 import type { NormalizedOptions } from "../protocol/normalized.js";
@@ -104,20 +106,24 @@ export type NewSessionAdoption = {
   drainPending(): void;
 };
 
-/**
- * v2 setup/config options → the existing select-only options view.
- * Boolean options have no control in this round; they stay unrendered and the
- * explicit "none" state keeps the panel honest (V5 owns the full options UI).
- */
+/** v2 setup/config options → the options view both protocol versions share. */
 function projectV2Options(raw: unknown): SessionOptionsView {
   const view = captureSessionOptionsV2({ configOptions: raw });
   if (view.source !== "configOptions") return { source: "none" };
   const options: ConfigOptionView[] = [];
   for (const option of view.options) {
-    if (option.type !== "select") continue;
-    options.push({
+    const base = {
       id: option.configId,
       name: option.name,
+      ...(option.description !== undefined ? { description: option.description } : {}),
+      ...(option.category !== undefined ? { category: option.category } : {}),
+    };
+    if (option.type === "boolean") {
+      options.push({ ...base, ...onOffFields(option.currentValue) });
+      continue;
+    }
+    options.push({
+      ...base,
       currentValue: option.currentValue,
       values: option.values.map((value) => ({
         value: value.value,
@@ -126,8 +132,6 @@ function projectV2Options(raw: unknown): SessionOptionsView {
         // Display label first; the id is the fallback for groups without a name.
         ...(value.group !== undefined ? { group: value.group } : value.groupId !== undefined ? { group: value.groupId } : {}),
       })),
-      ...(option.description !== undefined ? { description: option.description } : {}),
-      ...(option.category !== undefined ? { category: option.category } : {}),
     });
   }
   return options.length > 0 ? { source: "configOptions", options } : { source: "none" };
@@ -220,7 +224,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
     const entries = [...pendingOptionPicks.entries()].filter(([configId]) =>
       pendingPickKinds.get(configId) !== "legacy-mode"
       && !(view?.source === "modes" && configId === LEGACY_MODE_OPTION_ID));
-    return orderPicksByAdvertised(view, entries).map(([configId, value]) => ({ configId, value }));
+    return orderPicksByAdvertised(view, entries).map(([configId, value]) => ({ configId, value: wireOptionValue(view, configId, value) }));
   }
 
   /** Fold one pick into a view locally (fallback
@@ -274,18 +278,15 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
         commitOptions();
         return { ok: true as const };
       }
-      // The view carries select options only (v1) or projected v2 selects, so
-      // the wire discriminator is always the id-valued one.
+      const wireValue = wireOptionValue(sessionOptions, configId, value);
       const response = await owner.connection!.peer.setConfigOption({
         sessionId: owner.sessionId!,
         configId,
-        value,
-        valueType: "id",
+        ...(typeof wireValue === "boolean" ? { valueType: "boolean", value: wireValue } : { valueType: "id", value: wireValue }),
         signal,
       });
       if (!ctx.owns(owner)) return { ok: false as const, reason: "chat is not ready" };
-      // Complete-state replacement: cascades are visible; boolean entries
-      // were dropped by the parser (select-only panel).
+      // Complete-state replacement: cascades are visible.
       const rawOptions = fieldsOf(response).configOptions;
       const replaceValue = (): void => {
         if (sessionOptions?.source !== "configOptions") return;

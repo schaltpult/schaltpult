@@ -3,14 +3,14 @@
 // (and regenerating the 18-02 mirror) must fail protocolEntrypoints.test.ts.
 
 /** Exact installed @agentclientprotocol/sdk version (18-01, --save-exact). */
-export const TESTED_SDK_VERSION = "2.15.0";
+export const TESTED_SDK_VERSION = "2.16.1";
 
 /** SDK version whose dist/core/schema-deserialize.js the prelude's helper functions were copied from; re-copying is deliberate and updates this constant. */
 export const HELPER_SOURCE_SDK_VERSION = "2.12.1";
 
 /** package-lock.json integrity of node_modules/@agentclientprotocol/sdk. */
 export const TESTED_SDK_INTEGRITY =
-  "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==";
+  "sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==";
 
 /** sha256 of test/fixtures/protocol/rfd/subagents-2026-10-30.md. */
 export const TESTED_RFD_SHA256 =

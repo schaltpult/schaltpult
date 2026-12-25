@@ -74,9 +74,10 @@ Requires VS Code `^1.125.0`.
   and captured traffic.
 - **Fork and rewind.** Fork the whole conversation into a new chat with its own
   agent process, edit a prompt in a new chat, or branch from a reply when the
-  agent offers fork positions. **Edit here** on a prompt asks first, removes it
-  and everything after it in the chat, and returns it to the composer; files
-  changed since then stay as they are and attachments are not carried over.
+  agent offers fork positions. With an ACP v2 agent that supports rewind, **Edit
+  here** on a prompt asks first, removes it and everything after it in the chat,
+  and returns it to the composer; files changed since then stay as they are and
+  attachments are not carried over.
 - **Background tasks.** On ACP v2, the `N background tasks` indicator lists
   work the agent reports outside the turn with status, navigation to its row,
   terminal or subagent, and **Stop** where the agent offers it. Overview cards

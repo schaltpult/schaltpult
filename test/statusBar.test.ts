@@ -62,7 +62,7 @@ function build(state: Partial<StatusBarState>, calls: { select: [string, string]
       ...state,
     },
     {
-      onSelect: (configId, value) => calls.select.push([configId, value]),
+      onSelect: (configId, value) => { calls.select.push([configId, value]); },
       onToggleFavorite: () => {},
       onOpenBackground: () => {}, onOpenOptions: () => { calls.open += 1; },
       markerFor: (field) => (markers[field] as unknown as HTMLElement | undefined) ?? null,
@@ -130,6 +130,22 @@ describe("status bar (module-level)", () => {
       assert.ok(model, "bar builds without document.activeElement");
       const star = model.find((e) => e.classList.contains("model-picker-star"))!;
       assert.equal(star.getAttribute("aria-pressed"), "true", "host favorites reach the star");
+    });
+
+    it("an on/off option is a checkbox with its name, or its state where the name stands before it", () => {
+      const sessionOptions = { source: "configOptions" as const, options: [{ type: "boolean" as const, id: "fast", name: "Fast mode", currentValue: "false", values: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] }] };
+      const calls = { select: [] as [string, string][], open: 0 };
+      const native = build({ sessionOptions }, calls);
+      const control = controlElOf(native, "fast");
+      const box = control.querySelector("input")! as FakeElement & { checked: boolean };
+      assert.equal(box.checked, false);
+      assert.equal(box.getAttribute("aria-label"), "Fast mode");
+      assert.equal(control.querySelector(".option-toggle-text")!.textContent, "Fast mode");
+      box.checked = true;
+      box.dispatch("change");
+      assert.deepEqual(calls.select, [["fast", "true"]]);
+      const refreshed = controlElOf(build({ sessionOptions, presentation: "refreshed", pendingPicks: { fast: "true" } }), "fast");
+      assert.equal(refreshed.querySelector(".option-toggle-text")!.textContent, "On");
     });
 
     it("pendingPicks override the picker value (optimistic apply)", () => {

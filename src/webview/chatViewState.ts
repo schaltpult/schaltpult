@@ -9,6 +9,7 @@
 import type { PromptSearchPanel } from "./promptSearchPanel.js";
 import type { ContextNoticeBar } from "./contextNoticeBar.js";
 import type { QuoteButton } from "./quoteButton.js";
+import type { FindBar } from "./findBar.js";
 import type { OwnPromptsPanel } from "./ownPromptsPanel.js";
 import type { SavedPromptsPanel } from "./savedPromptsPanel.js";
 import type { ReviewPanel } from "./reviewPanel.js";
@@ -79,6 +80,8 @@ export type ViewHandles = {
   savedPrompts: SavedPromptsPanel | null;
   /** "Your messages in this chat"; dies the same way. */
   ownPrompts: OwnPromptsPanel | null;
+  /** "Find in this chat", of a root chat or a subagent; dies the same way. */
+  findBar: FindBar | null;
   quoteButton: QuoteButton | null;
   contextNotice: ContextNoticeBar | null;
   /** The child shell's middle region; the child recovery banner installs before it. */
@@ -130,6 +133,7 @@ export function createChatViewState(): ChatViewState {
       promptSearch: null,
       savedPrompts: null,
       ownPrompts: null,
+      findBar: null,
       quoteButton: null,
       contextNotice: null,
       childRecoveryAnchor: null,

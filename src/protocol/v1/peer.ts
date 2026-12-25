@@ -17,6 +17,10 @@ import {
 
 export type V1PeerDeps = InitializeDeps & { clientVersion: string };
 
+/** An on/off value carries its type; an id-valued one has none on v1. */
+const optionValue = (configId: string, value: string | boolean) =>
+  typeof value === "boolean" ? { configId, type: "boolean" as const, value } : { configId, value };
+
 export function createV1Peer(
   conn: ClientConnection,
   profile: ClientProfile | undefined,
@@ -38,7 +42,7 @@ export function createV1Peer(
           cwd: params.cwd,
           mcpServers: [],
           ...(params.configOptions !== undefined
-            ? { configOptions: params.configOptions.map(({ configId, value }) => ({ configId, value })) }
+            ? { configOptions: params.configOptions.map(({ configId, value }) => optionValue(configId, value)) }
             : {}),
         },
         { cancellationSignal: params.signal },
@@ -83,9 +87,6 @@ export function createV1Peer(
       );
       return response.sessionId;
     },
-    rewindSession: async ({ sessionId, cursorId, signal }) => {
-      await conn.agent.request(methods.agent.session.rewind, { sessionId, cursorId }, { cancellationSignal: signal });
-    },
     setTitle: async (sessionId, title, signal) => {
       const response = await conn.agent.request(
         methods.agent.session.setTitle,
@@ -110,15 +111,11 @@ export function createV1Peer(
         { cancellationSignal: signal },
       );
     },
-    setConfigOption: (params) => {
-      // v1 config options are id-valued only; a boolean pick is a caller bug.
-      if (params.valueType === "boolean") throw new Error("boolean config options are not supported on v1");
-      return conn.agent.request(
-        methods.agent.session.setConfigOption,
-        { sessionId: params.sessionId, configId: params.configId, value: params.value },
-        { cancellationSignal: params.signal },
-      );
-    },
+    setConfigOption: (params) => conn.agent.request(
+      methods.agent.session.setConfigOption,
+      { sessionId: params.sessionId, ...optionValue(params.configId, params.value) },
+      { cancellationSignal: params.signal },
+    ),
     authenticate: async (methodId, signal) => {
       await conn.agent.request(methods.agent.authenticate, { methodId }, { cancellationSignal: signal });
     },

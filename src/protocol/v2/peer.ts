@@ -50,11 +50,9 @@ export function createV2Peer(
           cwd: params.cwd,
           ...(params.configOptions !== undefined
             ? {
-                configOptions: params.configOptions.map(({ configId, value }) => ({
-                  configId,
-                  type: "id" as const,
-                  value,
-                })),
+                configOptions: params.configOptions.map(({ configId, value }) => typeof value === "boolean"
+                  ? { configId, type: "boolean" as const, value }
+                  : { configId, type: "id" as const, value }),
               }
             : {}),
         },

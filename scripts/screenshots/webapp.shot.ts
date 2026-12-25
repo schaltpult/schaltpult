@@ -19,6 +19,7 @@ const SHOTS: readonly Shot[] = [
   { id: "08-palette", title: "Command palette", caption: "Ctrl+K reaches every command, theme and project.", focus: ["#palette-input", "#palette-listbox"] },
   { id: "09-settings", title: "Settings", caption: "Settings with their scope and effective value, plus the theme picker.", focus: ["#settings-panel"] },
   { id: "10-all-projects", title: "Several projects", caption: "Running agents of every project, and which of them waits for you.", focus: ["#running-region"] },
+  { id: "11-this-chat", title: "This chat", caption: "Context use, the plan and running work stay in view beside the conversation.", focus: ["#chat-sidebar"] },
 ];
 
 test.beforeAll(async () => { await writeManifest("webapp", SHOTS); });
@@ -72,6 +73,12 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(page.getByText("One test still fails", { exact: false })).toBeVisible();
       await scrollRowToTop(page, ".row.user");
       await capture(page, scheme, "04-chat", root);
+
+      await page.locator("#chat-sidebar-toggle").click();
+      await expect(page.locator("#chat-sidebar [data-section='plan']")).toContainText("Run unit tests");
+      await capture(page, scheme, "11-this-chat", root);
+      await page.locator("#chat-sidebar-toggle").click();
+      await expect(page.locator("#chat-sidebar")).toBeHidden();
 
       // Finished tool calls fold into one summary row; expand it to reach the edit.
       await page.locator(".tool-run-summary").first().click();

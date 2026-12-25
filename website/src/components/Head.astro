@@ -1,11 +1,12 @@
 ---
 // Starlight Head override: the single place where the app's design tokens
-// (src/webview/standalone/tokens.ts, the same module the web app compiles into
+// (src/presentation/themes.ts and src/webview/standalone/tokens.ts, the same modules the web app compiles into
 // its stylesheet) become the site's colours. Dark is MOCHA, light is LATTE.
 // Emits `--sp-*` (the app tokens) and maps them onto Starlight's variables;
 // all site CSS then refers to these variables and never repeats a palette value.
 import Default from '@astrojs/starlight/components/Head.astro';
-import { LATTE, MOCHA, SCALE } from '../../../src/webview/standalone/tokens';
+import { LATTE, MOCHA } from '../../../src/presentation/themes';
+import { SCALE } from '../../../src/webview/standalone/tokens';
 
 const declarations = (tokens: Readonly<Record<string, string | number>>, prefix: string) =>
   Object.entries(tokens)

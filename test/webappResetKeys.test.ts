@@ -20,7 +20,7 @@ function storage(initial: Record<string, string>) {
 describe("web app reset keys", () => {
   it("lists exactly the keys of spec 10.2", () => {
     assert.deepEqual([...RESET_LOCAL_STORAGE_KEYS].sort(), [
-      "schaltpult.composerHeight", "schaltpult.density", "schaltpult.displayModes",
+      "schaltpult.chatSidebar", "schaltpult.composerHeight", "schaltpult.density", "schaltpult.displayModes",
       "schaltpult.notificationSound",
       "schaltpult.notifications",
       "schaltpult.otherSubagents",

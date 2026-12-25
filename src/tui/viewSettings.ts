@@ -2,6 +2,7 @@
 
 import { parseDisplayModes, type DisplayModeChoice } from "../wire/displayModes.js";
 import { DEFAULT_OTHER_SUBAGENTS, parseOtherSubagents, type OtherSubagents } from "../agentOverview/agentGroups.js";
+import { isThemeId, type ThemeId } from "../presentation/themes.js";
 import { fieldsOf } from "../util/guards.js";
 import { openJsonFile } from "../util/jsonFile.js";
 
@@ -10,6 +11,9 @@ export type ViewSettings = DisplayModeChoice & {
   /** Sizes the user dragged; absent: the client chooses. */
   readonly columnWidth?: number;
   readonly agentsHeight?: number;
+  /** "This chat" beside the conversation; absent: while there is a plan or something runs. */
+  readonly sidebar?: "shown" | "hidden";
+  readonly sidebarWidth?: number;
   /** Say nothing while the terminal is in the background. */
   readonly quiet?: boolean;
   /** Always begin with the list of projects. */
@@ -18,6 +22,8 @@ export type ViewSettings = DisplayModeChoice & {
   readonly otherSubagents?: OtherSubagents;
   /** False: the lists have no scrollbar, and the chat only while it scrolls. */
   readonly scrollbars?: boolean;
+  /** Absent: the terminal's own colours. */
+  readonly theme?: ThemeId | undefined;
   /** Where the user was, for the next start. */
   readonly last?: LastPlace;
 };
@@ -37,17 +43,20 @@ function parseLast(raw: unknown): LastPlace | undefined {
 }
 
 function parse(raw: unknown): ViewSettings {
-  const { agentsHidden, columnWidth, agentsHeight, quiet, askProject, otherSubagents, scrollbars, last } = fieldsOf(raw);
+  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, theme, last } = fieldsOf(raw);
   const place = parseLast(last);
   return {
     ...parseDisplayModes(raw),
     agentsHidden: agentsHidden === true,
     ...(isSize(columnWidth) ? { columnWidth } : {}),
     ...(isSize(agentsHeight) ? { agentsHeight } : {}),
+    ...(sidebar === "shown" || sidebar === "hidden" ? { sidebar } : {}),
+    ...(isSize(sidebarWidth) ? { sidebarWidth } : {}),
     ...(quiet === true ? { quiet } : {}),
     ...(askProject === true ? { askProject } : {}),
     ...(parseOtherSubagents(otherSubagents) === DEFAULT_OTHER_SUBAGENTS ? {} : { otherSubagents: parseOtherSubagents(otherSubagents) }),
     ...(scrollbars === false ? { scrollbars } : {}),
+    ...(isThemeId(theme) ? { theme } : {}),
     ...(place === undefined ? {} : { last: place }),
   };
 }

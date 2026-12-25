@@ -655,7 +655,7 @@ describe("handshake fixtures (D-11)", () => {
           configOptions: [
             { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "a",
               options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] },
-            { id: "flag", name: "Flag", type: "boolean", currentValue: true }, // boolean dropped (spec)
+            { id: "flag", name: "Flag", type: "boolean", currentValue: true },
           ],
           modes: { currentModeId: "m1", availableModes: [{ id: "m1", name: "M1" }] },
         }),
@@ -669,8 +669,8 @@ describe("handshake fixtures (D-11)", () => {
         assert.equal(view.sessionOptions?.source, "configOptions", "configOptions with a non-empty select wins");
         assert.deepEqual(
           view.sessionOptions!.options!.map((o) => [o.id, o.currentValue]),
-          [["mode", "a"]],
-          "boolean options dropped; modes ignored",
+          [["mode", "a"], ["flag", "true"]],
+          "modes ignored",
         );
 
         const ta = h.toolsFor(chatId);

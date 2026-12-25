@@ -49,23 +49,23 @@ describe("browser elicitation advertisement (43-05)", () => {
   it("ships both modes together and advertises them at the default (43-06 flip)", () => {
     assert.deepEqual(BROWSER_ELICITATION_SUPPORT, { form: true, url: true });
     assert.ok(Object.isFrozen(BROWSER_ELICITATION_SUPPORT), "the shipped support value is frozen");
-    assert.deepEqual(browserClientProfile("1.0.0").clientCapabilities, { elicitation: { form: {}, url: {} }, session: { cursors: {}, rewind: {} }, subagents: {} });
-    assert.deepEqual(browserClientProfile("1.0.0", DISABLED).clientCapabilities, { session: { cursors: {}, rewind: {} }, subagents: {} });
+    assert.deepEqual(browserClientProfile("1.0.0").clientCapabilities, { elicitation: { form: {}, url: {} }, session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} });
+    assert.deepEqual(browserClientProfile("1.0.0", DISABLED).clientCapabilities, { session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} });
   });
 
   it("advertises exactly the enabled modes", () => {
     assert.deepEqual(
       browserClientProfile("1.0.0", ENABLED).clientCapabilities,
-      { elicitation: { form: {}, url: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
+      { elicitation: { form: {}, url: {} }, session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} },
     );
     assert.deepEqual(
       browserClientProfile("1.0.0", { form: true, url: false }).clientCapabilities,
-      { elicitation: { form: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
+      { elicitation: { form: {} }, session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} },
       "a disabled mode is spread-omitted, never half-advertised",
     );
     assert.deepEqual(
       browserClientProfile("1.0.0", { form: false, url: true }).clientCapabilities,
-      { elicitation: { url: {} }, session: { cursors: {}, rewind: {} }, subagents: {} },
+      { elicitation: { url: {} }, session: { cursors: {}, configOptions: { boolean: {} } }, subagents: {} },
     );
   });
 });

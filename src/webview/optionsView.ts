@@ -1,6 +1,7 @@
 // The mounted options-view component.
 // Owns the in-pane session-options panel — one shared editable picker per
-// config identity (Model with favorites, every other category without), the
+// config identity (Model with favorites, every other category without) or a
+// checkbox for an on/off option, the
 // pending "applying…" affordance, the rollback notice and the auto-approve
 // toggle. Pickers are patched in place keyed by configId so unrelated pushes
 // never replace the focused input or its open list; a genuinely removed picker
@@ -9,8 +10,8 @@
 
 import { getOwnValue } from "../storage/dictionary.js";
 import { buildPanelLite, type SessionOptionsLite } from "./statusBar.js";
-import type { OptionsCategory, PanelPicker } from "../presentation/sessionOptions.js";
-import { createOptionPicker, disposeOptionPicker, updateOptionPicker } from "./optionPicker.js";
+import { takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
+import { createOptionControl, disposeOptionControl, OPTION_CONTROL_SELECTOR, OPTION_FOCUS_SELECTOR, updateOptionControl } from "./optionControl.js";
 import type { InteractionCapabilities } from "./interactionForms.js";
 import { activeElement, h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
@@ -25,7 +26,8 @@ export interface OptionsViewState {
 }
 
 export interface OptionsViewIntents {
-  select(configId: string, value: string): void;
+  /** False when the choice did not go out. */
+  select(configId: string, value: string): boolean | void;
   toggleFavorite(configId: string, value: string, favorite: boolean): void;
   autoApproveToggle(enabled: boolean): void;
   /** Close requested from inside the panel (Escape / Close button). */
@@ -123,7 +125,7 @@ export function createOptionsView(opts: {
   }
 
   function pickerOptions(picker: PanelPicker, category: OptionsCategory) {
-    const favorites = category === "Model"
+    const favorites = takesFavorites(category, picker)
       ? { values: getOwnValue(state.favorites, picker.id) ?? [], toggle: intents.toggleFavorite }
       : undefined;
     return {
@@ -132,6 +134,7 @@ export function createOptionsView(opts: {
       intents: { select: intents.select },
       ...(favorites !== undefined ? { favorites } : {}),
       variant: "inline" as const,
+      toggleText: "state" as const,
       emptyLabel: category === "Model" ? "No models match" : "No matching options",
     };
   }
@@ -144,7 +147,7 @@ export function createOptionsView(opts: {
     if (picker.description !== undefined) label.title = picker.description;
     row.appendChild(label);
     const current = h("div", "picker-current");
-    current.appendChild(createOptionPicker(pickerOptions(picker, category)).root);
+    current.appendChild(createOptionControl(pickerOptions(picker, category)));
     const pendingLabel = h("span", "pending-label");
     current.appendChild(pendingLabel);
     row.appendChild(current);
@@ -167,7 +170,7 @@ export function createOptionsView(opts: {
     // the focused input and the open list).
     return JSON.stringify(blocks.map((b) => ({
       category: b.category,
-      pickers: b.pickers.map((p) => [p.id, p.name]),
+      pickers: b.pickers.map((p) => [p.id, p.name, p.toggle === true]),
     })));
   }
 
@@ -187,7 +190,7 @@ export function createOptionsView(opts: {
   function focusNextPicker(removedIds: string[]): void {
     if (removedIds.length === 0) return; // focus elsewhere: never steal it
     const row = rowOrder.map((id) => rows.get(id)).find((r) => r !== undefined);
-    const next = row?.querySelector(".model-picker-input");
+    const next = row?.querySelector(OPTION_FOCUS_SELECTOR);
     if (next != null) (next as HTMLElement).focus();
     else intents.focusOpener(); // no same-component target left
   }
@@ -196,8 +199,8 @@ export function createOptionsView(opts: {
    * are dropped by a rebuild/dispose instead of relying on WeakMap GC. */
   function disposePickers(): void {
     for (const row of rows.values()) {
-      const root = row.querySelector(".model-picker") as HTMLElement | null | undefined;
-      if (root != null) disposeOptionPicker(root);
+      const root = row.querySelector(OPTION_CONTROL_SELECTOR) as HTMLElement | null | undefined;
+      if (root != null) disposeOptionControl(root);
     }
   }
 
@@ -266,8 +269,8 @@ export function createOptionsView(opts: {
           const found = pickerOf(id);
           if (row === undefined || found === undefined) continue;
           const { picker, category } = found;
-          const root = row.querySelector(".model-picker") as HTMLElement | null | undefined;
-          if (root != null) updateOptionPicker(root, pickerOptions(picker, category));
+          const root = row.querySelector(OPTION_CONTROL_SELECTOR) as HTMLElement | null | undefined;
+          if (root != null) updateOptionControl(root, pickerOptions(picker, category));
           syncPendingLabel(row, picker);
         }
       }

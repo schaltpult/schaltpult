@@ -2,7 +2,8 @@
 // level only; the webapp spec proves the applied result in a browser.
 
 import assert from "node:assert/strict";
-import { MOCHA, STANDALONE_DESIGN_TOKENS, THEMES } from "../src/webview/standalone/tokens.js";
+import { MOCHA, THEMES } from "../src/presentation/themes.js";
+import { STANDALONE_DESIGN_TOKENS } from "../src/webview/standalone/tokens.js";
 const MOCHA_KEYS = Object.keys(MOCHA).sort();
 
 describe("built-in theme registry (round 2)", () => {

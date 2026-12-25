@@ -5,8 +5,8 @@ import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
 import { cleanLine } from "./sanitize.js";
 
 export type KeyAction =
-  | "previousMessage" | "nextMessage" | "ownMessages" | "earlierMessages" | "writeInEditor"
-  | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "options" | "details" | "nextInput" | "pasteImage" | "sendOther"
+  | "previousMessage" | "nextMessage" | "ownMessages" | "findInChat" | "earlierMessages" | "writeInEditor"
+  | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "rowMenu" | "options" | "sidebar" | "details" | "nextInput" | "pasteImage" | "sendOther"
   | "focus" | "close" | "quit" | "follow" | "lineUp" | "lineDown";
 
 type Binding = {
@@ -20,14 +20,17 @@ type Binding = {
 };
 
 const BINDINGS: readonly Binding[] = [
-  // Function keys first: zellij and tmux setups take many Ctrl keys.
+  // Function keys first: zellij and tmux setups take many Ctrl keys,
+  // and zellij Alt with F, H, I, J, K, L, N, O and P.
   { action: "help", keys: ["f1"], help: "Show or hide this help", hint: "help" },
   { action: "chats", keys: ["f2", "ctrl+p"], help: "Go to the chat list", hint: "chats" },
   { action: "find", keys: ["f9"], help: "Find a chat or subagent by its name, agent or directory" },
   { action: "agents", keys: ["f8"], help: "Show or hide the agents and their saved sessions", hint: "agents" },
   { action: "newChat", keys: ["f4", "ctrl+n"], help: "Start a new chat", hint: "new" },
   { action: "menu", keys: ["f5"], help: "Menu: model, copy, files, queue, fork, display, rename, close", hint: "menu" },
+  { action: "rowMenu", keys: ["alt+m"], help: "What you can do with the selected chat, agent or session; the same as a right click on it" },
   { action: "options", keys: ["alt+o"], help: "Model and other options of this chat" },
+  { action: "sidebar", keys: ["f10", "alt+i"], help: "Show or hide the context use, plan and running work of this chat" },
   { action: "details", keys: ["f6"], help: "Show or hide the details of tools and thoughts", hint: "details" },
   { action: "nextInput", keys: ["f7"], help: "Go to the next chat that needs your answer" },
   { action: "projects", keys: ["f3", "ctrl+o"], help: "Choose another project", hint: "projects" },
@@ -39,6 +42,7 @@ const BINDINGS: readonly Binding[] = [
   { action: "previousMessage", keys: ["shift+up"], help: "Go to your message before, or to the line where new text begins" },
   { action: "nextMessage", keys: ["shift+down"], help: "Go to your next message" },
   { action: "ownMessages", keys: ["alt+j"], help: "List your messages in this chat and go to one" },
+  { action: "findInChat", keys: ["f12", "alt+k", "ctrl+shift+f"], help: "Find a text in this chat, also in folded tools and thoughts; Enter: next match" },
   { action: "earlierMessages", keys: ["ctrl+r"], help: "Search what you sent before, in any chat of the project" },
   { action: "writeInEditor", keys: ["alt+e"], help: "Write the message in your editor ($VISUAL or $EDITOR)" },
   { action: "follow", keys: ["end", "ctrl+end"], help: "Go to the newest text and follow it" },
@@ -53,9 +57,9 @@ const VIEW_HELP: readonly (readonly [string, string])[] = [
   ["Ctrl+F in the models", "Make the model a favourite, or no longer"],
   ["Alt+Enter, Ctrl+J", "New line in the message"],
   ["/  and  @", "Commands of the agent; files of the project"],
+  ["Enter and S in \"This chat\"", "Go to the selected plan or work; stop it, where the agent offers that"],
   ["PgUp / PgDn", "Scroll one page"],
   ["Ctrl+Home", "Go to the oldest text"],
-  ["Ctrl+Shift+F", "Search the transcript"],
 ];
 
 const FIXED: ReadonlySet<KeyAction> = new Set(["lineUp", "lineDown"]);

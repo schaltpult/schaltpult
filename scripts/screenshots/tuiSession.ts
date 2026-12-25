@@ -21,7 +21,7 @@ const FONT = join(process.cwd(), "node_modules/@fontsource-variable/jetbrains-mo
 const OPENED_AT = "2026-12-01T11:55:00.000Z";
 
 /** Catppuccin's terminal colours: foreground, background, then ANSI 0-15. */
-const PALETTES: Record<Scheme, { fg: string; bg: string; ansi: readonly string[] }> = {
+const PALETTES: Record<Scheme, Readonly<Palette>> = {
   dark: {
     fg: "#cdd6f4", bg: "#1e1e2e",
     ansi: ["#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de", "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8"],
@@ -34,7 +34,7 @@ const PALETTES: Record<Scheme, { fg: string; bg: string; ansi: readonly string[]
 
 export const KEYS = {
   enter: "\r", ctrlC: "\x03", escape: "\x1b", tab: "\t", end: "\x1b[F",
-  f3: "\x1bOR", f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~", f7: "\x1b[18~",
+  f3: "\x1bOR", f4: "\x1bOS", f5: "\x1b[15~", f6: "\x1b[17~", f7: "\x1b[18~", f10: "\x1b[21~",
 } as const;
 
 export type TuiGallerySession = {
@@ -57,6 +57,8 @@ export type TuiGallerySession = {
   focus(text: string, lines: number): FocusArea;
   /** Click the last place that shows `text`. */
   click(text: string): Promise<void>;
+  /** The same with the right button. */
+  rightClick(text: string): Promise<void>;
   /** Turn the wheel up over the transcript until it shows `wanted`. */
   wheelUpTo(wanted: RegExp, stepMs?: number): Promise<void>;
   dispose(): Promise<void>;
@@ -135,9 +137,31 @@ const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 const plain = (text: string): boolean => /^[ -~]$/.test(text);
 const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-function cellStyle(cell: IBufferCell, palette: (typeof PALETTES)[Scheme]): string {
-  let fg = cell.isFgPalette() ? palette.ansi[cell.getFgColor()] ?? palette.fg : palette.fg;
-  let bg = cell.isBgPalette() ? palette.ansi[cell.getBgColor()] ?? palette.bg : palette.bg;
+/** The colours now: a theme of the client replaces `fg` and `bg`. */
+type Palette = { fg: string; bg: string; readonly ansi: readonly string[] };
+const hex = (rgb: number): string => `#${rgb.toString(16).padStart(6, "0")}`;
+
+/** Answer and obey the client's questions and requests about the text (10) and
+ * background (11) colours, as a terminal does. */
+function followScreenColors(emulator: Terminal, palette: Palette, answer: (data: string) => void): void {
+  const usual = { ...palette };
+  for (const [code, which] of [[10, "fg"], [11, "bg"]] as const) {
+    emulator.parser.registerOscHandler(code, data => {
+      if (data === "?") answer(`\x1b]${code};rgb:${palette[which].slice(1).match(/../g)!.join("/")}\x07`);
+      else {
+        const channels = /^(?:#|rgb:)([\da-f]{2})\/?([\da-f]{2})\/?([\da-f]{2})$/i.exec(data);
+        if (channels === null) throw new Error(`Unknown screen colour: ${data}`);
+        palette[which] = `#${channels.slice(1).join("")}`;
+      }
+      return true;
+    });
+    emulator.parser.registerOscHandler(100 + code, () => { palette[which] = usual[which]; return true; });
+  }
+}
+
+function cellStyle(cell: IBufferCell, palette: Palette): string {
+  let fg = cell.isFgRGB() ? hex(cell.getFgColor()) : cell.isFgPalette() ? palette.ansi[cell.getFgColor()] ?? palette.fg : palette.fg;
+  let bg = cell.isBgRGB() ? hex(cell.getBgColor()) : cell.isBgPalette() ? palette.ansi[cell.getBgColor()] ?? palette.bg : palette.bg;
   if (cell.isInverse()) [fg, bg] = [bg, fg];
   return [
     `color:${cell.isDim() ? `color-mix(in srgb, ${fg} 62%, ${bg})` : fg}`,
@@ -149,7 +173,7 @@ function cellStyle(cell: IBufferCell, palette: (typeof PALETTES)[Scheme]): strin
 }
 
 /** One row as HTML. Every cell keeps its column, so a shortened path is padded. */
-function rowHtml(emulator: Terminal, row: number, palette: (typeof PALETTES)[Scheme], root: string): string {
+function rowHtml(emulator: Terminal, row: number, palette: Palette, root: string): string {
   const line = emulator.buffer.active.getLine(emulator.buffer.active.viewportY + row);
   if (line === undefined) return "";
   const cells = Array.from({ length: COLUMNS }, (_, column) => {
@@ -186,7 +210,7 @@ export type TuiGalleryOptions = {
 };
 
 export async function openTuiGallery(browser: Browser, options: TuiGalleryOptions): Promise<TuiGallerySession> {
-  const palette = PALETTES[options.scheme];
+  const palette: Palette = { ...PALETTES[options.scheme] };
   const root = await realpath(await mkdtemp(join(tmpdir(), "schaltpult-tui-shots-")));
   const stateDir = options.join?.stateDir ?? join(root, "state");
   const project = options.join?.project ?? join(root, PROJECT_NAME);
@@ -236,7 +260,7 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       cwd: project,
       stdio: ["pipe", "pipe", "inherit"],
       env: {
-        ...env, HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", LANG: "en_US.UTF-8", TZ: "UTC",
+        ...env, HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "en_US.UTF-8", TZ: "UTC",
         SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_SHOTS_CLOCK: "2026-12-01T12:00:00.000Z",
         NODE_OPTIONS: `--import=${FIXED_CLOCK}`, NODE_NO_WARNINGS: "1",
       },
@@ -245,6 +269,7 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
     let dirty = true;
     program.stdout.on("data", (chunk: Buffer) => emulator.write(chunk, () => { dirty = true; }));
     emulator.onData(data => program.stdin.write(data)); // answers to the program's questions
+    followScreenColors(emulator, palette, data => program.stdin.write(data));
 
     context = await browser.newContext({ viewport: VIEWPORT, colorScheme: options.scheme });
     const page = await context.newPage();
@@ -261,16 +286,17 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       body { user-select: none; }
     </style><div id="screen">${"<div class=line></div>".repeat(ROWS)}</div>`);
     await page.evaluate(() => document.fonts.load("25px Shot").then(() => undefined));
-    await page.exposeFunction("terminalMouse", (kind: "down" | "drag" | "up", x: number, y: number) => {
+    await page.exposeFunction("terminalMouse", (kind: "down" | "drag" | "up", button: number, x: number, y: number) => {
       const column = Math.floor((x - left) / CELL.width) + 1;
       const row = Math.floor((y - top) / CELL.height) + 1;
-      program.stdin.write(`\x1b[<${kind === "drag" ? 32 : 0};${column};${row}${kind === "up" ? "m" : "M"}`);
+      program.stdin.write(`\x1b[<${button + (kind === "drag" ? 32 : 0)};${column};${row}${kind === "up" ? "m" : "M"}`);
     });
     await page.evaluate(() => {
-      const { terminalMouse } = window as unknown as { terminalMouse(kind: string, x: number, y: number): Promise<void> };
-      const send = (kind: string) => (event: MouseEvent): void => void terminalMouse(kind, event.clientX, event.clientY);
+      const { terminalMouse } = window as unknown as { terminalMouse(kind: string, button: number, x: number, y: number): Promise<void> };
+      const send = (kind: string) => (event: MouseEvent): void => void terminalMouse(kind, kind === "drag" ? 0 : event.button, event.clientX, event.clientY);
       document.addEventListener("mousedown", send("down"));
       document.addEventListener("mouseup", send("up"));
+      document.addEventListener("contextmenu", event => event.preventDefault());
       document.addEventListener("mousemove", event => { if (event.buttons === 1) send("drag")(event); });
     });
 
@@ -282,10 +308,11 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       const next = Array.from({ length: ROWS }, (_, row) => rowHtml(emulator, row, palette, options.join?.root ?? root));
       const changes = next.flatMap((html, row) => html === shown[row] ? [] : [[row, html] as const]);
       shown = next;
-      await page.evaluate(rows => {
+      await page.evaluate(({ rows, background }) => {
+        document.body.style.background = background;
         const lines = document.querySelectorAll(".line");
         for (const [row, html] of rows) lines[row]!.innerHTML = html;
-      }, changes);
+      }, { rows: changes, background: palette.bg });
     });
     timer = setInterval(() => { draw().catch(() => {}); }, 40);
 
@@ -339,6 +366,10 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       async click(wanted) {
         await session.drawn();
         await (await session.at(wanted)).click();
+      },
+      async rightClick(wanted) {
+        await session.drawn();
+        await (await session.at(wanted)).click({ button: "right" });
       },
       async wheelUpTo(wanted, stepMs = 40) {
         for (let step = 0; step < 60 && !wanted.test(text()); step++) {

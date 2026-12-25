@@ -574,6 +574,41 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   removes them with the rules and words of the web app, which both take from
   `src/presentation/agentManagement.ts`. Hidden options and raw JSON stay in the
   web app: they are rarely needed. *Source: user decision 2026-12-24.*
+- **D-81 — "Find in this chat" searches folded parts, on `Alt+K` in every
+  client.** One rule (`src/presentation/findInChat.ts`) says which rows hold a
+  text. The browser's `Ctrl+F` stays the browser's. The web app and VS Code go
+  from row to row and unfold one at a time; the terminal keeps pi-tui's search
+  box, which reads drawn lines, and unfolds all matching rows while it is open.
+  Rows a display mode hides stay hidden. *(Why: most text of a chat is in folded
+  tools, which neither search could see.) Source: user request 2026-12-25.*
+- **D-82 — "This chat" stands beside the conversation in the terminal and the
+  web app, with context, plan and running work only.** `src/client/chatSidebar.ts`
+  works out the content from the chat feed and the chat's card; each client only
+  draws it. The web app shares the right column between it and Files, never a
+  fourth column, and leaves it closed until the user opens it. The terminal
+  shows it unasked only while there is something to follow. No list of edited
+  files: without git it would miss what commands changed. No MCP servers, which
+  agents do not report, and no language servers. VS Code has its own places for
+  this. *(Why: plan and background work scroll away or hide in menus.) Source:
+  user decisions 2026-12-25.*
+- **D-83 — An on/off session option is a list of On and Off inside the client.**
+  `src/domain/acpProjection.ts` gives it the values `"true"` and `"false"` and a
+  mark; only the ACP peers turn them into booleans, on v1 and v2. Views draw it
+  as a checkbox or switch. *(Why: checks, optimistic picks, picks before the
+  session and the saved snapshot stay one path.) Source: user request
+  2026-12-25.*
+- **D-84 — One list of actions for a conversation in every client.**
+  `src/agentOverview/cardActions.ts` gives the order, the labels and what is
+  permitted, for the `…` menu of the web app and VS Code and for the terminal
+  client's context menu. The latter opens with a right click or `Alt+M`. *(Why:
+  the same words everywhere, and some terminals keep the right button.) Source:
+  user request 2026-12-25.*
+- **D-85 — A theme of the terminal client changes the terminal's own colours.**
+  `src/presentation/themes.ts` holds the palettes for every client. The terminal
+  is asked for the background and text colour (OSC 10, 11) and then which ones it
+  has; when they are not the theme's, its own colours stay. *(Why: no cell needs
+  painting, and light text colours never land on a dark background.) Source: user
+  request 2026-12-25.*
 
 ## 9. Several projects in one client
 

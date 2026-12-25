@@ -48,7 +48,7 @@ import { isAuthIntent } from "../util/errors.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { WEBAPP_CSP_IMG_SRC } from "../webview/csp.js";
 import { STANDALONE_STYLESHEET } from "../webview/standaloneStyles.js";
-import { THEMES } from "../webview/standalone/tokens.js";
+import { THEMES } from "../presentation/themes.js";
 import { createProjectRoutes, type RouteHandler } from "./projectRoutes.js";
 import { isPlainObject } from "../util/guards.js";
 import { createLevelledLog } from "../util/log.js";

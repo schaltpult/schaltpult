@@ -2,6 +2,7 @@
 // Each builder creates its elements exactly as the frame always did and returns the ones the
 // controller wires; `createShell` appends them and owns all behaviour.
 
+import { SIDEBAR_COPY } from "../client/chatSidebar.js";
 import { FILES_MIN_WIDTH } from "../files/contract.js";
 import { icon, type IconName } from "../webview/icons.js";
 import { el } from "../webview/dom.js";
@@ -225,6 +226,9 @@ export function buildChatHead() {
   const filesToggle = iconButton("files-toggle", "Files", "folder-tree");
   filesToggle.setAttribute("aria-controls", "files-region");
   filesToggle.setAttribute("aria-expanded", "false");
+  const sidebarToggle = iconButton("chat-sidebar-toggle", `${SIDEBAR_COPY.title} (${keyText("chatSidebar")})`, "panel-right");
+  sidebarToggle.setAttribute("aria-controls", "files-region");
+  sidebarToggle.setAttribute("aria-expanded", "false");
   const viewMenuToggle = iconButton("chat-view-toggle", "View options", "eye");
   viewMenuToggle.setAttribute("aria-controls", "chat-view-menu");
   viewMenuToggle.setAttribute("aria-expanded", "false");
@@ -236,7 +240,7 @@ export function buildChatHead() {
   viewMenu.setAttribute("aria-label", "View options");
   const viewMenuBody = el("div", "chat-view-menu-body");
   viewMenu.append(viewMenuBody);
-  headTools.append(filesToggle, viewMenuToggle, viewMenu);
+  headTools.append(sidebarToggle, filesToggle, viewMenuToggle, viewMenu);
   const chatActions = el("div", "chat-actions");
   // The scoped stop control targets the presented root only;
   // visibility follows the host-confirmed selection, never an optimistic click.
@@ -269,7 +273,7 @@ export function buildChatHead() {
   return {
     chat, chatHead, chatTitle, chatStateChip, chatStateDot, chatStateText, chatSubtitle, subtitleAgent,
     subtitleSep, subtitleProject, viewMenuToggle, viewMenu, viewMenuBody, chatActions, stop, newConversation,
-    duplicateTab, filesToggle, chatHeadMore,
+    duplicateTab, sidebarToggle, filesToggle, chatHeadMore,
   };
 }
 

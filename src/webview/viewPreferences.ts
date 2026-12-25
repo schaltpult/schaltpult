@@ -51,6 +51,22 @@ export class ViewPreferences {
     this.autoOpened.delete(key);
   }
 
+  /** Run something that toggles; the answer takes back what it noted here, so
+   * that the display mode decides about those disclosures as before. */
+  remember(toggles: () => void): () => void {
+    const open = new Map(this.open);
+    const choice = new Set(this.choice);
+    toggles();
+    const touched = [...this.choice].filter(key => !choice.has(key) || open.get(key) !== this.open.get(key));
+    return () => {
+      for (const key of touched) {
+        const was = open.get(key);
+        if (was === undefined) this.open.delete(key); else this.open.set(key, was);
+        if (!choice.has(key)) this.choice.delete(key);
+      }
+    };
+  }
+
   /** Transition policy: the first failure auto-opens once — never a
    * repeated forced reset, and never over an explicit user choice. */
   autoOpenOnFailure(k: DisclosureKey): boolean {

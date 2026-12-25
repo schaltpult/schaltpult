@@ -1,7 +1,7 @@
 // GENERATED FILE — DO NOT EDIT.
 // Regenerate with: node scripts/generateSessionUpdateMirror.mjs --version 2
-// Source: @agentclientprotocol/sdk@2.15.0 schema/v2/schema.unstable.json ($defs.SessionUpdate + 123 reachable definitions)
-// SDK integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==  (must equal TESTED_SDK_INTEGRITY in test/sdkPin.ts)
+// Source: @agentclientprotocol/sdk@2.16.1 schema/v2/schema.unstable.json ($defs.SessionUpdate + 126 reachable definitions)
+// SDK integrity: sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==  (must equal TESTED_SDK_INTEGRITY in test/sdkPin.ts)
 // The v2 schema declares its own custom-`sessionUpdate` catch-all variant;
 // the mirror keeps it (excludeKnownTags + preserveCustomPayload), so unknown
 // variants keep their raw payload and malformed known ones still reject.
@@ -159,16 +159,6 @@ export const zRunningStateUpdate = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
-export const zUsage = z.object({
-  totalTokens: wideInt().gte(0),
-  inputTokens: wideInt().gte(0),
-  outputTokens: wideInt().gte(0),
-  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
-  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
-  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
-  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
-});
-
 export const zErrorCode = wideInt();
 
 export const zProtocolVersion = wideInt().gte(0).lte(65535);
@@ -217,7 +207,6 @@ export const zIdleStateUpdate = defaultOnErrorOptionalStringTag(preserveCustomPa
   excludeKnownTags(z.object({ stopReason: z.string() }), "stopReason", ["end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "error"]),
   z.object({ stopReason: z.null().optional() }),
 ]), z.object({
-  usage: defaultOnError(zUsage.nullish(), () => undefined),
   background: defaultOnError(z.array(zBackgroundWork).nullish(), () => undefined),
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
   stopReason: defaultOnError(z.string().nullish(), () => undefined),
@@ -525,10 +514,38 @@ export const zCost = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
+export const zUsage = z.object({
+  totalTokens: wideInt().gte(0),
+  inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+});
+
+export const zModelUsage = z.object({
+  model: z.string(),
+  usage: zUsage,
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+});
+
+export const zCumulativeUsage = z.object({
+  totalTokens: wideInt().gte(0),
+  inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+  models: defaultOnError(z.array(zModelUsage).nullish(), () => undefined),
+});
+
 export const zUsageUpdate = z.object({
   used: wideInt().gte(0).nullish().optional(),
   size: wideInt().gte(0).nullish().optional(),
   cost: defaultOnError(zCost.nullish(), () => undefined),
+  cumulativeUsage: defaultOnError(zCumulativeUsage.nullish(), () => undefined),
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
@@ -631,6 +648,12 @@ export const zSessionRewound = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
+export const zTokenUsage = z.object({
+  usage: zUsage,
+  model: defaultOnError(z.string().nullish(), () => undefined),
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+});
+
 export const zSessionCancelCapabilities = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
@@ -694,8 +717,9 @@ export const sessionUpdateMirror = preserveCustomPayload(z.union([
   zPromptSuggestionsUpdate.and(z.object({ sessionUpdate: z.literal("prompt_suggestions_update") })),
   zCursorUpdate.and(z.object({ sessionUpdate: z.literal("cursor_update") })),
   zSessionRewound.and(z.object({ sessionUpdate: z.literal("session_rewound") })),
+  zTokenUsage.and(z.object({ sessionUpdate: z.literal("token_usage") })),
   zSubagentUpdate.and(z.object({ sessionUpdate: z.literal("subagent_update") })),
   zSessionMessage.and(z.object({ sessionUpdate: z.literal("session_message") })),
   zSessionMessageChunk.and(z.object({ sessionUpdate: z.literal("session_message_chunk") })),
-  excludeKnownTags(z.object({ sessionUpdate: z.string() }), "sessionUpdate", ["user_message_chunk", "user_message", "agent_message_chunk", "agent_message", "agent_thought_chunk", "agent_thought", "state_update", "tool_call_content_chunk", "tool_call_update", "terminal_update", "terminal_output_chunk", "plan_update", "plan_removed", "available_commands_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "replay_complete", "prompt_suggestions_update", "cursor_update", "session_rewound", "subagent_update", "session_message", "session_message_chunk"]),
-]), "sessionUpdate", ["user_message_chunk", "user_message", "agent_message_chunk", "agent_message", "agent_thought_chunk", "agent_thought", "state_update", "tool_call_content_chunk", "tool_call_update", "terminal_update", "terminal_output_chunk", "plan_update", "plan_removed", "available_commands_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "replay_complete", "prompt_suggestions_update", "cursor_update", "session_rewound", "subagent_update", "session_message", "session_message_chunk"]);
+  excludeKnownTags(z.object({ sessionUpdate: z.string() }), "sessionUpdate", ["user_message_chunk", "user_message", "agent_message_chunk", "agent_message", "agent_thought_chunk", "agent_thought", "state_update", "tool_call_content_chunk", "tool_call_update", "terminal_update", "terminal_output_chunk", "plan_update", "plan_removed", "available_commands_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "replay_complete", "prompt_suggestions_update", "cursor_update", "session_rewound", "token_usage", "subagent_update", "session_message", "session_message_chunk"]),
+]), "sessionUpdate", ["user_message_chunk", "user_message", "agent_message_chunk", "agent_message", "agent_thought_chunk", "agent_thought", "state_update", "tool_call_content_chunk", "tool_call_update", "terminal_update", "terminal_output_chunk", "plan_update", "plan_removed", "available_commands_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "replay_complete", "prompt_suggestions_update", "cursor_update", "session_rewound", "token_usage", "subagent_update", "session_message", "session_message_chunk"]);

@@ -34,6 +34,20 @@ describe("the list of the terminal client", () => {
     assert.equal(first(view), "row 6");
   });
 
+  it("a right click selects a row and asks for its menu, and opens nothing", () => {
+    const asked: unknown[] = [];
+    const view = new ListView({ theme: createTheme({ NO_COLOR: "1" }), title: "Rows", empty: "", height: () => 11, scrollbars: () => false, onOpen: id => asked.push(`open ${id}`), onMenu: (id, at) => asked.push([id, at]) });
+    view.setRows(rows);
+    view.render(20);
+    mouse(view, { type: "press", button: "right", y: 3, screenX: 7, screenY: 9 });
+    mouse(view, { type: "release", button: "right", y: 3, screenX: 7, screenY: 9 });
+    mouse(view, { type: "press", button: "right", y: 0, screenX: 7, screenY: 6 });
+    assert.deepEqual(asked, [["r2", { x: 7, y: 9 }]]);
+    assert.equal(view.selectedId(), "r2");
+    view.openRowMenu();
+    assert.deepEqual(asked[1], ["r2", undefined]);
+  });
+
   it("goes to another open entry, and a list that takes its place starts at the same place", () => {
     const view = list();
     view.setRows(rows, "r0");

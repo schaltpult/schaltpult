@@ -63,6 +63,29 @@ test("a v2 definition streams a turn and advertises config options (V4)", async 
   }
 });
 
+test("an on/off option is a checkbox beside the message box and in the option panel", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await v2Server();
+  try {
+    await openChatShared(page, ctx.server.url, ctx.project, "v2");
+    await send(page, "hello v2");
+    const bar = page.locator("#app [data-role='status-bar']").getByRole("checkbox", { name: "Verbose" });
+    await expect(bar).not.toBeChecked();
+    await page.locator("#app [data-role='status-bar'] .option-toggle-text").click();
+    await expect(bar).toBeChecked();
+    await page.locator("#app [data-role='options-opener']").click();
+    const row = page.locator("[data-role='options-panel'] .picker[data-config-id='verbose']");
+    await expect(row.locator(".pending-label")).toHaveText("");
+    await expect(row).toContainText("On");
+    await row.getByRole("checkbox").click();
+    await expect(row).toContainText("Off");
+    await expect(row.locator(".pending-label")).toHaveText("");
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(bar).not.toBeChecked();
+  } finally { await ctx.dispose(); }
+});
+
 test("a v2 permission subject renders a real card and allow resumes the turn (V4)", async ({ page }) => {
   test.setTimeout(60_000);
   const ctx = await v2Server();

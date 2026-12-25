@@ -1,7 +1,7 @@
 // GENERATED FILE — DO NOT EDIT.
 // Regenerate with: node scripts/generateSessionUpdateMirror.mjs
-// Source: @agentclientprotocol/sdk@2.15.0 schema/v1/schema.unstable.json ($defs.SessionUpdate + 77 reachable definitions)
-// SDK integrity: sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==  (must equal TESTED_SDK_INTEGRITY in test/sdkPin.ts)
+// Source: @agentclientprotocol/sdk@2.16.1 schema/v1/schema.unstable.json ($defs.SessionUpdate + 79 reachable definitions)
+// SDK integrity: sha512-3+rJtBJ5DIKW6pqMV1Ny1rLi3SNlnOrvOZleS5TzFHpj/kvzqhrqIjW6duuroxxy0Wluiykw6uOM487Qda78QA==  (must equal TESTED_SDK_INTEGRITY in test/sdkPin.ts)
 // Draft extension: the `subagent_update` member is replaced by
 // src/protocol/subagentWire.ts#subagentUpdateSchema (upstream 2.4.0 field set +
 // draft title/description), and an unknown-sessionUpdate-discriminator catch-all
@@ -294,10 +294,38 @@ export const zCost = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
+export const zUsage = z.object({
+  totalTokens: wideInt().gte(0),
+  inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+});
+
+export const zModelUsage = z.object({
+  model: z.string(),
+  usage: zUsage,
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+});
+
+export const zCumulativeUsage = z.object({
+  totalTokens: wideInt().gte(0),
+  inputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  outputTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  thoughtTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedReadTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  cachedWriteTokens: defaultOnError(wideInt().gte(0).nullish(), () => undefined),
+  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
+  models: defaultOnError(z.array(zModelUsage).nullish(), () => undefined),
+});
+
 export const zUsageUpdate = z.object({
   used: wideInt().gte(0),
   size: wideInt().gte(0),
   cost: defaultOnError(zCost.nullish(), () => undefined),
+  cumulativeUsage: defaultOnError(zCumulativeUsage.nullish(), () => undefined),
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
@@ -344,13 +372,8 @@ export const zCursorForkCapabilities = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
-export const zCursorRewindCapabilities = z.object({
-  _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
-});
-
 export const zCursorCapabilities = z.object({
   fork: defaultOnError(zCursorForkCapabilities.nullish(), () => undefined),
-  rewind: defaultOnError(zCursorRewindCapabilities.nullish(), () => undefined),
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
@@ -391,8 +414,9 @@ export const zCursorUpdate = z.object({
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
-export const zSessionRewound = z.object({
-  cursorId: zCursorId,
+export const zTokenUsage = z.object({
+  usage: zUsage,
+  model: defaultOnError(z.string().nullish(), () => undefined),
   _meta: defaultOnError(z.record(z.string(), z.unknown()).nullish(), () => undefined),
 });
 
@@ -433,9 +457,9 @@ export const sessionUpdateMirror = z.union([
   zCompactionSummaryChunk.and(z.object({ sessionUpdate: z.literal("compaction_summary_chunk") })),
   zPromptSuggestionsUpdate.and(z.object({ sessionUpdate: z.literal("prompt_suggestions_update") })),
   zCursorUpdate.and(z.object({ sessionUpdate: z.literal("cursor_update") })),
-  zSessionRewound.and(z.object({ sessionUpdate: z.literal("session_rewound") })),
+  zTokenUsage.and(z.object({ sessionUpdate: z.literal("token_usage") })),
   subagentUpdateSchema,
   zSessionMessage.and(z.object({ sessionUpdate: z.literal("session_message") })),
   zSessionMessageChunk.and(z.object({ sessionUpdate: z.literal("session_message_chunk") })),
-  preserveCustomPayload(excludeKnownTags(z.looseObject({ sessionUpdate: z.string() }), "sessionUpdate", ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "plan_update", "plan_removed", "available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "prompt_suggestions_update", "cursor_update", "session_rewound", "subagent_update", "session_message", "session_message_chunk"]), "sessionUpdate", ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "plan_update", "plan_removed", "available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "prompt_suggestions_update", "cursor_update", "session_rewound", "subagent_update", "session_message", "session_message_chunk"]),
+  preserveCustomPayload(excludeKnownTags(z.looseObject({ sessionUpdate: z.string() }), "sessionUpdate", ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "plan_update", "plan_removed", "available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "prompt_suggestions_update", "cursor_update", "token_usage", "subagent_update", "session_message", "session_message_chunk"]), "sessionUpdate", ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "plan_update", "plan_removed", "available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update", "notice", "compaction_update", "compaction_summary_chunk", "prompt_suggestions_update", "cursor_update", "token_usage", "subagent_update", "session_message", "session_message_chunk"]),
 ]);

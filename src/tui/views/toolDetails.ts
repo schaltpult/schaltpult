@@ -26,7 +26,7 @@ export function diffLines(block: Record<string, unknown>, theme: Theme, width: n
 
   function diffLine(line: DiffLine): void {
     const number = String(line.newNo ?? line.oldNo ?? "").padStart(5);
-    const style = line.op === "+" ? theme.success : line.op === "-" ? theme.error : (text: string) => text;
+    const style = line.op === "+" ? theme.added : line.op === "-" ? theme.removed : (text: string) => text;
     // A cut line would hide a change, so long lines wrap below their number.
     const from = lines.length;
     const [first = "", ...rest] = wrapTextWithAnsi(cleanText(line.text) || " ", Math.max(1, inner - 8));

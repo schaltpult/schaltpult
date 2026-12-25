@@ -40,6 +40,15 @@ test("lists your messages, sums up a turn and shows the keys", async ({ page }) 
     await expect(first).toBeInViewport();
     await expect(first).toBeFocused();
 
+    // A text inside the folded diffs, with the real rows of a real agent.
+    await page.keyboard.press("Alt+k");
+    await page.keyboard.type("debug");
+    await expect(page.locator("[data-role=find-count]")).toHaveText(/^1 of 1/);
+    await expect(page.locator("#app .row.tool.open").filter({ hasText: "debug" }).first()).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".find-bar")).toHaveCount(0);
+    await first.focus();
+
     // `?` is a character in a text field and a key everywhere else.
     const keys = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await page.keyboard.press("?");

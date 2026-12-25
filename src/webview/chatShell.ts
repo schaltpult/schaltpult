@@ -31,7 +31,7 @@ import { h } from "./dom.js";
 import { basename } from "../util/format.js";
 import type { FieldRef } from "../messages/model.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
-import { disposeJumpToLatest, mountReviewPanel, tearDownChatView } from "./chatSurface.js";
+import { disposeJumpToLatest, mountFindBar, mountReviewPanel, tearDownChatView } from "./chatSurface.js";
 
 /** Mount-scope state and services the chat shell closes over. The per-chat
  * state is the one `ChatViewState` record `mountChatView` also reads and
@@ -254,6 +254,7 @@ function chatShell(
       container: middle, transcript: timeline,
       quote: text => { ctx.viewState.compose.handle?.append(quoted(text)); },
     });
+    mountFindBar(ctx, { middle, timeline, restoreFocus: () => ctx.viewState.compose.handle?.focus() });
     mountReviewPanel(ctx, {
       comments: { notes: ctx.memory.reviewNotes(chatId), insert: text => ctx.viewState.compose.handle?.append(text) === true },
       middle, timeline, scope: "root", directory: header?.directory ?? cwd,

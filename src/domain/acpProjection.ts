@@ -14,8 +14,11 @@ export type SlashCommandView = { name: string; description: string; inputHint?: 
 /** One advertised session option's identity for settings/configuration surfaces. */
 export type AdvertisedSessionOption = { id: string; name: string };
 export type ConfigOptionValueView = { value: string; label: string; description?: string; group?: string };
-/** Select-only config option; grouped value lists flatten. */
+/** A config option; grouped value lists flatten. An on/off option carries
+ * `type: "boolean"` and the two `ON_OFF_VALUES`, so everything that checks or
+ * remembers a value treats it as a list; only the wire needs a real boolean. */
 export type ConfigOptionView = {
+  type?: "boolean";
   id: string;
   name: string;
   description?: string;
@@ -23,6 +26,19 @@ export type ConfigOptionView = {
   currentValue: string;
   values: ConfigOptionValueView[];
 };
+const ON_OFF_VALUES: readonly ConfigOptionValueView[] = [{ value: "true", label: "On" }, { value: "false", label: "Off" }];
+
+/** What an on/off option adds to the fields every option has. */
+export function onOffFields(currentValue: boolean): Pick<ConfigOptionView, "type" | "currentValue" | "values"> {
+  return { type: "boolean", currentValue: String(currentValue), values: ON_OFF_VALUES.map(value => ({ ...value })) };
+}
+
+/** A picked value as the agent expects it: a boolean for an on/off option. */
+export function wireOptionValue(view: SessionOptionsView | undefined, configId: string, value: string): string | boolean {
+  const option = view?.source === "configOptions" ? view.options.find(entry => entry.id === configId) : undefined;
+  return option?.type === "boolean" ? value === "true" : value;
+}
+
 /** Never-both canonical options view ("none" is a visible fallback state). */
 export type SessionOptionsView =
   | { source: "configOptions"; options: ConfigOptionView[] }
@@ -111,26 +127,26 @@ function parseSelectValues(raw: unknown): ConfigOptionValueView[] {
   }));
 }
 
-/** Select-only, non-empty options survive; boolean/malformed entries drop (spec: ignore). */
+/** Non-empty selects and on/off options survive; unknown types and malformed entries drop (spec: ignore). */
 export function parseConfigOptions(raw: unknown): ConfigOptionView[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   return mapValid(raw, (entry) => {
     if (!isObject(entry) || typeof entry.id !== "string" || typeof entry.name !== "string") return undefined;
-    if (entry.type !== "select" || typeof entry.currentValue !== "string") return undefined;
-    const values = parseSelectValues(entry.options);
-    if (values.length === 0) return undefined;
-    return {
+    const base = {
       id: entry.id,
       name: entry.name,
-      currentValue: entry.currentValue,
-      values,
       ...(typeof entry.description === "string" ? { description: entry.description } : {}),
       ...(typeof entry.category === "string" ? { category: entry.category } : {}),
     };
+    if (entry.type === "boolean" && typeof entry.currentValue === "boolean") return { ...base, ...onOffFields(entry.currentValue) };
+    if (entry.type !== "select" || typeof entry.currentValue !== "string") return undefined;
+    const values = parseSelectValues(entry.options);
+    if (values.length === 0) return undefined;
+    return { ...base, currentValue: entry.currentValue, values };
   });
 }
 
-/** Never-both rule: configOptions with ≥1 select non-empty list wins, else
+/** Never-both rule: configOptions with ≥1 usable option wins, else
  * legacy modes, else the explicit no-options state. */
 export function captureSessionOptions(response: unknown): SessionOptionsView {
   const r = isObject(response) ? response : {};

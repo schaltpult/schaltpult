@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 1857,
-    "E": 6247,
+    "P": 1870,
+    "E": 6282,
     "R": 0
   },
   "defaulted": [],
@@ -1051,6 +1051,11 @@
       "child view: a From-root linked row posts the childless child/select intent (SC-2)": "E",
       "root view: a delivered report renders a visible row.directed with painted markdown — no user/agent/tool row classes (SC-1)": "E"
     },
+    "test/browser/findBar.spec.ts": {
+      "finds text over inline marks, says when there is none, and gives way to a panel": "E",
+      "searches a subagent's transcript, and leaves the focus there": "E",
+      "unfolds, marks and scrolls to every match, and folds again what it only passed": "E"
+    },
     "test/browser/forms.spec.ts": {
       "43-03 form and URL state cards (built renderer) > D-13: url warnings are visible before consent and Open stays enabled": "E",
       "U03 interaction forms (built renderer) > native radio group identity, selected state and linked errors with first-invalid focus": "E",
@@ -1195,7 +1200,8 @@
       "reasoning mode switches (33-04) > a running thought keeps ticking across auto → collapsed → show, and unhide yields a truthful larger elapsed": "E",
       "thought alignment and banner line 1 fit 240px in normal": "E",
       "visibility scroll anchoring (WR-01) > Hide then unhide of a tool row above the viewport keeps the reader in place": "E",
-      "visibility scroll anchoring (WR-01) > Show expanding a finished thought above the viewport keeps the reader in place": "E"
+      "visibility scroll anchoring (WR-01) > Show expanding a finished thought above the viewport keeps the reader in place": "E",
+      "visibility scroll anchoring (WR-01) > a turn's line that comes in later above the viewport keeps the reader in place": "E"
     },
     "test/browser/toolRows.spec.ts": {
       "B15 tool patch identity (chromium) > focused Review diff button keeps focus and identity across a patch": "E",
@@ -1288,6 +1294,10 @@
     "test/browser/webapp/chatComforts.spec.ts": {
       "notifications are off until the user allows them": "E",
       "the View menu searches earlier messages and saves the chat; keys jump; a card pins": "E"
+    },
+    "test/browser/webapp/chatSidebar.spec.ts": {
+      "in a narrow window it is a drawer, and a subagent opens from it": "E",
+      "the right column shows the plan and running work, and stays open in this browser": "E"
     },
     "test/browser/webapp/childAnswers.spec.ts": {
       "Allow all answers a child permission at receipt while a child form stays explicit": "E",
@@ -1636,7 +1646,8 @@
       "Stop on a v2 turn sends one cancel and settles on idle cancelled (V4)": "E",
       "a v2 definition streams a turn and advertises config options (V4)": "E",
       "a v2 permission subject renders a real card and allow resumes the turn (V4)": "E",
-      "an agent-listed v2 session reopens through session/resume with replay (V4)": "E"
+      "an agent-listed v2 session reopens through session/resume with replay (V4)": "E",
+      "an on/off option is a checkbox beside the message box and in the option panel": "E"
     },
     "test/browser/webapp/protocolV2Content.spec.ts": {
       "a v2 tool appends content chunks into one row (V5)": "E",
@@ -2225,6 +2236,10 @@
       "captured turn cancellation race (40-13-02) > queued native successor inherits the captured contract after a cancelled turn": "E",
       "captured turn cancellation race (40-13-02) > retired-generation cancel cannot hit replacement work after a hanging-cancel restart": "P"
     },
+    "test/cardActions.test.ts": {
+      "the actions of a conversation > follows the unread mark and the pin": "E",
+      "the actions of a conversation > offers only what the server permits, and always the next question": "E"
+    },
     "test/cardMessages.test.ts": {
       "card messages (4D) > auth > is the card's title for every state with a Go to anchor, the sign-in row for dismissed": "P",
       "card messages (4D) > auth > withdraws for the none state and for a retired flow": "P",
@@ -2670,6 +2685,12 @@
       "55-05 application release matrix > a cancelled turn, a hold re-insert and every refusal fire neither release hook": "E",
       "55-05 application release matrix > a replay of an accepted action id fires neither hook and prompts once": "E",
       "55-05 application release matrix > an accepted direct send fires onSubmissionSent exactly once": "P"
+    },
+    "test/chatSidebar.test.ts": {
+      "chat sidebar content > gives the context use, with a warning from 80 percent on": "P",
+      "chat sidebar content > lists active subagents and background work, a subagent only once": "P",
+      "chat sidebar content > names the chat and leaves out what the agent did not report": "P",
+      "chat sidebar content > shows the last plan and its progress": "P"
     },
     "test/chatV2Delivery.test.ts": {
       "Retry while a send-now request is in flight becomes a next row and releases only at insertion": "E",
@@ -4239,6 +4260,17 @@
       "files view tree (53-03) > renders the bound project path as the root label, not the opaque id (53 gap 3)": "E",
       "files view tree (53-03) > shows the no-project state in both panes": "E"
     },
+    "test/findInChat.test.ts": {
+      "find in this chat: disclosures the search opened > are decided by the display mode again after it": "P",
+      "find in this chat: what a row holds > finds only the lines a diff shows": "P",
+      "find in this chat: what a row holds > looks into every part of a tool": "P",
+      "find in this chat: what a row holds > reads the other rows, and survives rows it does not know": "P",
+      "find in this chat: what a row holds > says where the search is": "P",
+      "find in this chat: what a row holds > takes the text literally, in any case, over any blanks and line breaks": "P",
+      "terminal client: the search opens folded rows > opens a row that gets the text later": "P",
+      "terminal client: the search opens folded rows > says where the lines went that must stay in place": "P",
+      "terminal client: the search opens folded rows > shows folded matches while it lasts, and leaves open what is on the screen at its end": "P"
+    },
     "test/focusable.test.ts": {
       "focusableIn (S-6) > keeps candidates in document order and drops hidden, hidden-ancestor and zero-rect nodes": "P"
     },
@@ -5256,7 +5288,7 @@
       "normalizeV1Update > modes and config options both map to the options variant": "E",
       "normalizeV1Update > plan maps to a plan upsert keyed by the caller's per-turn id": "E",
       "normalizeV1Update > session info patches only concrete values": "E",
-      "normalizeV1Update > session_rewound becomes a rewind to its cursor; one without an id is dropped": "E",
+      "normalizeV1Update > token_usage is dropped": "E",
       "normalizeV1Update > tool fields keep v1 semantics: null means unchanged, concrete replaces": "P",
       "normalizeV1Update > tool_call creates; tool_call_update never does": "E",
       "normalizeV1Update > unknown and v2-only tags become the unknown variant with their tag": "E",
@@ -5278,6 +5310,7 @@
       "normalizeV2Update > session_rewound becomes a rewind to its cursor; one without an id is dropped": "E",
       "normalizeV2Update > state_update is foreground state; stop reasons are read leniently": "E",
       "normalizeV2Update > terminal updates patch; output stays raw base64 and chunks are not decoded": "E",
+      "normalizeV2Update > token_usage is dropped": "E",
       "normalizeV2Update > tool_call_content_chunk appends one content item": "E",
       "normalizeV2Update > tool_call_update is a tri-state upsert whose first sighting creates": "P",
       "normalizeV2Update > unknown and custom variants become the unknown variant with the raw update": "E",
@@ -5357,6 +5390,7 @@
       "50-04: pending-pick revalidation through the mounted chat > a model pick the next push confirms stops being pending without a second intent": "E",
       "50-04: pending-pick revalidation through the mounted chat > a non-Model pick whose value the next push drops is cleared and shows the host's value": "E",
       "U04: optionsView native panel controls (06.2-25) > 50-fix: the opener path moves focus into the dialog container (tabindex -1)": "E",
+      "U04: optionsView native panel controls (06.2-25) > an on/off option is a checkbox that stays in place, and a list replaces it when the agent changes its kind": "E",
       "U04: optionsView native panel controls (06.2-25) > genuine picker removal focuses the next same-component picker, else the opener": "E",
       "U04: optionsView native panel controls (06.2-25) > option-error reverts the panel picker in place; its sentence is only a bar entry": "E",
       "U04: optionsView native panel controls (06.2-25) > panel picker changes post option-select and apply optimistically with a pending label": "E",
@@ -6247,13 +6281,14 @@
       "V1 AcpPeer wire calls > cancel is a session/cancel notification": "E",
       "V1 AcpPeer wire calls > closeSession sends session/close": "E",
       "V1 AcpPeer wire calls > forkSession sends session/fork, with a cursor only when one is given": "E",
+      "V1 AcpPeer wire calls > has no rewindSession: session/rewind is v2 only": "E",
       "V1 AcpPeer wire calls > initialize sends protocolVersion 1 with the configured client profile": "P",
       "V1 AcpPeer wire calls > listSessions sends cwd plus the cursor only when present": "E",
       "V1 AcpPeer wire calls > newSession sends session/new with cwd and an empty mcpServers list": "E",
       "V1 AcpPeer wire calls > openSession(load) sends session/load with mcpServers: []": "E",
       "V1 AcpPeer wire calls > openSession(resume) sends session/resume with mcpServers: []": "P",
       "V1 AcpPeer wire calls > prompt sends session/prompt with the blocks and the cancellation signal": "P",
-      "V1 AcpPeer wire calls > rewindSession sends session/rewind with the cursor": "E",
+      "V1 AcpPeer wire calls > sends an on/off value with its type, also for a new session": "E",
       "V1 AcpPeer wire calls > setConfigOption sends configId/value with the cancellation signal": "E",
       "V1 AcpPeer wire calls > setMode sends the legacy session/set_mode params": "E",
       "V1 AcpPeer wire calls > setTitle sends session/set_title and returns the stored title": "E"
@@ -7745,7 +7780,8 @@
       "session options > favorite contract gate (chat/option-favorite, 39-02) > rejects outside the show-chat view": "E",
       "session options > favorite contract gate (chat/option-favorite, 39-02) > rejects when the agent has no options or none captured yet": "E",
       "session options > never-both gate (pure) > an agent sending both configOptions and modes → configOptions exclusively, modes ignored": "P",
-      "session options > never-both gate (pure) > boolean-typed config option entries never become pickers": "E",
+      "session options > never-both gate (pure) > an on/off option becomes a switch with the values On and Off": "E",
+      "session options > never-both gate (pure) > an on/off option of the model is neither the model nor a favourite": "E",
       "session options > never-both gate (pure) > category headers: mode/model/model_config/thought_level mapped, _-custom and unknown → Other": "E",
       "session options > never-both gate (pure) > legacy modes render as the single Mode picker; none/pending are distinct states": "P",
       "session options > never-both gate (pure) > view model groups pickers per category and omits empty categories": "E",
@@ -7760,6 +7796,7 @@
       "session options > serialized optimistic apply (host trace) > RPC error → rollback to the last authoritative replay + inline error notice, no timeline modal": "P",
       "session options > serialized optimistic apply (host trace) > WR-01: success without an echoed state still reconciles — the pick is applied locally": "E",
       "session options > serialized optimistic apply (host trace) > a new pick and the closed panel clear the held option failure (4B)": "E",
+      "session options > serialized optimistic apply (host trace) > an on/off option goes to the agent as a boolean": "E",
       "session options > serialized optimistic apply (host trace) > set_config_option response replaces the WHOLE local state (cascade visible)": "E",
       "sessionOptions B08 (own-key category projection) > categoryOf never inherits: prototype-named categories fall back to Other": "E"
     },
@@ -7818,14 +7855,16 @@
       "chat aggregate rewind > holds sends until the agent answers, and refuses a second rewind": "E",
       "chat aggregate rewind > keeps the chat on a failure, and stops offering only a rejected position": "E",
       "chat aggregate rewind > keeps the reply's image row when rewinding to the prompt after it": "E",
+      "chat aggregate rewind > offers nothing on v1, which has no session/rewind": "E",
       "chat aggregate rewind > offers only prompts whose cursor says rewind, also without fork support": "E",
       "chat aggregate rewind > refuses while a fork is in flight": "E",
       "chat aggregate rewind > refuses while a prompt is still being prepared": "E",
-      "chat aggregate rewind > removes a live v1 prompt after its neighbour, with the rows of the stopped turn": "E",
+      "chat aggregate rewind > removes a live prompt with the rows of the stopped turn": "E",
       "chat aggregate rewind > removes the history when the agent answers without the update": "E",
       "chat aggregate rewind > removes the prompt and everything after it, newest first, and ends their cursors": "E",
       "chat aggregate rewind > says so when the removed position is not in the chat": "E",
-      "chat aggregate rewind > withdraws fork and rewind offers on a crash and restores them after reconnect": "E",
+      "chat aggregate rewind > withdraws the offers on a crash and restores them after reconnect (v1)": "E",
+      "chat aggregate rewind > withdraws the offers on a crash and restores them after reconnect (v2)": "E",
       "chat/rewind in the VS Code panel > removes the prompt in place and puts it into the composer": "E",
       "rewind controls > asks in the row before it emits, and shows a running rewind": "E",
       "timeline rewind > frees the image budget and terminals of removed rows and keeps the agent's plan": "E",
@@ -8283,6 +8322,7 @@
       "status bar (module-level) > safe rendering: the module never assigns innerHTML (T-06.1-03)": "E",
       "status bar (module-level) > session controls > a field marker for an option name lands right after its picker; the error text is a bar entry": "E",
       "status bar (module-level) > session controls > a value outside the advertised options never becomes the selection (WR-03)": "P",
+      "status bar (module-level) > session controls > an on/off option is a checkbox with its name, or its state where the name stands before it": "E",
       "status bar (module-level) > session controls > buildPanelLite: modes source maps to one Mode picker; none maps to no blocks, not pending": "E",
       "status bar (module-level) > session controls > long picker names/labels (non-Model shared picker): aria-label + title carry the full name; option label verbatim": "E",
       "status bar (module-level) > session controls > no blocks → Options control disabled with an accessible explanation; id preserved": "E",
@@ -9314,6 +9354,7 @@
       "terminal client: chats > chooses a model with /model, and sends no message": "E",
       "terminal client: chats > completes agent commands and project files": "E",
       "terminal client: chats > fills a form, refuses a wrong value and sends the answer after a review": "E",
+      "terminal client: chats > finds a text in folded tools, goes from match to match and closes without stopping anything": "E",
       "terminal client: chats > keeps an unsent text per chat, and Ctrl+C empties the box before it quits": "E",
       "terminal client: chats > makes the links of an answer links of the terminal, with the address in view": "E",
       "terminal client: chats > offers a message back that was refused for a sign-in": "E",
@@ -9327,7 +9368,8 @@
       "terminal client: chats > shows the exact command before a start, and Esc starts nothing": "E",
       "terminal client: chats > shows the options below the message box and changes them there and with Alt+O": "E",
       "terminal client: chats > shows the whole address before it opens a link": "E",
-      "terminal client: chats > stops the turn on the second Esc only": "E"
+      "terminal client: chats > stops the turn on the second Esc only": "E",
+      "terminal client: chats > switches an on/off option without a list of values": "E"
     },
     "test/tuiClipboard.test.ts": {
       "terminal client: clipboard over OSC 5522 > asks once for support, then for a PNG, and collects the chunks": "E",
@@ -9344,6 +9386,7 @@
       "terminal client: comforts > finds an earlier message of another chat and puts it into the box without sending it": "E",
       "terminal client: comforts > goes on in the last project and chat, unless the user asks for the list or starts in another project": "E",
       "terminal client: comforts > jumps between the user's messages, also from the menu": "E",
+      "terminal client: comforts > keeps the keys in the search box while the chat goes on": "E",
       "terminal client: comforts > lists the user's messages of the chat and goes to the chosen one": "E",
       "terminal client: comforts > marks new text and rings while the terminal is in the background": "E",
       "terminal client: comforts > names and uses the user's own keys, and says what is wrong with them": "E",
@@ -9374,6 +9417,7 @@
       "the question before quitting > names running chats and scheduled messages, and keeps the keep-server hint": "E"
     },
     "test/tuiListView.test.ts": {
+      "the list of the terminal client > a right click selects a row and asks for its menu, and opens nothing": "E",
       "the list of the terminal client > filters a tree by the words of a row and of the rows above it": "E",
       "the list of the terminal client > goes to another open entry, and a list that takes its place starts at the same place": "E",
       "the list of the terminal client > has a scrollbar while it is longer than its place, to click and to drag": "E",
@@ -9473,6 +9517,11 @@
       "terminal client: quitting with an own server > keeps the draft in the kept texts after quitting with \"usual\"": "E",
       "terminal client: quitting with an own server > warns about scheduled messages before quitting": "E"
     },
+    "test/tuiRowMenu.test.ts": {
+      "terminal client: context menus > closes with Esc and with a click beside it, and Alt+M opens it for the open chat": "E",
+      "terminal client: context menus > pins, renames and stops a chat that is not the open one": "E",
+      "terminal client: context menus > starts, edits and removes an agent, and copies the id of a session": "E"
+    },
     "test/tuiSanitize.test.ts": {
       "terminal text cleaning > cleans C1 forms": "P",
       "terminal text cleaning > cleans a clipboard write": "P",
@@ -9521,6 +9570,11 @@
       "shared client rules > names agents by their display name and says what they run": "E",
       "shared client rules > text to decide on shows what would be invisible": "E"
     },
+    "test/tuiSidebar.test.ts": {
+      "terminal client: this chat > comes by itself with background work, and stops it": "E",
+      "terminal client: this chat > opens and closes with Alt+I, keeps the choice and the width": "E",
+      "terminal client: this chat > opens over the conversation in a narrow terminal, and Enter opens a subagent": "E"
+    },
     "test/tuiStoredFiles.test.ts": {
       "terminal client: stored view settings and unsent texts > does not lose another client's view choice": "E",
       "terminal client: stored view settings and unsent texts > still saves kept texts after the file was damaged": "E",
@@ -9529,6 +9583,16 @@
     "test/tuiTerminalLink.test.ts": {
       "terminal client links > links http addresses only, without anything a terminal would act on": "E",
       "terminal client links > sends none when the user turned them off": "E"
+    },
+    "test/tuiTheme.test.ts": {
+      "terminal client: themes > changes nothing with NO_COLOR": "E",
+      "terminal client: themes > changes text and background at once, keeps the choice, and gives the terminal its colours back": "E",
+      "terminal client: themes > stays with the terminal's colours where the background cannot change, and says so": "E",
+      "the colours of a terminal theme > are taken back even when the process ends without stopping the screen": "E",
+      "the colours of a terminal theme > go on after a word in another colour": "E",
+      "the colours of a terminal theme > leave the user's own colours and NO_COLOR in force": "E",
+      "the colours of a terminal theme > mark borders, the selected row and changes like the web app, and as before without a theme": "E",
+      "the colours of a terminal theme > take the web app's values, in 24 bits or the nearest of 256": "E"
     },
     "test/tuiTranscriptPlace.test.ts": {
       "terminal client: a place in the transcript > stays in the row when the place was the mark itself": "P",

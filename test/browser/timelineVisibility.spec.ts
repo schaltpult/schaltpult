@@ -211,6 +211,27 @@ test.describe("visibility scroll anchoring (WR-01)", () => {
     } finally { await ctx.close(); }
   });
 
+  test("a turn's line that comes in later above the viewport keeps the reader in place", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 320, height: 300 } });
+    const r = await openRenderer(ctx);
+    try {
+      await r.page.clock.install(); // the line waits for a timer
+      await r.page.clock.pauseAt(Date.now() + 60_000);
+      await longTimeline(r, {
+        type: "tool", id: "tool-above", toolCallId: "tc-above", title: "Search the codebase",
+        kind: "search", status: "done", html: "<p>results</p>",
+      }, 13);
+      await r.page.clock.runFor(50); // a frame: the rows are in place, the line is not
+      const height = () => r.page.evaluate(() => document.querySelector("[data-role=\"timeline\"]")!.scrollHeight);
+      await scrollToMiddle(r.page);
+      const [before, heightBefore] = [await timelineOffset(r.page, "u50"), await height()];
+      await r.page.clock.runFor(2_000);
+      expect(await height(), "the line came in").toBeGreaterThan(heightBefore);
+      expect(Math.abs(await timelineOffset(r.page, "u50") - before), "it never moves the reader").toBeLessThanOrEqual(1);
+      assertNoErrors(r);
+    } finally { await ctx.close(); }
+  });
+
   test("Hide then unhide of a tool row above the viewport keeps the reader in place", async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 320, height: 300 } });
     const r = await openRenderer(ctx);

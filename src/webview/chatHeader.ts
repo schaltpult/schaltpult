@@ -26,6 +26,7 @@ export type ChatHeaderHandle = {
   applyBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void;
   toggleBackgroundList(opener: HTMLElement): void;
   backgroundText(): string;
+  revealRow(rowId: string, terminalId?: string): boolean;
   disposeChildRecovery(): void;
   applyChildRecovery(m: ChildRecoveryView): void;
   stateSpanClass(word: string): string;
@@ -49,16 +50,19 @@ function stateSpanClass(word: string): string {
   return "state";
 }
 
+/** Unfold a row and bring it, or a terminal in it, into view; false when it is not shown. */
+function revealRow(rowId: string, terminalId?: string): boolean {
+  const row = viewState.handles.timelineView?.revealRow(rowId);
+  if (row === undefined) return false;
+  port.scrollToRow(rowId);
+  // An unfolded row can be taller than the view: aim at the terminal itself.
+  if (terminalId !== undefined) row.querySelector(`[data-terminal-id="${cssEscape(terminalId)}"]`)?.scrollIntoView({ block: "center" });
+  return true;
+}
+
 const backgroundList = createBackgroundList({
   host: () => byId(El.App),
-  revealRow: (rowId, terminalId) => {
-    const row = viewState.handles.timelineView?.revealRow(rowId);
-    if (row === undefined) return false;
-    port.scrollToRow(rowId);
-    // An unfolded row can be taller than the view: aim at the terminal itself.
-    if (terminalId !== undefined) row.querySelector(`[data-terminal-id="${cssEscape(terminalId)}"]`)?.scrollIntoView({ block: "center" });
-    return true;
-  },
+  revealRow,
   openChild: (childId) => port.emit("child/select", { chatId: viewState.session.currentChatId, childId }),
   stop: (rowId) => port.emit("tool/cancel-item", { chatId: viewState.session.currentChatId, toolRowId: rowId }),
   openerFor: (role) => byId(role),
@@ -158,6 +162,7 @@ function applyChildRecovery(m: ChildRecoveryView): void {
     applyBackground,
     toggleBackgroundList: backgroundList.toggle,
     backgroundText: () => chatBackgroundText,
+    revealRow,
     disposeChildRecovery,
     applyChildRecovery,
     stateSpanClass,

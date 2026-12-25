@@ -82,6 +82,16 @@ A tab is a recoverable context. Refreshing the page or a transient disconnect ke
 - If a resync fails, the last transcript stays visible and read-only until you reload the page.
 - Page close is not a clean shutdown: live chats and agent processes keep running on the server. Stop the server with `Ctrl+C` or SIGTERM.
 
+## This chat
+
+<Kbd>Alt+I</Kbd>, or the panel button above the conversation, opens **This chat** at the right. It shows what the open chat is doing, and leaves out sections without content.
+
+- **Context**: how full the context window is and what the chat has cost, with a warning from 80 % on.
+- **Plan**: the agent's latest plan and how many steps are done. Click it to go to the plan in the conversation.
+- **Running**: subagents and background work. Click one to open the subagent or go to the tool, and **Stop** to end it where the agent offers that.
+
+It shares the right column with [Files](#files), as two tabs. In a narrow window it is a drawer that opens from the menu above the conversation. It stays closed until you open it, and the browser remembers your choice.
+
 ## Files
 
 The **Files** control in the header opens a **read-only** browser for the selected project: one directory per request, with the chosen file shown as line-numbered text.
@@ -105,6 +115,7 @@ Failed, empty and replaced tool output stays inspectable. A failed row opens onc
 ## Your messages
 
 - <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go to your previous and next message. <Kbd>Alt+J</Kbd> lists all your messages in the chat.
+- <Kbd>Alt+K</Kbd> finds a text in the open chat, also in folded tools and reasoning. <Kbd>Enter</Kbd> goes to the next match.
 - <Kbd>?</Kbd> outside of text fields shows all keyboard shortcuts.
 - **Search earlier messages…** in the View menu, or <Kbd>Alt+R</Kbd>, finds what you sent in any chat of the project and puts it into the message box without sending it. The server saves up to 300 messages per project for this, and they can contain secrets. Set **Saved messages** to **Off** in the settings to stop that and remove them.
 - <Kbd>@</Kbd> completes the files of the chat's directory.

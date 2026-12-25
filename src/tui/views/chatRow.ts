@@ -46,6 +46,8 @@ export class ChatRow implements Component {
 
   /** The user opened or closed this row; it wins over the display mode. */
   private choice: boolean | undefined;
+  /** The search found its text in here, so the row is open while it lasts. */
+  private found = false;
   /** Where a click copies, by drawn line. */
   private copies: readonly CopyTarget[] = [];
   private readonly theme: Theme;
@@ -91,6 +93,7 @@ export class ChatRow implements Component {
 
   /** Details of a tool or thought; the modes mean what they mean in the web app. */
   private get open(): boolean {
+    if (this.found) return true;
     if (this.choice !== undefined) return this.choice;
     const mode = this.mode();
     if (mode !== "auto") return mode === "show";
@@ -115,8 +118,17 @@ export class ChatRow implements Component {
     }
     if (y !== 1 || this.hidden || !this.opens()) return undefined;
     this.choice = !this.open;
+    this.found = false;
     this.width = -1;
     return { handled: true };
+  }
+
+  /** Does the search text stand in this row? `false` folds it again, `"keep"` leaves it open. */
+  setFound(found: boolean | "keep"): void {
+    if (!this.opens() || (found === true) === this.found) return;
+    if (found === "keep") this.choice = true;
+    this.found = found === true;
+    this.width = -1;
   }
 
   update(item: TimelineItem): void {

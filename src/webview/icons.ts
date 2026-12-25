@@ -48,6 +48,7 @@ export const ICON_NAMES = [
   "star",
   "ellipsis",
   "panel-left",
+  "panel-right",
   "trash-2",
   "move",
   "wrench",
@@ -232,6 +233,10 @@ export const ICON_SHAPES: Record<IconName, readonly IconShape[]> = {
   "panel-left": [
     ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
     ["path", { d: "M9 3v18" }],
+  ],
+  "panel-right": [
+    ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+    ["path", { d: "M15 3v18" }],
   ],
   "trash-2": [
     ["path", { d: "M10 11v6" }],

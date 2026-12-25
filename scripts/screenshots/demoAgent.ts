@@ -76,6 +76,7 @@ const execUpdate = () => ({
   status: 'failed',
   content: [{ type: 'content', content: { type: 'text', text: '41 passing, 1 failing: retries > caps delay at 30s' } }],
 });
+const usageUpdate = () => ({ sessionUpdate: 'usage_update', used: 48_200, size: 200_000, cost: { amount: 0.42, currency: 'USD' } });
 
 const HISTORY_SESSIONS = [
   { sessionId: 'demo-history-1', title: 'Harden the retry loop in the http client', updatedAt: '2026-12-01T11:40:00.000Z' },
@@ -91,6 +92,7 @@ async function replayHistory(sessionId: string): Promise<void> {
   await update(readUpdate());
   await update(editUpdate());
   await update(execUpdate());
+  await update(usageUpdate());
   await update({ sessionUpdate: 'agent_message_chunk', messageId: 'history-answer', content: { type: 'text', text: ANSWER } });
 }
 
@@ -214,6 +216,7 @@ const app = agent({ name: 'demo' })
       await update(readUpdate());
       await update(editUpdate());
       await update(execUpdate());
+      await update(usageUpdate());
       await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ANSWER } });
       return { stopReason: 'end_turn' };
     }
@@ -229,6 +232,7 @@ const app = agent({ name: 'demo' })
     await update(planUpdate(['completed', 'completed', 'in_progress', 'pending']));
     await pause(PACE * 0.5);
     await update(execUpdate());
+    await update(usageUpdate());
     await pause(PACE);
     await sendText(ANSWER);
     return { stopReason: 'end_turn' };

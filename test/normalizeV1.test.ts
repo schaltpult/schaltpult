@@ -200,9 +200,8 @@ describe("normalizeV1Update", () => {
     }
   });
 
-  it("session_rewound becomes a rewind to its cursor; one without an id is dropped", () => {
-    assert.deepEqual(normalize({ sessionUpdate: "session_rewound", cursorId: "c1" }), [{ kind: "rewound", cursorId: "c1" }]);
-    assert.deepEqual(normalize({ sessionUpdate: "session_rewound" }), []);
+  it("token_usage is dropped", () => {
+    assert.deepEqual(normalize({ sessionUpdate: "token_usage", usage: { totalTokens: 3 } }), []);
   });
 
   it("cursor_update becomes a cursor with the raw update; one without an id is dropped", () => {

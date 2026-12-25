@@ -19,6 +19,10 @@ const share = (usage: UsageView | null): number | undefined => {
   return window === null || window.size <= 0 ? undefined : window.used / window.size;
 };
 
+export function contextIsFull(usage: UsageView | null): boolean {
+  return (share(usage) ?? 0) >= NOTICE_AT;
+}
+
 export function compactCommand(commands: readonly SlashCommandLite[] | null): string | undefined {
   return ["compact", "compress"].find(name => commands?.some(command => command.name === name));
 }

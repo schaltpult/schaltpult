@@ -43,12 +43,9 @@ export function cursorUpdateOf(update: unknown): Record<string, unknown> | undef
   return isPlainObject(update) && update.sessionUpdate === "cursor_update" ? update : undefined;
 }
 
-/** The cursor a `session_rewound` names, from a v1 wire frame or a normalized v2 update. */
+/** The cursor a normalized `session_rewound` names; v1 has no rewind. */
 export function rewoundCursorOf(update: unknown): string | undefined {
-  if (isNormalizedUpdate(update)) return update.kind === "rewound" ? update.cursorId : undefined;
-  return isPlainObject(update) && update.sessionUpdate === "session_rewound" && typeof update.cursorId === "string"
-    ? update.cursorId
-    : undefined;
+  return isNormalizedUpdate(update) && update.kind === "rewound" ? update.cursorId : undefined;
 }
 
 function parseAnchor(raw: Record<string, unknown>): CursorAnchor | undefined {

@@ -3,7 +3,7 @@
 
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { isLivePhase } from "../client/chatModel.js";
-import { buildOptionsPanel, findCategoryOption } from "../presentation/sessionOptions.js";
+import { buildOptionsPanel, findCategoryOption, takesFavorites } from "../presentation/sessionOptions.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { missingAttachmentsText, parseWhen, scheduledText, SEND_LATER_COPY } from "../presentation/sendLater.js";
 import type { QueuedPromptView } from "../wire/protocol.js";
@@ -35,9 +35,14 @@ import type { Setting } from "./views/settingsLine.js";
 import type { Theme } from "./theme.js";
 import type { ViewSettings } from "./viewSettings.js";
 import { chatMarkdown, hasMessages, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
+import { FIND_COPY } from "../presentation/findInChat.js";
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
-import type { PromptModel, PromptRow } from "./views/promptPanel.js";
+import { THEMES, type ThemeId } from "../presentation/themes.js";
+import { createQuestions, words } from "./questions.js";
+import type { PromptModel } from "./views/promptPanel.js";
+
+export const THEME_REFUSED = "This terminal did not change its background, so its own colours stay.";
 
 /** A question in a window of its own, built again on every draw. */
 export type Dialog = () => PromptModel;
@@ -57,10 +62,14 @@ export type MenuEntry = {
   readonly stays?: boolean;
   /** The mark is a switch of its own. */
   toggle?(): void;
+  /** What a right click on the entry offers. */
+  menu?(): MenuPage;
   /** For the filter of the Agents pane; see `ListRow`. */
   readonly level?: number;
   readonly unlisted?: boolean;
 };
+
+export type ScreenPlace = { readonly x: number; readonly y: number };
 
 export type MenuPage = {
   readonly title: string;
@@ -71,6 +80,8 @@ export type MenuPage = {
   note?(): string;
   /** Below the first line, where the project is named. */
   readonly dropDown?: boolean;
+  /** Beside the pointer, for a context menu. */
+  readonly at?: ScreenPlace;
   /** Read on every change, so an open page never offers what is gone. */
   entries(): readonly MenuEntry[];
   /** With the entries that are folded away, which the filter finds, too. */
@@ -115,6 +126,10 @@ export type MenuHost = {
   /** Change a text in the user's editor; absent like the one above. */
   editText?(text: string, done: (text: string) => void): void;
   jump(step: 1 | -1): void;
+  /** Open the search box over the transcript. */
+  findInChat(): void;
+  /** Show or hide the context use, plan and running work. */
+  sidebar(): void;
   /** The list of the user's own messages in this chat. */
   ownMessages(): void;
   /** Write a new file of this computer; the reason when that is not possible. */
@@ -125,6 +140,8 @@ export type MenuHost = {
   view(): ViewSettings;
   /** Chats and subagents that wait, in all projects. */
   waiting(): number;
+  /** A new chat with this agent, in the open project or in another. */
+  startChat(agentKey: string, projectId?: string): void;
   nextInput(): void;
   browserLink(): BrowserLink;
   /** Quit without stopping the server this client started. */
@@ -132,6 +149,8 @@ export type MenuHost = {
   /** Stop a server of this computer that others may use too, and quit. */
   stopServer?(): void;
   setView(change: Partial<ViewSettings>): void;
+  /** The terminal kept its own background, so the chosen theme is not used. */
+  themeRefused(): boolean;
   /** Open the file with the user's keys and colours; absent without one. */
   editSettings?(): void;
 };
@@ -147,7 +166,7 @@ function optionPage(client: TuiClient, theme: Theme, id: string, title: string):
   const block = () => buildOptionsPanel(feed.model.session.sessionOptions).blocks.find(entry => entry.pickers.some(picker => picker.id === id));
   const picker = () => block()?.pickers.find(entry => entry.id === id);
   /** As in the web app, only models can be favourites; they come first. */
-  const starred = block()?.category === "Model";
+  const starred = takesFavorites(block()?.category, picker() ?? {});
   const favorites = (): readonly string[] => starred ? getOwnValue(feed.favorites(), id) ?? [] : [];
   const favoritesFirst = <T extends { value: string }>(values: readonly T[]): T[] => {
     const chosen = new Set(favorites());
@@ -166,30 +185,33 @@ function optionPage(client: TuiClient, theme: Theme, id: string, title: string):
       } : {}),
       label: `${value.group === undefined ? "" : `${cleanLine(value.group)}: `}${cleanLine(value.label)}`,
       ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
-      run: () => {
-        if (value.value === picker()?.currentValue) return;
-        if (!client.command("chat/option-select", { configId: id, value: value.value })) return;
-        feed.model.session.pendingPicks[id] = value.value;
-      },
+      run: () => { if (value.value !== picker()?.currentValue) pickOption(client, id, value.value); },
     })),
   };
 }
 
+function pickOption(client: TuiClient, id: string, value: string): void {
+  if (client.command("chat/option-select", { configId: id, value })) client.feed.model.session.pendingPicks[id] = value;
+}
+
 /** The options of the displayed chat with the value in effect or on its way. */
-export function sessionSettings(client: TuiClient): readonly Setting[] {
+export function sessionSettings(client: TuiClient): readonly (Setting & { flip?(): void })[] {
   const { session } = client.feed.model;
   return buildOptionsPanel(session.sessionOptions).blocks.flatMap(block => block.pickers).map(picker => {
     const pending = session.pendingPicks[picker.id];
     const shown = pending === undefined ? picker.currentLabel : picker.values.find(value => value.value === pending)?.label ?? pending;
-    return { id: picker.id, name: cleanLine(picker.name), value: cleanLine(shown), changing: pending !== undefined };
+    return { id: picker.id, name: cleanLine(picker.name), value: cleanLine(shown), changing: pending !== undefined,
+      // An on/off option needs no list of values.
+      ...(picker.toggle === true ? { flip: () => pickOption(client, picker.id, String((pending ?? picker.currentValue) !== "true")) } : {}),
+    };
   });
 }
 
-const optionEntries = (client: TuiClient, theme: Theme): MenuEntry[] => sessionSettings(client).map(({ id, name, value, changing }) => ({
+const optionEntries = (client: TuiClient, theme: Theme): MenuEntry[] => sessionSettings(client).map(({ id, name, value, changing, flip }) => ({
   id: `option:${id}`,
-  label: `${name}…`,
+  label: flip === undefined ? `${name}…` : name,
   mark: `${value}${changing ? theme.dim(" (changing)") : ""}`,
-  open: () => optionPage(client, theme, id, name),
+  ...(flip === undefined ? { open: () => optionPage(client, theme, id, name) } : { stays: true, run: flip }),
 }));
 
 /** All options on one page. The values of an option unfold below it, one option
@@ -199,13 +221,16 @@ export function settingsPage(client: TuiClient, theme: Theme): MenuPage {
   const rows = (shows: (id: string) => boolean): MenuEntry[] => {
     const settings = sessionSettings(client);
     const nameWidth = Math.max(0, ...settings.map(({ name }) => visibleWidth(name)));
-    return settings.flatMap(({ id, name, value, changing }): MenuEntry[] => {
+    return settings.flatMap(({ id, name, value, changing, flip }): MenuEntry[] => {
       const self = `option:${id}`;
+      const label = `${name}${" ".repeat(nameWidth - visibleWidth(name) + 3)}${value}`;
+      const mark = changing ? theme.dim(" (changing)") : "";
+      if (flip !== undefined) return [{ id: self, level: 0, stays: true, thenSelect: self, label: `${label}${mark}`, run: flip }];
       const page = optionPage(client, theme, id, name);
       const current = client.feed.model.session.pendingPicks[id] ?? page.current?.();
       return [{
         id: self, level: 0, stays: true, thenSelect: self,
-        label: `${name}${" ".repeat(nameWidth - visibleWidth(name) + 3)}${value} ${unfolded === id ? "▴" : "▾"}${changing ? theme.dim(" (changing)") : ""}`,
+        label: `${label} ${unfolded === id ? "▴" : "▾"}${mark}`,
         run: () => { unfolded = unfolded === id ? undefined : id; },
       }, ...(shows(id) ? page.entries().map(({ detail, run, ...entry }): MenuEntry => ({
         ...entry, id: `${self}:${entry.id}`, level: 1, stays: true, thenSelect: self,
@@ -316,21 +341,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   // --- Questions -------------------------------------------------------------
 
-  const words = (value: string): PromptRow => ({ kind: "text", text: value });
-  /** An answer that closes the question. */
-  const answer = (label: string, run: () => void = () => {}): PromptRow => ({ kind: "choice", label, run: () => { host.close(); run(); } });
-
-  function askFor(key: string, title: string, label: string, value: string, action: string, submit: (value: string) => void, intro: readonly string[] = []): Dialog {
-    let typed = value;
-    return () => ({
-      key, title,
-      rows: [
-        ...intro.map(words), words(theme.bold(label)),
-        { kind: "input", id: "value", value: cleanLine(value), set: next => { typed = next; } },
-        answer(action, () => submit(typed)), answer("Cancel"),
-      ],
-    });
-  }
+  const { answer, askFor, askTitle } = createQuestions(theme, host.close);
 
   function reset(): Dialog {
     const paragraphs = WEB_RESET_COPY.body.split("\n").filter(line => line !== "");
@@ -527,6 +538,22 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     });
   }
 
+  function themePage(): MenuPage {
+    const row = (id: ThemeId | undefined, label: string, detail: string): MenuEntry => ({
+      id: id ?? "terminal", label, detail, stays: true, ...(host.view().theme === id ? { mark: "chosen" } : {}), run: () => host.setView({ theme: id }),
+    });
+    return {
+      title: "Theme",
+      note: () => !theme.colored ? "NO_COLOR is set for this client, so a theme has no effect."
+        : host.themeRefused() ? THEME_REFUSED : "Your own colours in tui-settings.json count before a theme's.",
+      current: () => host.view().theme ?? "terminal",
+      entries: () => [
+        row(undefined, "The terminal's own colours", "They follow your terminal's profile"),
+        ...THEMES.map(({ id, label, scheme }) => row(id, label, scheme === "dark" ? "Dark" : "Light")),
+      ],
+    };
+  }
+
   function clientPage(): MenuPage {
     const toggle = (id: string, label: string, on: boolean, change: Partial<ViewSettings>): MenuEntry =>
       ({ id, label, mark: on ? "on" : "off", stays: true, run: () => host.setView(change) });
@@ -535,6 +562,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       entries: () => {
         const { quiet = false, askProject = false, otherSubagents, scrollbars = true } = host.view();
         return [
+          { id: "theme", label: "Theme…", mark: THEMES.find(entry => entry.id === host.view().theme)?.label ?? "terminal", open: themePage },
           toggle("notify", "Bell and notification when an agent finishes or needs you, while this terminal is in the background", !quiet, { quiet: !quiet }),
           toggle("reopen", "Start with the project and chat of the last time", !askProject, { askProject: !askProject }),
           toggle("other-subagents", "List all active subagents of other projects, not only those that wait for you", otherSubagents === "all", { otherSubagents: otherSubagents === "all" ? "waiting" : "all" }),
@@ -658,9 +686,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       ...(markable ? [{ id: "mark-unread", label: "Mark this chat as unread", run: () => client.projectCommand("overview/mark-unread", { chatId }) }] : []),
       {
         id: "rename", label: "Rename this chat…",
-        ask: () => askFor("rename", "Rename this chat", "Title", header?.title ?? "", "Rename", title => {
-          if (title.trim() !== "") client.projectCommand("overview/rename", { chatId, title: title.trim().slice(0, 1000) });
-        }),
+        ask: () => askTitle(header?.title ?? "", title => { client.projectCommand("overview/rename", { chatId, title }); }),
       },
       { id: "close", label: "Stop and close this chat…", run: command("chat/stop") },
     ];
@@ -673,10 +699,12 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       return [
       ...childEntries(),
       ...chatEntries(),
+      ...(feed.surface() !== "chat" && feed.surface() !== "child" ? [] : [{ id: "sidebar", label: "Sidebar: context, plan and running work", mark: host.keys.name("sidebar"), run: host.sidebar }]),
       ...(review === undefined || review.files.length === 0 ? [] : [{ id: "review", label: `${REVIEW_COPY.action}…`, mark: reviewSummary(review), open: () => chatChanges(client, theme, host) }]),
       ...(feed.transcript.items().length === 0 ? [] : [{ id: "copy", label: "Copy from this chat…", open: () => copyPage(feed.transcript.items, host.copy) }]),
       ...(!hasMessages(feed.transcript.items()) ? [] : [
         { id: "save-markdown", label: SAVE_MARKDOWN_COPY.action, ask: saveMarkdown },
+        { id: "find", label: FIND_COPY.action, mark: host.keys.name("findInChat"), run: host.findInChat },
         { id: "previous", label: "Go to your message before", mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
         { id: "next", label: "Go to your next message", mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
         { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },

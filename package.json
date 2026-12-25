@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "publisher": "schaltpult-dev",
   "icon": "media/marketplace-icon.png",
   "license": "AGPL-3.0-or-later",
@@ -76,9 +76,9 @@
     "test:manifest:check": "node scripts/tsc-test.mjs && node scripts/test-tiers.mjs manifest --check --no-build"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "2.15.0",
+    "@agentclientprotocol/sdk": "2.16.1",
     "@earendil-works/pi-tui": "1.11.0",
-    "marked": "^18.1.1",
+    "marked": "^18.4.4",
     "ws": "8.23.4",
     "zod": "^4.6.7"
   },

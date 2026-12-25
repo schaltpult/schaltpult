@@ -65,9 +65,9 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   private newEditor(): Editor {
     const { theme, tui, listFiles } = this.options;
     const editor = new Editor(tui, {
-      borderColor: theme.dim,
+      borderColor: theme.border,
       selectList: {
-        selectedPrefix: theme.accent, selectedText: theme.reverse,
+        selectedPrefix: theme.accent, selectedText: theme.selected,
         description: theme.dim, scrollInfo: theme.dim, noMatch: theme.dim,
       },
     }, { autocompleteMaxVisible: 7 });
@@ -366,7 +366,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   }
 
   render(width: number): string[] {
-    this.editor.borderColor = this.isFocused ? this.options.theme.accent : this.options.theme.dim;
+    this.editor.borderColor = this.isFocused ? this.options.theme.accent : this.options.theme.border;
     return [...this.above().map(line => truncateToWidth(line, width)), ...this.editor.render(width)];
   }
 }
