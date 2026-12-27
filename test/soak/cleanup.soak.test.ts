@@ -287,7 +287,7 @@ describe("cleanup soak (exact-set restoration loops)", function () {
       const baseline = baselineSnapshot(s, c);
       await startChat(s.harness);
       await waitFor(() => s.harness.log.some((line) =>
-        line.includes("chatService: chat start failed: Error: cleanup-soak: mid-setup boom at chatIndex 2"),
+        line.includes("chatService: chat start failed: cleanup-soak: mid-setup boom at chatIndex 2"),
       ) ? true : undefined, 10_000);
       assert.equal(c.spawns, 3, "failed iteration spawned a child");
       // Disposer discipline: retire every chat the failed iteration created.

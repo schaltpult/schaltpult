@@ -14,6 +14,13 @@ import { readForAttachment } from "../src/tui/attachmentFile.js";
 const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
+async function until(right: () => boolean): Promise<void> {
+  for (let tries = 0; !right(); tries++) {
+    assert.ok(tries < 200, "it did not happen in time");
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
 describe("terminal client: menu and mouse", function () {
   this.timeout(40_000);
   let server: TuiServer;
@@ -71,7 +78,7 @@ describe("terminal client: menu and mouse", function () {
   it("continues in the browser: the link names the chat and signs one browser in", async () => {
     const terminal = await open();
     await start(terminal);
-    await menu(terminal, "Continue in the browser");
+    await menu(terminal, "Server & agent setup", "Continue in the browser");
     const page = await terminal.waitForText("Copy the link");
     assert.match(page, /works only on the computer/);
     const shown = /\x1b\]8;[^;]*;(http[^\x07\x1b]+)/.exec(terminal.written())![1]!;
@@ -101,12 +108,14 @@ describe("terminal client: menu and mouse", function () {
     const child = await terminal.waitForText("child working");
     assert.match(child, /Subagent · Researcher/);
     assert.doesNotMatch(child, /Enter: queue/, "a subagent has no message box");
-    await menu(terminal, "Stop this subagent");
+    await menu(terminal, "This chat", "Stop this subagent");
     await terminal.waitForText("Stop this subagent?");
     terminal.press(KEYS.escape);
     await terminal.waitForText("Go to: Conversation 1");
     terminal.press(KEYS.escape);
-    await terminal.waitForNoText("Go to: Conversation 1");
+    await terminal.waitForText("This chat");
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("This chat");
     terminal.press(KEYS.escape);
     await terminal.waitForText("Enter: queue");
   });
@@ -147,10 +156,10 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
-    await menu(terminal, "Saved sessions", "+ Scripted", "V2 Earlier", "Open this session");
+    await menu(terminal, "Project", "Saved sessions", "+ Scripted", "V2 Earlier", "Open this session");
     await terminal.waitForText("Replayed answer");
     await terminal.waitForText(/Ready \|/);
-    await menu(terminal, "Fork or go back at a message");
+    await menu(terminal, "This chat", "Fork or go back at a message");
     const page = await terminal.waitForText("Agent: Replayed answer");
     assert.match(page, /You: Earlier question/);
     await terminal.click("Edit here (rewind)");
@@ -173,11 +182,19 @@ describe("terminal client: menu and mouse", function () {
     await terminal.waitForText("Needs input |");
     assert.match(states(), /^idle (working )?blocked$/);
     assert.equal(terminal.statuses().at(-1)?.message, "1 chat needs your answer");
+    // It is on the screen: only a terminal that reports its focus can tell.
+    terminal.press("\x1b[I");
+    await until(() => terminal.statuses().at(-1)?.state === "idle");
+    terminal.press("\x1b[O");
+    await until(() => terminal.statuses().at(-1)?.state === "blocked");
     terminal.press(KEYS.tab);
     await pastGuard();
     terminal.press(KEYS.enter);
     await terminal.waitForText(/Ready \|/);
-    assert.match(states(), /blocked (working )?idle$/);
+    await until(() => terminal.statuses().at(-1)?.state === "done");
+    assert.match(states(), /blocked (working )?done$/);
+    terminal.type("x");
+    await until(() => terminal.statuses().at(-1)?.state === "idle");
   });
 
   it("forks a whole chat", async () => {
@@ -185,8 +202,8 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
-    await menu(terminal, "Fork this chat");
-    await terminal.waitForText(/Conversation 1[\s\S]*Scripted[\s\S]*(Conversation 1|Conversation 2|Fork)[\s\S]*Scripted, /);
+    await menu(terminal, "This chat", "Fork this chat");
+    await terminal.waitForText(/\n[> *]+Conversation 1[^\n]*\n +Scripted[\s\S]*\n[> *]+(Conversation 1|Conversation 2|Fork)[^\n]*\n +Scripted/);
   });
 
   it("shows a project file, scrolls it and hands it to the editor", async () => {
@@ -195,7 +212,7 @@ describe("terminal client: menu and mouse", function () {
     await mkdir(join(server.projectDir, "docs"));
     const file = join(server.projectDir, "docs", "notes.md");
     await writeFile(file, Array.from({ length: 80 }, (_, line) => `line ${line + 1}\x1b]0;evil\x07`).join("\n"));
-    await menu(terminal, "Project files", "docs/", "notes.md");
+    await menu(terminal, "Project", "Project files", "docs/", "notes.md");
     await terminal.waitForText(/1 line 1/);
     terminal.press(KEYS.end);
     await terminal.waitForText("80 line 80");
@@ -212,7 +229,7 @@ describe("terminal client: menu and mouse", function () {
     const terminal = await open({ readClipboardImage: async () => PNG });
     await writeFile(join(server.projectDir, "facts.txt"), "some facts");
     await start(terminal);
-    await menu(terminal, "Attach files…", "Attach a file by its path");
+    await menu(terminal, "Write & read", "Attach files…", "Attach a file by its path");
     await terminal.waitForText("Path (relative");
     terminal.type("facts.txt");
     await pastGuard();
@@ -220,8 +237,9 @@ describe("terminal client: menu and mouse", function () {
     await terminal.waitForText("Files: facts.txt");
     terminal.press("\x16");
     await terminal.waitForText(/Files: facts\.txt, clipboard\.png/);
-    await menu(terminal, "Attach files…", "Remove: clipboard.png");
+    await menu(terminal, "Write & read", "Attach files…", "Remove: clipboard.png");
     await terminal.waitForNoText("Remove: clipboard.png");
+    terminal.press(KEYS.escape);
     terminal.press(KEYS.escape);
     terminal.press(KEYS.escape);
     await terminal.waitForNoText("Menu ");
@@ -395,9 +413,9 @@ describe("terminal client: menu and mouse", function () {
     terminal.press(KEYS.escape);
     await terminal.waitForNoText("Find a chat");
     terminal.press(KEYS.f5);
-    await terminal.waitForText("Reset settings and state");
+    await terminal.waitForText("Server & agent setup");
     terminal.type("tool dis");
-    await terminal.waitForNoText("Reset settings and state");
+    await terminal.waitForNoText("Server & agent setup");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Tool calls in every chat");
   });
@@ -414,7 +432,7 @@ describe("terminal client: menu and mouse", function () {
     await terminal.click("copy");
     await terminal.waitForText("Copied, if your terminal allows it.");
     assert.ok(copied(message));
-    await menu(terminal, "Copy from this chat", "Code (ts): const a = 1;");
+    await menu(terminal, "Write & read", "Copy from this chat", "Code (ts): const a = 1;");
     await terminal.waitForNoText("Copy from this chat");
     assert.ok(copied("const a = 1;"));
   });
@@ -430,8 +448,11 @@ describe("terminal client: menu and mouse", function () {
     await terminal.waitForText(/Ready \|/);
     say(terminal, "hello");
     await terminal.waitForText("Smoke stream 2.");
-    await menu(terminal, "Model…");
+    await menu(terminal, "This chat", "Session options…");
+    await terminal.waitForText("Model");
+    await terminal.click("Model One ▾");
     await terminal.waitForText(/Model One[\s\S]*Model Two/);
+    terminal.press(KEYS.down);
     terminal.press(KEYS.down);
     terminal.press(KEYS.ctrlF);
     await terminal.waitForText(/Model Two.*★[\s\S]*Model One.*☆/);
@@ -445,9 +466,9 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "diffs");
     await terminal.waitForText("3 changed files");
-    await menu(terminal, "Display of tool calls", "Hide");
+    await menu(terminal, "Display", "Display of tool calls", "Hide");
     await terminal.waitForNoText("3 changed files");
-    await menu(terminal, "Display of tool calls", "Show");
+    await menu(terminal, "Display", "Display of tool calls", "Show");
     await terminal.waitForText('"debug": true');
     await tui!.quit();
     assert.equal((JSON.parse(await readFile(viewSettingsPath, "utf8")) as { toolMode?: string }).toolMode, "show");
@@ -481,7 +502,7 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "diffs");
     await terminal.waitForText("3 changed files");
-    await menu(terminal, "Review changes");
+    await menu(terminal, "Project", "Review changes");
     assert.match(await terminal.waitForText("Changes in this chat"), /3 files \+1 -1/);
     terminal.press(KEYS.enter);
     await terminal.waitForText("1/3 ");
@@ -497,7 +518,7 @@ describe("terminal client: menu and mouse", function () {
   it("names what cannot be attached", async () => {
     const terminal = await open();
     await start(terminal);
-    await menu(terminal, "Attach files…", "Attach a file by its path");
+    await menu(terminal, "Write & read", "Attach files…", "Attach a file by its path");
     await terminal.waitForText("Path (relative");
     terminal.type("missing.txt");
     await pastGuard();
@@ -511,7 +532,7 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
-    await menu(terminal, "Rename this chat");
+    await menu(terminal, "This chat", "Rename this chat");
     await terminal.waitForText("Title");
     terminal.type(" renamed");
     await pastGuard();
@@ -529,7 +550,7 @@ describe("terminal client: menu and mouse", function () {
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
     terminal.type("written before the stop");
-    await menu(terminal, "Stop and close this chat");
+    await menu(terminal, "This chat", "Stop and close this chat");
     await terminal.waitForText("Stop this conversation?");
     terminal.press(KEYS.tab);
     await pastGuard();
@@ -547,7 +568,7 @@ describe("terminal client: menu and mouse", function () {
     terminal = join1();
     await terminal.waitForText("2 unsent texts");
     await start(terminal, true);
-    await menu(terminal, "Unsent texts…", "written before the stop");
+    await menu(terminal, "Write & read", "Unsent texts…", "written before the stop");
     await terminal.waitForText("Put it into the message box");
     await pastGuard();
     await terminal.click("Put it into the message box");
@@ -558,7 +579,7 @@ describe("terminal client: menu and mouse", function () {
 
   it("does not reset without the exact phrase", async () => {
     const terminal = await open();
-    await menu(terminal, "Reset settings and state");
+    await menu(terminal, "Server & agent setup", "Reset settings and state");
     await terminal.waitForText("To confirm, type");
     terminal.type("yes");
     await pastGuard();

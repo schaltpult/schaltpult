@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { renderMarkdown } from "../src/timeline/markdown";
 
 const agentHtml = (text: string, messageId = "m1"): string => {
-  const reducer = createTimelineReducer("c");
+  const reducer = createV1TimelineReducer("c");
   reducer.apply({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
   const item = reducer.snapshot().find((i) => i.type === "agent");
   assert.ok(item && item.type === "agent", "agent row missing");
@@ -30,7 +30,7 @@ describe("reducer markdown fences follow CommonMark without a fence helper", () 
   });
 
   it("renders an unfinished streaming fence as an open (closed-in-output) code block", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const first = r.apply({ sessionUpdate: "agent_message_chunk", messageId: "m", content: { type: "text", text: "```js\nfoo" } });
     const item = first?.op.kind === "append" ? (first.op.item as { html: string }) : undefined;
     assert.ok(item, "append op");

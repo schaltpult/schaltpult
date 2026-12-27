@@ -29,6 +29,7 @@ import { randomBytes } from "node:crypto";
 import { createAgentsSession, type AgentsSession } from "./agentsSession.js";
 import { createConnectionState, type OpDelivery } from "./connectionState.js";
 import type { ChatApplication } from "../application/chatApplication.js";
+import { createPresentationStart } from "./presentationStart.js";
 import { createChildPresentation, createChildPresentationState, formKeyOf } from "./childPresentation.js";
 import { createChatSurfacePresentation } from "./chatSurfacePresentation.js";
 import { createConfigurationBroadcast } from "./configurationBroadcast.js";
@@ -45,7 +46,7 @@ import { createCloneTickets, type CloneTickets } from "./cloneTickets.js";
 import type { TabContext, TabOwner } from "./tabContext.js";
 import { isStopIdle } from "./stopFlowState.js";
 import { createCoalescedPublisher } from "./coalescedPublisher.js";
-import type { AgentRemovalPlan } from "./confirmationState.js";
+import type { AgentRemovalPlan, ServerFrame, SessionStatusMessage } from "../wire/standaloneFrames.js";
 import { createConversationRecovery, observeRecoverableChat } from "../host/conversationRecovery.js";
 import { recoveryKindOf } from "../host/recoveryProjection.js";
 import { ReconnectRefusedError } from "../application/chatService.js";
@@ -92,7 +93,6 @@ import { isPlainObject } from "../util/guards.js";
  * a portable `path.relative`. Zero filesystem calls — the ordinary `files/read`
  * the client issues next performs the descriptor-verified read. */
 // The cancel-activation mapping moved to the host-neutral chat command layer (both hosts use it).
-
 
 // The plan type stays exported from this module for callers.
 
@@ -172,25 +172,21 @@ function attachView(
   const log = deps.log;
   /** The facts this connection shares with its handler modules (N-2). */
   const conn = createConnectionState();
-  const transmit = (message: unknown): void => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message)); };
+  const transmit = (message: ServerFrame | SessionStatusMessage): void => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(message)); };
   /** The lease gates every frame — except the one superseded
    * frame, which is transmitted directly. A displaced closure therefore emits
    * nothing, including the raw paths that skip `post()`. */
-  const send = (message: unknown): void => { if (speaks(message)) transmit(message); };
+  const send = (message: ServerFrame): void => { if (speaks(message)) transmit(message); };
   /** A connection that browses agents hears of nothing else. */
-  const speaks = (message: unknown): boolean => conn.lease === "active"
-    && (!conn.browsing || String((message as { t?: unknown }).t).startsWith("agents"));
+  const speaks = (message: ServerFrame): boolean => conn.lease === "active"
+    && (!conn.browsing || message.t.startsWith("agents"));
   /** This connection's tab identity. Minted before the first frame so
    * every advertised fact can name it; never a credential. */
   const tabId = randomBytes(8).toString("hex");
   transmit({ type: "session/status", status: "authorized", runtimeId: deps.runtimeId, tabId, features: [PROJECT_FEED_FEATURE, AGENTS_BROWSE_FEATURE] });
 
   const connectionAccess = createConnectionAccess({ conn, deps, tabId, log });
-  const {
-    authorizedRuntime, displayedChildIdFor, messageSinkOf, viewportExtras, setSurface, runSafely,
-    statusSinkFor, actingSinkFor, clearDeliveryStatus, clearPresentedFieldFailures, pendingRuntime, entryOf,
-    centerOf,
-  } = connectionAccess;
+  const { runSafely, statusSinkFor, actingSinkFor, pendingRuntime, entryOf } = connectionAccess;
 
   const presenter = createChatViewPresenter();
   const recoveryCtl = createConversationRecovery({
@@ -233,19 +229,7 @@ function attachView(
       if (sink !== undefined) raiseTabStatus(sink, tabStatusKey(tabId), "tab.superseded", tabId);
       transmit({ t: "tab/superseded" });
       conn.lease = "superseded";
-      // A queued coalesced publish must die with the displaced closure.
-      rootsPublisher.dispose();
-      agentsPublisher.dispose();
-      projectFeedHandlers.dispose();
-      recoveryCtl.dispose();
-      // Release every seam that could still publish or mutate this closure's
-      // facts; the shared tab context and its chats stay untouched.
-      for (const delivery of deliveries.values()) delivery.cancel();
-      deliveries.clear();
-      disposeChildDelivery();
-      disposeChildState();
-      runSafely("agents dispose", releaseConnectionState({ agentsSession, loadOverlays, seenOpenInFlight }));
-      teardownFactsSubscriptions(factsState, authSubscriptions, releaseBytesSubscription);
+      releaseConnection();
     },
   };
   /** 47: this connection's in-flight launch. A registration it caused
@@ -294,18 +278,12 @@ function attachView(
     },
     hasChat: chatId => entryOf(chatId) !== undefined,
     capabilities: chatId => entryOf(chatId)?.chat.promptCapabilities() ?? null,
-    post: message => post(message as HostMessage),
+    post,
     log,
     refusals: () => actingSinkFor(pendingRuntime()?.projectId),
     tabId,
     ...(deps.uploadYield !== undefined ? { uploadYield: deps.uploadYield } : {}),
   });
-
-
-
-
-
-
 
   /** Drop this connection's child-expansion records with the closure —
    * they are per-connection state and own nothing outside it. */
@@ -315,11 +293,8 @@ function attachView(
       childExpansion.retire(entry.chatId);
       idleGroupExpansion.retire(entry.chatId);
     }
-    conn.displayedChild = undefined;
+    if (conn.shown.kind === "child") conn.shown = { kind: "chat", chatId: conn.shown.chatId };
   }
-
-
-
 
   /** Re-install a fresh snapshot base for the presented chat after a
    * reconnect/restart settles (the shipped silent-resync primitive). */
@@ -331,8 +306,6 @@ function attachView(
       presentResumedChat(runtime, application, chatId);
     }
   }
-
-
 
   /** Present the next/previous root after a removal, or
    * report that no successor survives. Never moves when the caller already
@@ -370,9 +343,7 @@ function attachView(
     pendingRuntime, entryOf, post, send,
   });
   const {
-    favoritesFor, cachedOptionsFor, hiddenOptionsOf, cachedCommandsFor, postWelcome, childRowsOf,
-    childIdsByChatOf, postRestart, postRecovery, hostState, openInFlight, openLabelOf,
-    headerOf, postMessagesSnapshot,
+    childIdsByChatOf, hostState, openLabelOf,
   } = projections;
 
   /** One host-owned Agents session per tab — expansion, discovery
@@ -390,7 +361,6 @@ function attachView(
   });
   const authorityFacts = createAuthorityFacts({ conn, tabId, deps, recoveryCtl, agentsSession, childIdsByChatOf });
 
-
   /** This connection's load-overlay claim: the host-state map plus the frame
    * the web app renders. */
   function setLoadOverlayState(chatId: string, up: boolean, label?: string): void {
@@ -398,7 +368,6 @@ function attachView(
     else loadOverlays.delete(chatId);
     post({ t: "load/overlay", chatId, up, label: up ? loadOverlays.get(chatId) ?? null : null });
   }
-
 
   /** High-frequency aggregate seams coalesce to at
    * most one roots publish per tick. The presentation's `snapshot()` returns
@@ -417,7 +386,6 @@ function attachView(
   function publishRoots(): void {
     rootsPublisher.publish();
   }
-
 
   /** A bound connection that is not presenting still shows the shared
    * roots (the Running rail). The runtime is activated by whichever tab
@@ -448,7 +416,6 @@ function attachView(
     agentsPublisher.publish({ force });
   }
 
-
   /** Bind the connection's one project and subscribe it to that project's
    * accepted-mutation broadcasts. Another project is never subscribed. */
   function bindProject(projectId: string): { resumed: boolean } | undefined {
@@ -457,7 +424,6 @@ function attachView(
     bindProjectFacts(projectId);
     return resolution;
   }
-
 
   /** True while this connection presents nothing and holds no launch/consent. */
   function holdsNoProjectState(): boolean {
@@ -475,214 +441,66 @@ function attachView(
   // snapshot before any project is bound — the browser region renders at once.
   postAgents();
 
-
-
   const posters = createChatPosters({
     conn, deps, ingress, tabId, post, pendingRuntime, entryOf, statusSinkFor, owner,
   });
-  const {
-    postTurnHealthNow, postQueuedPrompts, postAttachments, descriptorOf, refreshAttachSupport,
-    submissionIdentity, receiptOf, refreshFailedRetry, postFailedWork, postReceipts, deliverSettledReceipt,
-  } = posters;
+
+  /** The facts subscription is built last; what is built before it calls it through here. */
+  const ensureFactsSubscribed = (runtime: ProjectRuntime, application: ChatApplication): void =>
+    factsSubscription.ensureFactsSubscribed(runtime, application);
+  /** What the parts of this connection share. Each part names what it takes from
+   * it in its own context type; `port` below adds the parts themselves. */
+  const base = {
+    ...connectionAccess, ...projections, ...posters,
+    deps, conn, state: conn, tabId, owner, log, send, post, presenter, deliveries, agentsSession, recoveryCtl,
+    loadOverlays, seenOpenInFlight, hadBackground, childExpansion, idleGroupExpansion,
+    childState, factsState, authSubscriptions,
+    publishRoots, scheduleRoots, postAgents, attachFacts, bindProject, authorityFacts, activationPorts,
+    ensureFactsSubscribed, ensureAuthSubscribed, postAuthCard, draftOfChat, postStopped, recordLaunchOutcome,
+    setLoadOverlayState, representIfPresented, presentSuccessor, stopConsequences, holdsNoProjectState,
+    projects: deps.projects,
+    projectEvents: deps.projectEvents,
+  };
+  const presentationStart = createPresentationStart(base);
+  const { disposeChildDelivery } = presentationStart;
 
   /** The displayed child's presentation (P-5). It keeps its bookkeeping in `childState`
    * and reaches the facts subscription only through the lazy `ensureFactsSubscribed`. */
-  const childPresentation = createChildPresentation({
-    conn,
-    deliveries,
-    presenter,
-    post,
-    log,
-    clearPresentedFieldFailures,
-    setSurface,
-    publishRoots,
-    ensureFactsSubscribed: (runtime, application) => factsSubscription.ensureFactsSubscribed(runtime, application),
-    ensureAuthSubscribed,
-    bindProject,
-    viewportExtras,
-    pendingRuntime,
-    send,
-    authorityFacts,
-    projects: deps.projects,
-  }, childState);
-  const {
-    presentChild, disposeChildDelivery, postInteractions, retainPartialForms, noteVanishedForms,
-    postChildStaleNotice, maybeChildTargetRefusedNotice, maybeChildAnswerStaleNotice,
-  } = childPresentation;
+  const childPresentation = createChildPresentation({ ...base, ...presentationStart }, childState);
+  const { maybeChildTargetRefusedNotice } = childPresentation;
 
-  const refusalAnswers = createRefusalAnswers({
-    conn,
-    deps,
-    tabId,
-    send,
-    post,
-    agentsSession,
-    postAgents,
-    log,
-    displayedChildIdFor,
-    messageSinkOf,
-    statusSinkFor,
-    maybeChildTargetRefusedNotice,
-    maybeChildAnswerStaleNotice,
-  });
-  const {
-    answerRefusal, capturedRefusal, capturedRetry, capturedCopyOutcome, projectPathField, refuseSend,
-  } = refusalAnswers;
+  const refusalAnswers = createRefusalAnswers({ ...base, ...childPresentation });
+  const { answerRefusal, refuseSend } = refusalAnswers;
 
   /** The chat-surface presentation (Q-10): present a live or resumed chat and the meta
    * tail. It reaches the facts subscription only through the lazy `ensureFactsSubscribed`. */
   const { presentLiveChat, presentResumedChat } = createChatSurfacePresentation({
-    conn,
-    deliveries,
-    presenter,
-    seenOpenInFlight,
-    post,
-    log,
-    clearPresentedFieldFailures,
-    bindProject,
-    postMessagesSnapshot,
-    disposeChildDelivery,
-    ensureFactsSubscribed: (runtime, application) => factsSubscription.ensureFactsSubscribed(runtime, application),
-    ensureAuthSubscribed,
-    setSurface,
-    draftOfChat,
-    viewportExtras,
-    headerOf,
-    cachedOptionsFor,
-    cachedCommandsFor,
-    hiddenOptionsOf,
-    favoritesFor,
-    openInFlight,
-    openLabelOf,
-    postInteractions,
-    postAuthCard,
-    publishRoots,
-    pendingRuntime,
-    postFailedWork,
-    postRecovery,
-    postRestart,
-    postAttachments,
-    postTurnHealthNow,
+    ...base, ...presentationStart, ...childPresentation,
   });
 
   /** The tab-context binding (Q-10): origin events, first-bind context resolution and
    * unbind. It reaches the facts subscription only through `attachFacts`. */
-  const { onTabOrigin, resolveTabContext, unbindProject, releaseBytesSubscription } = createTabBinding({
-    conn,
-    deps,
-    tabId,
-    owner,
-    factsState,
-    childState,
-    agentsSession,
-    loadOverlays,
-    seenOpenInFlight,
-    authSubscriptions,
-    post,
-    send,
-    log,
-    statusSinkFor,
-    postAttachments,
-    attachFacts,
-    publishRoots,
-    formKeyOf,
-  }, tabBindingState);
+  const { onTabOrigin, resolveTabContext, unbindProject, releaseBytesSubscription } = createTabBinding({ ...base, formKeyOf }, tabBindingState);
 
-  const consentSurface = createConsentSurface({
-    conn,
-    deps,
-    send,
-    post,
-    setSurface,
-    postWelcome,
-    presentLiveChat,
-    runSafely,
-    activationPorts,
-    ensureFactsSubscribed: (runtime, application) => factsSubscription.ensureFactsSubscribed(runtime, application),
-    ensureAuthSubscribed,
-  });
-  const { consentPending, consentMessage, sameLaunchTuple } = consentSurface;
+  const consentSurface = createConsentSurface({ ...base, presentLiveChat });
+  const { consentPending } = consentSurface;
 
   /** Stop and resume (Q-10): the stop outcome, the resumed-surface rehydration and the
    * granted launch. It reads only the shared connection facts and the callbacks below. */
   const { resumeSurface, restoreChild, startGranted: resumeStartGranted, applyStopOutcome } = createStopResume({
-    conn,
-    deps,
-    tabId,
-    send,
-    log,
-    setSurface,
-    postWelcome,
-    postStopped,
-    postFailedWork,
-    publishRoots,
-    pendingRuntime,
-    statusSinkFor,
-    actingSinkFor,
-    consentPending,
-    sameLaunchTuple,
-    consentMessage,
-    presentLiveChat,
-    presentResumedChat,
-    presentChild,
-    presentSuccessor,
-    activationPorts,
-    ensureFactsSubscribed: (runtime, application) => factsSubscription.ensureFactsSubscribed(runtime, application),
-    ensureAuthSubscribed,
-    recordLaunchOutcome,
-    stopConsequences,
+    ...base, ...consentSurface, ...childPresentation, presentLiveChat, presentResumedChat,
   });
   consentSurface.attachStartGranted(resumeStartGranted);
 
   /** The project-facts subscription (P-5): per-bind subscriptions, the fact and
    * aggregate handler maps and `ensureFactsSubscribed`. */
   const factsSubscription = createFactsSubscription({
-    conn,
-    deps,
-    tabId,
-    agentsSession,
-    recoveryCtl,
-    presenter,
-    deliveries,
-    loadOverlays,
-    seenOpenInFlight,
-    hadBackground,
-    childExpansion,
-    idleGroupExpansion,
-    childState,
-    post,
-    send,
+    ...base,
     port: {
-      scheduleRoots,
-      publishRoots,
-      postAgents,
-      statusSinkFor,
-      setSurface,
-      receiptOf,
-      postTurnHealthNow,
-      postQueuedPrompts,
-      projections,
-      postInteractions,
-      postFailedWork,
-      draftOfChat,
-      clearDeliveryStatus,
-      retainPartialForms,
-      representIfPresented,
-      refreshFailedRetry,
-      refreshAttachSupport,
-      presentSuccessor,
-      presentLiveChat,
-      postStopped,
-      onTabOrigin,
-      noteVanishedForms,
-      deliverSettledReceipt,
-      attachFacts,
-      postDisplayedChildFacts: childPresentation.postDisplayedChildFacts,
-      handleDisplayedChildBinding: childPresentation.handleDisplayedChildBinding,
-      disposeChildDelivery,
+      ...base, ...childPresentation, projections, onTabOrigin, disposeChildDelivery, presentLiveChat,
     },
   }, factsState);
-  const { bindProjectFacts, ensureFactsSubscribed } = factsSubscription;
+  const { bindProjectFacts } = factsSubscription;
 
   /**
    * One auth-flow subscription per bound project.
@@ -716,7 +534,6 @@ function attachView(
     post(buildAuthCard(chatId, description, { agentDefinition: () => entry.chat.agentDefinition(), cwd: entry.cwd }));
   }
 
-
   function activationPorts(runtime: ProjectRuntime): ActivationPorts {
     return {
       catalog: () => deps.catalogFor(runtime.projectId),
@@ -724,8 +541,6 @@ function attachView(
       log,
     };
   }
-
-
 
   /** A launch outcome is consumed once. While this
    * closure still owns the context and is active, the promise presents in
@@ -743,8 +558,6 @@ function attachView(
     launch.outcome = outcome;
     return true;
   }
-
-
 
   /** The tab's own per-chat draft for retention (contents never leave the host). */
   function draftOfChat(chatId: string): { kind: "absent"; revision: number } | { kind: "present"; text: string; revision: number } {
@@ -786,7 +599,6 @@ function attachView(
         chatId,
         recordId: null,
         draft: { kind: "absent" },
-        transcriptItems: 0,
         clearedQueued: cleared,
         ...(next > 0 ? { clearedNext: next } : {}),
         failedWork,
@@ -798,263 +610,42 @@ function attachView(
       chatId,
       recordId: record.recordId,
       draft: record.draft.kind === "present" ? { kind: "present" } : { kind: "absent" },
-      transcriptItems: record.transcript.items.length,
       clearedQueued: cleared,
       ...(next > 0 ? { clearedNext: next } : {}),
       failedWork,
     });
   }
 
+  const port = {
+    ...base, ...childPresentation, ...consentSurface,
+    ...createConfigurationBroadcast({ deps, conn, runSafely, postAgents }),
+    presentLiveChat, presentResumedChat, applyStopOutcome, resumeSurface, restoreChild, unbindProject,
+  };
 
-
-  const {
-    publishEffective, publishEffectiveEverywhere, settingsProjectionFor, publishSettingsEverywhere, publishSettingsScoped,
-  } = createConfigurationBroadcast({ deps, conn, runSafely, postAgents });
-
-  const configurationHandlers = createConfigurationHandlers({
-    deps,
-    send,
-    log,
-    runSafely,
-    publishEffective,
-    publishEffectiveEverywhere,
-    sameAgentRemovalPlan,
-    state: conn,
-  });
-
-  const launchConsentHandlers = createLaunchConsentHandlers({
-    deps,
-    send,
-    log,
-    runSafely,
-    authorizedRuntime,
-    consentPending,
-    setSurface,
-    state: conn,
-    postWelcome,
-    showConsentCard: consentSurface.showConsentCard,
-    startGranted: consentSurface.startGranted,
-    consentIsDurable: consentSurface.consentIsDurable,
-    answerConsent: consentSurface.answerConsent,
-    restoreChatView: consentSurface.restoreChatView,
-    reconnectChatAfterConsent: consentSurface.reconnectChatAfterConsent,
-  });
-
-  const filesCapturedHandlers = createFilesCapturedHandlers({
-    deps,
-    capturedStore,
-    tabId,
-    send,
-    post,
-    log,
-    runSafely,
-    refusals: { projectPathField, capturedRefusal, capturedRetry, capturedCopyOutcome },
-    displayedChildIdFor,
-  });
-
-  const settingsHandlers = createSettingsHandlers({
-    deps,
-    send,
-    log,
-    runSafely,
-    settingsProjectionFor,
-    publishSettingsEverywhere,
-    publishSettingsScoped,
-  });
-
-  const diagnosticsHandlers = createDiagnosticsHandlers({
-    deps,
-    send,
-    log,
-    runSafely,
-    state: conn,
-  });
-
-  const chatStopHandlers = createChatStopHandlers({
-    deps,
-    send,
-    log,
-    runSafely,
-    authorizedRuntime,
-    publishRoots,
-    state: conn,
-    draftOfChat,
-    applyStopOutcome,
-    presentResumedChat,
-    centerOf,
-    tabId,
-  });
-
-  const chatInteractionsHandlers = createChatInteractionsHandlers({
-    deps,
-    projectEvents: deps.projectEvents,
-    tabId,
-    send,
-    log,
-    runSafely,
-    authorizedRuntime,
-    postChildStaleNotice,
-    postInteractions,
-    postAuthCard,
-    state: conn,
-  });
-
-  const chatTurnRecoveryHandlers = createChatTurnRecoveryHandlers({
-    deps,
-    send,
-    post,
-    log,
-    runSafely,
-    recoveryCtl,
-    loadOverlays,
-    authorizedRuntime,
-    pendingRuntime,
-    entryOf,
-    postAgents,
-    postTurnHealthNow,
-    postRecovery,
-    postRestart,
-    showConsentCard: consentSurface.showConsentCard,
-    setLoadOverlayState,
-    presentLiveChat,
-    requestReconnectConsent: consentSurface.requestReconnectConsent,
-    activationPorts,
-    ensureFactsSubscribed,
-    ensureAuthSubscribed,
-    viewportExtras,
-    state: conn,
-  });
-
-  const receiptsHandlers = createReceiptsHandlers({
-    post,
-    authorizedRuntime,
-    submissionIdentity,
-    receiptOf,
-    state: conn,
-    draftOfChat,
-    centerOf,
-    tabId,
-  });
-
-  const failedStopHandlers = createFailedStopHandlers({
-    send,
-    log,
-    runSafely,
-    authorizedRuntime,
-    postAttachments,
-    state: conn,
-    draftOfChat,
-    descriptorOf,
-  });
-
+  const configurationHandlers = createConfigurationHandlers({ ...port, sameAgentRemovalPlan });
+  const launchConsentHandlers = createLaunchConsentHandlers(port);
+  const filesCapturedHandlers = createFilesCapturedHandlers({ ...port, capturedStore, refusals: refusalAnswers });
+  const settingsHandlers = createSettingsHandlers(port);
+  const diagnosticsHandlers = createDiagnosticsHandlers(port);
+  const chatStopHandlers = createChatStopHandlers(port);
+  const chatInteractionsHandlers = createChatInteractionsHandlers(port);
+  const chatTurnRecoveryHandlers = createChatTurnRecoveryHandlers(port);
+  const receiptsHandlers = createReceiptsHandlers(port);
+  const failedStopHandlers = createFailedStopHandlers(port);
   const agentsDiscoveryHandlers = createAgentsDiscoveryHandlers({
-    deps,
-    agentsSession,
-    log,
-    titleOf: chatId => projections.headerOf(chatId)?.title,
-    viewportExtras,
-    send,
-    post,
-    runSafely,
-    loadOverlays,
-    seenOpenInFlight,
-    tabId,
-    centerOf,
-    presentLiveChat,
-    postAgents,
-    activationPorts,
-    ensureFactsSubscribed,
-    ensureAuthSubscribed,
-    state: conn,
+    ...port, titleOf: chatId => projections.headerOf(chatId)?.title,
   });
-
-  const subagentControlHandlers = createSubagentControlHandlers({
-    deps,
-    send,
-    authorizedRuntime,
-    presentChild,
-    presentLiveChat,
-    postChildStaleNotice,
-    childCancelEffect,
-  });
-
-  const overviewRootsHandlers = createOverviewRootsHandlers({
-    deps,
-    tabId,
-    send,
-    post,
-    log,
-    runSafely,
-    childExpansion,
-    idleGroupExpansion,
-    authorizedRuntime,
-    presentChild,
-    presentLiveChat,
-    publishRoots,
-    scheduleRoots,
-    state: conn,
-    childRowsOf,
-    bindProject,
-    draftOfChat,
-    applyStopOutcome,
-  });
-
+  const subagentControlHandlers = createSubagentControlHandlers({ ...port, childCancelEffect });
+  const overviewRootsHandlers = createOverviewRootsHandlers(port);
   const tabHandlers = createTabHandlers({
-    deps,
+    ...port,
     cloneTickets,
-    tabId,
-    presenter,
-    send,
-    post,
-    log,
-    state: conn,
-    bindProject,
-    unbindProject,
-    holdsNoProjectState,
-    setSurface,
-    postWelcome,
-    presentLiveChat,
-    presentChild,
-    draftOfChat,
-    consentPending,
-    consentMessage,
-    postReceipts,
-    resumeSurface,
-    restoreChild,
     release: () => {
       endConnection();
       ws.close(1000, "Released");
     },
-    headerOf,
-    cachedOptionsFor,
-    cachedCommandsFor,
-    hiddenOptionsOf,
-    viewportExtras,
-    postInteractions,
-    postAuthCard,
   });
-
-  const chatComposerHandlers = createChatComposerHandlers({
-    deps,
-    ingress,
-    send,
-    post,
-    log,
-    runSafely,
-    authorizedRuntime,
-    publishRoots,
-    state: conn,
-    favoritesFor,
-    centerOf,
-    tabId,
-    refuseSend,
-    postAttachments,
-    entryOf,
-    descriptorOf,
-    deliverSettledReceipt,
-    receiptOf,
-    submissionIdentity,
-  });
+  const chatComposerHandlers = createChatComposerHandlers({ ...port, ingress, refuseSend });
 
   const messagesHandlers = createMessagesHandlers({
     centerOf: projectId => deps.messages?.existing(projectId),
@@ -1157,7 +748,7 @@ function attachView(
   /** Connection-level `app/reset-all`, and the quiesce gate while a reset runs.
    * Returns true when the frame was consumed. */
   function handleAppReset(value: Record<string, unknown>): boolean {
-    const refuse = (reason: string): void => transmit({ t: "app/reset-refused", reason } satisfies HostMessage);
+    const refuse = (reason: string): void => transmit({ t: "app/reset-refused", reason });
     if (value.command === APP_RESET_ALL_COMMAND) {
       const verdict = validateAppResetIntent(value);
       if (!verdict.accepted) { log.warn(`channel: refused reset-all (${verdict.reason})`); refuse(verdict.reason); return true; }
@@ -1190,6 +781,22 @@ function attachView(
   // here. dispatch still re-checks the lease for the revoke-during-CLOSING
   // window.
 
+  /** Releases all that could still publish through this connection or change its
+   * facts, when another connection replaced it or it ended. The tab context,
+   * its chats and a running load outlive it. */
+  function releaseConnection(): void {
+    rootsPublisher.dispose();
+    agentsPublisher.dispose();
+    projectFeedHandlers.dispose();
+    recoveryCtl.dispose();
+    for (const delivery of deliveries.values()) delivery.cancel();
+    deliveries.clear();
+    disposeChildDelivery();
+    disposeChildState();
+    runSafely("agents dispose", releaseConnectionState({ agentsSession, loadOverlays, seenOpenInFlight }));
+    teardownFactsSubscriptions(factsState, authSubscriptions, releaseBytesSubscription);
+  }
+
   let ended = false;
   /** Transport close and `tab/release` free the lease only — chats/processes keep running. */
   function endConnection(): void {
@@ -1202,17 +809,8 @@ function attachView(
     // Nor any other message addressed to this tab alone (tab.superseded, option and
     // attachment failures): its client is gone and the center would keep them forever.
     if (conn.boundProjectId !== undefined) deps.messages?.existing(conn.boundProjectId)?.clearTab(tabId);
-    rootsPublisher.dispose();
-    agentsPublisher.dispose();
-    projectFeedHandlers.dispose();
-    // Every discovery operation this connection retained is
-    // released and its child retired; live chats and other tabs are untouched.
-    runSafely("agents dispose", releaseConnectionState({ agentsSession, loadOverlays, seenOpenInFlight }));
-    // The map is connection state. A socket close during a load does
-    // NOT cancel it — the open (and its chat) belongs to the runtime.
+    releaseConnection();
     capturedStore.dropConnection(tabId);
-    recoveryCtl.dispose();
-    disposeChildDelivery();
     // A closed source revokes its tickets silently; the copy
     // of its private draft dies with it.
     cloneTickets.revokeSource(tabId);
@@ -1230,8 +828,6 @@ function attachView(
     } else {
       cardMessages.retire();
     }
-    teardownFactsSubscriptions(factsState, authSubscriptions, releaseBytesSubscription);
-    disposeChildState();
   }
   ws.on("close", endConnection);
 }

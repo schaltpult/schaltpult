@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createShutdownCoordinator } from "../src/server/projects.js";
 import { createProcessOwnership, type ProcessOwner } from "../src/host/processOwnership.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
+import { startIsolatedStandalone } from "./support/isolatedServer.js";
 import { noopLog, type Log } from "../src/util/log.js";
 const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
 
@@ -139,6 +140,24 @@ describe("createShutdownCoordinator (40-15, T-40-32)", () => {
       assert.throws(() => process.kill(pid!, 0), (error: NodeJS.ErrnoException) => error.code === "ESRCH");
     } finally {
       try { spawned.forceKill(); } catch { /* already retired */ }
+    }
+  });
+});
+
+describe("server shutdown", () => {
+  it("waits for every document although one cannot be written, and logs that one", async () => {
+    const runtime = await startIsolatedStandalone({ port: 0 });
+    const { error } = console;
+    const lines: string[] = [];
+    try {
+      runtime.server.messageDismissals.flush = () => Promise.reject(new Error("disk full"));
+      console.error = (line: string) => { lines.push(line); };
+      const result = await runtime.server.shutdown();
+      assert.equal(result.confirmed, true);
+      assert.equal(lines.filter(line => line.includes("disk full")).length, 1);
+    } finally {
+      console.error = error;
+      await runtime.dispose();
     }
   });
 });

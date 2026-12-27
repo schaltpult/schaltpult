@@ -4,7 +4,7 @@
 // Changing the kind of a mounted control is unsupported; mount sites rebuild.
 
 import { h } from "./dom.js";
-import { createOptionPicker, disposeOptionPicker, updateOptionPicker, type OptionPickerOptions } from "./optionPicker.js";
+import { createOptionPicker, disposeOptionPicker, returnFocusToPicker, updateOptionPicker, type OptionPickerOptions } from "./optionPicker.js";
 
 const TOGGLE_CLASS = "option-toggle";
 
@@ -57,6 +57,13 @@ export function updateOptionControl(root: HTMLElement, opts: OptionControlOption
   if (mounted === undefined) return updateOptionPicker(root, opts);
   mounted.opts = opts;
   renderToggle(root);
+}
+
+/** Give a rebuilt control the focus its predecessor had. */
+export function returnFocusTo(root: HTMLElement): void {
+  const toggle = toggles.get(root);
+  if (toggle === undefined) returnFocusToPicker(root);
+  else toggle.box.focus();
 }
 
 export function disposeOptionControl(root: HTMLElement): void {

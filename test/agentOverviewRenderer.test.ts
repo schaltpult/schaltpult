@@ -465,6 +465,19 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     assert.equal(intents(r).filter((m) => m.command === "overview/cancel-turn").length, 0, "no cancel-turn intent");
     assert.deepEqual(localUiSignals(r), [true, false], "local-UI closed reaches the host");
   });
+
+  it("a card that goes away takes its open menu or rename field with it, and says so", () => {
+    for (const open of ["menu", "rename"]) {
+      const r = overviewRenderer();
+      r.receive({ t: "overview", snapshot: snap(1, [card("a"), card("b")]) });
+      if (open === "rename") mainButton(r, "a").dispatch("keydown", { key: "F2" });
+      else cardItems(r)[0]!.find((c) => c.classList.contains("card-menu"))!.click();
+      assert.deepEqual(localUiSignals(r), [true], open);
+      r.receive({ t: "overview", snapshot: snap(2, [card("b")]) });
+      assert.deepEqual(localUiSignals(r), [true, false], open);
+      assert.ok(r.document.activeElement === mainButton(r, "b"), `${open}: the focus goes to the card that is left`);
+    }
+  });
 });
 
 describe("agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4)", () => {

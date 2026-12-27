@@ -3,7 +3,7 @@
 // the shared host harness (real panel controller + real registry).
 
 import assert from "node:assert/strict";
-import { flushTwice, loadHostPanel, startChatted, startChat, activateChat, type HostHarness } from "./support/panelHostHarness.js";
+import { flushTwice, attachFiles, loadHostPanel, startChatted, startChat, activateChat, type HostHarness } from "./support/panelHostHarness.js";
 import { overviewRenderer, type Element as FakeElement } from "./support/fakeDom.js";
 import { DEFAULT_INACTIVITY_WARNING_SECONDS } from "../src/host/turnWatchdog.js";
 import type { CardSummary, OverviewPermittedAction, OverviewSnapshot } from "../src/agentOverview/contract.js";
@@ -80,6 +80,16 @@ describe("palette/card close-guard parity (06.3-08 §10.3/AO-11)", () => {
       "the guard armed the single host-owned confirmation",
     );
     assert.equal(h.registry.all().length, 1, "the chat was NOT torn down without approval");
+  });
+
+  it("an attached file counts as unsent work", async () => {
+    const h = loadHostPanel();
+    const chatId = await startChat(h);
+    await attachFiles(h, chatId, "notes.txt");
+    h.panel.overviewActions.closeRequest(chatId);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.ok(h.posts.some((p) => p.t === "close/confirm" && p.chatId === chatId));
+    assert.equal(h.registry.all().length, 1);
   });
 
   it("the card close-request rides the same guard; approval then closes exactly once", async () => {

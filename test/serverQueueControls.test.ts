@@ -441,8 +441,11 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
       const removeFromB = b.frames.length;
       b.send({ command: "chat/queue-remove", projectId: server.project.projectId, chatId: root.chatId, id: deliveringItem.id });
       await delay(400);
-      assert.deepEqual(queueFrames(a, root.chatId, removeFromA), [], "A sees no removal of the delivering row");
-      assert.deepEqual(queueFrames(b, root.chatId, removeFromB), [], "B sees no removal of the delivering row");
+      // The hand-over itself may still report "delivered" here.
+      const removals = (client: WsClient, from: number) =>
+        queueFrames(client, root.chatId, from).filter(frame => frame.lastDelta !== "delivered");
+      assert.deepEqual(removals(a, removeFromA), [], "A sees no removal of the delivering row");
+      assert.deepEqual(removals(b, removeFromB), [], "B sees no removal of the delivering row");
 
       // Clear removes the still-queued row and never the delivering one.
       const clearFromA = a.frames.length;

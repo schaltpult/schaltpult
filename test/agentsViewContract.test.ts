@@ -39,6 +39,7 @@ describe("agentsViewContract", () => {
         "agents/remove": { command: "agents/remove", agentName: "claude" },
         "agents/copy-session-id": { command: "agents/copy-session-id", sessionId: "s1" },
         "agents/forget-session": { command: "agents/forget-session", sessionId: "s1" },
+        "agents/delete-session": { command: "agents/delete-session", agentName: "claude", cwd: "/ws", sessionId: "s1" },
         "agents/load-more": { command: "agents/load-more", agentName: "claude" },
         "agents/open-session": { command: "agents/open-session", agentName: "claude", cwd: "/ws", sessionId: "s1" },
         "agents/consent": { command: "agents/consent", agentName: "claude" },
@@ -54,7 +55,7 @@ describe("agentsViewContract", () => {
         const verdict = validateAgentsIntent(payloads[command], state);
         assert.deepEqual(verdict.accepted, true, `${command} rejected: ${verdict.accepted ? "" : verdict.reason}`);
       }
-      assert.equal(listed.size, 16);
+      assert.equal(listed.size, 17);
     });
 
     it("rejects missing or wrong-typed payload fields", () => {

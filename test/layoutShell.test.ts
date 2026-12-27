@@ -93,7 +93,7 @@ describe("layout shell — renderer [data-role='bottom'] structure", () => {
     assert.equal(findId(r, "composer-input").getAttribute("title"), null, "reason cleared");
   });
 
-  it("transient views (welcome, consent, add-agent, replacement, loading) render inside the new shell", () => {
+  it("transient views (welcome, consent, add-agent, loading) render inside the new shell", () => {
     const welcome = renderer(false);
     welcome.receive({ t: "view", view: "welcome", catalog: [{ name: "a", displayName: "Agent A" }] });
     assert.ok(welcome.root.querySelector("[data-role=welcome-agent]"), "welcome agent selector rendered");
@@ -109,11 +109,6 @@ describe("layout shell — renderer [data-role='bottom'] structure", () => {
     const addForm = renderer(false);
     addForm.receive({ t: "view", view: "add-form" });
     assert.ok(addForm.root.find((e) => e.textContent === "Add an agent"), "add-agent form rendered");
-
-    const replacement = renderer(false);
-    prime(replacement);
-    replacement.receive({ t: "replacement/catalog", liveChatId: "c", catalog: [{ name: "a", displayName: "Agent A" }] });
-    assert.ok(findId(replacement, "replacement"), "replacement overlay rendered");
   });
 });
 

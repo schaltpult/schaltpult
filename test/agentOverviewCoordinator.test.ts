@@ -1233,13 +1233,13 @@ describe("agentOverviewCoordinator nested child rows + expansion (21-02)", () =>
     assert.deepEqual(expansion.collapsedOf("r1"), []);
   });
 
-  it("counts stay root-only; subagents segment is additive; descendant pending never inflates globals (OVER-04/AC-09)", () => {
+  it("a chat with a waiting subagent needs input, once; the subagents segment is additive (OVER-04)", () => {
     const h = harness();
     const a = addTreeChat(h, rows2()); // c2 needsInput + unread
     const b = h.addChat();
     void b;
     const snap = h.snapshots.at(-1)!;
-    assert.equal(snap.counts.needsInput, undefined, "child pending never counts as a root needs-input");
+    assert.equal(snap.counts.needsInput, 1, "\"Next input\" leads to the subagent, so it is offered");
     assert.equal(snap.counts.subagents, 2, "distinct additive segment counts each session once");
     const card = snap.cards.find((c) => c.chatId === a)!;
     // 22-06 (IDLE-02): c2 carries a reported error outcome (errorTag) —

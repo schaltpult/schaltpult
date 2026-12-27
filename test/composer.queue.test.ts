@@ -70,7 +70,7 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     items: QueuedItem[],
     lastDelta?: "enqueued" | "delivered" | "removed" | "cleared",
   ): void {
-    r.receive({ t: "queued-prompts", chatId: "c", count: items.filter((item) => item.state === undefined).length, items, ...(lastDelta !== undefined ? { lastDelta } : {}) } as never);
+    r.receive({ t: "queued-prompts", chatId: "c", count: items.filter((item) => item.state === undefined).length, items, ...(lastDelta !== undefined ? { lastDelta, live: true } : {}) } as never);
   }
 
   function chip(r: ReturnType<typeof renderer>): FakeElement | undefined {
@@ -155,44 +155,21 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     assert.ok(r.sent.some((m) => m.command === "chat/queue-clear" && m.chatId === "c"));
   });
 
-  it("live region announces the three Copywriting strings from snapshot deltas", () => {
+  it("announces a live change as the host names it, and nothing for a replay", () => {
     const r = renderer(false);
     chat(r);
     const live = liveRegion(r)!;
-    assert.ok(live, "queue live region mounted");
     assert.equal(live.getAttribute("aria-live"), "polite");
-    push(r, [
-      { id: "q-1", preview: "first", truncated: false, attachments: 0 },
-      { id: "q-2", preview: "second", truncated: false, attachments: 0 },
-    ]);
-    assert.equal(live.textContent, "Queued message 2.");
-    // head delivered (item 2 is now the head): delivery announcement
-    push(r, [{ id: "q-2", preview: "second", truncated: false, attachments: 0 }]);
-    assert.equal(live.textContent, "Sent queued message.");
-    // an explicit removal (non-head item gone): removal announcement
-    push(r, [
-      { id: "q-1", preview: "first", truncated: false, attachments: 0 },
-      { id: "q-2", preview: "second", truncated: false, attachments: 0 },
-    ]);
-    push(r, [{ id: "q-1", preview: "first", truncated: false, attachments: 0 }]);
-    assert.equal(live.textContent, "Removed queued message. 1 queued.");
-  });
-
-  it("live region: 1→0 DELIVERY announces 'Sent queued message.' — the host lastDelta, not a delta heuristic (17-REVIEW HI-01)", () => {
-    const r = renderer(false);
-    chat(r);
-    const live = liveRegion(r)!;
-    // the most common single-item case: queue one, it delivers (1→0)
-    push(r, [{ id: "q-1", preview: "only", truncated: false, attachments: 0 }]);
+    const item = { id: "q-1", preview: "only", truncated: false, attachments: 0 };
+    push(r, [item]);
+    assert.equal(live.textContent, "", "a replay is no news");
     push(r, [], "delivered");
-    assert.equal(live.textContent, "Sent queued message.",
-      "delivery of the LAST item is a send announcement, never 'Removed queued message. 0 queued.'");
-    // a true removal of the last item still reads as a removal
-    push(r, [{ id: "q-2", preview: "again", truncated: false, attachments: 0 }]);
+    assert.equal(live.textContent, "Started sending the queued message.");
+    push(r, [item], "enqueued");
+    assert.equal(live.textContent, "Added to the queue. 1 queued.");
     push(r, [], "removed");
-    assert.equal(live.textContent, "Removed queued message. 0 queued.");
-    // clear uses the shared cleared-count copy
-    push(r, [{ id: "q-3", preview: "third", truncated: false, attachments: 0 }]);
+    assert.equal(live.textContent, "Removed a queued message. 0 queued.");
+    push(r, [item], "enqueued");
     push(r, [], "cleared");
     assert.equal(live.textContent, "Cleared 1 queued message.");
   });

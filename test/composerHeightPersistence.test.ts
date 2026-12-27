@@ -100,13 +100,13 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
 
   describe("renderer: host-posted height", () => {
 
-    it("a view without composerHeight falls back to saved state then 120", () => {
+    it("a view without composerHeight falls back to saved state, then follows its content", () => {
       const r = renderer(false, { composerHeight: 180 });
       r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
       assert.equal(r.root.find((el) => el.dataset.role === "composer-input")!.style.height, "180px");
       const fresh = renderer(false);
       fresh.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
-      assert.equal(fresh.root.find((el) => el.dataset.role === "composer-input")!.style.height, "120px");
+      assert.equal(fresh.root.find((el) => el.dataset.role === "composer-input")!.style.height, "52px");
     });
 
     it("a later host height overrides the in-memory value (host is authoritative)", () => {
@@ -117,7 +117,7 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
     });
 
     it("persisting posts the ui/composer-height intent with the clamped px", () => {
-      const r = renderer(false);
+      const r = renderer(false, { composerHeight: 120 });
       r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
       const handle = r.root.find((el) => el.dataset.role === "composer-resize")!;
       handle.dispatch("keydown", { key: "ArrowUp" }); // 120 -> 128

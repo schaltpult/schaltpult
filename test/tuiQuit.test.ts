@@ -106,6 +106,7 @@ describe("terminal client: quitting with an own server", function () {
     t.type("for later");
     await t.waitForText("for later");
     await t.click("F5 menu");
+    await t.click("Write & read");
     await t.waitForText("Send later");
     await t.click("Send later");
     await t.waitForText("For example");

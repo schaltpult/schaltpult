@@ -837,24 +837,12 @@ describe("extension saveAgentLiteral adapter", () => {
 // --- GAP-2: onDidChangeConfiguration wiring (03-01-03, AGT-06 / D-12) ------------
 
 describe("extension config-change wiring", () => {
-  it("a schaltpult.agents change re-tracks a fresh catalog into the welcome view (WR-01: no overlay outside select-agent)", async () => {
+  it("a schaltpult.agents change re-tracks a fresh catalog into the welcome view", async () => {
     const h = activatedHarness({
       inspection: { globalValue: { myagent: { command: "my-agent" } } },
     });
-    assert.equal(
-      h.posts.filter((p) => p.t === "replacement/catalog").length,
-      0,
-      "positive control: no catalog push before any config change",
-    );
-
     h.fireConfigChange("schaltpult.agents");
     await h.flush();
-
-    assert.equal(
-      h.posts.filter((p) => p.t === "replacement/catalog").length,
-      0,
-      "the replacement/catalog overlay is never pushed outside the select-agent flow",
-    );
     const welcome = h.lastView("welcome") as { catalog?: { name: string }[] };
     assert.ok(welcome, "the change re-pushes the welcome view message");
     assert.ok(
@@ -1207,39 +1195,6 @@ describe("extension attention notification adapter (08-01)", () => {
       actions: readonly string[],
     ) => Promise<string | undefined>;
     await assert.rejects(() => adapterBad("m", ["Open conversation"]), /notification surface unavailable/);
-  });
-});
-
-// --- 09 review WR-02: the native attachment-dialog adapter supplies size ---
-
-describe("pickAttachmentFiles adapter (09 review WR-02)", () => {
-  const pickerOf = (h: Harness) =>
-    h.extension()!.pickAttachmentFiles as () => Promise<{ fsPath: string; size?: number }[] | undefined>;
-
-  it("stats each picked uri so the pre-read cap and chip size labels get real sizes", async () => {
-    const h = activatedHarness({
-      openDialog: [folderUri("/w/a.txt"), folderUri("/w/b.bin")],
-      fsStat: (uri) => ({ size: uri.fsPath.endsWith("b.bin") ? 4096 : 12 }),
-    });
-    assert.deepEqual(await pickerOf(h)(), [
-      { fsPath: "/w/a.txt", size: 12 },
-      { fsPath: "/w/b.bin", size: 4096 },
-    ]);
-  });
-
-  it("a stat failure degrades to a sizeless pick, never blocking the dialog result", async () => {
-    const h = activatedHarness({
-      openDialog: [folderUri("/w/x.txt")],
-      fsStat: () => {
-        throw new Error("stat unavailable");
-      },
-    });
-    assert.deepEqual(await pickerOf(h)(), [{ fsPath: "/w/x.txt" }]);
-  });
-
-  it("dialog cancellation resolves undefined", async () => {
-    const h = activatedHarness({});
-    assert.equal(await pickerOf(h)(), undefined);
   });
 });
 

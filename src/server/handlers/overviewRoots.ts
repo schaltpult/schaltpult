@@ -4,6 +4,7 @@
 // stores, binding and stop flow stay on the connection and are read/written
 // through ctx. No module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { ChildRowSummary } from "../../agentOverview/contract.js";
 import type { ExpansionState, IdleGroupExpansionState } from "../../agentOverview/expansion.js";
 import { flattenSubagentRows } from "../../agentOverview/treeProjection.js";
@@ -16,7 +17,7 @@ import type { ProjectEvents } from "../projectEvents.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { ProjectRuntime, StopOutcome } from "../projectTypes.js";
 import { runStopTransaction } from "../stopTransaction.js";
-import type { AuthorizedMemberFor } from "./authorizedMember.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 
@@ -40,7 +41,7 @@ export const OVERVIEW_ROOTS_COMMANDS = [
 
 export type OverviewRootsCommand = (typeof OVERVIEW_ROOTS_COMMANDS)[number];
 
-type OverviewRootsAuthorized = AuthorizedMemberFor<OverviewRootsCommand>;
+type OverviewRootsAuthorized = AuthorizedOf<OverviewRootsCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
@@ -50,7 +51,7 @@ export type OverviewRootsHandlersCtx = {
     readonly projectEvents: ProjectEvents;
   };
   readonly tabId: string;
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly post: (message: HostMessage) => void;
   readonly log: Log;
   readonly childExpansion: ExpansionState;
@@ -121,7 +122,7 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         const runtime = ctx.authorizedRuntime(authorized.target.projectId);
         const application = runtime.application();
         const chatId = authorized.target.chatId;
-        const childId = (authorized.intent as Extract<import("../../agentOverview/contract.js").OverviewIntent, { command: "overview/select-child" }>).childId;
+        const childId = authorized.intent.childId;
         if (application === undefined || application.registry.get(chatId) === undefined) {
           ctx.log.warn("channel: overview/select-child for an unknown chat");
           return;
@@ -135,7 +136,7 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         // call is made. Group ids are not branch targets.
         const runtime = ctx.authorizedRuntime(authorized.target.projectId);
         const chatId = authorized.target.chatId;
-        const childId = (authorized.intent as Extract<import("../../agentOverview/contract.js").OverviewIntent, { command: "overview/toggle-expand" }>).childId;
+        const childId = authorized.intent.childId;
         const tree = runtime.application()?.registry.get(chatId)?.chat.subagentTree();
         if (tree === undefined || !flattenSubagentRows(tree).some(row => row.childId === childId)) {
           ctx.log.warn("channel: overview/toggle-expand refused — no longer an announced child");
@@ -149,7 +150,7 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         // The shared validator admitted only a live
         // `ig:` row of this chat; the parent key is carried by that id.
         const chatId = authorized.target.chatId;
-        const groupId = (authorized.intent as Extract<import("../../agentOverview/contract.js").OverviewIntent, { command: "overview/toggle-idle-group" }>).childId;
+        const groupId = authorized.intent.childId;
         const groupRow = ctx.childRowsOf(chatId).find(row => row.childId === groupId && row.idleGroup !== undefined);
         if (groupRow === undefined) {
           ctx.log.warn("channel: overview/toggle-idle-group refused — no live idle group");

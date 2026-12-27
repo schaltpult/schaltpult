@@ -5,13 +5,13 @@
 // pre-extraction text; only closure access became `ctx.*`. No module-scope
 // mutable state anywhere in this family.
 
+import { createReplayLog, type ReplayLog } from "../timeline/replayLog.js";
 import type { GenerationOwner } from "../chat/chatTypes.js";
-import type { Envelope, DirectedMessageItem, SessionMetaOp, TimelineBudget, TimelineOp } from "../timeline/types.js";
+import type { SessionTarget, Envelope, DirectedMessageItem, SessionMetaOp, TimelineBudget, TimelineOp } from "../timeline/types.js";
 import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
-import type { NormalizedForegroundState } from "../protocol/normalized.js";
-import type { SubagentUpdateOps } from "../protocol/subagentWire.js";
-import { statePatchOfForeground } from "../protocol/v2/subagentWire.js";
+import { KEEP, type NormalizedForegroundState } from "../protocol/normalized.js";
+import { statePatchOfForeground, type SubagentUpdateOps } from "../protocol/subagentWire.js";
 import {
   createChildNode,
   type ChildNode,
@@ -84,13 +84,10 @@ export type SubagentTreeCtx = {
   noteReplaying(sessionId: string): void;
   isReplayCompleted(sessionId: string): boolean;
   clearReplayWindows(): void;
-  startRootStaging(replace: boolean): void;
   announcementValue(record: ChildRecord): string;
   diagnostic(owner: GenerationOwner, kind: ChatDiagnosticKind, text: string): void;
-  keyOfCard(card: PendingInteraction): string;
-  clearSettledRequestContext(owner: GenerationOwner, card: PendingInteraction): void;
-  freezeCancelled(owner: GenerationOwner, card: PendingInteraction): void;
-  publishInteractions(owner: GenerationOwner): void;
+  /** Ends the request as cancelled; the card leaves its record. */
+  cancelCard(owner: GenerationOwner, card: PendingInteraction): void;
   readonly reducer: { applyDirectedMessage(item: DirectedMessageItem): Envelope | null };
   emitOp(op: TimelineOp | SessionMetaOp): void;
 };
@@ -108,11 +105,12 @@ export type SubagentTree = {
     node: ChildNode,
     update: NormalizedForegroundState,
   ): boolean;
-  handleSubagentAnnouncement(owner: GenerationOwner, enclosing: unknown, ops: SubagentUpdateOps): void;
+  handleSubagentAnnouncement(owner: GenerationOwner, enclosing: string, ops: SubagentUpdateOps): void;
   trackChildFrame(node: ChildNode, messageId: string | undefined, replay: (node: ChildNode) => void): void;
-  beginChildStaging(replace: boolean): void;
-  abandonChildStaging(): void;
-  rollbackChildStaging(discardReplay?: boolean): void;
+  /** A load (`replace`) or resume starts: every child's state is captured. */
+  beginStaging(replace: boolean): void;
+  endStaging(): void;
+  rollbackStaging(discardReplay: boolean): void;
   pinRequestOnlyContexts(owner: GenerationOwner): void;
   commitRestoration(owner: GenerationOwner): void;
   invalidateForRecovery(
@@ -137,18 +135,17 @@ export type SubagentTree = {
   ): void;
   clearChildPendingFlags(sessionIds: Iterable<string>): void;
   subagentTree(): SubagentTreeView;
+  /** The session a tool call names, when it is one of this chat's. */
+  sessionTarget(sessionId: string): SessionTarget | undefined;
   readonly rootDirected: ReturnType<typeof createDirectedMessageStore>;
 };
 
-type StagedFrame = { messageId?: string; replay(node: ChildNode): void };
 type ChildStaging = {
   tree: TreeState;
   /** load-mode: a replayed announcement replaces the child's region. */
   replace: boolean;
   snapshots: Map<string, ChildSnapshot>;
   created: Map<string, ChildSnapshot>;
-  seen: Map<string, Set<string>>;
-  frames: Map<string, StagedFrame[]>;
 };
 
 export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
@@ -204,6 +201,14 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     if (resolved.kind === "root") return ROOT_CONVERSATION_LABEL;
     return undefined;
   };
+  /** Unlike a name, it outlives the connection: the transcripts stay readable. */
+  const sessionTarget = (sessionId: string): SessionTarget | undefined => {
+    if (sessionId === ctx.current()?.sessionId) return { label: ROOT_CONVERSATION_LABEL };
+    for (const node of children.values()) {
+      if (node.childSessionId === sessionId) return { label: node.displayTitle(), childId: node.childId };
+    }
+    return undefined;
+  };
   const isKnownParticipant = (sessionId: string): boolean => {
     const owner = ctx.current();
     return owner !== undefined &&
@@ -223,9 +228,16 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     isKnownParticipant,
     displayNameOf: ownerDisplayNameOf,
   });
-  // Failed loads cannot distinguish replay from continuations of retained IDs;
-  // the approved waiver permits discarding those frames and ID-less frames.
-  const childMessageIds = new Map<string, Set<string>>();
+  const replayLogs = new Map<string, ReplayLog<ChildNode>>();
+  function replayLogOf(childId: string): ReplayLog<ChildNode> {
+    let log = replayLogs.get(childId);
+    if (log === undefined) {
+      log = createReplayLog<ChildNode>();
+      if (childStaging !== undefined) log.begin(); // announced inside the window
+      replayLogs.set(childId, log);
+    }
+    return log;
+  }
   let childStaging: ChildStaging | undefined;
 
   /** V7: a v2 child's own `state_update` maps onto the existing child
@@ -263,9 +275,9 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   /** Every subagent_update passes associations.applyAssociation BEFORE
    * node creation/reuse — structural validation first, whole-field patches
    * on accept, typed rejection diagnostics on refuse. */
-  function handleSubagentAnnouncement(owner: GenerationOwner, enclosing: unknown, ops: SubagentUpdateOps): void {
+  function handleSubagentAnnouncement(owner: GenerationOwner, enclosing: string, ops: SubagentUpdateOps): void {
     if (!ctx.isOwned(owner)) return;
-    if (typeof enclosing !== "string" || owner.sessionId === undefined) {
+    if (owner.sessionId === undefined) {
       ctx.diagnostic(owner, "malformed-association", "subagent_update without a resolvable enclosing session");
       bumpDiagnostic(tree, "malformed-association", "subagent_update without a resolvable enclosing session");
       return;
@@ -279,7 +291,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       ctx.isReplaying(enclosing) &&
       !ctx.isReplayCompleted(ops.childSessionId);
     const effective: SubagentUpdateOps = replayed
-      ? { ...ops, state: { kind: "unchanged" as const }, capabilities: { kind: "unchanged" as const } }
+      ? { ...ops, state: KEEP, capabilities: KEEP }
       : ops;
     const { state, result } = applyAssociation(tree, effective, {
       rootChatId: ctx.chatId,
@@ -341,7 +353,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       // state-less announcement/replay never overwrites it: the retained
       // last work state IS the grouping evidence (explicit `clear` still
       // pushes unconfirmed).
-      if (effective.state.kind !== "unchanged") node.setWorkState(record.workState);
+      if (effective.state.kind !== "keep") node.setWorkState(record.workState);
       node.applyDirectories(record.dirs, parentNode, onInvalidDir);
       // MarkCurrent fires ONLY on restore commitment —
       // a replayed announcement during a pending load/resume leaves the
@@ -361,7 +373,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
         const pre = node === undefined ? undefined : childStaging.snapshots.get(record.childId) ?? node.snapshot();
         const before = node?.snapshot();
         if (node !== undefined && pre !== undefined) node.restoreSnapshot({ ...pre, items: [] });
-        childMessageIds.delete(record.childId);
+        replayLogs.get(record.childId)?.forgetMessages();
         // A region that actually changed was replaced
         // host-side with no op — the renderer must re-shell, never append
         // replayed frames onto the retained rows. An already-empty region at
@@ -386,6 +398,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
             owner.router.isAnnounced(sessionId) ||
             (owner.sessionId !== undefined && sessionId === owner.sessionId),
           displayNameOf: ownerDisplayNameOf,
+          sessionTarget,
           onOp: (e) => ctx.deps.onChildOp?.({ rootChatId: ctx.chatId, ...e }),
         },
       });
@@ -402,49 +415,34 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       // satisfies grouping evidence after the sweep (groups never dissolve).
       // A state-less creation/replay pushes nothing: the node's retained
       // evidence, not a manufactured unconfirmed, is the grouping source.
-      if (effective.state.kind !== "unchanged") fresh.setWorkState(record.workState);
+      if (effective.state.kind !== "keep") fresh.setWorkState(record.workState);
       owner.router.registerAnnouncement(effective.childSessionId, children.get(fresh.childId)!);
     }
     scheduleChildChange(record.childId);
   }
   function trackChildFrame(node: ChildNode, messageId: string | undefined, replay: (node: ChildNode) => void): void {
-    if (messageId !== undefined) {
-      let seen = childMessageIds.get(node.childId);
-      if (seen === undefined) {
-        seen = new Set();
-        childMessageIds.set(node.childId, seen);
-      }
-      seen.add(messageId);
-    }
-    if (childStaging !== undefined) {
-      let frames = childStaging.frames.get(node.childId);
-      if (frames === undefined) {
-        frames = [];
-        childStaging.frames.set(node.childId, frames);
-      }
-      frames.push({ ...(messageId !== undefined ? { messageId } : {}), replay });
-    }
+    replayLogOf(node.childId).track(messageId, replay);
   }
-  /** Capture per-child pre-RPC state (mirrors the root's preReplay +
-   * preMeta capture); called next to it at both load/resume sites. */
-  function beginChildStaging(replace: boolean): void {
-    ctx.startRootStaging(replace);
-    const snapshots = new Map<string, ChildSnapshot>();
-    const seen = new Map<string, Set<string>>();
-    for (const node of children.values()) {
-      snapshots.set(node.childId, node.snapshot());
-      seen.set(node.childId, new Set(childMessageIds.get(node.childId) ?? []));
-    }
-    childStaging = { tree, replace, snapshots, created: new Map(), seen, frames: new Map() };
+  /** Captures every child before the load/resume request, as the restoration
+   * does for the root. */
+  function beginStaging(replace: boolean): void {
+    childStaging = { tree, replace, snapshots: new Map([...children.values()].map((node) => [node.childId, node.snapshot()])), created: new Map() };
+    for (const childId of children.keys()) replayLogOf(childId).begin();
+  }
+  function endStaging(): void {
+    childStaging = undefined;
+    for (const log of replayLogs.values()) log.end();
   }
   /** Owned-failure rollback — each staged child returns to
    * its pre-RPC snapshot; window frames with fresh messageIds (live content)
    * re-apply, replayed historical chunks never re-append onto retained
    * content. The pinned request-only context survives. */
-  function rollbackChildStaging(discardReplay = false): void {
+  function rollbackStaging(discardReplay: boolean): void {
     const staging = childStaging;
     childStaging = undefined;
     if (staging === undefined) return;
+    /** Children that got messages the restore did not replay. */
+    const continued: string[] = [];
     for (const [childId, pre] of [...staging.snapshots, ...staging.created]) {
       const node = children.get(childId);
       if (node === undefined) continue;
@@ -455,25 +453,16 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       const pinned = node.requestOnly();
       node.restoreSnapshot(pre);
       if (pinned !== undefined) node.setRequestOnly(pinned);
-      const history = staging.seen.get(childId) ?? new Set<string>();
-      const retainedIds = new Set(history);
-      if (!discardReplay) {
-        for (const frame of staging.frames.get(childId) ?? []) {
-          if (staging.replace && (frame.messageId === undefined || history.has(frame.messageId))) continue;
-          if (frame.messageId !== undefined) retainedIds.add(frame.messageId);
-          frame.replay(node);
-        }
-      }
-      childMessageIds.set(childId, retainedIds);
+      const fresh = replayLogOf(childId).rollback(discardReplay);
+      for (const frame of fresh) frame.apply(node);
+      if (fresh.length > 0) continued.push(node.childSessionId);
     }
     const stagedTree = tree;
     const { tree: rolledBackTree, historicalChildIds } = rollbackTreeState({
       stagingTree: staging.tree,
       stagedTree,
       replace: staging.replace,
-      frames: discardReplay ? new Map() : staging.frames,
-      seen: staging.seen,
-      childSessionIdOf: (childId) => children.get(childId)?.childSessionId,
+      continued,
       requestOnlyChains: [...children.values()].flatMap((node) => {
         const requestOnly = node.requestOnly();
         return requestOnly === undefined ? [] : [requestOnly.ancestorChain];
@@ -486,7 +475,10 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       for (const [sid, node] of owner.router.announced()) {
         if (!tree.children.has(sid)) {
           owner.router.unregisterAnnouncement(sid);
-          if (!staging.snapshots.has(node.childId)) children.delete(node.childId);
+          if (!staging.snapshots.has(node.childId)) {
+            children.delete(node.childId);
+            replayLogs.delete(node.childId);
+          }
         }
       }
     }
@@ -533,7 +525,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
         }
       }
     }
-    childStaging = undefined; // owned success: the staging never rolls back
+    endStaging(); // owned success: the staging never rolls back
     // No early return for an empty record table: committing an empty set is
     // a no-op, and an early return here would couple the pin reconcile above
     // to an unrelated condition (a pinned request-only context can coexist
@@ -545,7 +537,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       // its node is current too, not a skipped replay-only candidate.
       if (record.restored !== "committed" && record.restored !== undefined) continue;
       const node = children.get(record.childId);
-      if (node !== undefined && node.snapshot().historical) {
+      if (node !== undefined && node.historical()) {
         node.markCurrent();
         committedIds.push(record.childId);
       }
@@ -685,12 +677,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       (c) => c.interactionId === card.interactionId && c.child?.childId === card.childId,
     );
     if (pending === undefined) return; // already settled — inert (exactly once)
-    const resolved = owner.tracker.resolve(ctx.keyOfCard(pending), { kind: "cancelled" });
-    if (!resolved) owner.cancelRequested.add(ctx.keyOfCard(pending));
-    owner.interactions = owner.interactions.filter((c) => c !== pending);
-    ctx.clearSettledRequestContext(owner, pending);
-    ctx.freezeCancelled(owner, pending); // Never vanish silently
-    ctx.publishInteractions(owner);
+    ctx.cancelCard(owner, pending);
   }
   function cancelChildWork(childId: string): CancelActivation {
     const owner = ctx.current();
@@ -791,10 +778,6 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   function recordDiagnostic(kind: DiagnosticKind, message: string): void {
     bumpDiagnostic(tree, kind, message);
   }
-  function abandonChildStaging(): void {
-    childStaging = undefined;
-  }
-
   return {
     tree: getTree,
     setTree: replaceTree,
@@ -808,9 +791,9 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     applyChildForegroundState,
     handleSubagentAnnouncement,
     trackChildFrame,
-    beginChildStaging,
-    abandonChildStaging,
-    rollbackChildStaging,
+    beginStaging,
+    endStaging,
+    rollbackStaging,
     pinRequestOnlyContexts,
     commitRestoration,
     invalidateForRecovery,
@@ -822,6 +805,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     settleCancelledChild,
     clearChildPendingFlags,
     subagentTree,
+    sessionTarget,
     rootDirected,
   };
 }

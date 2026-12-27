@@ -38,6 +38,20 @@ export type QueuedPromptView = {
 /** `late`: the time passed while the host could not send. `restart`: it came back after one. */
 export type ScheduledHold = "late" | "restart";
 
+/** The agent stopped at a usage limit, and the host offers to go on later. */
+export type UsageLimitView = {
+  /** Its name, when the agent said which limit it is. */
+  name?: string;
+  /** When the limit resets (epoch ms); absent when the agent did not say. */
+  resetsAt?: number;
+  /** When the host would send the message; absent: the user has to choose. */
+  continueAt?: number;
+};
+
+/** The chat goes on after a usage limit without being asked: when the limit
+ * resets within a day, or after any one. */
+export type AutoContinue = "short" | "any";
+
 /** Host-owned cause of the last membership change. */
 export type QueuedPromptDelta =
   | "enqueued"
@@ -62,56 +76,29 @@ export type CapturedBodyReason =
   | "stale"
   | "child-scope-unavailable";
 
-/** The answer carries the opaque handle and bounded inert display
- * facts only. `displayPath` is the captured diff's project-relative display
- * text, never an authority or a link target; no body text crosses here. */
-export type CapturedBodyAnswerFrame =
-  | {
-      t: "captured/answer";
-      projectId: string;
-      chatId: string;
-      /** Present iff the answer belongs to the displayed child. */
-      childId?: string;
-      toolCallId: string;
-      token: string;
-      kind: "diff";
-      diffIndex: number;
-      available: boolean;
-      truncated: boolean;
-      displayPath?: string;
-    }
-  | {
-      t: "captured/answer";
-      projectId: string;
-      chatId: string;
-      /** Present iff the answer belongs to the displayed child. */
-      childId?: string;
-      toolCallId: string;
-      token: string;
-      kind: "raw";
-      field: "input" | "output";
-      available: boolean;
-      truncated: boolean;
-    };
+/** The answer carries the opaque handle and display facts only; no body text
+ * crosses here. */
+export type CapturedBodyAnswerFrame = {
+  t: "captured/answer";
+  projectId: string;
+  chatId: string;
+  /** Present iff the answer belongs to the displayed child. */
+  childId?: string;
+  toolCallId: string;
+  token: string;
+  field: "input" | "output";
+};
 
-/** Body text crosses only on a handle resolve over the owning
- * socket, with each captured side as its own field. */
-export type CapturedBodyBodyFrame =
-  | { t: "captured/body"; token: string; childId?: string; kind: "diff"; oldText: string | null; newText: string }
-  | { t: "captured/body"; token: string; childId?: string; kind: "raw"; text: string };
-
-/** Refusal names the requested side with bounded ids and a code only. */
+/** Refusal names the requested field with bounded ids and a code only. */
 export type CapturedBodyRefusalFrame = {
   t: "captured/refused";
   projectId: string;
   chatId: string;
   childId?: string;
   toolCallId: string;
+  field: "input" | "output";
   reason: CapturedBodyReason;
-} & (
-  | { kind: "diff"; diffIndex: number }
-  | { kind: "raw"; field: "input" | "output" }
-);
+};
 
 /** Host-confirmed copy outcome; never optimistic, never client text. */
 export type CapturedBodyCopyOutcomeFrame = {
@@ -196,6 +183,21 @@ export type AuthCardMessage = {
   retainedEstablishment?: boolean;
   failure?: "method-failed" | "establishment-failed";
 };
+
+/** One limit of the account, as far as the agent reported it. */
+export type QuotaMeterView = {
+  label: string;
+  /** Used, in percent; can be above 100. */
+  percent?: number;
+  /** `12.40 USD of 50.00 USD`. */
+  amount?: string;
+  /** Epoch ms. */
+  resetsAt?: number;
+  level?: "warning" | "exceeded";
+};
+export type QuotaPoolView = { label: string; note?: string; meters: QuotaMeterView[] };
+/** The usage limits of the agent's account, in its order. */
+export type QuotaView = { pools: QuotaPoolView[] };
 
 /** The agent's account, for display only. `text` is the host-composed state sentence. */
 export type AuthAccountView = {
@@ -290,6 +292,8 @@ export type ChatHeaderView = {
   forkOffered?: boolean;
   /** The agent's account; null = nothing to show now, absent = never reported. */
   account?: AuthAccountView | null;
+  /** The usage limits of that account; null and absent as above. */
+  quota?: QuotaView | null;
 };
 
 /** One entry of the agent's background-work list (v2), joined with what the
@@ -430,8 +434,6 @@ export type HostMessage =
       localCodeWarning: string;
       npxNote: string | null;
     }
-  | { t: "replacement/catalog"; liveChatId: string; catalog: CatalogSnapshot }
-  | { t: "replacement/dismiss"; liveChatId: string; phase: string; ready: boolean }
   | {
       t: "view";
       view: "show-chat";
@@ -572,6 +574,8 @@ export type HostMessage =
       forkOffered?: boolean;
       /** The agent's account; null = nothing to show now, absent = never reported. */
       account?: AuthAccountView | null;
+      /** The usage limits of that account; null and absent as above. */
+      quota?: QuotaView | null;
     }
   /** v2: a background-work count change that does not move the turn. */
   | { t: "background"; chatId: string; text: string; items?: readonly BackgroundItemView[] }
@@ -602,8 +606,6 @@ export type HostMessage =
       /** True while any image-kind draft sits on a
        * promptImage=false connection — drives the persistent sr-only note. */
       imageUnsupported?: boolean;
-      /** Visible per-attachment fallback notices (no paths copy). */
-      notices?: { id: string; name: string; text: string }[];
     }
   /** Inline chat-scoped Stop/Keep card for the named chat (never a modal). */
   | { t: "close/confirm"; chatId: string; /** Host-built reason; absent = the renderer's own sentence. */ text?: string }
@@ -673,7 +675,6 @@ export type HostMessage =
       chatId: string;
       recordId: string | null;
       draft: { kind: "present" | "absent" };
-      transcriptItems: number;
       clearedQueued?: number;
       clearedNext?: number;
       failedWork?: boolean;
@@ -751,6 +752,10 @@ export type HostMessage =
       lastDelta?: QueuedPromptDelta;
       /** The FIFO is paused after a user Stop (rows wait until resumed/cleared). */
       paused?: true;
+      /** The agent stopped at a usage limit; answered by `chat/limit-continue` or `chat/limit-dismiss`. */
+      limit?: UsageLimitView;
+      /** Absent: the user is asked after a usage limit. Set by `chat/limit-auto`. */
+      autoContinue?: AutoContinue;
       /** A live membership change push (absent on a snapshot tail). */
       live?: true;
       /** Host fact: the Send now control is offered (live v2 connection and busy for send). */
@@ -848,7 +853,6 @@ export type HostMessage =
   /** A reset-all intent was refused; no mutation. Other frames during a reset are dropped silently. */
   | { t: "app/reset-refused"; reason: string }
   | CapturedBodyAnswerFrame
-  | CapturedBodyBodyFrame
   | CapturedBodyRefusalFrame
   | CapturedBodyCopyOutcomeFrame
   | CapturedCopyTextFrame
@@ -1020,6 +1024,8 @@ export type ElicitationOptionView = {
 export type ElicitationFieldView = {
   name: string;
   label: string;
+  /** The schema's `description`. Agents put the question here or in the label. */
+  help?: string;
   control: "text" | "number" | "checkbox" | "select" | "multi";
   required: boolean;
   defaultValue?: string | number | boolean | string[];

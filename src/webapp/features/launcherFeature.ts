@@ -2,9 +2,11 @@
 // moved bodies are the pre-split text; only module-scope reads became `ctx.*`.
 // No module-scope mutable state.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { messageText } from "../../messages/catalog.js";
 import { icon } from "../../webview/icons.js";
+import { MESSAGE_CAP, tooLongText } from "../../client/composerSubmission.js";
 import { isImeComposing } from "../../webview/ime.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
@@ -35,8 +37,8 @@ export type LauncherFeatureCtx = {
   readonly shell: ShellController;
   readonly escapeStack: EscapeStack;
   readonly navigation: ShellNavigation;
-  
-  readonly session: Pick<ViewSessionState, "selection" | "currentChatId">;lastOverviewSnapshot(): OverviewSnapshot | undefined;
+  readonly session: Pick<ViewSessionState, "selection" | "currentChatId">;
+  lastOverviewSnapshot(): OverviewSnapshot | undefined;
   recentRecords(): readonly RecentRecord[];
   catalogEntries(): { readonly projectId: string; readonly entries: readonly CatalogRecord[] } | undefined;
   launcherEntries(entries: readonly CatalogRecord[]): LauncherCatalogEntry[];
@@ -45,7 +47,7 @@ export type LauncherFeatureCtx = {
   chatView(): { retire(): void } | undefined;
   setDisplay(state: ChatDisplay): void;
   clearLoadingConversation(): void;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   /** A start or open is refused while the connection cannot carry commands. */
   connectionIsLive(): boolean;
   openDrawer(key: "projects"): void;
@@ -56,7 +58,8 @@ export type LauncherFeature = {
   mount(): void;
   open(sourceChatId?: string): void;
   close(restoreFocus?: boolean): void;
-  reopenAfterFailure(reason: string | undefined): void;
+  /** False when the user has closed the form since: the caller reports the failure. */
+  reopenAfterFailure(reason: string | undefined): boolean;
   selectAgent(agentKey: string, card?: HTMLButtonElement): void;
   focusChoice(): void;
   isOpen(): boolean;
@@ -69,7 +72,7 @@ export type LauncherFeature = {
   connectionLost(): void;
   /** A newly presented conversation claims the captured first message once. */
   conversationPresented(chatId: string, startId?: string): void;
-  /** The start did not reach a conversation; a later presentation must not consume it. */
+  /** The start did not reach a conversation: its first message goes back to the field. */
   clearPendingPrompt(): void;
   applyCatalog(projectId: string, entries: readonly CatalogRecord[]): void;
   /** The saved-project directory fact; main's empty surface reads it. */
@@ -276,9 +279,24 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     else launcherAgent.focus();
   }
 
-  /** The start's captured first message plus the opaque id correlating it with
-   * the chat this start creates; any other presentation is ignored. */
-  let launcherPendingPrompt: { readonly text: string; readonly startId: string } | undefined;
+  /** First messages of the starts in flight, by the opaque id correlating each
+   * with the chat it creates; any other presentation is ignored. They belong to
+   * the starts, not to the form: closing the form leaves them alone. */
+  const pendingPrompts = new Map<string, string>();
+  /** First message of a start that failed, until an open form shows it. */
+  let returnedPrompt = "";
+
+  /** A failure does not say whose it is, so it is taken for the newest start's. */
+  function returnPrompts(which: "newest" | "all"): void {
+    launcherStartPending = false;
+    const starts = [...pendingPrompts].slice(which === "newest" ? -1 : 0);
+    if (starts.length === 0) return;
+    for (const [startId] of starts) pendingPrompts.delete(startId);
+    const text = starts.map(([, prompt]) => prompt).join("\n\n");
+    if (!ctx.escapeStack.isOpen("launcher")) returnedPrompt = text;
+    else if (launcherFirstMessage.value === "") launcherFirstMessage.value = text;
+    else if (launcherFirstMessage.value !== text) returnedPrompt = text;
+  }
 
   function renderLauncher(): void {
     const state = launcherState;
@@ -362,8 +380,15 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       return false;
     }
     const firstMessage = launcherFirstMessage.value;
+    // The server would refuse it after this field, its only copy, is cleared.
+    if (firstMessage.length > MESSAGE_CAP) {
+      launcherStatus.textContent = tooLongText(firstMessage.length);
+      launcherStatus.dataset.result = "refused";
+      launcherFirstMessage.focus();
+      return false;
+    }
     const startId = firstMessage.trim().length > 0 ? mintActionId() : undefined;
-    if (startId !== undefined) launcherPendingPrompt = { text: firstMessage, startId };
+    if (startId !== undefined) pendingPrompts.set(startId, firstMessage);
     launcherStartPending = true;
     launcherStart.disabled = true;
     launcherStatus.textContent = "Starting conversation…";
@@ -387,17 +412,16 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   }
 
   function conversationPresented(chatId: string, startId?: string): void {
-    const pending = launcherPendingPrompt;
+    const text = startId === undefined ? undefined : pendingPrompts.get(startId);
     // Only this tab's own start claims the captured first message; presenting
     // any other chat neither sends nor consumes it.
-    if (pending === undefined || startId !== pending.startId) return;
-    launcherPendingPrompt = undefined;
-    ctx.postToHost({ command: "chat/send", chatId, text: pending.text });
+    if (startId === undefined || text === undefined) return;
+    pendingPrompts.delete(startId);
+    ctx.postToHost({ command: "chat/send", chatId, text });
   }
 
   function clearPendingPrompt(): void {
-    launcherStartPending = false;
-    launcherPendingPrompt = undefined;
+    returnPrompts("all");
   }
 
   let launcherInvoker: HTMLElement | undefined;
@@ -432,9 +456,10 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     }
     launcherCatalogSignature = undefined;
     // A pending first message belongs to the start in flight, not to this
-    // reopened launcher: keep it for that chat, with an empty field here.
-    if (launcherPendingPrompt === undefined) launcherStartPending = false;
-    launcherFirstMessage.value = "";
+    // reopened launcher: only one that came back is offered here.
+    if (pendingPrompts.size === 0) launcherStartPending = false;
+    launcherFirstMessage.value = returnedPrompt;
+    returnedPrompt = "";
     launcherStatus.textContent = "";
     launcherStatus.dataset.result = "";
     ctx.escapeStack.open("launcher");
@@ -452,8 +477,6 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     const chatView = ctx.chatView();
     if (!ctx.escapeStack.isOpen("launcher")) return;
     launcherStarting = false;
-    launcherStartPending = false;
-    launcherPendingPrompt = undefined;
     ctx.escapeStack.close("launcher");
     const surface = launcherState === undefined
       ? (chatView === undefined ? "empty" : "chat")
@@ -467,10 +490,9 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   }
 
   /** A host refusal reopens the SAME captured prefill; nothing is created. */
-  function reopenLauncherAfterFailure(reason: string | undefined): void {
-    launcherStartPending = false;
-    launcherPendingPrompt = undefined;
-    if (launcherState === undefined) return;
+  function reopenLauncherAfterFailure(reason: string | undefined): boolean {
+    returnPrompts("newest");
+    if (launcherState === undefined) return false;
     ctx.escapeStack.open("launcher");
     renderLauncher();
     shell.showSurface("launcher");
@@ -480,6 +502,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       : "Could not start the conversation.";
     launcherStatus.dataset.result = "refused";
     focusLauncherChoice();
+    return true;
   }
 
   function connectionLost(): void {

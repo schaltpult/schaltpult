@@ -60,7 +60,7 @@ export function buildChildRowJoins({ tree, children, rootSessionId, interactions
   // the rest render unlabeled). Chains and ancestor ids resolve through the
   // retained entries unless the ancestor's session is live again.
   const historicalJoins: ChildRowJoin[] = [...children.values()]
-    .filter((n) => n.snapshot().historical && !liveChildIds.has(n.childId) && !liveSessionIds.has(n.childSessionId))
+    .filter((n) => n.historical() && !liveChildIds.has(n.childId) && !liveSessionIds.has(n.childSessionId))
     .map((n) => {
       const retained = retainedByChildId.get(n.childId);
       const chain = retained?.chain ?? ancestorChain(tree, n.childSessionId, rootSessionId);
@@ -80,7 +80,7 @@ export function buildChildRowJoins({ tree, children, rootSessionId, interactions
         ...ancestorFields(chain, (sid) => retainedChildIdFor(chain, sid), (sid) => retainedTitleFor(chain, sid)),
         unread: n.viewState().unreadMarker !== undefined,
         needsInput: false,
-        ...(n.snapshot().historical ? { historical: true } : {}),
+        ...(n.historical() ? { historical: true } : {}),
         // A retired child is an inactive member regardless
         // of its last outcome — and never carries a cancel grant.
         inactiveConfirmed: true,
@@ -108,13 +108,12 @@ export function buildChildRowJoins({ tree, children, rootSessionId, interactions
         nodeAbsent: true,
       }];
     }
-    const needsInput =
-      record.workState.kind === "requires_action" ||
-      interactions.some((c) => c.child?.childId === record.childId);
+    const asks = interactions.some((c) => c.child?.childId === record.childId);
+    const needsInput = record.workState.kind === "requires_action" || asks;
     // The node's RETAINED last work state is the grouping and
     // label evidence — a state-less association replay never erases it.
     const evidence = node.lastWorkState() ?? record.workState;
-    const historical = node.snapshot().historical === true;
+    const historical = node.historical();
     // Same suppression rule for live-table joins — only a
     // confirmed idle outcome keeps its label on an inactive row.
     const suppress = (historical || record.restored !== undefined) && evidence.kind !== "idle";
@@ -134,6 +133,7 @@ export function buildChildRowJoins({ tree, children, rootSessionId, interactions
       // anchor item, mirroring the root store's unread?: string | null).
       unread: node.viewState().unreadMarker !== undefined,
       needsInput,
+      ...(asks ? { asks: true as const } : {}),
       // The node's freshness flag joins the row — the
       // overview labels historical rows muted with no live controls.
       ...(historical ? { historical: true } : {}),

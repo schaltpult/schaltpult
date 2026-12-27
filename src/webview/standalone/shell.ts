@@ -193,6 +193,9 @@ export const STANDALONE_SHELL_STYLES = `
   .chat-sidebar-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--acp-2); margin-bottom: var(--acp-1); }
   .chat-sidebar-heading h3 { margin: 0; font-size: var(--acp-text-md); font-weight: 600; }
   .chat-sidebar-meter { height: 6px; margin: var(--acp-1) 0; border-radius: 3px; overflow: hidden; background: var(--acp-surface-2); }
+  .chat-sidebar-work.chat-sidebar-quota li { display: block; }
+  .chat-sidebar-quota-line { display: flex; justify-content: space-between; gap: var(--acp-1); }
+  .chat-sidebar-quota-line > :first-child { min-width: 0; overflow-wrap: anywhere; }
   .chat-sidebar-meter-fill { height: 100%; background: var(--acp-focus); }
   [data-full="true"] .chat-sidebar-meter-fill { background: var(--vscode-editorWarning-foreground); }
   .chat-sidebar-warning, #chat-sidebar [data-needs-input="true"] { color: var(--vscode-editorWarning-foreground); font-size: var(--acp-text-sm); }
@@ -207,6 +210,9 @@ export const STANDALONE_SHELL_STYLES = `
   .chat-sidebar-work { margin: 0; padding: 0; list-style: none; }
   .chat-sidebar-work > li { display: flex; align-items: center; gap: var(--acp-2); }
   .chat-sidebar-work .acp-btn { flex: none; }
+  .chat-sidebar-queue > li { display: block; padding: var(--acp-1) 0; }
+  .chat-sidebar-queued { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .chat-sidebar-actions { display: flex; flex-wrap: wrap; gap: var(--acp-1); margin-top: var(--acp-1); }
   .chat-sidebar-job { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: var(--acp-1); margin-inline-start: calc(-1 * var(--acp-1));
     border: 0; border-radius: var(--acp-radius-sm); background: transparent; color: var(--acp-text); font: inherit; text-align: start; }
   button.chat-sidebar-job { cursor: pointer; }
@@ -439,7 +445,7 @@ export const SHELL_STYLES = `
   /* Consent is a centred surface, not transcript content: keep both gutters
      equal so the card stays centred in the column. */
   #chat-region[data-display="consent"] #chat-mount.chat-mount { --chat-inline-start: var(--acp-3); padding-inline: var(--acp-3); }
-  #stop-decision, #stopped-work, #stop-ended, #stop-expired, #stop-unconfirmed {
+  #stop-decision, #stopped-work, #stop-ended, #stop-expired {
     flex: none; padding: var(--acp-2) var(--acp-3); border: 1px solid var(--vscode-panel-border); border-radius: 4px;
     margin: var(--acp-2) var(--acp-3) 0; max-height: 40%; overflow-y: auto; }
   /* 49-14 (UI-SPEC §3/§9.3): the persistent delivery-uncertain notice. A block
@@ -533,10 +539,13 @@ export const SHELL_STYLES = `
     .failed-work-outcome { color: CanvasText; }
   }
   /* 51-07 (UI-SPEC §6.3/§3): the queue handoff label occupies the remove column. */
+  /* The sidebar lists what waits. An offer, an open editor and a message on its way stay. */
+  body[data-queue-beside] .composer [data-role="queue-preview"]:not([data-expanded="true"]) :is(.queue-preview-head, .queue-item:not([data-state="limit"], [data-state="delivering"], [data-state="sent"])) { display: none; }
+  body[data-queue-beside] .composer [data-role="queue-preview"]:not([data-expanded="true"], :has([data-state="limit"], [data-state="delivering"], [data-state="sent"])) { display: none; }
   .queue-item[data-state="delivering"] .queue-item-state { font-size: 12px; line-height: 1.4;
     color: var(--vscode-descriptionForeground); }
   #stop-decision { border-color: var(--vscode-inputValidation-warningBorder); }
-  #stop-ended, #stop-expired, #stop-unconfirmed { color: var(--vscode-inputValidation-errorBorder); }
+  #stop-ended, #stop-expired { color: var(--vscode-inputValidation-errorBorder); }
   [data-role="chat-empty"] h3 { margin: 0 0 var(--acp-2); font-size: var(--acp-text-xl); font-weight: 600; }
   [data-role="chat-empty"] p { margin: 0 0 var(--acp-4); font-size: var(--acp-text-md); line-height: 1.5; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
   [data-role="chat-empty-actions"] { display: flex; gap: var(--acp-2); flex-wrap: wrap; }

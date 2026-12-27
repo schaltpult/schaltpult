@@ -9,6 +9,7 @@
 // measurable failure — not a source-similarity claim.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import { createChatApplication } from "../src/application/chatApplication.js";
 import { createChatRegistry } from "../src/chat/chatRegistry.js";
@@ -49,7 +50,7 @@ function startHost(kind: HostKind, prompt: (mock: () => ReturnType<typeof create
           const effective = kind === "standalone" ? settleUnsupportedBrowserElicitations(hooks, noopLog) : hooks;
           const app = client({ name: "cross-host-parity" }).onNotification(
             methods.client.session.update,
-            (ctx) => effective.onUpdate(ctx.params as never),
+            (ctx) => deliverV1(effective, ctx.params),
           );
           const conn: ClientConnection = app.connect(agent.app);
           return testV1Connection(conn, kind === "standalone" ? browserClientProfile("9.9.9") : undefined);

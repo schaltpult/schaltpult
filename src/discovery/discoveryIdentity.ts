@@ -3,17 +3,19 @@
 // current global folder — every event, result and action argument carries the
 // full target it was created under.
 
-import type { AgentDefinition } from "../connection/spawnTypes.js";
+import { encodeConsentIdentity, type ConsentLaunchTuple } from "../storage/consentIdentity.js";
 
-/** Stable fingerprint of the spawn agent definition (command + args). */
+/** Stable fingerprint of the spawn agent definition (command, args and
+ * env: another account can be only an env value). Env values are hashed. */
 export type LaunchIdentity = string;
 
-export function launchIdentityOf(launchTuple: Pick<AgentDefinition, "command" | "args">): LaunchIdentity {
-  return `${launchTuple.command}\u0000${JSON.stringify(launchTuple.args ?? [])}`;
+export function launchIdentityOf(launchTuple: ConsentLaunchTuple): LaunchIdentity {
+  // The agent's name is a field of its own in `DiscoveryTarget`.
+  return encodeConsentIdentity("", launchTuple);
 }
 
 /** Immutable identity of one listing operation: folder, generation and
- * agent definition all participate — any change revokes applicability of older data. */
+ * launch all participate — any change revokes applicability of older data. */
 export type DiscoveryTarget = {
   readonly agentName: string;
   readonly cwd: string;

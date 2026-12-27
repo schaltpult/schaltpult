@@ -6,12 +6,12 @@
 import assert from "node:assert/strict";
 import { appendClientFile, resolveClientFileKind } from "../src/attachments/clientFile.js";
 import {
+  MAX_ATTACHMENTS_PER_CHAT,
   MAX_CLIENT_FILE_BYTES,
   MAX_CLIENT_IMAGE_BYTES,
   MAX_CLIENT_FILE_TOTAL_BYTES,
 } from "../src/attachments/limits.js";
 import {
-  MAX_ATTACHMENTS_PER_CHAT,
   heldByteTotal,
   type AttachmentDraft,
 } from "../src/attachments/attachmentDraft.js";
@@ -89,17 +89,6 @@ describe("clientFile: host acceptance (D9-10/D9-12, T-9-14)", () => {
     assert.equal(heldByteTotal(held), MAX_CLIENT_FILE_TOTAL_BYTES, "only held bytes are counted");
   });
 
-  it("A-29: a link-only dialog draft's disk size never consumes the accept-time total", () => {
-    const linkOnly: AttachmentDraft[] = [
-      { id: "att-link", name: "huge.bin", uri: "file:///w/huge.bin", fsPath: "/w/huge.bin", size: MAX_CLIENT_FILE_TOTAL_BYTES },
-    ];
-    assert.equal(heldByteTotal(linkOnly), 0, "link-only drafts hold no encodable bytes");
-    const { list, accepted, rejection } = appendClientFile(linkOnly, { bytes: TXT, fileName: "notes.txt" });
-    assert.equal(rejection, undefined, `rejection: ${rejection}`);
-    assert.equal(accepted?.name, "notes.txt");
-    assert.equal(list.length, 2, "the link-only draft is untouched");
-  });
-
   it("image-kind files cap at 8 MiB: +1 byte rejects with the 8 MB copy, exactly 8 MiB accepts", () => {
     const over = appendClientFile([], { bytes: pngOf(8 * 1024 * 1024 + 1), fileName: "photo.png", declaredMime: "image/png" });
     assert.equal(over.list.length, 0);
@@ -118,6 +107,10 @@ describe("clientFile: host acceptance (D9-10/D9-12, T-9-14)", () => {
 
     const { rejection } = appendClientFile([], { bytes: TXT, fileName: "fake.png", declaredMime: "image/png" });
     assert.match(rejection ?? "", /not a supported image/);
+  });
+
+  it("resolveClientFileKind reads image types without regard to case, and image/jpg", () => {
+    for (const type of ["image/jpg", "image/PNG"]) assert.equal(resolveClientFileKind("photo.dat", type), "image");
   });
 
   it("resolveClientFileKind mirrors attachmentKind (extension fallback)", () => {

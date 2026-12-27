@@ -6,7 +6,7 @@
 import { APP_RESET_ALL_COMMAND, isResetPhrase, RESET_PHRASE } from "../../wire/resetPhrase.js";
 import { WEB_RESET_COPY } from "../../presentation/standaloneResetCopy.js";
 import { isImeComposing } from "../../webview/ime.js";
-import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
+import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { clearResetBrowserKeys, RESET_NOTICE_KEY } from "../resetKeys.js";
 
@@ -31,7 +31,7 @@ export type ResetFeatureCtx = {
 
 export type ResetFeature = {
   open(): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
   /** Show the one-line notice a reloaded tab owes, if any. */
   showBootNotice(): void;
   isOpen(): boolean;
@@ -218,7 +218,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     ok.focus();
   }
 
-  const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
+  const frames: ShellFrames = framesOf(
     "first",
     (frame: Extract<HostMessage, { t: "app/reset-done" | "app/reset-refused" }>) => {
       if (frame.t === "app/reset-done") void onDone(frame);

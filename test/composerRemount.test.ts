@@ -29,7 +29,7 @@ function mountChat(sharedQueue = false) {
     input().value = text;
     input().dispatch("input");
   };
-  return { sent, show, input, type, document: env.document };
+  return { sent, show, input, type, update: view.update, document: env.document };
 }
 
 describe("composer across a same-chat view rebuild", () => {
@@ -77,5 +77,22 @@ describe("composer across a same-chat view rebuild", () => {
     assert.equal(chat.sent.filter((m) => m.command === "chat/send").length, 1);
     chat.show("c");
     assert.equal(chat.input().value, "");
+  });
+
+  it("a send is still pending when the user returns before the answer, so it goes out once", () => {
+    const chat = mountChat(true);
+    const sends = () => chat.sent.filter(m => m.command === "chat/send").length;
+    const enter = () => chat.input().dispatch("keydown", { key: "Enter" });
+    chat.show("c");
+    chat.type("once");
+    enter();
+    chat.show("d");
+    chat.show("c", "once");
+    enter();
+    assert.equal(sends(), 1);
+    assert.equal(chat.input().readOnly, true);
+    chat.update({ t: "submission-state", chatId: "c", state: "accepted" });
+    assert.equal(chat.input().value, "");
+    assert.equal(chat.input().readOnly, false);
   });
 });

@@ -101,6 +101,14 @@ export function createViewPresentationFeature(ctx: ViewPresentationFeatureCtx): 
     // (e.g. a declined consent card). Without this the display would keep
     // claiming consent/live and the pending strip would stay hidden.
     if (record.view === "welcome" && ctx.chatView()) {
+      // The host shows no chat now: a start names no source chat, and the
+      // chat's own requests are listed like those of any other chat.
+      if (ctx.session.currentChatId !== undefined) {
+        ctx.ack.forgetDisplayedChild();
+        ctx.session.currentChatId = undefined;
+        ctx.session.currentChildId = undefined;
+        ctx.applyShellSelection();
+      }
       const display = ctx.display();
       if (display !== "launcher" && display !== "stopped") ctx.setDisplay("empty");
     }

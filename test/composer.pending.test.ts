@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
-import type { InteractionCapabilities } from "../src/webview/interactionForms.js";
+import type { InteractionCapabilities } from "../src/webview/capabilities.js";
 
 interface Mounted {
   sent: Record<string, unknown>[];
@@ -368,26 +368,6 @@ describe("51-06 shared queue surfaces (QUEUE-02/04)", () => {
     assert.equal(rowsOf(mounted.root).length, 2, "the row stays until the next projection");
   });
 
-  it("gate off keeps every shipped sentence byte-for-byte", () => {
-    const mounted = mountChat({ sharedQueue: false });
-    const live = liveOf(mounted.root);
-    pushQueue(mounted, [ITEM_A, ITEM_B]);
-    assert.equal(live.textContent, "Queued message 2.");
-    pushQueue(mounted, [ITEM_A], { lastDelta: "delivered" });
-    assert.equal(live.textContent, "Sent queued message.");
-    assert.equal(chipOf(mounted.root).getAttribute("aria-label"), "1 message queued",
-      "the shipped one-item chip name is unchanged for the native mount");
-    pushQueue(mounted, [], { lastDelta: "removed" });
-    assert.equal(live.textContent, "Removed queued message. 0 queued.");
-    // The deltas this phase adds fall back to the shipped removal sentence.
-    pushQueue(mounted, [ITEM_A], { lastDelta: "enqueued" });
-    pushQueue(mounted, [], { lastDelta: "failed" });
-    assert.equal(live.textContent, "Removed queued message. 0 queued.");
-    pushQueue(mounted, [ITEM_A], { lastDelta: "enqueued" });
-    pushQueue(mounted, [], { lastDelta: "uncertain" });
-    assert.equal(live.textContent, "Removed queued message. 0 queued.");
-  });
-
   it("user-initiated removal restores focus to the row that takes its place", () => {
     const mounted = mountChat({ sharedQueue: true });
     pushQueue(mounted, [ITEM_A, ITEM_B, ITEM_C], { lastDelta: "enqueued", live: true });
@@ -406,7 +386,7 @@ describe("51-06 shared queue surfaces (QUEUE-02/04)", () => {
     clear.focus();
     clear.click();
     pushQueue(mounted, [], { lastDelta: "cleared", live: true });
-    assert.equal(mounted.document.activeElement, inputOf(mounted.root));
+    assert.ok(mounted.document.activeElement === inputOf(mounted.root));
   });
 
   it("an unrelated push never moves focus", () => {
@@ -506,25 +486,16 @@ describe("composer queue handoff and clear controls (queue-steer §5.3)", () => 
     assert.equal(rowsOf(mounted.root).length, 2, "no optimistic local clear");
   });
 
-  for (const { sharedQueue, label } of [
-    { sharedQueue: true, label: "shared" },
-    { sharedQueue: false, label: "shipped" },
-  ]) {
-    it(`${label}: clearing two queued rows keeps the handoff row and never counts it`, () => {
-      const mounted = mountChat({ sharedQueue });
-      pushQueue(mounted, [HANDOFF, ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
-      const live = liveOf(mounted.root);
-      pushQueue(mounted, [HANDOFF], { lastDelta: "cleared", live: true });
-      if (sharedQueue) {
-        assert.equal(live.textContent, "Cleared 2 queued messages.", "K counts only the queued rows cleared");
-      } else {
-        assert.equal(live.textContent.includes("3 queued"), false, "the handoff row is never counted");
-      }
-      assert.equal(rowsOf(mounted.root).length, 1, "the handoff row stays");
-      assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined);
-      assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true);
-    });
-  }
+  it("clearing two queued rows keeps the handoff row and never counts it", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    pushQueue(mounted, [HANDOFF, ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
+    const live = liveOf(mounted.root);
+    pushQueue(mounted, [HANDOFF], { lastDelta: "cleared", live: true });
+    assert.equal(live.textContent, "Cleared 2 queued messages.", "K counts only the queued rows cleared");
+    assert.equal(rowsOf(mounted.root).length, 1, "the handoff row stays");
+    assert.equal(stripOf(mounted.root).find((el) => el.classList.contains("queue-clear")), undefined);
+    assert.equal(chipOf(mounted.root).hasAttribute("hidden"), true);
+  });
 
   it("shared: the composer trusts the host-projected queued count (never recomputes rows)", () => {
     const mounted = mountChat({ sharedQueue: true });
@@ -546,49 +517,42 @@ describe("composer queue handoff and clear controls (queue-steer §5.3)", () => 
 // queue-steer §5.5 / §11.17: a paused strip replaces Clear all with Send queued
 // and Discard in both composer modes; announcements and live gating agree.
 describe("composer paused queue strip (queue-steer §5.5)", () => {
-  for (const { sharedQueue, label } of [
-    { sharedQueue: true, label: "shared" },
-    { sharedQueue: false, label: "shipped" },
-  ]) {
+  it("paused strip shows title, Send queued and Discard, no Clear all, and keeps per-row remove", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    assert.equal(chipOf(mounted.root).textContent, "2 queued", "badges keep N queued");
+    const strip = stripOf(mounted.root);
+    assert.equal(strip.find((el) => el.classList.contains("queue-preview-title"))!.textContent, "Queued · paused");
+    assert.equal(strip.find((el) => el.classList.contains("queue-clear")), undefined, "Clear all is replaced");
+    const send = strip.find((el) => el.classList.contains("queue-resume"))!;
+    const discard = strip.find((el) => el.classList.contains("queue-discard"))!;
+    assert.equal(send.textContent, "Send queued");
+    assert.equal(discard.textContent, "Discard");
+    assert.equal(rowsOf(mounted.root).length, 2);
+    assert.ok(rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-remove")), "per-row remove stays");
+    send.click();
+    assert.equal(frames(mounted, "chat/queue-resume").length, 1);
+    assert.equal(frames(mounted, "chat/queue-resume")[0]!.chatId, "c");
+    discard.click();
+    assert.equal(frames(mounted, "chat/queue-clear").length, 1);
+    assert.equal(frames(mounted, "chat/queue-clear")[0]!.chatId, "c");
+  });
 
-    it(`${label}: paused strip shows title, Send queued and Discard, no Clear all, and keeps per-row remove`, () => {
-      const mounted = mountChat({ sharedQueue });
-      pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      assert.equal(chipOf(mounted.root).textContent, "2 queued", "badges keep N queued");
-      const strip = stripOf(mounted.root);
-      assert.equal(strip.find((el) => el.classList.contains("queue-preview-title"))!.textContent, "Queued · paused");
-      assert.equal(strip.find((el) => el.classList.contains("queue-clear")), undefined, "Clear all is replaced");
-      const send = strip.find((el) => el.classList.contains("queue-resume"))!;
-      const discard = strip.find((el) => el.classList.contains("queue-discard"))!;
-      assert.equal(send.textContent, "Send queued");
-      assert.equal(discard.textContent, "Discard");
-      assert.equal(rowsOf(mounted.root).length, 2);
-      assert.ok(rowsOf(mounted.root)[0]!.find((el) => el.classList.contains("queue-remove")), "per-row remove stays");
-      send.click();
-      assert.equal(frames(mounted, "chat/queue-resume").length, 1);
-      assert.equal(frames(mounted, "chat/queue-resume")[0]!.chatId, "c");
-      discard.click();
-      assert.equal(frames(mounted, "chat/queue-clear").length, 1);
-      assert.equal(frames(mounted, "chat/queue-clear")[0]!.chatId, "c");
-    });
+  it("announces pause, resume and Discard from the projection", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    const live = liveOf(mounted.root);
+    pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
+    pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    assert.equal(live.textContent, "Queue paused. 2 queued.");
+    pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "resumed", live: true });
+    assert.equal(live.textContent, "Sending the queue. 2 queued.");
 
-    it(`${label}: announces pause, resume and Discard from the projection`, () => {
-      const mounted = mountChat({ sharedQueue });
-      const live = liveOf(mounted.root);
-      pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
-      pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      assert.equal(live.textContent, "Queue paused. 2 queued.");
-      pushQueue(mounted, [ITEM_A, ITEM_B], { lastDelta: "resumed", live: true });
-      assert.equal(live.textContent, "Sending the queue. 2 queued.");
-
-      const discarded = mountChat({ sharedQueue });
-      pushQueue(discarded, [ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
-      pushQueue(discarded, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
-      pushQueue(discarded, [], { lastDelta: "cleared", live: true });
-      assert.equal(liveOf(discarded.root).textContent, "Cleared 2 queued messages.");
-    });
-
-  }
+    const discarded = mountChat({ sharedQueue: true });
+    pushQueue(discarded, [ITEM_A, ITEM_B], { lastDelta: "enqueued", live: true });
+    pushQueue(discarded, [ITEM_A, ITEM_B], { lastDelta: "paused", live: true, paused: true });
+    pushQueue(discarded, [], { lastDelta: "cleared", live: true });
+    assert.equal(liveOf(discarded.root).textContent, "Cleared 2 queued messages.");
+  });
 
   it("shared: Send queued and Discard follow Clear all focus rules", () => {
     const sendMounted = mountChat({ sharedQueue: true });
@@ -630,38 +594,32 @@ describe("composer send-now and next rows (queue-steer stage 2)", () => {
   const sendNowOf = (root: Element): Element | undefined =>
     root.find((el) => el.dataset.role === "composer-send-now");
 
-  for (const { sharedQueue, label } of [
-    { sharedQueue: true, label: "shared" },
-    { sharedQueue: false, label: "shipped" },
-  ]) {
-    it(`${label}: renders next rows as Sends next, uncounted, with show/remove and no Clear all alone`, () => {
-      const mounted = mountChat({ sharedQueue });
-      pushQueue(mounted, [ITEM_A, NEXT, ITEM_B]);
-      assert.equal(chipOf(mounted.root).textContent, "2 queued", "next rows never count");
-      const rows = rowsOf(mounted.root);
-      assert.equal(rows.length, 3);
-      assert.equal(rows[1]!.dataset.state, "next");
-      assert.equal(rows[1]!.find((el) => el.classList.contains("queue-item-state"))!.textContent, "Sends next");
-      const nextRemove = rowRemove(rows[1]!);
-      assert.equal(nextRemove.getAttribute("aria-label"), "Remove next message 1 of 1");
-      assert.ok(rows[1]!.find((el) => el.classList.contains("queue-show")), "next rows keep Show full message");
-      assert.equal(rowRemove(rows[0]!).getAttribute("aria-label"), "Remove queued message 1 of 2",
-        "next rows are not numbered as queued positions");
-      assert.equal(rowRemove(rows[2]!).getAttribute("aria-label"), "Remove queued message 2 of 2");
-      nextRemove.click();
-      const removes = frames(mounted, "chat/queue-remove");
-      assert.equal(removes.length, 1);
-      assert.equal(removes[0]!.id, "n1");
+  it("renders next rows as Sends next, uncounted, with show/remove and no Clear all alone", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    pushQueue(mounted, [ITEM_A, NEXT, ITEM_B]);
+    assert.equal(chipOf(mounted.root).textContent, "2 queued", "next rows never count");
+    const rows = rowsOf(mounted.root);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[1]!.dataset.state, "next");
+    assert.equal(rows[1]!.find((el) => el.classList.contains("queue-item-state"))!.textContent, "Sends next");
+    const nextRemove = rowRemove(rows[1]!);
+    assert.equal(nextRemove.getAttribute("aria-label"), "Remove next message 1 of 1");
+    assert.ok(rows[1]!.find((el) => el.classList.contains("queue-show")), "next rows keep Show full message");
+    assert.equal(rowRemove(rows[0]!).getAttribute("aria-label"), "Remove queued message 1 of 2",
+      "next rows are not numbered as queued positions");
+    assert.equal(rowRemove(rows[2]!).getAttribute("aria-label"), "Remove queued message 2 of 2");
+    nextRemove.click();
+    const removes = frames(mounted, "chat/queue-remove");
+    assert.equal(removes.length, 1);
+    assert.equal(removes[0]!.id, "n1");
 
-      const nextOnly = mountChat({ sharedQueue });
-      pushQueue(nextOnly, [NEXT]);
-      assert.equal(chipOf(nextOnly.root).hasAttribute("hidden"), true);
-      assert.equal(stripOf(nextOnly.root).hasAttribute("hidden"), false);
-      assert.equal(stripOf(nextOnly.root).find((el) => el.classList.contains("queue-clear")), undefined,
-        "next rows alone never offer Clear all");
-    });
-
-  }
+    const nextOnly = mountChat({ sharedQueue: true });
+    pushQueue(nextOnly, [NEXT]);
+    assert.equal(chipOf(nextOnly.root).hasAttribute("hidden"), true);
+    assert.equal(stripOf(nextOnly.root).hasAttribute("hidden"), false);
+    assert.equal(stripOf(nextOnly.root).find((el) => el.classList.contains("queue-clear")), undefined,
+      "next rows alone never offer Clear all");
+  });
 
   it("shared: paused next-only strip offers Send queued and Discard, and Discard sends includeNext", () => {
     const mounted = mountChat({ sharedQueue: true });
@@ -683,25 +641,20 @@ describe("composer send-now and next rows (queue-steer stage 2)", () => {
     assert.equal(frames(mounted, "chat/queue-resume").length, 1);
   });
 
-  for (const { sharedQueue, label } of [
-    { sharedQueue: true, label: "shared" },
-    { sharedQueue: false, label: "shipped" },
-  ]) {
-    it(`${label}: announces next-row removal and Discard sentences`, () => {
-      const mounted = mountChat({ sharedQueue });
-      const live = liveOf(mounted.root);
-      pushQueue(mounted, [ITEM_A, NEXT], { lastDelta: "enqueued", live: true });
-      pushQueue(mounted, [ITEM_A], { lastDelta: "next-removed", live: true });
-      assert.equal(live.textContent, "Removed a message that was about to send.");
+  it("announces next-row removal and Discard sentences", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    const live = liveOf(mounted.root);
+    pushQueue(mounted, [ITEM_A, NEXT], { lastDelta: "enqueued", live: true });
+    pushQueue(mounted, [ITEM_A], { lastDelta: "next-removed", live: true });
+    assert.equal(live.textContent, "Removed a message that was about to send.");
 
-      const discarded = mountChat({ sharedQueue });
-      const liveDiscard = liveOf(discarded.root);
-      pushQueue(discarded, [ITEM_A, ITEM_B, NEXT], { lastDelta: "enqueued", live: true });
-      pushQueue(discarded, [], { lastDelta: "discarded", live: true });
-      assert.equal(liveDiscard.textContent,
-        "Cleared 2 queued messages. Cleared 1 message that was about to send.");
-    });
-  }
+    const discarded = mountChat({ sharedQueue: true });
+    const liveDiscard = liveOf(discarded.root);
+    pushQueue(discarded, [ITEM_A, ITEM_B, NEXT], { lastDelta: "enqueued", live: true });
+    pushQueue(discarded, [], { lastDelta: "discarded", live: true });
+    assert.equal(liveDiscard.textContent,
+      "Cleared 2 queued messages. Cleared 1 message that was about to send.");
+  });
 
   it("shared: Send queued and Discard move focus to a remaining row control or Clear all", () => {
     const sendMounted = mountChat({ sharedQueue: true });
@@ -921,5 +874,44 @@ describe("shared composer input-less slash commands", () => {
     mounted.update({ t: "submission-state", chatId: "c", state: "accepted" });
     assert.equal(input.value, "", "accepted clears the command text");
     assert.ok(findRole(mounted.root, "attachment-row"), "attached chips stay attached");
+  });
+
+  it("Send later keeps its form until the host accepts, and with its time after a refusal", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    mounted.update({ t: "turn", chatId: "c", phase: "idle", ready: true });
+    const answer = (state: string): void => mounted.update({ t: "submission-state", chatId: "c", state });
+    const submit = (): void => { findRole(mounted.root, "send-later-form")!.dispatch("submit"); };
+    type(inputOf(mounted.root), "do it later");
+    findRole(mounted.root, "composer-later")!.click();
+    findRole(mounted.root, "send-later-amount")!.value = "47";
+    submit();
+    submit();
+    assert.equal(frames(mounted, "chat/send").length, 1, "one send while the answer is out");
+    assert.equal(findRole(mounted.root, "send-later-problem")!.textContent, "");
+
+    answer("refused");
+    assert.equal(findRole(mounted.root, "send-later-amount")!.value, "47");
+    assert.equal(inputOf(mounted.root).value, "do it later");
+    submit();
+    assert.equal(frames(mounted, "chat/send").length, 2);
+
+    answer("unconfirmed");
+    assert.ok(findRole(mounted.root, "send-later-form"), "still open without an answer");
+    findRole(mounted.root, "send-later-confirm")!.focus();
+    submit();
+    answer("accepted");
+    assert.equal(findRole(mounted.root, "send-later-form"), undefined);
+    assert.equal(inputOf(mounted.root).value, "");
+    assert.ok(mounted.document.activeElement === inputOf(mounted.root));
+  });
+
+  it("the answer to a plain send leaves an open Send later form alone", () => {
+    const mounted = mountChat({ sharedQueue: true });
+    mounted.update({ t: "turn", chatId: "c", phase: "idle", ready: true });
+    type(inputOf(mounted.root), "now");
+    findRole(mounted.root, "composer-later")!.click();
+    enter(inputOf(mounted.root));
+    mounted.update({ t: "submission-state", chatId: "c", state: "accepted" });
+    assert.ok(findRole(mounted.root, "send-later-form"));
   });
 });

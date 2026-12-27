@@ -5,6 +5,7 @@
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import {
   INVALID_PARAMS_CODE,
+  QUOTA_EXCEEDED_CODE,
   RESOURCE_NOT_FOUND_CODE,
   classifyPromptFailure,
   isAuthIntent,
@@ -119,6 +120,8 @@ function codeOf(rpc: RequestError | null, expectedSessionId?: string): MessageCo
       return isSessionGone(rpc, expectedSessionId) ? "agent.session-gone" : "agent.error";
     case INVALID_PARAMS_CODE:
       return "agent.rejected-request";
+    case QUOTA_EXCEEDED_CODE:
+      return "agent.quota-exceeded";
     case METHOD_NOT_FOUND_CODE:
       return "agent.unsupported";
     case UNSUPPORTED_VERSION_CODE:

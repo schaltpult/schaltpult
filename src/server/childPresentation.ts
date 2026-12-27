@@ -5,6 +5,7 @@
 // subscription (which reads `childDelivery` and `childRestoreInFlight`) and
 // with the tab-origin handling (`vanishedForms`). No module-scope mutable state.
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ProjectRuntimes } from "./projects.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import { unreachableChildFacts } from "../presentation/unreachableChild.js";
@@ -28,6 +29,7 @@ import type { PanelHostState } from "../wire/intentValidator.js";
 import type { ConnectionState, ChatOpMessage, OpDelivery } from "./connectionState.js";
 import type { ChatApplication } from "../application/chatApplication.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
+import type { PresentationStart } from "./presentationStart.js";
 
 /** The displayed child's per-connection bookkeeping. */
 import type { Log } from "../util/log.js";
@@ -68,13 +70,10 @@ export type ChildPresentationCtx = {
   post(message: HostMessage): void;
   log: Log;
   publishRoots(): void;
-  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
-  ensureAuthSubscribed(runtime: ProjectRuntime): void;
-  bindProject(projectId: string): { resumed: boolean } | undefined;
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
   authorityFacts(): AuthorityFacts;
   readonly projects: Pick<ProjectRuntimes, "get">;
-} & Pick<ConnectionAccess, "clearPresentedFieldFailures" | "setSurface" | "viewportExtras" | "pendingRuntime">;
+} & Pick<ConnectionAccess, "viewportExtras" | "pendingRuntime"> & Pick<PresentationStart, "beginPresentation">;
 
 /** One key for a held partial form: root and child forms never alias. */
 export function formKeyOf(chatId: string, childId: string | undefined, interactionId: string): string {
@@ -82,14 +81,6 @@ export function formKeyOf(chatId: string, childId: string | undefined, interacti
 }
 
 export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildPresentationState) {
-  function disposeChildDelivery(): void {
-    state.childDelivery?.cancel();
-    state.childDelivery = undefined;
-    state.lastPostedChildFacts = undefined;
-    state.childRestoreInFlight = false;
-    state.lastChildRecovery = undefined;
-  }
-
   /** Staging strips every stale grant before the restore, whatever the
    * row projection says. */
   function withRecoveryFacts(built: { facts: ChildFactsView; unavailable: boolean }): { facts: ChildFactsView; unavailable: boolean } {
@@ -192,23 +183,8 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
   ): void {
     const entry = application.registry.get(chatId);
     if (entry === undefined) return;
-    const previousChatId = ctx.conn.focusedChatId;
-    ctx.clearPresentedFieldFailures(runtime.projectId, previousChatId);
-    if (chatId !== previousChatId) ctx.clearPresentedFieldFailures(runtime.projectId, chatId);
-    ctx.bindProject(runtime.projectId);
-    ctx.conn.receivesProjectBroadcasts = true;
-    ctx.ensureFactsSubscribed(runtime, application);
-    ctx.ensureAuthSubscribed(runtime);
-    ctx.deliveries.delete(chatId);
-    disposeChildDelivery();
-    ctx.conn.view = "show-child";
-    ctx.conn.focusedChatId = chatId;
-    ctx.conn.displayedChild = { chatId, childId };
-    ctx.conn.viewContext.select({ kind: "chat", chatId, childId });
-    ctx.conn.seenChats.add(chatId);
+    if (!ctx.beginPresentation(runtime, application, { kind: "child", chatId, childId })) return;
     const surfaceTitle = ctx.conn.rootsPresentation?.titleOf(chatId);
-    // The child scope is a host fact, so a refresh restores it.
-    ctx.setSurface({ kind: "chat", chatId, ...(surfaceTitle !== undefined ? { title: surfaceTitle } : {}), childId });
     const facts = unreachableChildFacts(surfaceTitle ?? entry.agentName, chatId);
     ctx.post(showChildFrame({ chatId, childId, cwd: entry.cwd, facts, unavailable: true }));
     state.lastPostedChildFacts = { chatId, childId, facts, unavailable: true };
@@ -289,14 +265,6 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
     recovery: "auto" | "defer" = "auto",
     restored = false,
   ): void {
-    if (ctx.conn.lease !== "active") return;
-    if (ctx.conn.boundProjectId !== undefined && ctx.conn.boundProjectId !== runtime.projectId) {
-      ctx.log.warn("channel: child presentation refused — the connection is bound to another project");
-      return;
-    }
-    const previousChatId = ctx.conn.focusedChatId;
-    ctx.clearPresentedFieldFailures(runtime.projectId, previousChatId);
-    if (chatId !== previousChatId) ctx.clearPresentedFieldFailures(runtime.projectId, chatId);
     const entry = application.registry.get(chatId);
     if (entry === undefined) return;
     const tree = entry.chat.subagentTree();
@@ -308,14 +276,6 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
       presentUnreachableChild(runtime, application, chatId, childId);
       return;
     }
-    ctx.bindProject(runtime.projectId);
-    ctx.conn.receivesProjectBroadcasts = true;
-    ctx.ensureFactsSubscribed(runtime, application);
-    ctx.ensureAuthSubscribed(runtime);
-    // Root ops pause while the child is displayed; returning to the root
-    // installs a fresh snapshot (presentLiveChat), so its unfinished state
-    // survives without a second buffer.
-    ctx.deliveries.delete(chatId);
     // Re-presenting a child does not end the owning
     // root's restore. The restore flag outlives this internal dispose so staged
     // ops stay suppressed and the terminal binding state still re-presents and
@@ -325,16 +285,9 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
     // or that child's live ops would stay suppressed with nothing to
     // clear the flag.
     const restoreInFlight = state.childRestoreInFlight && ctx.conn.displayedChild?.chatId === chatId;
-    disposeChildDelivery();
+    if (!ctx.beginPresentation(runtime, application, { kind: "child", chatId, childId })) return;
     state.childRestoreInFlight = restoreInFlight;
-    ctx.conn.view = "show-child";
-    ctx.conn.focusedChatId = chatId;
-    ctx.conn.displayedChild = { chatId, childId };
-    ctx.conn.viewContext.select({ kind: "chat", chatId, childId });
-    ctx.conn.seenChats.add(chatId);
     const surfaceTitle = ctx.conn.rootsPresentation?.titleOf(chatId);
-    // The child scope is a host fact, so a refresh restores it.
-    ctx.setSurface({ kind: "chat", chatId, ...(surfaceTitle !== undefined ? { title: surfaceTitle } : {}), childId });
     const built = withRecoveryFacts(buildChildFacts({
       rootChatId: chatId,
       rootTitle: surfaceTitle ?? entry.agentName,
@@ -545,7 +498,6 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
   }
 
   return {
-    disposeChildDelivery,
     postChildRecovery,
     demoteDisplayedChild,
     presentUnreachableChild,

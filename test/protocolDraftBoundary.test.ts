@@ -22,6 +22,8 @@ import {
   type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
 import assert from "node:assert/strict";
+import { CLEAR, KEEP } from "../src/protocol/normalized.js";
+import { normalizeV1Update } from "../src/protocol/v1/normalize.js";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import { initializeConnection } from "../src/connection/connection.js";
@@ -180,8 +182,6 @@ type WireFrame = {
   params?: { sessionId: string; update: unknown };
 };
 
-const UNCHANGED = { kind: "unchanged" } as const;
-const CLEAR = { kind: "clear" } as const;
 
 function corpusLines(name: string): string[] {
   return readFileSync(path.join(SESSIONS_DIR, `${name}.frames.jsonl`), "utf8")
@@ -262,53 +262,50 @@ async function replayCorpus(name: string, expectedUpdates: unknown[]): Promise<v
   }
 }
 
-// Committed expected ops (hand-written; `raw` references the committed frame
-// literals — never parser output).
+// Committed expected updates (the draft ops are hand-written, never parser output).
 
 const SUBAGENT_DIRS_EXPECTED: unknown[] = [
-  { childSessionId: "d1", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[0] },
-  { childSessionId: "d2", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: CLEAR, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[1] },
-  { childSessionId: "d3", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: { kind: "set", value: "/home/u/proj" }, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[2] },
-  { childSessionId: "d4", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: { kind: "set", value: "C:\\work\\agent" }, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[3] },
-  { childSessionId: "d5", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: { kind: "set", value: "\\\\srv\\share\\agent" }, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[4] },
-  { childSessionId: "d6", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: CLEAR }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[5] },
-  { childSessionId: "d7", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: { kind: "set", value: [] } }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[6] },
-  { childSessionId: "d8", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: { kind: "set", value: ["/a", "/b"] } }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[7] },
-  { childSessionId: "d9", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: { kind: "set", value: ["/only"] } }, _meta: UNCHANGED, raw: SUBAGENT_DIR_UPDATES[8] },
+  { kind: "subagent", ops: { childSessionId: "d1", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d2", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: CLEAR, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d3", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: { kind: "set", value: "/home/u/proj" }, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d4", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: { kind: "set", value: "C:\\work\\agent" }, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d5", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: { kind: "set", value: "\\\\srv\\share\\agent" }, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d6", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: CLEAR }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d7", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: { kind: "set", value: [] } }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d8", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: { kind: "set", value: ["/a", "/b"] } }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "d9", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: { kind: "set", value: ["/only"] } }, _meta: KEEP } },
 ];
 
 const MESSAGE_REFS_EXPECTED: unknown[] = [
-  {
+  { kind: "sessionMessage", ops: {
     messageId: "m1",
     senderSessionId: { kind: "set", value: "root" },
     recipientSessionId: { kind: "set", value: "child" },
     senderMessageId: { kind: "set", value: "rm-9" },
     recipientMessageId: { kind: "set", value: "pm-2" },
-    content: UNCHANGED,
-    _meta: UNCHANGED,
-    raw: MESSAGE_REF_UPDATES[0],
-  },
+    content: KEEP,
+    _meta: KEEP,
+  } },
   // 19-06: session_message_chunk is adapted at the parser boundary into
   // chunk ops — one content block (fields intact), no participant/reference
   // fields, chunk _meta belongs to the chunk (MSG-01/T-19-14).
-  {
+  { kind: "sessionMessageChunk", ops: {
     messageId: "m2",
     contentBlock: { type: "text", text: "ref reply" },
     _meta: { replyTo: "rm-9" },
-    raw: MESSAGE_REF_UPDATES[1],
-  },
+  } },
 ];
 
 const ROOT_UPDATES_EXPECTED: unknown[] = [
-  ...ROOT_E10_UPDATES, // ordinary-root passthrough (E10 set)
-  { childSessionId: "c-clear", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: CLEAR, dirs: { cwd: UNCHANGED, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: ROOT_DRAFT_UPDATES[0] },
-  { childSessionId: "c-spawn", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: { kind: "set", value: { kind: "unknown-discriminator", tag: "spawning", payload: { progress: 0.5 } } }, dirs: { cwd: UNCHANGED, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: ROOT_DRAFT_UPDATES[1] },
+  ...ROOT_E10_UPDATES.flatMap((update) => normalizeV1Update(update)), // the parser keeps the ordinary updates (E10 set)
+  { kind: "subagent", ops: { childSessionId: "c-clear", title: KEEP, description: KEEP, capabilities: KEEP, state: CLEAR, dirs: { cwd: KEEP, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "c-spawn", title: KEEP, description: KEEP, capabilities: KEEP, state: { kind: "set", value: { kind: "unknown-discriminator", tag: "spawning", payload: { progress: 0.5 } } }, dirs: { cwd: KEEP, additionalDirectories: KEEP }, _meta: KEEP } },
 ];
 
 const NEGATIVE_EXPECTED: unknown[] = [
-  { childSessionId: "n1", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: { kind: "set", value: "rel/dir" }, additionalDirectories: UNCHANGED }, _meta: UNCHANGED, raw: NEGATIVE_UPDATES[0] },
-  { childSessionId: "n2", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: { kind: "set", value: ["/a", "b"] } }, _meta: UNCHANGED, raw: NEGATIVE_UPDATES[1] },
-  { childSessionId: "n3", title: UNCHANGED, description: UNCHANGED, capabilities: UNCHANGED, state: UNCHANGED, dirs: { cwd: UNCHANGED, additionalDirectories: { kind: "set", value: NEGATIVE_UPDATES[2].additionalDirectories } }, _meta: UNCHANGED, raw: NEGATIVE_UPDATES[2] },
+  { kind: "subagent", ops: { childSessionId: "n1", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: { kind: "set", value: "rel/dir" }, additionalDirectories: KEEP }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "n2", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: { kind: "set", value: ["/a", "b"] } }, _meta: KEEP } },
+  { kind: "subagent", ops: { childSessionId: "n3", title: KEEP, description: KEEP, capabilities: KEEP, state: KEEP, dirs: { cwd: KEEP, additionalDirectories: { kind: "set", value: NEGATIVE_UPDATES[2].additionalDirectories } }, _meta: KEEP } },
 ];
 
 describe("protocol draft boundary fixtures (18-03, PROT-02)", () => {

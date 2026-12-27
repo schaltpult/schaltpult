@@ -9,7 +9,7 @@ import { getOwnValue } from "../storage/dictionary.js";
 import { backgroundIndicator } from "./backgroundList.js";
 import { contextText, contextTitle, hasUsageText, windowOf } from "../presentation/usageText.js";
 import { buildOptionsPanel, takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
-import { createOptionControl, disposeOptionControl, isToggleControl, OPTION_FOCUS_SELECTOR, updateOptionControl, type OptionControlOptions } from "./optionControl.js";
+import { createOptionControl, disposeOptionControl, isToggleControl, OPTION_FOCUS_SELECTOR, updateOptionControl, type OptionControlOptions, returnFocusTo } from "./optionControl.js";
 import { icon } from "./icons.js";
 import type { FieldRef } from "../messages/model.js";
 import type {
@@ -93,8 +93,8 @@ function controlOptions(
     ...(favorites !== undefined ? { favorites } : {}),
     variant: "overlay",
     emptyLabel: category === "Model" ? "No models match" : "No matching options",
-    // The refreshed bar has the name before the control.
-    toggleText: state.presentation === "refreshed" ? "state" : "name",
+    // The name stands before the control.
+    toggleText: "state",
   };
 }
 
@@ -105,8 +105,7 @@ function buildControl(category: OptionsCategory, picker: PanelPicker, state: Sta
 }
 
 /** A short visible prefix from the host's own picker name, so a
- * bare value like "On" never stands without what it is. Refreshed only; the
- * native bar stays byte-identical. */
+ * bare value like "On" never stands without what it is. */
 function buildControlGroup(name: string, control: HTMLElement): HTMLElement {
   const group = h("span", "session-control-group");
   const label = h("span", "session-control-label");
@@ -126,9 +125,8 @@ function controlHost(control: HTMLElement): HTMLElement {
 
 /** Apply the context stats (footer text/title/state + meter fill) to an
  * existing footer/meter pair. Reset-first so it is idempotent — used by both
- * the bar build and the usage-only in-place refresh. `refreshed` is
- * the UI refresh stage 4 browser surface; the native bar keeps its DOM. */
-function applyStats(footer: HTMLElement, meter: HTMLElement, reported: UsageView | null, refreshed: boolean): void {
+ * the bar build and the usage-only in-place refresh. */
+function applyStats(footer: HTMLElement, meter: HTMLElement, reported: UsageView | null): void {
   // A report that holds no values shows exactly what no report shows.
   const usage = reported !== null && hasUsageText(reported) ? reported : null;
   const ctx = usage === null ? null : windowOf(usage);
@@ -136,12 +134,10 @@ function applyStats(footer: HTMLElement, meter: HTMLElement, reported: UsageView
   const pct = hasWindow && ctx !== null ? Math.round((ctx.used / ctx.size) * 100) : 0;
   const fill = meter.children[0] as HTMLElement | undefined;
   footer.className = "ctx-footer";
-  if (refreshed) {
-    footer.dataset.state = usage === null ? "unavailable" : "available";
-    // No "Context unavailable" chip before the first report; the
-    // sentence stays in the tree for assistive tech.
-    footer.classList.toggle("sr-only", usage === null);
-  }
+  footer.dataset.state = usage === null ? "unavailable" : "available";
+  // No "Context unavailable" chip before the first report; the
+  // sentence stays in the tree for assistive tech.
+  footer.classList.toggle("sr-only", usage === null);
   footer.title = "";
   meter.classList.remove("hot", "warn");
   if (usage === null) {
@@ -172,7 +168,7 @@ export function updateStatusBarStats(bar: HTMLElement, usage: UsageView | null):
   const footer = bar.querySelector("[data-role='ctx-footer']");
   const meter = bar.querySelector(".ctx-meter");
   if (footer && meter) {
-    applyStats(footer as HTMLElement, meter as HTMLElement, usage, bar.dataset.presentation === "refreshed");
+    applyStats(footer as HTMLElement, meter as HTMLElement, usage);
   }
 }
 
@@ -203,7 +199,7 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
   const opener = controls.querySelector("[data-role='options-opener']") as HTMLButtonElement | null;
   const hasPendingNote = controls.querySelector(".pending-note") != null;
   // The suppressed pending state has no note and no opener.
-  const suppressedPending = state.presentation === "refreshed" && state.sessionReady === true && pending;
+  const suppressedPending = state.sessionReady === true && pending;
   const structural =
     (hasPendingNote !== (pending && !suppressedPending))
     || controlEls.length !== pickers.length
@@ -219,7 +215,10 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
     for (const control of controlEls) disposeOptionControl(control);
     const fresh = buildStatusBar(state, cb);
     bar.replaceWith(fresh);
-    if (removed) {
+    if (focusedId !== undefined && !removed) {
+      const same = (Array.from(fresh.querySelectorAll(".session-control")) as HTMLElement[]).find((c) => c.dataset.configId === focusedId);
+      if (same !== undefined) returnFocusTo(same);
+    } else if (removed) {
       const next = fresh.querySelector(".session-control")?.querySelector(OPTION_FOCUS_SELECTOR) as HTMLElement | null | undefined;
       if (next != null) next.focus();
       else (fresh.querySelector("[data-role='options-opener']") as HTMLElement | null)?.focus();
@@ -255,12 +254,9 @@ export type StatusBarState = {
   /** Omitted = offered (native). `false` omits the whole session-controls
    * cluster while the context stats stay. */
   sessionControls?: boolean;
-  /** The browser-only composer card's toolbar. Omitted for
-   * the native VSIX mount, whose bar and DOM stay byte-identical. */
-  presentation?: "refreshed";
-  /** The host's session-ready fact. In the refreshed bar a ready
+  /** The host's session-ready fact. A ready
    * session with no advertised options renders nothing instead of a pill that
-   * shimmers for ever. Omitted = not known (native keeps the pending pill). */
+   * shimmers for ever. Omitted = not known (keeps the pending pill). */
   sessionReady?: boolean;
   /** v2: host-built "N background tasks"; empty/absent = no indicator. */
   backgroundText?: string;
@@ -282,53 +278,42 @@ export function buildStatusBar(state: StatusBarState, cb: StatusBarCallbacks): H
   const bar = h("div", "status-bar");
   bar.dataset.role = "status-bar";
   bar.setAttribute("aria-label", "Session status");
-  const refreshed = state.presentation === "refreshed";
-  if (refreshed) bar.dataset.presentation = "refreshed";
 
   if (state.sessionControls !== false) {
     const controls = h("div", "status-controls");
     const { blocks, pending } = buildPanelLite(state.sessionOptions);
     // Ready + null options = the agent advertises none. Render
     // nothing rather than a skeleton that implies a pending answer.
-    const suppressedPending = refreshed && state.sessionReady === true && pending;
+    const suppressedPending = state.sessionReady === true && pending;
     if (pending && !suppressedPending) {
       // Provisional chat: compact pending state, never disabled controls.
-      const note = h("span", refreshed ? "pending-note acp-skeleton" : "pending-note");
-      if (refreshed) {
-        // Stage 4: the pill is the visible form; the sentence stays as content
-        // for AT and for the specs that assert the text.
-        const text = h("span", "sr-only");
-        text.textContent = "Session options — pending";
-        note.appendChild(text);
-      } else {
-        note.textContent = "Session options — pending";
-      }
+      const note = h("span", "pending-note acp-skeleton");
+      // Stage 4: the pill is the visible form; the sentence stays as content
+      // for AT and for the specs that assert the text.
+      const text = h("span", "sr-only");
+      text.textContent = "Session options — pending";
+      note.appendChild(text);
       controls.appendChild(note);
     } else if (!pending) {
       const built: { picker: PanelPicker; control: HTMLElement }[] = [];
       for (const block of blocks) {
         for (const picker of block.pickers) {
           const control = buildControl(block.category, picker, state, cb);
-          const host = refreshed ? buildControlGroup(picker.name, control) : control;
+          const host = buildControlGroup(picker.name, control);
           controls.appendChild(host);
           built.push({ picker, control });
         }
       }
-      const opener = h("button", refreshed ? "options-opener acp-icon-btn" : "options-opener");
+      const opener = h("button", "options-opener acp-icon-btn");
       opener.dataset.role = "options-opener";
-      if (refreshed) {
-        // An icon with an accessible name and a tooltip — a text
-        // button in a row of icons reads as status, not as an action.
-        opener.append(icon("sliders-horizontal", 16));
-        const label = h("span", "sr-only");
-        label.textContent = "Session options";
-        opener.append(label);
-        opener.setAttribute("aria-label", "Session options");
-        opener.title = "Open session options";
-      } else {
-        opener.textContent = "Session options";
-        opener.setAttribute("aria-label", "Open session options");
-      }
+      // An icon with an accessible name and a tooltip — a text
+      // button in a row of icons reads as status, not as an action.
+      opener.append(icon("sliders-horizontal", 16));
+      const label = h("span", "sr-only");
+      label.textContent = "Session options";
+      opener.append(label);
+      opener.setAttribute("aria-label", "Session options");
+      opener.title = "Open session options";
       if (blocks.length === 0) {
         // Opener visible but disabled with an accessible explanation.
         opener.disabled = true;
@@ -352,7 +337,7 @@ export function buildStatusBar(state: StatusBarState, cb: StatusBarCallbacks): H
   meter.setAttribute("aria-hidden", "true");
   const fill = h("div", "ctx-meter-fill");
   meter.appendChild(fill);
-  applyStats(footer, meter, state.usage, refreshed); // capacity unavailable → no meter
+  applyStats(footer, meter, state.usage); // capacity unavailable → no meter
   stats.append(footer, meter);
   bar.appendChild(stats);
   // v2 only: the v1 bar has no backgroundText and stays byte-identical.

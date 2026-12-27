@@ -23,6 +23,8 @@ export type SessionCapabilityRecord = {
   sessionList: boolean;
   loadSession: boolean;
   sessionResume: boolean;
+  /** Absent = not advertised, or stored before it was recorded. */
+  sessionDelete?: boolean;
 };
 
 type StoredProtocolRecord = NegotiatedProtocolRecord & { fingerprint: string };
@@ -41,6 +43,7 @@ function project(record: SessionCapabilityRecord | PeerCapabilities): SessionCap
     sessionList: record.sessionList === true,
     loadSession: record.loadSession === true,
     sessionResume: record.sessionResume === true,
+    ...(record.sessionDelete === true ? { sessionDelete: true } : {}),
   };
 }
 

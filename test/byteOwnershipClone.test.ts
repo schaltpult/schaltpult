@@ -18,7 +18,7 @@ const draftAOtherChat: DraftOwner = { kind: "draft", tabId: "tab-a", chatId: "ch
 const draftB: DraftOwner = { kind: "draft", tabId: "tab-b", chatId: "chat-1" };
 
 const heldBytes = (draft: AttachmentDraft): Uint8Array | undefined =>
-  "bytes" in draft ? draft.bytes : "imageBytes" in draft ? draft.imageBytes : undefined;
+  draft.bytes;
 
 const notes: DraftDisplayFacts = { name: "notes.txt", size: Buffer.byteLength("hello"), kind: "file" };
 

@@ -15,6 +15,10 @@ export type VisibilityMode = "auto" | "collapsed" | "show" | "hide";
 /** Cycle order: Auto-collapse → Collapsed → Show → Hide → Auto-collapse. */
 export const MODE_CYCLE: readonly VisibilityMode[] = ["auto", "collapsed", "show", "hide"];
 
+export function nextMode(mode: VisibilityMode): VisibilityMode {
+  return MODE_CYCLE[(MODE_CYCLE.indexOf(mode) + 1) % MODE_CYCLE.length]!;
+}
+
 /** True for exactly the four modes; anything else (case variants included) is not a mode. */
 export function isVisibilityMode(value: unknown): value is VisibilityMode {
   return typeof value === "string" && (MODE_CYCLE as readonly string[]).includes(value);

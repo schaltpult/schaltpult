@@ -14,7 +14,7 @@ function open(): Renderer {
   return r;
 }
 const push = (r: Renderer, items: unknown[], count = 0, lastDelta?: string): void =>
-  r.receive({ t: "queued-prompts", chatId: "c", count, items, ...(lastDelta === undefined ? {} : { lastDelta }) } as never);
+  r.receive({ t: "queued-prompts", chatId: "c", count, items, ...(lastDelta === undefined ? {} : { lastDelta, live: true }) } as never);
 const later = (extra: Record<string, unknown> = {}) => ({ id: "q-1", preview: "later text", truncated: false, attachments: 0, state: "scheduled", sendAt: Date.now() + 3_600_000, ...extra });
 
 describe("composer: send later", () => {
@@ -45,6 +45,21 @@ describe("composer: send later", () => {
     assert.equal(role(r, "queue-live")!.textContent, "Scheduled a message.");
     button(r, "queue-send").click();
     assert.deepEqual(r.sent.filter(m => m.command === "chat/queue-send").map(m => m.id), ["q-1"]);
+  });
+
+  it("offers Send now on a queued row only while the host does", () => {
+    const r = open();
+    const row = { id: "q-0", preview: "queued", truncated: false, attachments: 0 };
+    const frame = (sendNowOffered: boolean): void =>
+      r.receive({ t: "queued-prompts", chatId: "c", count: 1, items: [{ ...row, id: "q-9", state: "next" }, row], sendNowOffered } as never);
+    frame(false);
+    assert.equal(button(r, "queue-send"), undefined);
+    frame(true);
+    assert.equal(button(r, "queue-send").getAttribute("aria-label"), "Send now: queued message 1 of 1");
+    button(r, "queue-send").click();
+    assert.deepEqual(r.sent.filter(m => m.command === "chat/queue-send").map(m => m.id), ["q-0"]);
+    frame(false);
+    assert.equal(button(r, "queue-send"), undefined);
   });
 
   it("edits the text; the time stays, and a push does not take the typed text away", () => {
@@ -110,5 +125,43 @@ describe("composer: send later", () => {
     push(r, [later({ sendAt: tomorrow.getTime() })]);
     button(r, "queue-edit").click();
     assert.deepEqual(optionValues("send-later-kind"), ["in", "today", "tomorrow"]);
+  });
+
+  const limited = (r: Renderer, limit?: unknown): void =>
+    r.receive({ t: "queued-prompts", chatId: "c", count: 0, items: [], ...(limit === undefined ? {} : { limit }) } as never);
+
+  it("offers to go on after a usage limit, at the host's time", () => {
+    const r = open();
+    const now = Date.now();
+    limited(r, { resetsAt: now + 3_600_000, continueAt: now + 3_700_000 });
+    const strip = role(r, "queue-preview")!;
+    assert.equal(strip.getAttribute("hidden"), null);
+    assert.match(textOf(strip), /Usage limit reached\. It resets (today|tomorrow) at \d\d:\d\d\.Continue (today|tomorrow) at \d\d:\d\dDismiss/);
+    button(r, "limit-continue").click();
+    button(r, "limit-dismiss").click();
+    const sent = r.sent.filter(m => String(m.command).startsWith("chat/limit-"));
+    assert.deepEqual(sent.map(m => [m.command, m.sendAt]), [["chat/limit-continue", undefined], ["chat/limit-dismiss", undefined]]);
+    limited(r);
+    assert.notEqual(role(r, "queue-preview")!.getAttribute("hidden"), null);
+  });
+
+  it("offers to go on now once the limit has reset", () => {
+    const r = open();
+    limited(r, { resetsAt: Date.now() - 3_600_000, continueAt: Date.now() - 3_500_000 });
+    assert.match(textOf(role(r, "queue-preview")!), /The usage limit has reset\.Continue nowDismiss/);
+  });
+
+  it("asks for the time when the agent named none; a push keeps the open question", () => {
+    const r = open();
+    limited(r, {});
+    assert.match(textOf(role(r, "queue-preview")!), /did not say when it resets/);
+    button(r, "limit-continue").click();
+    assert.equal(r.sent.some(m => m.command === "chat/limit-continue"), false);
+    role(r, "send-later-amount")!.value = "45";
+    limited(r, {});
+    const before = Date.now();
+    role(r, "send-later-form")!.dispatch("submit");
+    const [sent] = r.sent.filter(m => m.command === "chat/limit-continue");
+    assert.ok(Math.abs((sent!.sendAt as number) - before - 45 * 60_000) < 2_000);
   });
 });

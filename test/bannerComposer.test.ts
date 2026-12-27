@@ -62,13 +62,10 @@ describe("banner + composer resize (UI-09)", () => {
     const inputOf = (r: ReturnType<typeof renderer>): FakeElement => r.root.find((el) => el.dataset.role === "composer-input")!;
 
     describe("saved composer height validation (T-4-11)", () => {
-      const cases: { label: string; saved: unknown; expected: number }[] = [
-        ...[
-          { label: "NaN", saved: NaN },
-        ].map((entry) => ({ ...entry, expected: 120 })),
+      const cases: { label: string; saved: number; expected: number }[] = [
         ...[
           [89, 90], [250, 250], [401, 400],
-        ].map(([saved, expected]) => ({ label: String(saved), saved, expected })),
+        ].map(([saved, expected]) => ({ label: String(saved), saved: saved!, expected: expected! })),
       ];
 
       for (const { label, saved, expected } of cases) {
@@ -97,15 +94,23 @@ describe("banner + composer resize (UI-09)", () => {
       }
     });
 
+    it("ignores a saved NaN: the box follows its content and still resizes safely", () => {
+      const r = renderer(true, { composerHeight: NaN });
+      assert.equal(inputOf(r).style.height, "52px", "the two-line floor of a box nobody resized");
+      handleOf(r).dispatch("keydown", { key: "ArrowUp" });
+      assert.equal(inputOf(r).style.height, "90px", "the first step lands inside the manual range");
+      assert.equal(r.state.composerHeight, 90);
+    });
+
     it("captures the pointer on drag start and persists on pointercancel (WR-07)", () => {
       const r = renderer();
       const handle = handleOf(r);
       handle.dispatch("pointerdown", { clientY: 100, pointerId: 7 });
       assert.deepEqual(handle.pointerCaptures, [7], "drag start captures the pointer");
-      handle.dispatch("pointermove", { clientY: 60 }); // -40, delivered via capture
+      handle.dispatch("pointermove", { clientY: 0 }); // up 100px, delivered via capture
       handle.dispatch("pointercancel");
-      assert.equal(inputOf(r).style.height, "160px");
-      assert.equal(r.state.composerHeight, 160, "a cancelled drag still persists the height");
+      assert.equal(inputOf(r).style.height, "152px");
+      assert.equal(r.state.composerHeight, 152, "a cancelled drag still persists the height");
     });
 
     it("clamps at both bounds: below 90 → 90, above 400 → 400", () => {
@@ -123,7 +128,7 @@ describe("banner + composer resize (UI-09)", () => {
     });
 
     it("ArrowUp/ArrowDown step ±8px while the handle has focus; other keys ignored", () => {
-      const r = renderer();
+      const r = renderer(true, { composerHeight: 120 });
       const handle = handleOf(r);
       handle.focus();
       handle.dispatch("keydown", { key: "ArrowUp" });

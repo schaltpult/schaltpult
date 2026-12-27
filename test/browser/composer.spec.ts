@@ -123,7 +123,6 @@ test.describe("U02 composer (built renderer)", () => {
       expect(intent.name).toBe("local-note.txt");
       expect(intent.bytesBase64).toBe(Buffer.from("picked locally", "utf8").toString("base64"));
       expect(Object.keys(intent).sort()).toEqual(["bytesBase64", "chatId", "command", "mimeType", "name"]);
-      expect((await r.sent()).filter((m) => m.command === "chat/attach")).toEqual([]);
       // The host pushes the chip; the renderer holds no bytes after handoff.
       await r.receive({
         t: "chat-attachments",
@@ -673,6 +672,7 @@ test.describe("U02 composer (built renderer)", () => {
       input: ReturnType<Renderer["page"]["locator"]>,
       baseline: number,
       draft = "kept draft",
+      note = "",
     ): Promise<void> {
       await r.page.waitForTimeout(200);
       const sent = (await r.sent()).slice(baseline);
@@ -681,7 +681,7 @@ test.describe("U02 composer (built renderer)", () => {
       expect(sent.filter((m) => m.command === "chat/draft")).toEqual([]);
       expect(await input.inputValue()).toBe(draft);
       await expect(r.page.locator(".attachment-chip")).toHaveCount(1);
-      await expect(r.page.locator("[data-role='composer-paste-note']")).toHaveText("");
+      await expect(r.page.locator("[data-role='composer-paste-note']")).toHaveText(note);
       expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
     }
 
@@ -752,7 +752,7 @@ test.describe("U02 composer (built renderer)", () => {
       expect(r.pageErrors()).toEqual([]);
     });
 
-    test("deferred file reads started while eligible: fulfillment and rejection emit nothing after recovery", async ({ browser }) => {
+    test("deferred file reads started while eligible: fulfillment and rejection emit nothing after recovery and say so", async ({ browser }) => {
       for (const mode of ["resolve", "reject"] as const) {
         const ctx = await browser.newContext();
         try {
@@ -783,7 +783,7 @@ test.describe("U02 composer (built renderer)", () => {
             if (which === "resolve") (w.__resolveRead as (b: ArrayBuffer) => void)(new ArrayBuffer(8));
             else (w.__rejectRead as (e: Error) => void)(new Error("read failed"));
           }, mode);
-          await expectInert(r, input, baseline, "kept draft");
+          await expectInert(r, input, baseline, "kept draft", "Files were not attached because the composer is not ready.");
         } finally {
           await ctx.close();
         }

@@ -32,16 +32,13 @@ function fixture(options: {
   handlers: LaunchConsentHandlers;
   frames: unknown[];
   logs: string[];
-  surfaces: unknown[];
-  views: string[];
+  shown: string[];
   events: string[];
   runtime: ProjectRuntime;
 } {
   const frames: unknown[] = [];
   const logs: string[] = [];
-  const surfaces: unknown[] = [];
-  const views: string[] = [];
-  let currentView: LaunchConsentHandlersCtx["state"]["view"] = "welcome";
+  const shown: string[] = [];
   const events: string[] = [];
   const runtime = consented(createFakeProject("p1").runtime, options.hasConsent ?? false);
   const ctx: LaunchConsentHandlersCtx = {
@@ -51,11 +48,8 @@ function fixture(options: {
     runSafely: (_label, work) => { void work; },
     authorizedRuntime: () => runtime,
     consentPending: () => options.pending,
-    setSurface: surface => { surfaces.push(surface); },
-    state: {
-      get view() { return currentView; },
-      set view(next) { currentView = next; views.push(next); },
-    },
+    consumeConsent: () => { shown.push("answered"); },
+    show: next => { shown.push(next.kind); },
     postWelcome: () => { events.push("welcome"); },
     showConsentCard: () => { events.push("card"); },
     startGranted: async () => { events.push("launch"); },
@@ -67,7 +61,7 @@ function fixture(options: {
       return options.durable ?? true;
     },
   };
-  return { handlers: createLaunchConsentHandlers(ctx), frames, logs, surfaces, views, events, runtime };
+  return { handlers: createLaunchConsentHandlers(ctx), frames, logs, shown, events, runtime };
 }
 
 const WELCOME: Authorized<"welcome/click"> = {
@@ -102,7 +96,7 @@ describe("8E1 launchConsent handlers", () => {
   it("returns to welcome when consent/accept has no matching pending consent", () => {
     const fx = fixture({ pending: undefined });
     fx.handlers.handle({ command: "consent/accept", target: { kind: "consent", projectId: "p1", chatId: "c1" }, intent: { command: "consent/accept", chatId: "c1" } });
-    assert.deepEqual(fx.views, ["welcome"]);
+    assert.deepEqual(fx.shown, ["answered", "launcher"]);
     assert.deepEqual(fx.events, ["welcome"]);
     assert.equal(fx.logs.length, 1);
   });
@@ -117,7 +111,7 @@ describe("8E1 launchConsent handlers", () => {
     };
     const fx = fixture({ pending });
     fx.handlers.handle({ command: "consent/accept", target: { kind: "consent", projectId: "p1", chatId: "c1" }, intent: { command: "consent/accept", chatId: "c1" } });
-    assert.deepEqual(fx.views, ["welcome"]);
+    assert.deepEqual(fx.shown, ["answered", "launcher"]);
     assert.equal(fx.logs.length, 1);
   });
 
@@ -137,7 +131,7 @@ describe("8E1 launchConsent handlers", () => {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal((fx.frames[0] as { t?: unknown }).t, "notice");
     assert.match((fx.frames[0] as { text: string }).text, /changed since the consent card/);
-    assert.deepEqual(fx.views, ["welcome"]);
+    assert.deepEqual(fx.shown, ["answered", "launcher"]);
     assert.deepEqual(fx.events, ["welcome"]);
   });
 
@@ -158,8 +152,7 @@ describe("8E1 launchConsent handlers", () => {
   it("declines back to the launcher", () => {
     const fx = fixture();
     fx.handlers.handle({ command: "consent/decline", target: { kind: "consent", projectId: "p1", chatId: "c1" }, intent: { command: "consent/decline", chatId: "c1" } });
-    assert.deepEqual(fx.surfaces, [{ kind: "launcher" }]);
-    assert.deepEqual(fx.views, ["welcome"]);
+    assert.deepEqual(fx.shown, ["answered", "launcher"]);
     assert.deepEqual(fx.events, ["welcome"]);
   });
 });

@@ -7,7 +7,6 @@ import type { IntentCommand } from "../../wire/intentValidator.js";
 export const COMPOSER_COMMANDS = [
   "chat/send",
   "chat/draft",
-  "chat/attach",
   "chat/save-markdown",
   "chat/new-chat",
   "chat/edit-message",
@@ -46,6 +45,9 @@ export const CHAT_COMMANDS = [
   "chat/queue-resume",
   "chat/queue-update",
   "chat/queue-send",
+  "chat/limit-continue",
+  "chat/limit-dismiss",
+  "chat/limit-auto",
   "chat/queue-show",
   "chat/prompts",
   "chat/list-files",
@@ -70,7 +72,6 @@ export const CHAT_COMMANDS = [
   "chat/option-favorite",
   "chat/popup-state",
   "chat/open-inactivity-settings",
-  "chat/replacement-dismiss",
   "chat/reconnect",
   "chat/fork",
   "chat/rewind",
@@ -94,6 +95,7 @@ export const UI_COMMANDS = [
   "ui/display-mode",
   "agent-form/submit-argv",
   "agent-form/override-accept",
+  "agent-form/override-cancel",
   "agent-form/back",
 ] as const satisfies readonly IntentCommand[];
 

@@ -2,11 +2,13 @@
 // moved bodies are the pre-split text; the drawer elements, the shared draft/plan
 // state and the controller callbacks they used as closure names arrive as `deps`.
 
+import type { ServerFrameOf } from "../../wire/standaloneFrames.js";
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import { agentDefinitionToManagementForm, type ManagementFormValues } from "../../discovery/agentConfig.js";
 import {
   adoptedRevisions, AGENT_MANAGEMENT_COPY as COPY, definitionSummary, rejectionOf, removalPartialText, removalPlanText,
-  removeOverrideCommand, storeNotice, type AgentDefinition, type AgentRemovalPlan, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
+  removeOverrideCommand, storeNotice, type AgentDefinition, type AgentRemovalPlan, type RejectedFrame, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
 } from "../../presentation/agentManagement.js";
 import type { ArgumentListEditor } from "../../webview/argumentList.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
@@ -17,6 +19,8 @@ export type EnvRow = { key: HTMLInputElement; value: HTMLInputElement; row: HTML
 export type ConfigurationDraft = {
   editingName: string | null;
   dirty: boolean;
+  /** Counts the edits; a save answer compares it to find edits made since. */
+  edits: number;
   /** Revisions the form was opened against — the CAS basis for every scope,
    * captured when the entry was read (a broadcast never silently advances it). */
   revisions: LayerRevisions;
@@ -24,16 +28,24 @@ export type ConfigurationDraft = {
   envRows: EnvRow[];
 };
 
+export function markEdited(draft: ConfigurationDraft | undefined): void {
+  if (draft === undefined) return;
+  draft.dirty = true;
+  draft.edits += 1;
+}
+
 /** The state the renderers and the controller share. */
 export type ConfigurationViewState = {
   configurationDraft: ConfigurationDraft | undefined;
+  /** The save the server has not answered; its draft may be closed or replaced by now. */
+  saving: { readonly draft: ConfigurationDraft; readonly edits: number } | undefined;
   pendingRemovalPlan: AgentRemovalPlan | undefined;
 };
 
 export type ConfigurationViewDeps = {
   readonly ctx: {
-    
-    readonly session: Pick<ViewSessionState, "selection">;postToHost(message: Record<string, unknown>): void;
+    readonly session: Pick<ViewSessionState, "selection">;
+    postToHost(message: ClientCommand): void;
   };
   readonly state: ConfigurationViewState;
   readonly configurationEnv: HTMLDivElement;
@@ -74,10 +86,10 @@ export type ConfigurationView = {
   renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void;
   readHiddenOptions(): string[];
   showConfigurationChangedNotice(): void;
-  renderConfigurationConflict(rejected: Record<string, unknown>): void;
-  renderRejectedRemoval(rejected: Record<string, unknown>): void;
+  renderConfigurationConflict(rejected: RejectedFrame): void;
+  renderRejectedRemoval(rejected: RejectedFrame): void;
   renderRemovalPlan(plan: AgentRemovalPlan, renewed: boolean): void;
-  renderRemovalPartial(message: Record<string, unknown>): void;
+  renderRemovalPartial(message: ServerFrameOf<"configuration/removal-partial">): void;
   renderConfigurationList(): void;
 };
 
@@ -167,7 +179,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     remove.addEventListener("click", () => {
       if (state.configurationDraft === undefined) return;
       state.configurationDraft.envRows = state.configurationDraft.envRows.filter(candidate => candidate.row !== row);
-      state.configurationDraft.dirty = true;
+      markEdited(state.configurationDraft);
       row.remove();
       updateConfigurationPreview();
     });
@@ -189,7 +201,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     configurationNotice.hidden = false;
   }
 
-  function renderConfigurationConflict(rejected: Record<string, unknown>): void {
+  function renderConfigurationConflict(rejected: RejectedFrame): void {
     if (state.configurationDraft === undefined) return;
     configurationConflict.replaceChildren();
     const rejection = rejectionOf(rejected, "another tab", true);
@@ -237,7 +249,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
    * A rejected remove is not a save conflict. Show the current
    * value/scope, refresh the facts and offer an explicit revision retry.
    */
-  function renderRejectedRemoval(rejected: Record<string, unknown>): void {
+  function renderRejectedRemoval(rejected: RejectedFrame): void {
     configurationRemoval.replaceChildren();
     const { operation, name, revision, heading: headingText, detail: detailText } = rejectionOf(rejected, "another tab", false);
     const heading = document.createElement("p");
@@ -308,7 +320,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
   }
 
   /** A partial outcome names what actually happened — never a rollback claim. */
-  function renderRemovalPartial(message: Record<string, unknown>): void {
+  function renderRemovalPartial(message: ServerFrameOf<"configuration/removal-partial">): void {
     state.pendingRemovalPlan = undefined;
     configurationRemoval.replaceChildren();
     const heading = document.createElement("p");

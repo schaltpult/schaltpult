@@ -41,4 +41,14 @@ describe("Add to chat (VS Code)", () => {
       assert.ok(h.commandCalls.some(call => call.command === "schaltpult.newConversation"));
     } finally { h.dispose(); }
   });
+
+  it("adds nothing to a draft of the full length: the box can hold more than the host has", async () => {
+    const h = loadHostPanel();
+    try {
+      const chatId = await startChat(h);
+      await h.receive({ command: "chat/draft", chatId, text: `${"x".repeat(MESSAGE_CAP - 100)}${" ".repeat(100)}` });
+      assert.equal(h.panel.addToMessage("@a.ts "), false);
+      assert.deepEqual(drafts(h), []);
+    } finally { h.dispose(); }
+  });
 });

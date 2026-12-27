@@ -14,24 +14,10 @@ import {
   type TrafficDirection,
 } from "../util/logging.js";
 import type { Log } from "../util/log.js";
+import type { TrafficClass, TrafficLine } from "../wire/standaloneFrames.js";
 import { createWireTrace } from "../util/wireTrace.js";
 
-export type TrafficClass = "request" | "response" | "notification" | "raw";
-
-export type TrafficLine = {
-  seq: number;
-  at: string;
-  connection: "chat" | "discovery";
-  chatId?: string;
-  generation?: number;
-  agentName?: string;
-  operationId?: string;
-  /** Transport direction, kept separately: RAW text omits the direction. */
-  direction: TrafficDirection;
-  class: TrafficClass;
-  /** Host-rendered, already-redacted line; the renderer adds nothing. */
-  text: string;
-};
+export type { TrafficClass, TrafficLine };
 
 export type TrafficSnapshot = {
   projectId: string;

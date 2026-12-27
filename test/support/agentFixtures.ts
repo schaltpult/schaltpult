@@ -2,6 +2,7 @@
 // result a mock agent is given, and the v1 SDK bridge over that mock. Every
 // aggregate test drove the same inline copies; a real child never exists.
 import type { ChildProcess } from "node:child_process";
+import { deliverV1 } from "./v1Updates.js";
 import {
   client,
   methods,
@@ -40,10 +41,10 @@ export function connectMockAgent(
 ): (child: ChildProcess, hooks: ChatHooks) => ChatConnection {
   return (_child, hooks) => {
     const app = client({ name: clientName })
-      .onNotification(methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params))
+      .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params))
       .onRequest(methods.client.session.requestPermission, (ctx) =>
         new Promise((resolve) => {
-          hooks.trackAgentRequest<RequestPermissionResponse>(String(ctx.requestId), {
+          hooks.openRequest<RequestPermissionResponse>(String(ctx.requestId), {
             responder: {
               respond: (r) => resolve(r),
               respondWithError: (e) => {

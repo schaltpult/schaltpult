@@ -3,7 +3,7 @@
 // escaped-text rendering path (never markdown).
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { ToolItem } from "../src/timeline/types.js";
 import { renderEscapedText, RAW_DETAIL_CAP } from "../src/timeline/markdown.js";
 import { ICON_SHAPES } from "../src/webview/icons.js";
@@ -12,7 +12,7 @@ import { renderer, textOf, type Element } from "./support/fakeDom.js";
 /** vm-realm objects fail cross-realm deepEqual; compare via JSON round-trip. */
 function plain<T>(v: unknown): T { return JSON.parse(JSON.stringify(v)) as T; }
 
-function toolItem(r: ReturnType<typeof createTimelineReducer>): ToolItem {
+function toolItem(r: ReturnType<typeof createV1TimelineReducer>): ToolItem {
   const item = r.snapshot().find((i): i is ToolItem => i.type === "tool");
   assert.ok(item, "tool item exists");
   return item;
@@ -20,7 +20,7 @@ function toolItem(r: ReturnType<typeof createTimelineReducer>): ToolItem {
 
 describe("tool output", () => {
   it("tool_call_update patches rawInput/rawOutput with nullable semantics (omitted/null retains, concrete replaces)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t1", title: "T", rawInput: { a: 1 } });
     let item = toolItem(r);
     assert.equal(item.rawInput, '{"a":1}', "initial rawInput stringified");
@@ -41,7 +41,7 @@ describe("tool output", () => {
   });
 
   it("raw detail is host-capped at 100k UTF-16 units with a truncation flag and marker", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const huge = "y".repeat(RAW_DETAIL_CAP + 500);
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t1", title: "T", rawInput: huge });
     const item = toolItem(r);
@@ -52,7 +52,7 @@ describe("tool output", () => {
   });
 
   it("escaped html carries no markdown and never grows markup", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({
       sessionUpdate: "tool_call", toolCallId: "t1", title: "T",
       rawInput: "**bold** <script>alert(1)</script> & <b>'quoted'</b>",
@@ -65,7 +65,7 @@ describe("tool output", () => {
   });
 
   it("diff blocks store oldText (nullable), newText, path with per-body caps and flags", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({
       sessionUpdate: "tool_call", toolCallId: "t1", title: "T",
       content: [
@@ -91,7 +91,7 @@ describe("tool output", () => {
   });
 
   it("malformed diff blocks degrade to a labeled entry, never dropped silently", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({
       sessionUpdate: "tool_call", toolCallId: "t1", title: "T",
       content: [{ type: "diff", path: "/ws/x.ts" }], // newText missing
@@ -102,7 +102,7 @@ describe("tool output", () => {
   });
 
   it("mixed content list: text accumulates, non-text blocks become labeled entries in order", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({
       sessionUpdate: "tool_call", toolCallId: "t1", title: "T",
       content: [
@@ -117,14 +117,14 @@ describe("tool output", () => {
     const item = toolItem(r);
     assert.equal(item.content, "found it here", "text accumulates");
     assert.deepEqual(
-      item.blocks!.map((b) => b.kind === "label" ? b.label : `diff:${b.index}`),
+      item.blocks!.map((b) => b.kind === "diff" ? `diff:${b.index}` : b.label),
       ["Image content", "Resource link: document.pdf", "Audio content", "Resource content"],
       "labeled entries in arrival order — nothing dropped",
     );
   });
 
   it("locations stored as {path, line?} with the path verbatim; malformed entries dropped", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({
       sessionUpdate: "tool_call", toolCallId: "t1", title: "T",
       locations: [
@@ -149,7 +149,7 @@ describe("tool output", () => {
   });
 
   it("content replacement [] clears content/blocks/diffs but leaves raw fields (01-12 semantics)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({
       sessionUpdate: "tool_call", toolCallId: "t1", title: "T", rawInput: "keep",
       content: [{ type: "text", text: "hello" }, { type: "diff", path: "/a", oldText: "o", newText: "n" }],
@@ -204,7 +204,8 @@ describe("tool output", () => {
     assert.equal(toggle.getAttribute("aria-label"), "Toggle tool output");
     const glyph = toggle.querySelector(".toggle-glyph")!;
     assert.equal(glyph.children[0]!.children[0]!.getAttribute("d"), ICON_SHAPES["chevron-right"][0]![1].d, "collapsed points right");
-    assert.ok(textOf(row).includes("Edit file (edit) — done"), "title + status under the toggle");
+    assert.ok(textOf(row).includes("Edit file"), "title beside the toggle");
+    assert.equal(textOf(row.querySelector(".status-done")!), "done", "status for screen readers");
     assert.equal(row.classList.contains("open"), false, "body hidden");
     toggle.click();
     assert.equal(row.classList.contains("open"), true, "open after click");
@@ -241,15 +242,13 @@ describe("tool output", () => {
     assert.equal(row.querySelectorAll("a").length, 0, "resource_link is a text label, never a link");
   });
 
-  it("diff blocks render an inline preview (path + newText) with oldText behind a disclosure", () => {
+  it("diff blocks render inline: the path, the unified lines and both sides on demand", () => {
     const r = renderer();
     const row = pushTool(r);
     const diff = row.querySelector(".diff-row")!;
     assert.ok((diff.querySelector(".diff-path")!.textContent ?? "").includes("/ws/src/a.ts"), "path");
-    assert.equal(diff.querySelector(".diff-preview")!.innerHTML, "new", "newText preview");
-    const old = diff.querySelector(".disclosure")!;
-    assert.ok(textOf(old.querySelector(".toggle")!).includes("Details — previous content"));
-    assert.equal(old.querySelector(".raw-detail")!.innerHTML, "old", "oldText behind the disclosure");
+    assert.deepEqual(diff.querySelectorAll(".diff-text").map((line) => line.textContent), ["old", "new"], "removed and added line");
+    assert.deepEqual(diff.querySelectorAll(".diff-side-body").map((side) => side.textContent), ["old", "new"], "both sides");
   });
 
   it("Review diff posts the intent with the diff index; truncated diffs disable with explanation", () => {

@@ -1,6 +1,5 @@
 // UI refresh stage 4: the browser composer card. Direct mounts of the compiled
-// component prove the native composer is untouched, the refreshed one draws
-// icon actions and a key hint, and auto-grow yields to a saved height.
+// component prove that it draws icon actions and a key hint, and auto-grow yields to a saved height.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -53,7 +52,7 @@ const byRole = (root: Element, role: string): Element | undefined => root.find((
 describe("composer refresh (UI refresh stage 4)", () => {
 
   it("auto-grow follows the content up to the cap, then an explicit resize wins for good", () => {
-    const { composer, heights } = mount({ presentation: "refreshed" });
+    const { composer, heights } = mount({});
 
     composer.input.scrollHeight = 84;
     composer.input.dispatch("input");
@@ -101,7 +100,7 @@ const showChat = (view: { update(message: unknown): void }): void => {
 describe("composer refresh mount (UI refresh stage 4)", () => {
 
   it("Send → Stop → Cancelling… → Send keeps the one button node", () => {
-    const { view, root } = mountChat({ presentation: "refreshed" });
+    const { view, root } = mountChat({});
     showChat(view);
     const btn = byRole(root, "composer-btn")!;
     view.update({ t: "turn", chatId: "c", phase: "running", ready: true });

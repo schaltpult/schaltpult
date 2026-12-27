@@ -142,7 +142,9 @@ describe("client chat model", () => {
     const model = shown();
     const result = (ok: boolean) => ({ t: "url-open-result", chatId: CHAT, interactionId: "i", ok }) as HostFrame<"url-open-result">;
     applyUrlOpenResult(model, result(false));
-    assert.deepEqual(model.interactions.urlOpenFailures, { i: "opener failed" });
+    assert.deepEqual(model.interactions.urlOpenFailures, { i: { reason: "opener failed", times: 1 } });
+    applyUrlOpenResult(model, result(false));
+    assert.deepEqual(model.interactions.urlOpenFailures, { i: { reason: "opener failed", times: 2 } }, "the same reason again is a new failure");
     applyUrlOpenResult(model, result(true));
     assert.deepEqual(model.interactions.urlOpenFailures, {});
   });

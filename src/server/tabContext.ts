@@ -3,6 +3,7 @@
 // context inside an already-authorized session; it is never a credential.
 // Pure: no sockets, no logging, no wall clock.
 
+import type { NoticeFrame } from "../messages/noticeFrames.js";
 import type { ChatViewContext } from "../application/viewContext.js";
 import type { ReceiptView } from "../application/submissionReceipts.js";
 import type { ReadStates } from "./readState.js";
@@ -52,7 +53,9 @@ export type TabLaunch = {
   startId?: string;
   /** The provisional chat the attempt registered, once one exists. */
   chatId?: string;
-  outcome?: { kind: "started"; chatId: string } | { kind: "failed"; reason: string };
+  /** The chat this attempt replaces: where the tab goes back to. */
+  sourceChatId?: string;
+  outcome?: { kind: "started"; chatId: string } | { kind: "failed"; notice: NoticeFrame };
 };
 
 export type TabContext = {

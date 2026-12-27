@@ -2,7 +2,6 @@
 // outcomes, the acceptance request and the flow's dependency port.
 
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
-import type { AttachmentNotice } from "../attachments/blockBuilder.js";
 import type { ChatRegistry } from "../chat/chatRegistry.js";
 import type { HistoryRecorder } from "../chat/historyStore.js";
 import type { Log } from "../util/log.js";
@@ -33,7 +32,7 @@ export type SubmissionSettlement = {
 };
 
 export type SubmitPromptOutcome =
-  | { status: "sent"; chatId: string; firstPrompt: boolean; attachmentNotices?: AttachmentNotice[] }
+  | { status: "sent"; chatId: string; firstPrompt: boolean }
   | { status: "unknown-chat" }
   | {
       status: "failed";

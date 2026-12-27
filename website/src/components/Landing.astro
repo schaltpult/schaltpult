@@ -76,8 +76,9 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
 
   <section class="agents">
     <div class="inner">
-      <h2>Bring the agent you already like</h2>
-      <p>Claude Code, Codex, GitHub Copilot, Cursor, OpenCode 2, Cline, Kilo, Google Antigravity, Pi, and any other agent that speaks ACP over stdio.</p>
+      <h2>Bring the agents you already like</h2>
+      <p>Your Claude subscription in Claude Code, Gemini in Google Antigravity, Cursor in Cursor. Each agent keeps the plan and sign-in it already has. Start them side by side and switch between chats without stopping a turn.</p>
+      <p class="also">OpenCode 2, Cline, Kilo, Pi, and any other agent that speaks the Agent Client Protocol (ACP) over stdio work too.</p>
       <LinkButton href="/guides/agent-configuration/" class="ink">Copy the config for yours</LinkButton>
     </div>
   </section>
@@ -275,6 +276,13 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
     font-weight: 600;
     letter-spacing: -0.02em;
     line-height: 1.3;
+  }
+  .agents .also {
+    max-width: 46rem;
+    font-size: 1.125rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 1.5;
   }
   .agents :global(.ink) {
     border-color: var(--site-ink);

@@ -3,7 +3,9 @@
 // `settleSettingsResult` moves with its only callers. No module-scope mutable
 // state.
 
-import type { AuthorizedCommand, SettingsWriteScope } from "../authority/types.js";
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
+import type { AuthorizedOf } from "../authority/types.js";
+import type { ConfigLayer } from "../../wire/browserCommands.js";
 import type { SettingsKey } from "../settings.js";
 import { type toSettingsProjection } from "../settings.js";
 import type { SettingsMutationResult } from "../settingsStore.js";
@@ -21,7 +23,7 @@ export const SETTINGS_COMMANDS = [
 ] as const;
 
 export type SettingsCommand = (typeof SETTINGS_COMMANDS)[number];
-type SettingsAuthorized = Extract<AuthorizedCommand, { command: SettingsCommand }>;
+type SettingsAuthorized = AuthorizedOf<SettingsCommand>;
 
 /** The connection facts and broadcasts this family reads. Reassigned closure
  * variables are functions, so the call site reads the live value. */
@@ -31,20 +33,20 @@ export type SettingsHandlersCtx = {
     readonly settings?: {
       save(request: {
         projectId: string;
-        scope: SettingsWriteScope;
+        scope: ConfigLayer;
         key: SettingsKey;
         value: unknown;
         expectedRevision: string | null;
       }): Promise<SettingsMutationResult>;
       remove(request: {
         projectId: string;
-        scope: SettingsWriteScope;
+        scope: ConfigLayer;
         key: SettingsKey;
         expectedRevision: string | null;
       }): Promise<SettingsMutationResult>;
     };
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   settingsProjectionFor(projectId: string | undefined): {
     revision: string;
@@ -63,7 +65,7 @@ export function createSettingsHandlers(ctx: SettingsHandlersCtx): SettingsHandle
    * A success sends the operation's own frame first, then publishing follows it. */
   function settleSettingsResult(
     operation: "save" | "remove",
-    request: { scope: SettingsWriteScope; key: SettingsKey; projectId: string | null },
+    request: { scope: ConfigLayer; key: SettingsKey; projectId: string | null },
     result: SettingsMutationResult,
   ): void {
     if (result.ok) {

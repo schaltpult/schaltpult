@@ -1,4 +1,5 @@
 import { testV1Peer } from "./support/testInitialize.js";
+import { deliverV1 } from "./support/v1Updates.js";
 import { createProjectFacts } from "../src/application/projectFacts.js";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ import {
   type MockAgent,
 } from "./mocks/agent.js";
 import type { CrashInfo } from "../src/connection/spawnTypes.js";
-import { NATIVE_PRESENTATION, failFastRendererDispatch, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
+import { failFastRendererDispatch, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { deferred } from "./support/deferred.js";
@@ -36,7 +37,7 @@ function fixture() {
   const secondDone = deferred<void>();
   const reconnected = deferred<void>();
   const permissionEntered = deferred<void>();
-  const dismissals: unknown[] = [];
+  const settled: unknown[] = [];
   const crashes: ((info: CrashInfo) => void)[] = [];
   const stderr: ((line: string) => void)[] = [];
   const posts: Record<string, unknown>[] = [];
@@ -158,12 +159,12 @@ function fixture() {
         hostMessage = handler;
       },
     },
-  }, undefined, NATIVE_PRESENTATION); // asserts the native row's " — status" suffix (legacy branch)
+  });
   // A08 (06.2-21): mutable service ports — reassignments stay visible.
   const ports: ServiceFixturePorts = {
     registry,
     catalog: () => [{ name: "mock", agentDefinition: { command: "mock" } }],
-    consent: { has: () => true, grant() {}, flush: () => Promise.resolve() },
+    consent: { has: () => true, grant() {}, revoke: () => {}, flush: () => Promise.resolve() },
     resolveCwd: async () => ({ dir: "/ws" }),
     createHostDeps: () => ({
       spawnAgent: () => {
@@ -189,13 +190,13 @@ function fixture() {
       createConnection: (_child, hooks) => {
         const clientApp = client({ name: "cancel-tracer" })
           .onNotification(methods.client.session.update, (ctx) =>
-            hooks.onUpdate(ctx.params),
+            deliverV1(hooks, ctx.params),
           )
           .onRequest(
             methods.client.session.requestPermission,
             (ctx) =>
               new Promise((resolve) => {
-                hooks.trackAgentRequest(ctx.requestId!, {
+                hooks.openRequest(ctx.requestId!, {
                   responder: {
                     respond: resolve,
                     respondWithError: () =>
@@ -203,7 +204,7 @@ function fixture() {
                   },
                   signal: ctx.signal,
                   cancelledResult: { outcome: { outcome: "cancelled" } },
-                  onDismiss: (id) => dismissals.push(id),
+                  onSettled: () => settled.push(ctx.requestId),
                 });
                 permissionEntered.resolve();
               }),
@@ -310,7 +311,7 @@ function fixture() {
     secondDone,
     reconnected,
     permissionEntered,
-    dismissals,
+    settled,
     crashes,
     stderr,
     receive: (message: unknown) => receive(message),
@@ -374,7 +375,7 @@ describe("turn cancellation e2e", () => {
           assert.deepEqual(await permission, {
             outcome: { outcome: "cancelled" },
           });
-          assert.equal(f.dismissals.length, 1);
+          assert.equal(f.settled.length, 1);
         }
         await assert.rejects(old.prompt("dead connection"), /ready/);
         const sends = f.sent.filter((m) => m.command === "chat/send").length;
@@ -437,7 +438,7 @@ describe("turn cancellation e2e", () => {
       f.element("composer-input").value = "draft";
       f.element("composer-btn").dispatch("click");
       await f.cancelled.promise;
-      assert.ok(f.app.find((el) => el.textContent === " — cancel-requested"));
+      assert.ok(f.app.find((el) => el.classList.contains("status-cancel-requested")));
       assert.ok(
         f.app.find((el) => el.innerHTML.includes("<strong>before</strong>")),
       );
@@ -455,7 +456,7 @@ describe("turn cancellation e2e", () => {
       assert.ok(
         f.app.find((el) => el.innerHTML.includes("<strong>after</strong>")),
       );
-      assert.ok(f.app.find((el) => el.textContent === " — cancel-requested"));
+      assert.ok(f.app.find((el) => el.classList.contains("status-cancel-requested")));
       f.response.resolve({ stopReason: "end_turn" });
       await f.idle.promise;
       assert.equal(

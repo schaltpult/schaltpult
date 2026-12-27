@@ -27,6 +27,8 @@
 //   "cancel-inserted"    inserted, then running until cancel → idle(cancelled)
 //   "error-after"        inserted, then idle(error) with details
 //   "error-generic"      inserted, then idle(error) with a generic -32603 detail
+//   "usage-limit"        inserted, then idle(error -32003) that resets in two hours
+//   "usage-limit-unknown" the same without a reset time
 //   "notice-update"      two `notice` updates (one unknown severity), then idle(end_turn)
 //   "subagents-error"    a child whose own turn ends idle(error), then the root idle(end_turn)
 //   "reject"             pre-insertion -32602 rejection (no user_message)
@@ -148,6 +150,8 @@ function scenarioOf(text: string): string {
   if (value.includes("slow")) return "slow";
   if (value.includes("subagents-error")) return "subagents-error";
   if (value.includes("notice-update")) return "notice-update";
+  if (value.includes("usage-limit-unknown")) return "usage-limit-unknown";
+  if (value.includes("usage-limit")) return "usage-limit";
   if (value.includes("error-generic")) return "error-generic";
   if (value.includes("subagents-parent-cancel")) return "subagents-parent-cancel";
   if (value.includes("subagents-hold")) return "subagents-hold";
@@ -448,6 +452,14 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
     if (scenario === "error-generic") {
       await stateUpdate(client, sessionId, "running");
       await stateUpdate(client, sessionId, "idle", "error", { code: -32603, message: "rate limit exceeded, retry in 20s" });
+      endWork(sessionId, entry);
+      return;
+    }
+    if (scenario === "usage-limit" || scenario === "usage-limit-unknown") {
+      await stateUpdate(client, sessionId, "running");
+      await agentChunk(client, sessionId, `agent-${messageSeq}`, "half of the work");
+      const data = scenario === "usage-limit" ? { data: { poolId: "plan", meterId: "five_hour", resetsAt: new Date(Date.now() + 2 * 3_600_000).toISOString() } } : {};
+      await stateUpdate(client, sessionId, "idle", "error", { code: -32003, message: "5-hour limit reached", ...data });
       endWork(sessionId, entry);
       return;
     }

@@ -83,7 +83,9 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor("Stopped the test run.");
       await waitFor("1 queued, paused");
       press(KEYS.f5);
-      await waitFor("Queued messages");
+      await waitFor("Session options…");
+      await click("Write & read");
+      await waitFor("Queued messages…");
       await click("Queued messages");
       await waitFor("Send the queue");
       await click("Send the queue");
@@ -100,8 +102,10 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor("The message is cleared.");
       await page.waitForTimeout(HINT_MS);
       press(KEYS.f5);
-      await waitFor("Saved sessions…");
+      await waitFor("Session options…");
       await capture("10-menu", "Menu ", 12);
+      await click("Project");
+      await waitFor("Project files…");
       await click("Project files");
       for (const entry of ["  src/", "  http/", "  client.ts"]) {
         await waitFor(entry);

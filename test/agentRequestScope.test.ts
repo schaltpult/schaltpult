@@ -18,10 +18,10 @@ function fixture(scope: AgentRequestScope) {
   let tracked = 0;
   const hooks: AgentRequestPort = {
     requestScope: () => current,
-    onUpdate() {}, dismissInteraction() {},
-    registerInteraction() { registered++; },
-    trackAgentRequest(id, options) {
+    onUpdate() {},
+    openRequest(id, options) {
       tracked++;
+      if (options.card !== undefined) registered++;
       options.responder.respond(options.cancelledResult);
       return { requestId: id, settled: true, resolveOnce: () => false };
     },

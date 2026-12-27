@@ -3,10 +3,9 @@ import { createStoppedWorkStore, type RetainedDraft } from "../src/application/s
 
 const live: RetainedDraft = { kind: "present", text: "unsent", revision: 4 };
 const absent: RetainedDraft = { kind: "absent", revision: 0 };
-const transcript = { rev: 9, items: [{ id: "one" }, { id: "two" }] } as never;
 
 function retain(store: ReturnType<typeof createStoppedWorkStore>, tabId: string, draft: RetainedDraft = live, chatId = "chat") {
-  return store.retain({ projectId: "p", chatId, tabId, agentName: "agent", draft, transcript });
+  return store.retain({ projectId: "p", chatId, tabId, agentName: "agent", draft });
 }
 
 describe("40-14 stopped work — private retained text", () => {
@@ -69,10 +68,9 @@ describe("40-14 stopped work — private retained text", () => {
     assert.equal(commits, 1);
   });
 
-  it("is a single winner between recovery and discard; the transcript survives retention", () => {
+  it("is a single winner between recovery and discard", () => {
     const store = createStoppedWorkStore();
     const record = retain(store, "tab-a");
-    assert.equal(store.summaries("tab-a")[0].transcriptItems, 2);
     const recovered = store.recover("tab-a", record.recordId, absent, () => {});
     assert.equal(recovered.kind, "recovered");
     assert.equal(store.discard("tab-a", record.recordId).kind, "unknown");

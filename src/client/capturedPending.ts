@@ -5,11 +5,8 @@
  * unanswered captured-body tokens. */
 export const MAX_PENDING_CAPTURED_BODIES = 32;
 
-/** One armed captured-body handle and the bounded ids it was asked for.
- * Armed diffs; the raw side is armed separately, and the host releases its body. */
-export type PendingCapturedEntry =
-  | { kind: "diff"; chatId: string; toolCallId: string; diffIndex: number }
-  | { kind: "raw"; chatId: string; toolCallId: string; field: "input" | "output" };
+/** One armed captured-body handle and the bounded ids it was asked for. */
+export type PendingCapturedEntry = { chatId: string; toolCallId: string; field: "input" | "output" };
 
 export class PendingCapturedBodies {
   private readonly entries = new Map<string, PendingCapturedEntry>();

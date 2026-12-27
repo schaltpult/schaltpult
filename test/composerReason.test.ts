@@ -19,7 +19,6 @@ const BASE: ComposerReasonState = {
   sessionReady: true,
   crashSeen: false,
   loadOverlayUp: false,
-  owner: "active-chat",
 };
 
 const state = (patch: Partial<ComposerReasonState>): ComposerReasonState => ({ ...BASE, ...patch });
@@ -53,14 +52,11 @@ describe("composer reason projection (36-02 UXR-01)", () => {
       { text: COMPOSER_REASON_RECOVERY, tone: "warn" });
   });
 
-  it("returns null when there is no reason (idle/ready, crash, overlay, non-active owner)", () => {
+  it("returns null when there is no reason (idle/ready, crash, overlay)", () => {
     assert.equal(composerReason(state({ turnPhase: "idle" })), null);
     // A plain running turn is named by the chat head's state chip, not here.
     assert.equal(composerReason(state({ turnPhase: "running" })), null);
     assert.equal(composerReason(state({ sessionReady: false, crashSeen: true })), null);
     assert.equal(composerReason(state({ sessionReady: false, loadOverlayUp: true })), null);
-    assert.equal(composerReason(state({ owner: "replacement-selection" })), null);
-    // Owner gating is total: even a blocking fact never lights the line.
-    assert.equal(composerReason(state({ owner: "replacement-selection", recoveryBlocked: true })), null);
   });
 });

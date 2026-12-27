@@ -42,6 +42,16 @@ describe("snapshot viewport fields (49-13, A-1)", () => {
       assert.equal(scrollTop(dom), 6 * ROW);
     });
 
+    it("a later snapshot of the displayed chat leaves the reader where they are now", () => {
+      const dom = renderer(false);
+      view(dom, { anchorItemId: "r2", pinned: false });
+      timeline(dom).clientHeight = 2 * ROW;
+      snap(dom);
+      timeline(dom).scrollTop = 1 * ROW;
+      snap(dom, { rev: 2 });
+      assert.equal(scrollTop(dom), 1 * ROW, "not back at the place of the view");
+    });
+
     it("the fields change only the scroll target, never the rendered tree", () => {
       const plain = renderer(false);
       view(plain, { anchorItemId: "r2", pinned: false });

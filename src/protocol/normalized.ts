@@ -1,6 +1,6 @@
 // Protocol-neutral update model. Every protocol version
-// normalizes its wire traffic into this union before the timeline reducer and
-// the chat aggregate consume it; the internal model is v2-shaped and the v1
+// normalizes its wire traffic into this union at the connection, before the chat
+// aggregate and the timeline reducer see it; the internal model is v2-shaped and the v1
 // adapter projects into it. v2 traffic is never converted back to v1.
 //
 // `Patch<T>` is v2's three-state field: `keep` (field omitted), `clear`
@@ -8,8 +8,9 @@
 // adapter emits clear only where v1's absence means an explicit "no value"
 // (the usage cost). Never model a v2 patch field as `T | null | undefined`.
 
+import type { ConfigOptionView, SlashCommandView } from "../domain/acpProjection.js";
 import type { NormalizedDiff } from "./diff.js";
-import { isPlainObject } from "../util/guards.js";
+import type { SessionMessageChunkOps, SessionMessageOps, SubagentUpdateOps } from "./subagentWire.js";
 
 export type Patch<T> =
   | { kind: "keep" }
@@ -73,15 +74,14 @@ export type NormalizedPlanEntry = {
 
 /** `type` is the v2 tagged-union discriminator (`items` on v1). */
 export type NormalizedPlan = {
-  planId: string;
+  /** Absent for v1's `plan`: that one belongs to the current user turn. */
+  planId?: string;
   type: string;
   entries: Patch<readonly (NormalizedPlanEntry | null)[]>;
   markdown: Patch<string>;
-  /** v2 only: the agent owns `planId`, so the reducer stores it on the row
-   *  and a snapshot restore rebinds later updates to the same plan. Absent
-   *  for v1's synthetic per-turn id. */
-  agentOwned?: true;
-  /** v2 only: full `plan` payload for a custom/future `type`, preserved
+  /** The file that holds a Markdown plan, as the agent reports it. */
+  path?: string;
+  /** Full `plan` payload for a custom/future `type`, preserved
    *  verbatim so it can be forwarded or displayed generically (V5). */
   raw?: unknown;
 };
@@ -105,8 +105,7 @@ export type NormalizedTerminalFields = {
 export type NormalizedMessage = {
   kind: "message";
   role: NormalizedRole;
-  /** Absent only on anonymous v1 messages; v2 requires it. */
-  messageId?: string;
+  messageId: string;
   content: Patch<readonly NormalizedContentBlock[]>;
 };
 
@@ -114,6 +113,9 @@ export type NormalizedMessageChunk = {
   kind: "messageChunk";
   role: NormalizedRole;
   messageId?: string;
+  /** v2 only: the chunk belongs to the message with this id, wherever its row
+   *  is. A v1 chunk continues the open run only. */
+  keyed?: true;
   append: NormalizedContentBlock;
 };
 
@@ -150,16 +152,14 @@ export type NormalizedForegroundState = {
 
 export type NormalizedCommands = {
   kind: "commands";
-  commands: Patch<unknown>;
-  /** v2 only: command `type`s other than the slash-command `command` (custom
-   *  values or `skill`). The entries stay in `commands`; this marks the ones a
-   *  slash-command projection must not render. */
-  otherTypes?: readonly string[];
+  /** `keep`: the reported list was malformed. */
+  commands: Patch<SlashCommandView[]>;
 };
 /** `configOptionUpdate` and the v1 legacy modes update share one variant. */
 export type NormalizedOptions = {
   kind: "options";
-  configOptions: Patch<unknown>;
+  /** `keep`: a mode update, or a malformed list. */
+  configOptions: Patch<ConfigOptionView[]>;
   currentModeId: Patch<string>;
 };
 export type NormalizedUsage = {
@@ -173,6 +173,21 @@ export type NormalizedSessionInfo = {
   kind: "sessionInfo";
   title: Patch<string>;
   updatedAt: Patch<string>;
+};
+
+/** An agent notice; the severity is an open enum. */
+export type NormalizedNotice = { severity: string; title: string; description?: string };
+
+/** One position in the session history. */
+export type NormalizedCursor = { cursorId: string; anchor?: unknown; capabilities?: unknown };
+
+/** A context compaction, keyed by its id; the first update creates it as `in_progress`. */
+export type NormalizedCompaction = {
+  kind: "compaction";
+  compactionId: string;
+  status: Patch<string>;
+  summary: Patch<readonly NormalizedContentBlock[]>;
+  error: Patch<string>;
 };
 
 export type NormalizedUpdate =
@@ -189,19 +204,16 @@ export type NormalizedUpdate =
   | NormalizedOptions
   | NormalizedUsage
   | NormalizedSessionInfo
-  | { kind: "notice"; notice: unknown }
-  | { kind: "compaction"; compaction: unknown }
+  | { kind: "notice"; notice: NormalizedNotice }
+  | NormalizedCompaction
+  | { kind: "compactionChunk"; compactionId: string; append: NormalizedContentBlock }
   | { kind: "replayComplete" }
-  | { kind: "subagent"; update: unknown }
-  | { kind: "sessionMessage"; update: unknown }
-  | { kind: "cursor"; update: unknown }
+  | { kind: "subagent"; ops: SubagentUpdateOps }
+  | { kind: "sessionMessage"; ops: SessionMessageOps }
+  | { kind: "sessionMessageChunk"; ops: SessionMessageChunkOps }
+  | { kind: "cursor"; cursor: NormalizedCursor }
   | { kind: "rewound"; cursorId: string }
   | { kind: "unknown"; variant: string; update: unknown };
 
-/** Shape discriminator for the reducer seam: v1 wire updates always carry a
- * `sessionUpdate` tag, normalized updates always carry `kind` and never do. */
-export function isNormalizedUpdate(value: unknown): value is NormalizedUpdate {
-  if (!isPlainObject(value)) return false;
-  const candidate = value;
-  return typeof candidate.kind === "string" && typeof candidate.sessionUpdate !== "string";
-}
+/** One update on its session, as the connection hands it to the chat. */
+export type SessionUpdateParams = { sessionId: string; update: NormalizedUpdate };

@@ -57,6 +57,8 @@ export type PeerCapabilities = CapabilityRecord & {
   sessionOptions: boolean;
   /** `auth/status` and `auth/status_update`. */
   authStatus: boolean;
+  /** `quota/status` and `quota/status_update`. */
+  quota: boolean;
   /** Sign-out: v1 `auth.logout`; v2 every agent with a non-empty `authMethods`. */
   authLogout: boolean;
   additionalDirectories: boolean;

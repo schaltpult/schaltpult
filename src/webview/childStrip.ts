@@ -159,7 +159,11 @@ function closeConfirm(r: StripRefs, focus: "cancel" | "timeline" | "none"): void
   r.confirmOpen = false;
   r.confirm.remove();
   if (!focused) return;
-  if (focus === "cancel") r.cancel.focus();
+  if (focus === "cancel") {
+    // It is not in the document while the question stands in its place.
+    if (r.cancel.parentElement !== r.strip) r.strip.insertBefore(r.cancel, beforeCancel(r));
+    r.cancel.focus();
+  }
   else if (focus === "timeline") focusTimeline();
 }
 

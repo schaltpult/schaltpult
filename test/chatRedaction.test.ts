@@ -23,6 +23,7 @@ describe("agent rows are redacted (3B)", () => {
     assert.deepEqual(rows.crash, ["crashed: connecting with [redacted] and key [redacted] done"]);
     assert.equal(rows.notices.length, 1);
     assert.match(rows.notices[0]!, /^The agent rejected the request\. rejected: connecting with \[redacted\] and key \[redacted\] done$/);
+    assert.deepEqual(rows.settled, ["rejected: connecting with [redacted] and key [redacted] done"]);
     for (const text of [...rows.stderr, ...rows.crash, ...rows.notices, rows.redacted]) {
       assert.ok(!text.includes(ARG_SECRET) && !text.includes(ENV_SECRET) && !text.includes("ARG-SECRET"), `no secret in: ${text}`);
     }

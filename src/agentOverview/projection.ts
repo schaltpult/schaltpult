@@ -234,6 +234,16 @@ export function disambiguateDirectories(cwds: readonly string[]): string[] {
 
 /** §6.4 counts input — membership flags come from the same host snapshot as
  * the projected primaries. */
+/** The folder a chat row names beside its agent. Undefined: the chat runs in the
+ * directory of the project shown, which the surroundings name already. */
+export function cardFolderLabel(
+  card: { readonly directoryLabel: string; readonly directoryFull: string },
+  projectDirectory: string | undefined,
+): string | undefined {
+  const project = projectDirectory?.trim();
+  return project !== undefined && project !== "" && card.directoryFull === project ? undefined : card.directoryLabel;
+}
+
 export type CountedCard = {
   primary: CardPrimaryState;
   /** Selectable registered conversation (retained failures included). */

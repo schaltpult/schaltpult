@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
 
 type QueuedPost = {
   t: string;
@@ -90,7 +90,7 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     // >100k text cannot cross the validator — the host-side enqueue seam is
     // the choke point: the aggregate API truncates before storing.
-    h.registry.get(chatId)!.chat.enqueuePrompt("x".repeat(100_005));
+    h.registry.get(chatId)!.chat.enqueuePrompt({ text: "x".repeat(100_005) });
     resolveTurn!(); // settle → the queued head delivers as a plain session/prompt
     await waitFor(() => h.toolsFor(chatId).mock.received.prompt[1]);
     const delivered = h.toolsFor(chatId).mock.received.prompt.at(-1)!;
@@ -107,11 +107,9 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
             resolveTurn = () => _res({ stopReason: "end_turn" } as never);
           }),
       }),
-      undefined,
-      { pickAttachments: async () => [{ fsPath: "/w/a.txt" }] },
     );
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "a.txt");
     const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as { attachments: { id: string }[] };
     const realId = dto.attachments[0]!.id;
     await h.receive({ command: "chat/send", chatId, text: "with files" }); // busy turn starts

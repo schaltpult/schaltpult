@@ -62,13 +62,6 @@ describe("A09 panelState", () => {
       assert.equal(applyFlowTransition(coveredNone, { t: "dismiss-cover" }).status, "ignored");
     });
 
-    it("cover flows keep registry focus explicit: the covered chat id is a separate fact", () => {
-      const s = appliedState(applyFlowTransition(initialPanelFlow, {
-        t: "cover-select-agent",
-        coveredChatId: "a",
-      }));
-      assert.deepEqual(visibleViewOf(s.flow), { view: "select-agent", chatId: "a" });
-    });
   });
 
   describe("reveal target (34-04 RVS-01)", () => {
@@ -92,7 +85,6 @@ describe("A09 panelState", () => {
         flowAfter({ t: "add-form" }),
         flowAfter({ t: "transitioning" }),
         flowAfter({ t: "cover-consent", pendingChatId: "p", coveredChatId: "a" }),
-        flowAfter({ t: "cover-select-agent", coveredChatId: "a" }),
       ];
       for (const flow of flows) assert.equal(revealTargetOf(flow, true), null, flow.t);
     });
@@ -148,7 +140,7 @@ describe("A09 panelState", () => {
     it("consent covers the focused chat; decline restores snapshot+draft with zero RPC", async () => {
       let granted = true;
       const h = loadHostPanel(undefined, undefined, {
-        consent: { has: () => granted, grant: () => { granted = true; }, flush: () => Promise.resolve() },
+        consent: { has: () => granted, grant: () => { granted = true; }, revoke: () => {}, flush: () => Promise.resolve() },
       });
       try {
         const a = await startChatted(h);

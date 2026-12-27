@@ -6,6 +6,7 @@
 // the mocha exit open).
 
 import assert from "node:assert";
+import { deliverV1 } from "./support/v1Updates.js";
 import {
   client,
   methods,
@@ -121,7 +122,7 @@ function serviceFixture(opts?: {
       createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
         const app = client({ name: "chat-service-test" }).onNotification(
           methods.client.session.update,
-          (ctx) => hooks.onUpdate(ctx.params),
+          (ctx) => deliverV1(hooks, ctx.params),
         );
         const conn: ClientConnection = app.connect(mock.app);
         return testV1Connection(conn);
@@ -169,7 +170,7 @@ function serviceFixture(opts?: {
           mocks.push(mock);
           const app = client({ name: "chat-service-test" }).onNotification(
             methods.client.session.update,
-            (ctx) => hooks.onUpdate(ctx.params),
+            (ctx) => deliverV1(hooks, ctx.params),
           );
           const conn: ClientConnection = app.connect(mock.app);
           return testV1Connection(conn);
@@ -409,7 +410,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       });
       const { chatId } = await f.service.startConversation(ENTRY) as { chatId: string };
       const chat = f.registry.get(chatId)!.chat;
-      chat.enqueuePrompt("queued first", []);
+      chat.enqueuePrompt({ text: "queued first" });
       await reachedAgent;
       assert.deepStrictEqual(
         f.history.calls.filter((c) => c.kind === "new").map((c) => c.extra),
@@ -472,7 +473,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
 
     it("a queued prompt after a cancelled first send creates the history entry when it is sent", async () => {
       const { f, chat } = await cancelledAfterSessionNew();
-      chat.enqueuePrompt("queued after cancel", []);
+      chat.enqueuePrompt({ text: "queued after cancel" });
       await settle(40);
       assert.strictEqual(f.mocks[0]!.received.prompt.length, 1, "the queued prompt went out");
       assert.deepStrictEqual(

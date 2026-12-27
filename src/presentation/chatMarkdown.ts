@@ -42,7 +42,7 @@ function planLines(entries: unknown): string {
   }).join("\n");
 }
 
-/** Reasoning, stderr and tool output are left out. */
+/** Reasoning, stderr, tool output and the summary of a compaction are left out. */
 export function chatMarkdown(items: readonly object[], about: { title: string; agent: string }): string {
   const parts: string[] = [`# ${lineOf(about.title) || "Chat"}`];
   let speaker = "";
@@ -71,6 +71,7 @@ export function chatMarkdown(items: readonly object[], about: { title: string; a
       case "plan": say(agent, typeof row.markdown === "string" ? row.markdown : planLines(row.entries)); break;
       case "image": say(agent, `*Image: ${lineOf(row.alt) || "without a description"}*`); break;
       case "sessionMessage": say(agent, quoted([lineOf(row.label), textOf(row.content)].filter(part => part !== "").join("\n\n"))); break;
+      case "compaction": say(agent, quoted([row.label, row.error].map(lineOf).filter(part => part !== "").join(": "))); break;
       case "notice":
       case "crash": say(agent, quoted(textOf(row.text))); break;
     }

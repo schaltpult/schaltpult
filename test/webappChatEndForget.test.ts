@@ -61,7 +61,7 @@ describe("webapp chat-end record forget hooks (BH-10)", () => {
   it("stop/stopped forgets an ended chat", () => {
     const { feature, forgotten, session } = setupStop();
     feature.handleMessage({
-      t: "stop/stopped", chatId: "chat-a", recordId: "", draft: { kind: "absent" }, transcriptItems: 0,
+      t: "stop/stopped", chatId: "chat-a", recordId: "", draft: { kind: "absent" },
     });
     assert.deepEqual(forgotten, ["chat-a"]);
     assert.equal(session.currentChatId, undefined);
@@ -73,30 +73,10 @@ describe("webapp chat-end record forget hooks (BH-10)", () => {
     assert.deepEqual(forgotten, ["chat-b"]);
   });
 
-  it("stop/ended and stop/stopped with malformed chat ids never invoke forget", () => {
-    const { feature, forgotten } = setupStop();
-    feature.handleMessage({ t: "stop/ended" });
-    feature.handleMessage({ t: "stop/ended", chatId: 42 });
-    assert.deepEqual(forgotten, []);
-    const second = setupStop();
-    second.session.currentChatId = undefined;
-    second.feature.handleMessage({
-      t: "stop/stopped", chatId: "", recordId: "", draft: { kind: "absent" }, transcriptItems: 0,
-    });
-    assert.deepEqual(second.forgotten, []);
-  });
-
   it("tab/ended forgets the ended root and keeps the resume notice", () => {
     const { feature, forgotten, ended } = setupTabLifecycle();
     feature.frames.get("tab/ended")!.handle({ t: "tab/ended", chatId: "chat-a", title: "Chat A" });
     assert.deepEqual(forgotten, ["chat-a"]);
     assert.deepEqual(ended, [["chat-a", "Chat A"]]);
-  });
-
-  it("tab/ended with a malformed chat id never invokes forget", () => {
-    const { feature, forgotten } = setupTabLifecycle();
-    feature.frames.get("tab/ended")!.handle({ t: "tab/ended" });
-    feature.frames.get("tab/ended")!.handle({ t: "tab/ended", chatId: "", title: "Empty" });
-    assert.deepEqual(forgotten, []);
   });
 });

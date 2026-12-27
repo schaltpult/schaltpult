@@ -15,7 +15,7 @@ const record = (childId: string, lifetime: number, childSessionId: string, paren
   parentSessionId,
   stateView: undefined,
   workState: { kind: "unconfirmed" },
-  dirs: { cwd: { kind: "unchanged" }, additionalDirectories: { kind: "unchanged" } },
+  dirs: { cwd: { kind: "keep" }, additionalDirectories: { kind: "keep" } },
   ...extra,
 });
 
@@ -24,7 +24,7 @@ const node = (args: { childId: string; sessionId: string; lifetime?: number; tit
     childId: args.childId,
     childSessionId: args.sessionId,
     lifetime: args.lifetime ?? 1,
-    snapshot: () => ({ historical: args.historical }) as unknown as ReturnType<ChildNode["snapshot"]>,
+    historical: () => args.historical,
     displayTitle: () => args.title ?? args.childId,
     lastWorkState: () => undefined,
     viewState: () => ({}),

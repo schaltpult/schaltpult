@@ -5,16 +5,17 @@
 import type { AgentGroupsModel } from "../agentOverview/agentGroups.js";
 import type { CardPrimaryState, CardSummary } from "../agentOverview/contract.js";
 
-export type ChatEventKind = "finished" | "failed" | "needs-answer";
+export type ChatEventKind = "finished" | "failed" | "needs-answer" | "needs-sign-in";
 export type ChatEvent = { readonly projectId: string; readonly projectName: string; readonly chatId: string; readonly title: string; readonly kind: ChatEventKind };
 
 export const CHAT_EVENT_TEXT: Readonly<Record<ChatEventKind, string>> = {
   finished: "The agent finished",
   failed: "The agent stopped with an error",
   "needs-answer": "The agent needs your answer",
+  "needs-sign-in": "The agent needs a sign-in",
 };
 
-type WatchedCard = Pick<CardSummary, "chatId" | "title" | "primary" | "queued">;
+type WatchedCard = Pick<CardSummary, "chatId" | "title" | "primary" | "queued" | "pendingRequests">;
 /** Two projects may use the same chat id. */
 export type WatchedChat = { readonly projectId: string; readonly projectName: string; readonly card: WatchedCard };
 
@@ -24,11 +25,17 @@ export function watchedChats(model: AgentGroupsModel): WatchedChat[] {
     (group.open ? group.cards : group.rows.map(row => row.card)).map(card => ({ projectId, projectName, card })));
 }
 
-const ASKING: ReadonlySet<CardPrimaryState> = new Set(["needs-input", "sign-in-required"]);
+/** A question or permission request is open. The state `needs-input` alone does
+ * not say so: an agent can wait without asking anything. */
+export const chatAsks = (card: Pick<CardSummary, "primary" | "pendingRequests">): boolean =>
+  card.primary === "needs-input" && (card.pendingRequests ?? []).length > 0;
+
+type Before = { readonly primary: CardPrimaryState; readonly asks: boolean };
 const FAILED: ReadonlySet<CardPrimaryState> = new Set(["crashed", "error"]);
 
-function eventOf(before: CardPrimaryState, card: WatchedCard): ChatEventKind | undefined {
-  if (ASKING.has(card.primary)) return ASKING.has(before) ? undefined : "needs-answer";
+function eventOf({ primary: before, asks }: Before, card: WatchedCard): ChatEventKind | undefined {
+  if (chatAsks(card)) return asks ? undefined : "needs-answer";
+  if (card.primary === "sign-in-required") return before === card.primary ? undefined : "needs-sign-in";
   const wasBusy = before === "working" || before === "needs-input";
   if (FAILED.has(card.primary)) return wasBusy || before === "cancelling" ? "failed" : undefined;
   // After the user's own cancel the state before is "cancelling": no news.
@@ -42,7 +49,7 @@ export type ChatEventWatcher = {
 };
 
 export function createChatEventWatcher(): ChatEventWatcher {
-  let known = new Map<string, CardPrimaryState>();
+  let known = new Map<string, Before>();
   return {
     observe(chats) {
       const keyOf = ({ projectId, card }: WatchedChat): string => JSON.stringify([projectId, card.chatId]);
@@ -52,7 +59,7 @@ export function createChatEventWatcher(): ChatEventWatcher {
         const kind = before === undefined ? undefined : eventOf(before, card);
         return kind === undefined ? [] : [{ projectId, projectName, chatId: card.chatId, title: card.title, kind }];
       });
-      known = new Map(chats.map(chat => [keyOf(chat), chat.card.primary]));
+      known = new Map(chats.map(chat => [keyOf(chat), { primary: chat.card.primary, asks: chatAsks(chat.card) }]));
       return events;
     },
   };

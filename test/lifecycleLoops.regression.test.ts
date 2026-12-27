@@ -11,7 +11,7 @@
 //      versioned-writer FIFO ordering (A04 durable-write seam).
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { RAW_DETAIL_CAP } from "../src/timeline/markdown.js";
 import { MAX_ENTRIES_PER_AGENT } from "../src/chat/historyStore.js";
@@ -29,7 +29,7 @@ function toolItem(items: TimelineItem[], toolCallId?: string): ToolItem {
 
 describe("lifecycle loops regression (truncation / caps / writer ordering)", () => {
   it("flags raw-detail truncation at the 100 KB boundary on tool_call create and update — never silently", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const over = "x".repeat(RAW_DETAIL_CAP + 1);
     // Create path: the flag rides the item alongside the truncated content.
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t1", title: "T", kind: "execute", status: "pending" });
@@ -53,7 +53,7 @@ describe("lifecycle loops regression (truncation / caps / writer ordering)", () 
   });
 
   it("flags diff-body truncation at the same boundary (oldText and newText independently)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const over = "y".repeat(RAW_DETAIL_CAP + 1);
     r.apply({
       sessionUpdate: "tool_call",
@@ -84,7 +84,7 @@ describe("lifecycle loops regression (truncation / caps / writer ordering)", () 
   });
 
   it("optional caps stay optional: with caps disabled, content beyond 100 KB and timelines beyond the 50/agent budget survive fully", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     // Beyond the 100 KB raw-truncation budget: live message text is NOT
     // truncated host-side (§4.4 timeline caps are a MAY, not wired here) —
     // the default keeps everything, unmarked.

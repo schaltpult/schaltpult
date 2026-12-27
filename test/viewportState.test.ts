@@ -111,8 +111,19 @@ describe("viewport state (UXR-03)", () => {
       tl.clientHeight = 40; // composer grew: the transcript lost 60px
       resize();
       assert.equal(emissions.length, 1, "the observer is the only trigger");
-      assert.equal(emissions[0]!.detached, true);
+      assert.equal(emissions[0]!.detached, false, "a reader at the end stays there");
+      assert.ok(tl.scrollTop >= 460, "the view follows the end");
       assert.equal(emissions[0]!.grewBelow, false, "a resize is not content growth");
+
+      tl.clientHeight = 100;
+      tl.scrollTop = 100; // the reader scrolled up
+      tl.dispatch("scroll");
+      emissions.length = 0;
+      tl.clientHeight = 40;
+      resize();
+      assert.equal(emissions.length, 1);
+      assert.equal(emissions[0]!.detached, true, "a reader further up stays detached");
+      assert.equal(tl.scrollTop, 100, "and keeps the place");
     });
 
     it("(vi) dispose disconnects the box observer", () => {

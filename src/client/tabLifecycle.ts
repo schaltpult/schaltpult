@@ -9,8 +9,10 @@
 // stage next to "early" and "late", and main consults the registry for it at
 // the position the inline branches used to occupy.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { createLocalDraft } from "./resumeInstall.js";
-import type { ShellFrameHandler } from "./frameHandler.js";
+import { frameTable, type ShellFrames } from "./frameHandler.js";
+import type { ServerFrameOf } from "../wire/standaloneFrames.js";
 import { SOCKET_OPEN, type ClientHttp, type ClientResponse, type ClientSocket, type ClientTimers, type KeyValueStore, type SurfaceState } from "./ports.js";
 import { parseFragment } from "./cloneBootstrap.js";
 import { createReconnect, type ConnectionState, type Reconnect } from "./reconnect.js";
@@ -71,7 +73,7 @@ export type TabLifecycleFeatureCtx = {
   setDisplay(state: ChatDisplay): void;
   clearStoredChat(): void;
   clearStoredProject(): void;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   applyConnectionGating(state: ConnectionState): void;
   refreshQueueGating(): void;
   refreshFailedGating(): void;
@@ -84,8 +86,8 @@ export type TabLifecycleFeatureCtx = {
   /** Drop the ended root's page-side tool records. */
   forgetChat(chatId: string): void;
   refreshDuplicateButtonState(): void;
-  onCloneTicket(ticket: unknown): void;
-  onCloneResult(outcome: unknown, reason: unknown): void;
+  onCloneTicket(ticket: string): void;
+  onCloneResult(outcome: "cloned" | "failed", reason: string | undefined): void;
   onCloneExpired(): void;
   renderPendingStrip(): void;
   scheduleAckMeasure(): void;
@@ -111,7 +113,7 @@ export type TabLifecycleFeature = {
   startAuthorized(): void;
   /** The authorized `session/status` handshake; true when the frame was it. */
   handleSessionStatus(ws: ClientSocket, data: object): boolean;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
   /** A bootstrap token at load means a fresh server start, not a refresh. */
   freshBootstrap(): boolean;
   /** This connection's own tabId, advertised in its `session/status` frame. */
@@ -207,9 +209,13 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       const response = await ctx.http("/api/projects/open", { method: "POST", json: { projectId } });
       if (!response.ok) {
         ctx.session.restoring = false;
-        clearStoredProject();
-        clearStoredChat();
-        ctx.showRefusal("the previous project is no longer available");
+        // Any other failure can be over at the next page load.
+        const unknown = response.status === 404;
+        if (unknown) {
+          clearStoredProject();
+          clearStoredChat();
+        }
+        ctx.showRefusal(unknown ? "the previous project is no longer available" : "the previous project could not be opened");
         return;
       }
       const record = await response.json() as { projectId: string; canonicalDir: string };
@@ -246,8 +252,6 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       }
     } catch {
       ctx.session.restoring = false;
-      clearStoredProject();
-      clearStoredChat();
       ctx.showRefusal("restore request failed");
     }
   }
@@ -401,26 +405,25 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
 
   // The typed handover. Terminal: the machine stops retrying, every
   // control goes inert, and the last facts stay.
-  function handleSuperseded(_frame: Record<string, unknown>): void {
+  function handleSuperseded(): void {
     ctx.reconnect()?.superseded();
     // The host raises the handover sentence through its center (4C).
   }
   // The silent resync had no fresh snapshot pair to
   // give. The last view stays read-only; a page reload is the only
   // recovery and no user action is ever replayed.
-  function handleResyncFailed(_frame: Record<string, unknown>): void {
+  function handleResyncFailed(): void {
     ctx.reconnect()?.stale();
     // The host raises the stale sentence through its center (4C).
   }
   // Every resume reply is authoritative for this
   // tab's storage — a native Duplicate receives a new token here and
   // overwrites the copied one.
-  function handleResume(frame: Record<string, unknown>): void {
-    const token = frame.token;
+  function handleResume(frame: ServerFrameOf<"tab/resume">): void {
     resumed = frame.status === "resumed";
     const selection = ctx.session.selection;
-    if (typeof token === "string" && selection.kind === "present") {
-      writeResumeToken(sessionStorage, selection.projectId, token);
+    if (selection.kind === "present") {
+      writeResumeToken(sessionStorage, selection.projectId, frame.token);
     }
     // A fresh context (evicted/unknown/duplicate) sends no
     // tab/restore for this episode, so the offline gap buffer can never
@@ -431,70 +434,56 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
   // The clone lifecycle is shell-owned. None of these
   // frames mounts the chat, restores a hint or changes the source's
   // selection; the duplicate controller writes the exact copy.
-  function handleCloned(frame: Record<string, unknown>): void {
-    const projectId = frame.projectId;
-    const canonicalDir = frame.canonicalDir;
-    if (typeof projectId === "string" && projectId.length > 0 && typeof canonicalDir === "string") {
-      adoptClonedProject(projectId, canonicalDir);
-    }
+  function handleCloned(frame: ServerFrameOf<"tab/cloned">): void {
+    adoptClonedProject(frame.projectId, frame.canonicalDir);
   }
   // The resumed install's own draft. Text composed while
   // the socket was down is newer than the host's copy and is re-sent as
   // one `chat/draft`; the renderer's composer already shows it.
-  function handleRestore(frame: Record<string, unknown>): void {
-    const chatId = frame.chatId;
-    const draft = frame.draft;
-    if (typeof chatId === "string") {
-      const local = localDraft.reconcile(chatId, typeof draft === "string" ? { draft } : {});
-      if (local.kind === "keep-local") postToHost({ command: "chat/draft", chatId, text: local.text });
-      else if (typeof draft === "string") {
-        // A confirmed new chat (and a resume) carries its draft in
-        // the restore tail; the mount mirrors the host's committed text.
-        ctx.noteDraft(chatId, draft);
-        ctx.applyRestoredDraft();
-      }
+  function handleRestore(frame: ServerFrameOf<"tab/restore">): void {
+    const { chatId, draft } = frame;
+    const local = localDraft.reconcile(chatId, draft === undefined ? {} : { draft });
+    if (local.kind === "keep-local") postToHost({ command: "chat/draft", chatId, text: local.text });
+    else if (draft !== undefined) {
+      // A confirmed new chat (and a resume) carries its draft in
+      // the restore tail; the mount mirrors the host's committed text.
+      ctx.noteDraft(chatId, draft);
+      ctx.applyRestoredDraft();
     }
     // Tab/restore is the last frame of an in-place resume install,
     // so the episode's gap buffers are settled once it has been consumed.
     localDraft.settleEpisode();
   }
-  function handleCloneRefused(frame: Record<string, unknown>): void {
+  function handleCloneRefused(frame: ServerFrameOf<"tab/clone-refused">): void {
     // Stay at the no-project state: nothing was copied and nothing binds.
     show("authorized");
-    const reason = frame.reason;
-    raiseTicketStatus(localStatus, LOCAL_KEYS.clone, reason === "expired" ? "clone.expired" : "clone.used");
+    raiseTicketStatus(localStatus, LOCAL_KEYS.clone, frame.reason === "expired" ? "clone.expired" : "clone.used");
   }
   // The selected root ended while this tab was away.
   // The inherited stop/stopped tail follows; this names the surface.
-  function handleEnded(frame: Record<string, unknown>): void {
-    const chatId = frame.chatId;
-    const title = frame.title;
-    if (typeof chatId === "string" && chatId.length > 0) ctx.forgetChat(chatId);
-    if (typeof chatId === "string" && typeof title === "string") ctx.showResumeEnded(chatId, title);
+  function handleEnded(frame: ServerFrameOf<"tab/ended">): void {
+    ctx.forgetChat(frame.chatId);
+    ctx.showResumeEnded(frame.chatId, frame.title);
   }
-  function handleCloneTicket(frame: Record<string, unknown>): void {
+  function handleCloneTicket(frame: ServerFrameOf<"tab/clone-ticket">): void {
     ctx.onCloneTicket(frame.ticket);
   }
-  function handleCloneResult(frame: Record<string, unknown>): void {
+  function handleCloneResult(frame: ServerFrameOf<"tab/clone-result">): void {
     ctx.onCloneResult(frame.outcome, frame.reason);
   }
-  function handleCloneExpired(_frame: Record<string, unknown>): void {
-    ctx.onCloneExpired();
-  }
 
-  const first = (handle: (frame: Record<string, unknown>) => void): ShellFrameHandler => ({ stage: "first", handle });
-  const frames: ReadonlyMap<string, ShellFrameHandler> = new Map<string, ShellFrameHandler>([
-    ["tab/superseded", first(handleSuperseded)],
-    ["resync-failed", first(handleResyncFailed)],
-    ["tab/resume", first(handleResume)],
-    ["tab/cloned", first(handleCloned)],
-    ["tab/restore", first(handleRestore)],
-    ["tab/clone-refused", first(handleCloneRefused)],
-    ["tab/ended", first(handleEnded)],
-    ["tab/clone-ticket", first(handleCloneTicket)],
-    ["tab/clone-result", first(handleCloneResult)],
-    ["tab/clone-expired", first(handleCloneExpired)],
-  ]);
+  const frames = frameTable("first", {
+    "tab/superseded": handleSuperseded,
+    "resync-failed": handleResyncFailed,
+    "tab/resume": handleResume,
+    "tab/cloned": handleCloned,
+    "tab/restore": handleRestore,
+    "tab/clone-refused": handleCloneRefused,
+    "tab/ended": handleEnded,
+    "tab/clone-ticket": handleCloneTicket,
+    "tab/clone-result": handleCloneResult,
+    "tab/clone-expired": () => ctx.onCloneExpired(),
+  });
 
   return {
     start,

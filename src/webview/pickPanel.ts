@@ -4,6 +4,7 @@
 
 import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
+import { isImeComposing } from "./ime.js";
 import { stepIndex } from "./keyNav.js";
 import { createWaitingBanner, type WaitingBanner } from "./waitingBanner.js";
 
@@ -145,7 +146,7 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
     const above = env.above?.();
     el.append(head, banner.el, ...(above === undefined ? [] : [above]), input, note, scroller);
     el.addEventListener("keydown", (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || isImeComposing(event)) return;
       event.preventDefault();
       event.stopPropagation(); // not also "stop the agent"
       close();

@@ -30,7 +30,7 @@ describe("consent argv post", () => {
   it("posts the exact ordered agent definition argv and no log line carries a value", async () => {
     const h = loadHostPanel(undefined, undefined, {
       catalog: CATALOG,
-      consent: { has: () => false, grant: () => undefined, flush: async () => undefined },
+      consent: { has: () => false, grant: () => undefined, revoke: () => {}, flush: async () => undefined },
     });
     try {
       await h.receive({ command: "welcome/click", name: SENTINEL_ENTRY.name });
@@ -57,6 +57,7 @@ describe("consent argv post", () => {
       consent: {
         has: () => false,
         grant: (name, agentDefinition) => { grants.push({ name, agentDefinition }); },
+        revoke: () => {},
         flush: async () => undefined,
       },
     });
@@ -86,7 +87,7 @@ describe("consent argv post", () => {
   it("dispose and retry produce no additional argv-bearing post", async () => {
     const h = loadHostPanel(undefined, undefined, {
       catalog: CATALOG,
-      consent: { has: () => false, grant: () => undefined, flush: async () => undefined },
+      consent: { has: () => false, grant: () => undefined, revoke: () => {}, flush: async () => undefined },
     });
     try {
       await h.receive({ command: "welcome/click", name: SENTINEL_ENTRY.name });
@@ -138,7 +139,7 @@ describe("consent argv post", () => {
     } as CatalogEntry;
     const h = loadHostPanel(undefined, undefined, {
       catalog: [entry],
-      consent: { has: () => false, grant: () => undefined, flush: async () => undefined },
+      consent: { has: () => false, grant: () => undefined, revoke: () => {}, flush: async () => undefined },
     });
     try {
       await h.receive({ command: "welcome/click", name: entry.name });

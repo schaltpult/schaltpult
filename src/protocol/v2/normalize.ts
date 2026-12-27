@@ -20,7 +20,6 @@ import {
   type NormalizedContentBlock,
   type NormalizedItemCapabilities,
   type NormalizedMessageChunk,
-  type NormalizedPlan,
   type NormalizedPlanEntry,
   type NormalizedRole,
   type NormalizedTerminalExitStatus,
@@ -32,7 +31,18 @@ import {
   type Patch,
 } from "../normalized.js";
 import type { NormalizedDiff, NormalizedDiffChange, NormalizedDiffPatch } from "../diff.js";
+import { configOptionViewsV2, parseAvailableCommandsV2 } from "../../domain/acpProjection.js";
 import { isPlainObject, nonEmptyString } from "../../util/guards.js";
+import { normalizeCompaction } from "../compaction.js";
+import {
+  normalizeCursor,
+  normalizeNotice,
+  normalizePlanRemoved,
+  normalizePlanUpdate,
+  normalizeSessionMessage,
+  normalizeSessionMessageChunk,
+  normalizeSubagent,
+} from "../sharedUpdates.js";
 import { PLAN_PRIORITIES, PLAN_STATUS_KEYS } from "../planVocabulary.js";
 
 type V2Update = Record<string, unknown> & { sessionUpdate: string };
@@ -97,6 +107,7 @@ function messageChunk(role: NormalizedRole, update: V2Update): NormalizedUpdate[
     kind: "messageChunk",
     role,
     messageId: update.messageId,
+    keyed: true,
     append: update.content,
   };
   return [chunk];
@@ -312,43 +323,6 @@ function planEntries(raw: readonly unknown[]): (NormalizedPlanEntry | null)[] {
   });
 }
 
-function planUpdate(update: V2Update): NormalizedUpdate[] {
-  const plan = update.plan;
-  if (!isPlainObject(plan) || !nonEmptyString(plan.planId) || !nonEmptyString(plan.type)) {
-    return drop();
-  }
-  const planId = plan.planId;
-  if (plan.type === "items") {
-    if (!Array.isArray(plan.entries)) return drop();
-    return [{
-      kind: "plan",
-      plan: { planId, type: "items", entries: set(planEntries(plan.entries)), markdown: CLEAR, agentOwned: true },
-    }];
-  }
-  if (plan.type === "markdown") {
-    if (typeof plan.content !== "string") return drop();
-    return [{
-      kind: "plan",
-      plan: { planId, type: "markdown", entries: CLEAR, markdown: set(plan.content), agentOwned: true },
-    }];
-  }
-  // Custom/future content type: it still replaces the plan with this id; the
-  // raw payload is kept for forwarding or a generic display (extensibility).
-  const normalized: NormalizedPlan = {
-    planId,
-    type: plan.type,
-    entries: CLEAR,
-    markdown: CLEAR,
-    agentOwned: true,
-    raw: plan,
-  };
-  return [{ kind: "plan", plan: normalized }];
-}
-
-function planRemoved(update: V2Update): NormalizedUpdate[] {
-  if (!nonEmptyString(update.planId)) return drop();
-  return [{ kind: "planRemoved", planId: update.planId }];
-}
 
 // --- foreground state -------------------------------------------------------
 
@@ -376,40 +350,15 @@ function foregroundState(update: V2Update): NormalizedUpdate[] {
 
 // --- commands / options / usage / info --------------------------------------
 
-type ParsedCommand = { entry: Record<string, unknown>; type: string };
-
-function commandEntry(raw: unknown): ParsedCommand | undefined {
-  if (!isPlainObject(raw) || !nonEmptyString(raw.type)) return undefined;
-  if (typeof raw.name !== "string" || typeof raw.description !== "string") return undefined;
-  if (raw.input !== undefined && raw.input !== null) {
-    if (!isPlainObject(raw.input) || !nonEmptyString(raw.input.type)) return undefined;
-    // Known text input requires its hint; unknown input types are preserved.
-    if (raw.input.type === "text" && typeof raw.input.hint !== "string") return undefined;
-  }
-  return { entry: raw, type: raw.type };
-}
-
 function commandsUpdate(update: V2Update): NormalizedUpdate[] {
-  if (!Array.isArray(update.availableCommands)) return drop();
-  const commands: Record<string, unknown>[] = [];
-  const otherTypes: string[] = [];
-  for (const raw of update.availableCommands) {
-    const parsed = commandEntry(raw);
-    if (parsed === undefined) continue; // skip-invalid-items salvage
-    commands.push(parsed.entry);
-    if (parsed.type !== "command" && !otherTypes.includes(parsed.type)) otherTypes.push(parsed.type);
-  }
-  return [{
-    kind: "commands",
-    commands: set(commands),
-    ...(otherTypes.length > 0 ? { otherTypes } : {}),
-  }];
+  const commands = parseAvailableCommandsV2(update.availableCommands);
+  return commands === undefined ? drop() : [{ kind: "commands", commands: set(commands) }];
 }
 
 function configOptionsUpdate(update: V2Update): NormalizedUpdate[] {
-  if (!Array.isArray(update.configOptions)) return drop();
   // v2 has no modes source; the list always arrives as configOptions.
-  return [{ kind: "options", configOptions: set(update.configOptions), currentModeId: KEEP }];
+  const options = configOptionViewsV2(update.configOptions);
+  return options === undefined ? drop() : [{ kind: "options", configOptions: set(options), currentModeId: KEEP }];
 }
 
 /** v2 usage `used`/`size`: omitted = keep, `null` = clear, a non-negative
@@ -445,37 +394,6 @@ function sessionInfoUpdate(update: V2Update): NormalizedUpdate[] {
   }];
 }
 
-// --- remaining variants -----------------------------------------------------
-
-function notice(update: V2Update): NormalizedUpdate[] {
-  // severity is an open enum; title is the required stand-alone text.
-  if (!nonEmptyString(update.severity) || !nonEmptyString(update.title)) {
-    return drop();
-  }
-  return [{ kind: "notice", notice: update }];
-}
-
-function compaction(update: V2Update): NormalizedUpdate[] {
-  if (!nonEmptyString(update.compactionId)) return drop();
-  if (update.sessionUpdate === "compaction_summary_chunk" && !isContentBlock(update.content)) {
-    return drop();
-  }
-  return [{ kind: "compaction", compaction: update }];
-}
-
-function subagent(update: V2Update): NormalizedUpdate[] {
-  if (!nonEmptyString(update.sessionId)) return drop();
-  return [{ kind: "subagent", update }];
-}
-
-function sessionMessage(update: V2Update): NormalizedUpdate[] {
-  if (!nonEmptyString(update.messageId)) return drop();
-  if (update.sessionUpdate === "session_message_chunk" && !isContentBlock(update.content)) {
-    return drop();
-  }
-  return [{ kind: "sessionMessage", update }];
-}
-
 export function normalizeV2Update(raw: unknown): NormalizedUpdate[] {
   if (!isPlainObject(raw) || typeof raw.sessionUpdate !== "string") return [];
   const update = raw as V2Update;
@@ -504,9 +422,9 @@ export function normalizeV2Update(raw: unknown): NormalizedUpdate[] {
       return terminalChunk(update);
 
     case "plan_update":
-      return planUpdate(update);
+      return normalizePlanUpdate(update, planEntries);
     case "plan_removed":
-      return planRemoved(update);
+      return normalizePlanRemoved(update);
 
     case "state_update":
       return foregroundState(update);
@@ -523,18 +441,19 @@ export function normalizeV2Update(raw: unknown): NormalizedUpdate[] {
       return sessionInfoUpdate(update);
 
     case "notice":
-      return notice(update);
+      return normalizeNotice(update);
     case "compaction_update":
     case "compaction_summary_chunk":
-      return compaction(update);
+      return normalizeCompaction(update);
     case "subagent_update":
-      return subagent(update);
+      return normalizeSubagent(update);
     case "session_message":
+      return normalizeSessionMessage(update);
     case "session_message_chunk":
-      return sessionMessage(update);
+      return normalizeSessionMessageChunk(update);
 
     case "cursor_update":
-      return typeof update.cursorId === "string" ? [{ kind: "cursor", update }] : [];
+      return normalizeCursor(update);
 
     case "token_usage":
       // Token counts of one model call, sent without an opt-in; no surface shows them.

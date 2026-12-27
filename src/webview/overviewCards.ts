@@ -9,7 +9,7 @@ import type {
   OverviewSnapshot,
 } from "../agentOverview/contract.js";
 import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
-import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { cardFolderLabel, PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
 import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { createActionMenu, type ActionMenu } from "./actionMenu.js";
@@ -61,6 +61,8 @@ export type CardEls = {
   /** The card's absolute activity time; absent when no truthful stamp. */
   time?: HTMLTimeElement;
   local: HTMLElement;
+  /** The question `local` shows, as data; undefined: none. */
+  localDrawn?: string | undefined;
 };
 
 export type ChildRowEls = {
@@ -132,9 +134,8 @@ export function cardAgentLineText(
   card: CardSummary,
   currentProjectDirectory?: () => string | undefined,
 ): string {
-  const currentProject = currentProjectDirectory?.()?.trim();
-  const sameProject = currentProject !== undefined && currentProject !== "" && card.directoryFull === currentProject;
-  return sameProject ? card.agentDisplayName : `${card.agentDisplayName} · ${card.directoryLabel}`;
+  const folder = cardFolderLabel(card, currentProjectDirectory?.());
+  return folder === undefined ? card.agentDisplayName : `${card.agentDisplayName} · ${folder}`;
 }
 
 export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
@@ -214,7 +215,10 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     menuButton.setAttribute("aria-expanded", "false");
     menuButton.setAttribute("tabindex", "0"); // §14.3: menu follows in the tab sequence
     menuButton.textContent = "⋯";
-    menuButton.addEventListener("click", () => openMenu(card.chatId));
+    menuButton.addEventListener("click", (event) => {
+      event.stopPropagation(); // the click that opens the menu is not one outside it
+      openMenu(card.chatId);
+    });
     // Head row: the activation control, disclosure, and menu are siblings —
     // never nested interactives.
     const head = h("div", "card-head");
@@ -536,6 +540,8 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
       className: "card-menu-popup",
       itemClassName: "card-menu-item",
       menuFor: chatId,
+      outsideClickHost: document.body,
+      restoreFocusOnOutsideClick: false, // the click chose where to go
       canFocus: () => !ui.disposed,
       onClose: () => {
         ui.openActionMenu = null;
@@ -641,11 +647,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
         toggleHidden(row.inputDot, !k.needsInput);
         toggleHidden(row.item, k.hidden);
       },
-      placement: "reposition-every-row",
-      // Wire order is authoritative — a regroup genuinely reorders
-      // rows, so reposition EVERY row (new or existing) each pass.
-      placeFirst: (row) => els.children.appendChild(row.item),
-      placeAfter: (row, previous) => previous.item.after(row.item),
+      element: (row) => row.item,
       removeStale: "before-pass",
       onRemove: (stale) => {
         for (const cid of stale) {

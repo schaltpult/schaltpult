@@ -4,13 +4,27 @@
 // 57-04 adds the pagination/auth/slow-page/list-error modes used by the
 // retained-operation tests; existing modes stay byte-compatible.
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
 
-const mark = (line: string): void => {
+/** `%n` in the path: the first number no earlier process has taken. */
+function markerPath(): string | undefined {
   const path = process.env.DISCOVERY_MARKER;
-  if (!path) return;
-  try { appendFileSync(path, `${line}\n`); } catch { /* markers are best-effort */ }
+  if (path?.includes('%n') !== true) return path;
+  for (let ordinal = 1; ; ordinal++) {
+    const own = path.replace('%n', String(ordinal));
+    try {
+      writeFileSync(own, '', { flag: 'wx' });
+      return own;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined;
+    }
+  }
+}
+const marker = markerPath();
+const mark = (line: string): void => {
+  if (!marker) return;
+  try { appendFileSync(marker, `${line}\n`); } catch { /* markers are best-effort */ }
 };
 
 const mode = process.env.DISCOVERY_MODE ?? 'session-list';

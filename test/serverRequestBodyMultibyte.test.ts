@@ -149,3 +149,32 @@ describe("bounded body reader multibyte chunks", () => {
     });
   });
 });
+
+describe("bounded body reader limit", () => {
+  it("answers a body over the limit and keeps the connection usable", async () => {
+    await withRoot(async (root) => {
+      const { server, port, cookie } = await start(root);
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      const send = (method: string, path: string, body?: Buffer): Promise<{ status: number; localPort: number | undefined }> => new Promise((resolve, reject) => {
+        const req = http.request({
+          agent, host: "127.0.0.1", port, path, method,
+          headers: { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, cookie },
+        }, (res) => {
+          const localPort = req.socket?.localPort;
+          res.resume();
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, localPort }));
+        });
+        req.on("error", reject);
+        req.end(body);
+      });
+      try {
+        const refused = await send("POST", "/api/projects/select", Buffer.alloc(8_000_000, 0x20));
+        assert.equal(refused.status, 400);
+        assert.deepEqual(await send("GET", "/api/projects"), { status: 200, localPort: refused.localPort });
+      } finally {
+        agent.destroy();
+        await dispose(server);
+      }
+    });
+  });
+});

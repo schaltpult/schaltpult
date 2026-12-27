@@ -26,6 +26,7 @@ import type { SpawnedAgent } from "./connection/spawnTypes.js";
 import {
   createProcessOwnership,
   type ProcessOwnership,
+  spawnOwned,
 } from "./host/processOwnership.js";
 import { connectTransport } from "./connection/transport.js";
 import { registerSessionUpdateListener } from "./protocol/sessionUpdateListener.js";
@@ -64,16 +65,18 @@ import type { AgentsValidatorState } from "./agentsView/intentValidator.js";
 import { projectAgentsSnapshot } from "./agentsView/projection.js";
 import { reopenOf, sessionLabel } from "./sessionTree/model.js";
 import { openSessionLabel, openSessionOutcomeEffects, planOpenSession, type OpenSessionMessageKey } from "./sessionTree/openSession.js";
-import { createDiscoveryListing } from "./discovery/discoveryListing.js";
+import { createSessionDeletion } from "./discovery/sessionDeletion.js";
+import { createDiscoveryListing, type DiscoveryDeps } from "./discovery/discoveryListing.js";
 import { createDiscoveryConnector } from "./discovery/discoveryConnection.js";
 import { createV1Peer } from "./protocol/v1/peer.js";
 import { createHistoryDiscoveryCoordinator } from "./host/historyDiscoveryCoordinator.js";
-import { openSessionRefsOf } from "./sessionTree/model.js";
+import { openSessionIdsOf, openSessionRefsOf, type OpenSessionRef } from "./sessionTree/model.js";
 import { createDiscoveryAuthController } from "./host/discoveryAuthController.js";
 import { createOpenSessionAction } from "./host/openSessionAction.js";
 import {
   chooseHistoryFolder,
   copySessionId,
+  deleteSession,
   forgetSession,
   loadMoreSessions,
 } from "./host/historyCommands.js";
@@ -159,27 +162,6 @@ let attentionAdapter: (
   actions: readonly string[],
 ) => Thenable<string | undefined> = () => Promise.resolve(undefined);
 
-/** The only attachment input channel — a host-owned
- * native multi-select dialog. Stat each pick so the
- * pre-read 2 MB cap and the chip size labels work without reading bytes. */
-export async function pickAttachmentFiles(): Promise<
-  { fsPath: string; size?: number }[] | undefined
-> {
-  const picked = await vscode.window.showOpenDialog({
-    canSelectFolders: false,
-    canSelectFiles: true,
-    canSelectMany: true,
-  });
-  if (picked === undefined) return undefined;
-  return Promise.all(picked.map(async (uri) => {
-    try {
-      return { fsPath: uri.fsPath, size: (await vscode.workspace.fs.stat(uri)).size };
-    } catch {
-      return { fsPath: uri.fsPath }; // stat failure degrades to sizeless, never blocks the pick
-    }
-  }));
-}
-
 /** VSIX layer naming: a workspace/folder override is this project's
  * layer; the user/default value is global. The effective value still comes
  * from the merged get() read (byte-identical VSIX outcome). */
@@ -242,17 +224,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // unconfirmed rejection that leaves the process tree alive.
   const ownership = createProcessOwnership({ log: channels.log });
   activeOwnership = ownership;
-  const acquireSpawn = (agentDefinition: AgentDefinition, cwd: string): SpawnedAgent => {
-    let spawned: SpawnedAgent | undefined;
-    spawned = spawnAgent(agentDefinition, cwd, {
-      baseEnv: captureShellEnv(channels.log),
-      onRetired: () => {
-        if (spawned !== undefined) ownership.release(spawned);
-      },
-    });
-    ownership.acquire(spawned);
-    return spawned;
-  };
+  const acquireSpawn = (agentDefinition: AgentDefinition, cwd: string): SpawnedAgent =>
+    spawnOwned(ownership, onRetired => spawnAgent(agentDefinition, cwd, { baseEnv: captureShellEnv(channels.log), onRetired }));
   /** Trust-guarded discovery spawn adapter (the acquisition entry). */
   const discoverySpawn = (agentDefinition: AgentDefinition, cwd: string): SpawnedAgent => {
     // Refuse to spawn in an untrusted workspace (BEFORE spawn).
@@ -457,6 +430,12 @@ export function activate(context: vscode.ExtensionContext): void {
   // The webview Agents view's snapshot source — the
   // SAME state assembly the old tree adapter read, fed through the pure
   // projection (buildSessionTree, labels/suffixes byte-verbatim).
+  const deletingSessions = new Set<OpenSessionRef>();
+  /** What "Forget" removes: the entry in the list and the unsent text. */
+  const forgetSessionData = (agentName: string, cwd: string, sessionId: string): void => {
+    historyStore.forget(agentName, cwd, sessionId);
+    unsent.forget(agentName, cwd, sessionId);
+  };
   const sessionTreeState = () => ({
       agents: catalogOf().map((e) => ({
         name: e.name,
@@ -468,6 +447,7 @@ export function activate(context: vscode.ExtensionContext): void {
       consented: Object.fromEntries(catalogOf().map((e) => [e.name, consent.has(e.name, e.agentDefinition)])),
       listings: coordinator.snapshotListings(),
       refreshing: coordinator.refreshingSnapshot(),
+      deleting: [...deletingSessions],
       openSessions: openSessionRefsOf(registry),
       now: Date.now(),
   });
@@ -556,6 +536,25 @@ export function activate(context: vscode.ExtensionContext): void {
       copySessionId: (sessionId) => void vscode.commands.executeCommand("schaltpult.copySessionId", agentsSessionRow(sessionId)),
       forgetSession: (sessionId, agentName, cwd) =>
         void vscode.commands.executeCommand("schaltpult.forgetSession", agentsSessionRow(sessionId, agentName, cwd)),
+      deleteSession: (ref) => {
+        const { agentName, cwd, sessionId } = ref;
+        void runBoundary(() => deleteSession({
+          ref,
+          row: agentsValidatorStateRows().find((r) => r.type === "session"
+            && r.agentName === agentName && r.cwd === cwd && r.sessionId === sessionId),
+          isOpen: () => registry.findBySession(agentName, cwd, sessionId) !== undefined,
+          run: async () => {
+            const entry = catalogOf().find((e) => e.name === agentName);
+            if (entry === undefined) return { status: "not-allowed" };
+            const outcome = await deletion.run(ref, entry.agentDefinition);
+            if (outcome.status === "deleted") coordinator.dropSession(agentName, sessionId);
+            return outcome;
+          },
+          deleting: deletingSessions,
+          kept: { historyAndUnsent: { forget: forgetSessionData }, prompts: promptHistory },
+          changed: () => refreshSessionTree(),
+        }), commandSink);
+      },
       // The hint row's cwd is deliberately NOT re-sent from the
       // webview — the discovery branch key is seeded from the same
       // coordinator.historyCwd() that produced the hint row, so the host-side
@@ -577,7 +576,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   // --- The discovery listing service ---------------
-  const discovery = createDiscoveryListing({
+  const discoveryDeps: Omit<DiscoveryDeps, "onEvent"> = {
     isTrusted: () => vscode.workspace.isTrusted,
     hasConsent: (agentName, launchTuple) => consent.has(agentName, launchTuple),
     spawnAgent: discoverySpawn,
@@ -600,8 +599,9 @@ export function activate(context: vscode.ExtensionContext): void {
     // The same persisted cache chat initializes write.
     versionCache: capabilityCache,
     log: channels.log,
-    onEvent: (target, event) => coordinator.handleEvent(target, event),
-  });
+  };
+  const discovery = createDiscoveryListing({ ...discoveryDeps, onEvent: (target, event) => coordinator.handleEvent(target, event) });
+  const deletion = createSessionDeletion(discoveryDeps);
   activeDiscovery = discovery;
   coordinator = createHistoryDiscoveryCoordinator({
     readSetting: () => {
@@ -622,8 +622,7 @@ export function activate(context: vscode.ExtensionContext): void {
     log: channels.log,
     hasLocalEntry: (agentName, cwd, sessionId) =>
       historyStore.entriesFor(agentName, cwd).some((e) => e.sessionId === sessionId),
-    isOpenSession: (agentName, cwd, sessionId) =>
-      registry.findBySession(agentName, cwd, sessionId) !== undefined,
+    openSessionIds: (agentName, cwd) => openSessionIdsOf(registry, agentName, cwd),
   });
   // Workspace-folder membership changes route through the SAME folder
   // transition as settings edits and the explicit choice.
@@ -950,7 +949,6 @@ export function activate(context: vscode.ExtensionContext): void {
         canSelectFiles: false,
         canSelectMany: false,
       }))?.[0]?.fsPath,
-    pickAttachments: pickAttachmentFiles,
     saveFile: async (name, text) => {
       const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
       const target = await vscode.window.showSaveDialog({
@@ -1159,7 +1157,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push({
     dispose: panel.overview.subscribe((snapshot) => {
       for (const event of chatEvents.observe(snapshot.cards.map(card => ({ projectId: "", projectName: "", card })))) {
-        if (event.kind === "needs-answer" || config().get("notifyWhenFinished") !== true) continue;
+        if (event.kind === "needs-answer" || event.kind === "needs-sign-in" || config().get("notifyWhenFinished") !== true) continue;
         if (vscode.window.state.focused && panel.isDisplayed(event.chatId)) continue;
         void attentionPort.show(`${event.title}: ${CHAT_EVENT_TEXT[event.kind]}`, [OPEN_CHAT_LABEL]).then((choice) => {
           if (choice !== OPEN_CHAT_LABEL) return;
@@ -1285,17 +1283,14 @@ export function activate(context: vscode.ExtensionContext): void {
     // only, unknown input validated BEFORE destructuring (source-authorized
     // adapter), native non-modal confirmation with the exact UI-SPEC copy,
     // removal via historyStore.forget only. The agent's own record is never
-    // touched — no session/delete RPC exists here.
+    // touched: that is "Delete Session at the Agent…".
     registerCommand("schaltpult.forgetSession", (row: unknown) =>
       runBoundary(() =>
         forgetSession(row, {
           entriesFor: (agentName, cwd) => historyStore.entriesFor(agentName, cwd),
           labelOf: (entry) => sessionLabel(entry),
           confirm: (text, confirmLabel, options) => confirmPort.confirm(text, confirmLabel, options),
-          forget: (agentName, cwd, sessionId) => {
-            historyStore.forget(agentName, cwd, sessionId);
-            unsent.forget(agentName, cwd, sessionId);
-          },
+          forget: forgetSessionData,
           applied: () => refreshSessionTree(),
         }), commandSink)),
     // Pagination against the open discovery connection.
@@ -1556,7 +1551,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // skipped: an in-flight setup cannot guarantee it, and kill is authoritative.
   // Flush any pending debounced history write before teardown.
   liveDispose = createShutdown({
-    ownership, discovery, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory, unsent, savedPrompts, permissionRules,
+    ownership, discovery: { dispose: async () => { await Promise.all([discovery.dispose(), deletion.dispose()]); } }, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory, unsent, savedPrompts, permissionRules,
     commandsCache, consent, panel, log: channels.log,
   });
 }
@@ -1566,7 +1561,6 @@ export function __logChannelsForTest(): LogChannels | undefined {
   return activeChannels;
 }
 
-/** Test seam: the telemetry wrapper created by the last activate() call. */
 /** Test seam: the chat registry created by the last activate() call — the
  * populated deactivation adapter test registers real aggregates on it. */
 export function __chatRegistryForTest(): ReturnType<typeof createChatRegistry> | undefined {

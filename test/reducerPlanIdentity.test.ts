@@ -3,13 +3,13 @@
 // planId) and v2's patch-after-restore behaviour both depend on it.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { PlanItem, TimelineItem } from "../src/timeline/types.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 
 const FIXED_NOW = 1_760_000_000_000;
 const entry = (content: string, status = "pending", priority = "high") => ({ content, status, priority });
-const make = () => createTimelineReducer("plan-identity", { now: () => FIXED_NOW });
+const make = () => createV1TimelineReducer("plan-identity", { now: () => FIXED_NOW });
 const planRows = (items: TimelineItem[]): PlanItem[] =>
   items.filter((item): item is PlanItem => item.type === "plan");
 const planWire = (planId: string, entries: unknown[]) => ({
@@ -18,7 +18,7 @@ const planWire = (planId: string, entries: unknown[]) => ({
 });
 
 /** Apply one v2 wire plan update through the real normalizer. */
-function applyV2Plan(reducer: ReturnType<typeof createTimelineReducer>, planId: string, entries: unknown[]) {
+function applyV2Plan(reducer: ReturnType<typeof createV1TimelineReducer>, planId: string, entries: unknown[]) {
   const updates = normalizeV2Update(planWire(planId, entries));
   assert.equal(updates.length, 1, "the plan fixture normalizes to one update");
   return reducer.apply(updates[0]);

@@ -24,6 +24,19 @@ const tick = async (): Promise<void> => {
   await Promise.resolve();
 };
 
+/** A page whose layout changes reach the resize observers on call. */
+const resizable = (): { dom: ReturnType<typeof renderer>; resize: () => void } => {
+  const observers: Array<() => void> = [];
+  class ResizeObserver {
+    constructor(callback: () => void) { observers.push(callback); }
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  }
+  const dom = renderer(false, {}, false, false, { ResizeObserver });
+  return { dom, resize: () => { for (const callback of observers) callback(); } };
+};
+
 describe("autoscroll (UI-05)", () => {
   it("a pinned append follows the new bottom", async () => {
     const dom = renderer(false);
@@ -48,6 +61,54 @@ describe("autoscroll (UI-05)", () => {
     dom.rows()[0].offsetHeight = 120; // …then the flush sees it grown by 100
     await tick();
     assert.equal(tl.scrollTop, 140, "scrollTop += the above-viewport growth delta");
+  });
+
+  it("a row that reaches into the viewport grows below the reader", async () => {
+    const dom = renderer(false);
+    dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
+    const tl = timelineOf(dom);
+    tl.clientHeight = 60;
+    snap(dom, 10);
+    dom.rows()[0].offsetHeight = 400;
+    tl.scrollTop = 100; // inside r0
+    patch(dom, "r0");
+    dom.rows()[0].offsetHeight = 500;
+    await tick();
+    assert.equal(tl.scrollTop, 100, "the reader keeps the place in a growing row");
+  });
+
+  it("a viewport that shrinks at the bottom keeps following", async () => {
+    const { dom, resize } = resizable();
+    dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
+    const tl = timelineOf(dom);
+    tl.clientHeight = 160;
+    snap(dom, 10);
+    tl.scrollTop = 40;
+    resize();
+    append(dom, "a");
+    await tick();
+    tl.scrollTop = 60; // where a browser clamps it: 220 - 160
+    tl.dispatch("scroll");
+    tl.clientHeight = 60; // the queue grew
+    tl.dispatch("scroll"); // the late event of the follow
+    append(dom, "b"); // before the resize is seen
+    await tick();
+    assert.equal(tl.scrollTop, 12 * ROW, "still at the end");
+  });
+
+  it("a shrinking viewport does not move a reader further up", async () => {
+    const { dom, resize } = resizable();
+    dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w" });
+    const tl = timelineOf(dom);
+    tl.clientHeight = 100;
+    snap(dom, 20);
+    tl.scrollTop = 100;
+    tl.dispatch("scroll");
+    tl.clientHeight = 40;
+    resize();
+    append(dom, "a");
+    await tick();
+    assert.equal(tl.scrollTop, 100);
   });
 
   it("a patch below the viewport does not move an unpinned viewport", async () => {
@@ -109,7 +170,7 @@ describe("autoscroll (UI-05)", () => {
     const rows = dom.rows();
     assert.equal(rows.length, 1, "the notice is the only child");
     assert.equal(rows[0].className, "empty");
-    assert.equal(rows[0].textContent, "No messages yet — send a prompt to begin.");
+    assert.equal(rows[0].textContent, "Ready. Send a message to begin.");
     assert.equal(tl.scrollTop, tl.scrollHeight, "empty timeline sits pinned at the bottom");
   });
 });
@@ -118,7 +179,7 @@ describe("autoscroll in a page that draws frames", () => {
   function framed() {
     const frames = new Map<number, () => void>();
     let next = 0;
-    const dom = renderer(false, {}, false, false, "native", {
+    const dom = renderer(false, {}, false, false, {
       requestAnimationFrame: (run: () => void) => { frames.set(++next, run); return next; },
       cancelAnimationFrame: (id: number) => { frames.delete(id); },
     });

@@ -346,7 +346,6 @@ export function createFakeProject(
     tabId: string;
     chatId: string;
     draft: RetainedDraft;
-    transcript: { rev: number; items: readonly TimelineItem[] };
   }): StoppedWorkRecord => {
     const record: StoppedWorkRecord = {
       recordId: `rec-${++recordSeq}`,
@@ -355,7 +354,6 @@ export function createFakeProject(
       tabId: input.tabId,
       agentName: entryOf(rootOf(input.chatId) ?? { chatId: input.chatId }).agentName,
       draft: input.draft,
-      transcript: input.transcript,
       stoppedAt: recordSeq,
     };
     stoppedRecords.set(JSON.stringify([input.tabId, record.recordId]), record);
@@ -444,13 +442,12 @@ export function createFakeProject(
         break;
     }
     guard.beginClosing(request.chatId);
-    const transcript = entry.chat.snapshot();
-    emit({ type: "stopping", chatId: request.chatId, transcript });
+    emit({ type: "stopping", chatId: request.chatId });
     const cleared = entry.chat.queuedProjection().items.filter(item => item.state === undefined).length;
     clearedQueues.set(request.chatId, cleared);
     // The owner's own request draft is retained even if no view event ran.
     if (![...stoppedRecords.values()].some(record => record.tabId === request.tabId && record.chatId === request.chatId)) {
-      retain({ tabId: request.tabId, chatId: request.chatId, draft: request.draft, transcript });
+      retain({ tabId: request.tabId, chatId: request.chatId, draft: request.draft });
     }
     if (!options.deferStops) {
       const outcome = finishClose(request, cleared);
@@ -635,7 +632,7 @@ export function createFakeProject(
         }
         const root = roots.find(candidate => candidate.chatId === request.chatId);
         if (root === undefined) return { kind: "unknown-chat" };
-        emit({ type: "stopping", chatId: request.chatId, transcript: { rev: 0, items: [] } });
+        emit({ type: "stopping", chatId: request.chatId });
         roots = roots.filter(candidate => candidate.chatId !== request.chatId);
         emit({ type: "membership", chatIds: roots.map(candidate => candidate.chatId) });
         return { kind: "stopped", clearedQueued: 0 };
@@ -645,7 +642,6 @@ export function createFakeProject(
         tabId: string;
         chatId: string;
         draft: RetainedDraft;
-        transcript: { rev: number; items: readonly TimelineItem[] };
       }) => {
         if (!guarded) return undefined;
         if (rootOf(input.chatId) === undefined) return undefined;
@@ -674,7 +670,7 @@ export function createFakeProject(
     },
     removeRoot(chatId) {
       if (rootOf(chatId) === undefined) return false;
-      emit({ type: "stopping", chatId, transcript: { rev: 0, items: [] } });
+      emit({ type: "stopping", chatId });
       return dropRoot(chatId);
     },
     forceNextStop() {

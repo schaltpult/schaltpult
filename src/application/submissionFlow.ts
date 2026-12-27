@@ -3,13 +3,14 @@
 // Owned state: the accepted-record FIFO map and the one acceptance authority
 // per service instance (per ProjectRuntime).
 
-import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { randomUUID } from "node:crypto";
 import { AttachmentSendError } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import type { UnsentRow } from "../chat/promptQueue.js";
+import type { Submission, SubmissionOwner } from "../chat/submission.js";
 import { PromptTooLargeError } from "../attachments/promptBudget.js";
-import { MAY_HAVE_RUN_REASON, NOT_SENT_CANCELLED_REASON } from "../domain/failedWorkReasons.js";
+import { knownFailureReason } from "../chat/promptFailureReason.js";
+import { errorMessage } from "../util/errorMessage.js";
 import { classifyPromptFailure, isPromptFailureLogged } from "../util/errors.js";
 import {
   createSubmissionAcceptance,
@@ -31,32 +32,20 @@ import type {
   SubmitPromptOutcome,
 } from "./submissionTypes.js";
 
-type QueuedDeliverySettlement = {
-  actionId: string;
-  outcome: "sent" | "failed" | "uncertain";
-  reason?: string;
-  failureKind?: string;
-};
-
 export type SubmissionFlow = {
   submitPrompt: SubmitPrompt;
   acceptSubmission: AcceptSubmission;
   acceptance(): SubmissionAcceptance;
   isQueuedSubmission(chatId: string, actionId: string): boolean;
-  /** A queued delivery settled under its acceptance action id. */
-  settleQueuedDelivery(chatId: string, agentName: string, settled: QueuedDeliverySettlement): void;
-  /** Remove/Clear/stop dropped a queued item without a delivery. */
-  dropQueuedItem(chatId: string, actionId: string): void;
-  /** A scheduled message got a new text. */
-  editQueuedItem(chatId: string, actionId: string, text: string): void;
   /** Put the rows of an earlier run back into the chat's queue. */
   restoreRows(chatId: string, rows: readonly UnsentRow[]): void;
 };
 
+const WAITING_STATUS = { queue: "queued", next: "next", later: "scheduled" } as const;
+
 export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
-  /** Accepted records that are waiting in the shared FIFO,
-   * keyed [chatId, actionId] — the settlement seam is the only reader. */
-  const queuedRecords = new Map<string, SubmissionAcceptanceRecord>();
+  /** The accepted records that wait in a chat, keyed [chatId, actionId]. */
+  const queuedRecords = new Set<string>();
   const queuedKey = (chatId: string, actionId: string): string =>
     JSON.stringify([chatId, actionId]);
   // One acceptance authority per service instance (per ProjectRuntime).
@@ -130,14 +119,9 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
       recorded = true;
     };
     try {
-      const notices = await entry.chat.prompt(text, attachments, { ...options, onSent: recordSession });
+      await entry.chat.prompt(text, attachments, { ...options, onSent: recordSession });
       recordSession(); // the end of the turn is activity too
-      return {
-        status: "sent",
-        chatId,
-        firstPrompt,
-        ...(notices !== undefined && notices.length > 0 ? { attachmentNotices: notices } : {}),
-      };
+      return { status: "sent", chatId, firstPrompt };
     } catch (error) {
       // The typed outcome comes only from the classifier
       // — never from silence, a timeout or the error text.
@@ -147,13 +131,7 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
       // (transport loss / retire) makes an uncertain insertion unknown.
       // Hand-built aggregates (tests) predate the getter; absent = v1.
       const v2 = entry.chat.protocolVersion() === 2;
-      const settlementReason = !v2
-        ? undefined
-        : classification.outcome === "cancelled"
-          ? NOT_SENT_CANCELLED_REASON
-          : classification.outcome === "uncertain" && !(error instanceof RequestError)
-            ? MAY_HAVE_RUN_REASON
-            : undefined;
+      const settlementReason = v2 ? knownFailureReason(error) : undefined;
       // Attachment read failures carry their own per-chip surface —
       // no duplicate aggregate notice row.
       if (error instanceof AttachmentSendError) {
@@ -237,34 +215,17 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     // Route before the accepted hook so the host knows a queued/next capture
     // never raises `Sending…`.
     request.onAccepted?.(verdict.record, route);
-    if (route === "queue") {
-      queuedRecords.set(queuedKey(request.chatId, verdict.record.actionId), verdict.record);
-      chat.enqueuePrompt(
-        request.text,
-        request.attachmentDrafts,
-        verdict.record.actionId,
-        verdict.record.idempotencyKey,
-      );
-      return { status: "queued", chatId: request.chatId, acceptance: verdict.record };
-    }
-    if (route === "later") {
-      queuedRecords.set(queuedKey(request.chatId, verdict.record.actionId), verdict.record);
-      chat.schedulePrompt(
-        request.text,
-        request.attachmentDrafts,
-        request.sendAt!,
-        verdict.record.actionId,
-        verdict.record.idempotencyKey,
-      );
-      return { status: "scheduled", chatId: request.chatId, acceptance: verdict.record };
-    }
-    if (route === "next") {
-      queuedRecords.set(queuedKey(request.chatId, verdict.record.actionId), verdict.record);
-      chat.enqueueNextPrompt(request.text, request.attachmentDrafts, {
-        actionId: verdict.record.actionId,
-        idempotencyKey: verdict.record.idempotencyKey,
-      });
-      return { status: "next", chatId: request.chatId, acceptance: verdict.record };
+    if (route !== "send") {
+      const submission: Submission = {
+        text: request.text,
+        ...(request.attachmentDrafts !== undefined ? { attachments: request.attachmentDrafts } : {}),
+        ...(verdict.record.idempotencyKey !== undefined ? { idempotencyKey: verdict.record.idempotencyKey } : {}),
+        owner: ownerOf(request.chatId, entry.agentName, verdict.record),
+      };
+      if (route === "queue") chat.enqueuePrompt(submission);
+      else if (route === "next") chat.enqueueNextPrompt(submission);
+      else chat.schedulePrompt(submission, request.sendAt!);
+      return { status: WAITING_STATUS[route], chatId: request.chatId, acceptance: verdict.record };
     }
     const outcome = await submitPrompt(request.chatId, request.text, request.attachmentDrafts, {
       idempotencyKey: verdict.record.idempotencyKey,
@@ -279,13 +240,13 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
         // A possibly-executed prompt is terminal and never retried.
         const record = settleAndTransfer(
           request.chatId, entry.agentName, verdict.record, "uncertain",
-          outcome.settlementReason ?? String(outcome.error), undefined, "direct",
+          outcome.settlementReason ?? chat.redactText(errorMessage(outcome.error)), undefined, "direct",
         );
         return { status: "uncertain", chatId: request.chatId, acceptance: record, error: outcome.error };
       }
       const record = settleAndTransfer(
         request.chatId, entry.agentName, verdict.record, "failed",
-        outcome.settlementReason ?? String(outcome.error), outcome.failureKind, "direct",
+        outcome.settlementReason ?? chat.redactText(errorMessage(outcome.error)), outcome.failureKind, "direct",
       );
       return { status: "failed", chatId: request.chatId, acceptance: record, error: outcome.error };
     }
@@ -296,62 +257,36 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     return { status: "failed", chatId: request.chatId, acceptance: record, error: new Error(outcome.status) };
   }
 
-  /** A queued delivery settled — the acceptance record moves out of
-   * `accepted` under its own action id. Host-side effect, so never
-   * liveness-gated (same policy as onSessionInfo's history effects). */
-  function settleQueuedDelivery(
-    chatId: string,
-    agentName: string,
-    settled: QueuedDeliverySettlement,
-  ): void {
-    const key = queuedKey(chatId, settled.actionId);
-    const record = queuedRecords.get(key);
-    if (record === undefined) {
-      deps.log.warn(`chatService: queued settlement for unknown action ${settled.actionId}`);
-      return;
-    }
-    queuedRecords.delete(key);
-    settleAndTransfer(
-      chatId,
-      agentName,
-      record,
-      settled.outcome,
-      settled.reason,
-      settled.failureKind,
-      record.mode === "send-now" ? "direct" : "queued",
-      { receipt: true },
-    );
-  }
-
-  /** 51 gap: Remove/Clear/stop drop a queued item without a delivery. The
-   * capture is released; no receipt and no failed-work row is produced. */
-  function dropQueuedItem(chatId: string, actionId: string): void {
-    // Release before the record lookup so an unknown
-    // capture still frees any bytes that reached the submission owner.
-    deps.onSubmissionDropped?.(chatId, actionId);
+  /** The record answers for its message while that waits in the chat. */
+  function ownerOf(chatId: string, agentName: string, accepted: SubmissionAcceptanceRecord): SubmissionOwner {
+    const { actionId } = accepted;
     const key = queuedKey(chatId, actionId);
-    const record = queuedRecords.get(key);
-    if (record === undefined) {
-      deps.log.warn(`chatService: dropped queued item for unknown action ${actionId}`);
-      return;
-    }
-    queuedRecords.delete(key);
-    acceptance.drop(record);
-  }
-
-  function editQueuedItem(chatId: string, actionId: string, text: string): void {
-    const key = queuedKey(chatId, actionId);
-    const record = queuedRecords.get(key);
-    if (record !== undefined) queuedRecords.set(key, acceptance.amend(record, text));
+    let record = accepted;
+    queuedRecords.add(key);
+    return {
+      settled(outcome, { reason, failureKind } = {}) {
+        queuedRecords.delete(key);
+        if (outcome === "dropped") {
+          // Withdrawn without a delivery: the capture is released, with no
+          // receipt and no failed-work row.
+          deps.onSubmissionDropped?.(chatId, actionId);
+          acceptance.drop(record);
+          return;
+        }
+        settleAndTransfer(chatId, agentName, record, outcome, reason, failureKind, record.mode === "send-now" ? "direct" : "queued", { receipt: true });
+      },
+      edited(text) { record = acceptance.amend(record, text); },
+    };
   }
 
   /** With a failed-work owner every row needs an acceptance record, or a
    * delivery that fails would leave no trace. */
   function restoreRows(chatId: string, rows: readonly UnsentRow[]): void {
-    const chat = deps.registry.get(chatId)?.chat;
+    const entry = deps.registry.get(chatId);
     // A message of attachments only has nothing left to send.
     const usable = rows.filter(row => row.text.trim() !== "");
-    if (chat === undefined) return;
+    if (entry === undefined) return;
+    const { chat, agentName } = entry;
     const identity = deps.hostIdentity;
     if (identity === undefined || deps.onSubmissionSettled === undefined) return chat.restoreUnsent(usable);
     chat.restoreUnsent(usable.map(row => {
@@ -361,8 +296,11 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
       });
       if (verdict.status !== "accepted") return row;
       const { record } = verdict;
-      queuedRecords.set(queuedKey(chatId, record.actionId), record);
-      return { ...row, actionId: record.actionId, idempotencyKey: record.idempotencyKey };
+      return {
+        ...row,
+        owner: ownerOf(chatId, agentName, record),
+        ...(record.idempotencyKey !== undefined ? { idempotencyKey: record.idempotencyKey } : {}),
+      };
     }));
   }
 
@@ -371,9 +309,6 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     acceptSubmission,
     acceptance: () => acceptance,
     isQueuedSubmission: (chatId, actionId) => queuedRecords.has(queuedKey(chatId, actionId)),
-    settleQueuedDelivery,
-    dropQueuedItem,
-    editQueuedItem,
     restoreRows,
   };
 }

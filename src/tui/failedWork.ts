@@ -1,8 +1,9 @@
 // Messages of the displayed chat that were not delivered. The host keeps them
 // until this client takes one back, sends it again or discards it.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { randomUUID } from "node:crypto";
-import { framesOf, type ShellFrameHandler } from "../client/frameHandler.js";
+import { framesOf, type ShellFrames } from "../client/frameHandler.js";
 import { createFailedWorkTracker, type FailedIntent } from "../client/failedWorkTracker.js";
 import { DISCARDED_SENTENCE, recoveredSentence, RECOVERY_NOT_CONFIRMED, refusedSentence, RETRIED_SENTENCE } from "../presentation/failedWorkCopy.js";
 import type { FailedWorkRowView, HostMessage } from "../wire/protocol.js";
@@ -21,7 +22,7 @@ export type FailedMessage = {
 };
 
 export type FailedWork = {
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
   /** The oldest one, if any. */
   first(): FailedMessage | undefined;
   recover(itemId: string, resolution?: "replace" | "append"): void;
@@ -33,7 +34,7 @@ export type FailedWork = {
 
 export function createFailedWork(deps: {
   chatId(): string | undefined;
-  post(message: Record<string, unknown>): void;
+  post(message: ClientCommand): void;
   /** Put a recovered text into the message box. */
   recovered(chatId: string, text: string): void;
   live(): boolean;
@@ -83,7 +84,7 @@ export function createFailedWork(deps: {
   }
 
   return {
-    frames: framesOf<Frame>("early", frame => {
+    frames: framesOf("early", frame => {
       if (frame.t === "failed-work-outcome") return outcome(frame);
       if (frame.chatId !== deps.chatId()) return;
       if (owner !== frame.chatId) conflict = undefined;

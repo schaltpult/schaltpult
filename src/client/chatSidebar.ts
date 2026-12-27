@@ -1,24 +1,31 @@
 // What stands beside the displayed chat in the terminal and the web app: how
-// full the context is, the agent's plan, and what runs. Each client only draws
+// full the context is, the usage limits of the account, the agent's plan, what runs, and what waits to be sent. Each client only draws
 // it. Empty sections are left out.
 
 import { activeChildRows } from "../agentOverview/projectFeed.js";
 import type { CardSummary } from "../agentOverview/contract.js";
 import { BACKGROUND_KIND_LABELS } from "../presentation/backgroundText.js";
 import { contextIsFull } from "../presentation/contextNotice.js";
+import { queueActions, queueRowActions, type QueueAction } from "../presentation/queueActions.js";
+import { queuedOnItsWay, queuedStateText, queuedText, queueSummary } from "../presentation/queueText.js";
+import { missingAttachmentsText, momentText } from "../presentation/sendLater.js";
 import { usageParts } from "../presentation/usageText.js";
 import type { PlanEntryView, PlanItem, TimelineItem } from "../timeline/types.js";
-import type { BackgroundItemView, UsageView } from "../wire/protocol.js";
+import type { BackgroundItemView, QuotaView, UsageView } from "../wire/protocol.js";
 import type { ChatFeed } from "./chatFeed.js";
+import type { ChatModel } from "./chatModel.js";
 
 export const SIDEBAR_COPY = {
   title: "This chat",
   context: "Context",
+  quota: "Plan usage",
   plan: "Plan",
   running: "Running",
+  queued: "Queued",
+  showAll: "Show all",
   stop: "Stop",
   full: "Nearly full",
-  empty: "The agent has reported no context use, plan or running work yet.",
+  empty: "The agent has reported no context use, plan or running work yet, and no message waits.",
   gone: "This is not shown in the conversation. Its display may be set to hidden.",
 } as const;
 
@@ -29,6 +36,19 @@ export type SidebarContext = {
   readonly share?: number;
   readonly cost: string;
   readonly full: boolean;
+};
+
+/** One usage limit of the agent's account. */
+export type SidebarQuota = {
+  readonly label: string;
+  /** `42%`, or empty when only an amount is known. */
+  readonly percent: string;
+  /** From 0 to 1. */
+  readonly share?: number;
+  /** The amount and the reset time. */
+  readonly about: string;
+  /** Close to the limit, or there. */
+  readonly warn: boolean;
 };
 
 export type SidebarPlan = {
@@ -59,13 +79,36 @@ export type SidebarWork = {
   readonly stopRowId?: string;
 };
 
+export type SidebarQueueRow = {
+  readonly id: string;
+  readonly text: string;
+  /** Only the beginning of it. */
+  readonly truncated: boolean;
+  /** Empty: it waits for its turn. */
+  readonly state: string;
+  /** Not sent by itself any more. */
+  readonly held: boolean;
+  readonly actions: readonly QueueAction[];
+};
+
+/** Messages that wait to be sent, with their buttons. While the sidebar stands
+ * beside the chat they are not listed above the message box too. */
+export type SidebarQueue = {
+  /** `2 queued, paused, 1 scheduled`; empty when they only go out next. */
+  readonly total: string;
+  readonly actions: readonly QueueAction[];
+  readonly rows: readonly SidebarQueueRow[];
+};
+
 export type ChatSidebar = {
   readonly title: string;
   /** Agent, branch and state, as far as they are known. */
   readonly facts: readonly string[];
   readonly context?: SidebarContext;
+  readonly quota?: readonly SidebarQuota[];
   readonly plan?: SidebarPlan;
   readonly running: readonly SidebarWork[];
+  readonly queue?: SidebarQueue;
 };
 
 /** There is something to follow, not only numbers. */
@@ -76,6 +119,20 @@ function contextOf(usage: UsageView | null): SidebarContext | undefined {
   const { tokens, share, cost } = usageParts(usage);
   if (tokens === "" && cost === "") return undefined;
   return { tokens, cost, full: contextIsFull(usage), ...(share === undefined ? {} : { share }) };
+}
+
+function quotaOf(quota: QuotaView | null | undefined, now: number): SidebarQuota[] {
+  return (quota?.pools ?? []).flatMap(({ label: pool, note, meters }, _at, { length }) => meters.map(({ label, percent, amount, resetsAt, level }): SidebarQuota => {
+    const named = length === 1 || label === pool ? label : `${pool}: ${label}`;
+    // The numbers are those of the window before; the agent has not reported since.
+    if (resetsAt !== undefined && resetsAt <= now) return { label: named, percent: "", about: "Has reset", warn: false };
+    return {
+      label: named, warn: level !== undefined,
+      percent: percent === undefined ? "" : `${percent}%`,
+      ...(percent === undefined ? {} : { share: Math.min(1, percent / 100) }),
+      about: [note, amount, resetsAt === undefined ? undefined : `Resets ${momentText(resetsAt, now)}`].filter(part => part !== undefined).join(" · "),
+    };
+  }));
 }
 
 /** The last plan counts: an agent that plans anew adds another row. */
@@ -119,22 +176,40 @@ function runningOf(card: CardSummary | undefined, background: readonly Backgroun
   ];
 }
 
+function queueOf({ compose: { queuedPrompts }, session }: ChatModel, now: number): SidebarQueue | undefined {
+  const items = queuedPrompts.items.filter(item => !queuedOnItsWay(item));
+  if (items.length === 0) return undefined;
+  const { total, shown } = queueSummary({ ...queuedPrompts, items }, items.length);
+  return {
+    total, actions: queueActions(queuedPrompts),
+    rows: shown.map(item => ({
+      id: item.id, text: queuedText(item), truncated: item.truncated, held: item.held !== undefined,
+      state: [queuedStateText(item, now), ...(item.missingAttachments === undefined ? [] : [missingAttachmentsText(item.missingAttachments)])].filter(part => part !== "").join(" · "),
+      actions: queueRowActions(item, session),
+    })),
+  };
+}
+
 /** Undefined while no chat or subagent is shown. In a subagent's view context
  * and plan are its own, and the running work is the subagents of the chat: the
- * server does not report the rest there. */
-export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surface" | "header" | "child">, card: CardSummary | undefined, branch: string | undefined): ChatSidebar | undefined {
+ * server does not report the rest there, and the queue belongs to the chat. */
+export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surface" | "header" | "child">, card: CardSummary | undefined, branch: string | undefined, now = Date.now()): ChatSidebar | undefined {
   const surface = feed.surface();
   if (surface !== "chat" && surface !== "child") return undefined;
   const child = surface === "child" ? feed.child() : undefined;
   const header = feed.header();
   const state = child === undefined ? header?.stateWord : card?.children?.find(row => row.childId === feed.model.session.childSelection?.childId)?.stateLabel;
   const context = contextOf(child === undefined ? feed.model.session.currentUsage : child.usage);
+  const quota = quotaOf(header?.quota, now);
   const plan = planOf(feed.transcript.items());
+  const queue = child === undefined && surface === "chat" ? queueOf(feed.model, now) : undefined;
   return {
     title: child?.designation ?? header?.title ?? card?.title ?? "",
     facts: [header?.agent ?? card?.agentDisplayName, branch, state].filter((fact): fact is string => fact !== undefined && fact !== ""),
     ...(context === undefined ? {} : { context }),
+    ...(quota.length === 0 ? {} : { quota }),
     ...(plan === undefined ? {} : { plan }),
     running: runningOf(card, header?.backgroundItems ?? []),
+    ...(queue === undefined ? {} : { queue }),
   };
 }

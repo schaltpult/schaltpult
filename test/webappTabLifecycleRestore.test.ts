@@ -13,6 +13,7 @@ type SetupOptions = {
   loadLauncherAgents: () => Promise<void>;
   refreshConfiguration?: () => Promise<void>;
   agentManagementOpen?: boolean;
+  open?: () => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 };
 
 function setup(options: SetupOptions) {
@@ -43,6 +44,7 @@ function setup(options: SetupOptions) {
     },
     http: async (url: string) => {
       assert.equal(url, "/api/projects/open");
+      if (options.open !== undefined) return options.open();
       return { ok: true, status: 200, json: async () => ({ projectId: "p1", canonicalDir: "/work/p1" }) };
     },
   };
@@ -149,5 +151,23 @@ describe("webapp tab lifecycle restore detail loads (B4)", () => {
     assert.deepEqual(fx.calls.refusals, [], "a configuration failure must not show a restore refusal");
     assert.deepEqual(fx.session.selection, { kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
     assert.equal(fx.session.restoring, false);
+  });
+
+  it("forgets the project and chat only when the server does not know the project", async () => {
+    const failed = (status: number, error: string) => async () => ({ ok: false, status, json: async () => ({ error }) });
+    const cases: [string, NonNullable<SetupOptions["open"]>, number][] = [
+      ["network", async () => { throw new Error("offline"); }, 0],
+      ["server error", failed(500, "open-failed"), 0],
+      ["missing directory", failed(409, "project-missing"), 0],
+      ["unknown project", failed(404, "unknown-project"), 1],
+    ];
+    for (const [name, open, cleared] of cases) {
+      const fx = setup({ loadLauncherAgents: async () => undefined, open });
+      fx.feature.handleSessionStatus(undefined, { type: "session/status", status: "authorized" });
+      await drain();
+      assert.deepEqual([fx.calls.clearedProject, fx.calls.clearedChat], [cleared, cleared], name);
+      assert.equal(fx.calls.refusals.length, 1, `${name}: the user is told`);
+      assert.equal(fx.session.restoring, false, name);
+    }
   });
 });

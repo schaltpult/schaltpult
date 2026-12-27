@@ -14,7 +14,7 @@ const ROOT_OWNER: CapturedBodyOwner = {
   tabId: "tab-1",
   chatId: "chat-1",
   toolCallId: "call-1",
-  side: { kind: "raw", field: "input" },
+  field: "input",
 };
 
 // The child id is the additive Phase 56 owner member; a type assertion keeps
@@ -24,7 +24,7 @@ const CHILD_OWNER = {
   childId: "k-researcher",
 } as CapturedBodyOwner;
 
-const RAW_BODY = { kind: "raw" as const, text: "captured text" };
+const RAW_BODY = "captured text";
 
 function store(): ReturnType<typeof createCapturedBodyStore> {
   let counter = 0;
@@ -35,7 +35,7 @@ describe("child captured-body owners (56-11, SUB-03)", () => {
   it("resolves a child-bound handle for the exact owner including the child id", () => {
     const captured = store();
     const handle = captured.mint(CHILD_OWNER, RAW_BODY);
-    assert.deepEqual(captured.resolve(handle, CHILD_OWNER), { ok: true, body: RAW_BODY });
+    assert.deepEqual(captured.resolve(handle, CHILD_OWNER), { ok: true, text: RAW_BODY });
   });
 
   it("never resolves a child handle for the root with the same call id, and never the reverse", () => {
@@ -46,7 +46,7 @@ describe("child captured-body owners (56-11, SUB-03)", () => {
     assert.deepEqual(captured.resolve(rootHandle, CHILD_OWNER), { ok: false, reason: "stale" });
   });
 
-  it("keeps two children named by different ids distinct for the same call id and side", () => {
+  it("keeps two children named by different ids distinct for the same call id and field", () => {
     const captured = store();
     const other = { ...CHILD_OWNER, childId: "k-reader" };
     const first = captured.mint(CHILD_OWNER, RAW_BODY);
@@ -55,19 +55,14 @@ describe("child captured-body owners (56-11, SUB-03)", () => {
     assert.deepEqual(captured.resolve(first, withoutChild), { ok: false, reason: "stale" });
   });
 
-  it("still compares tab, chat, call id and side exactly", () => {
+  it("still compares tab, chat, call id and field exactly", () => {
     const captured = store();
-    const handle = captured.mint({ ...CHILD_OWNER, side: { kind: "diff", diffIndex: 0 } }, {
-      kind: "diff",
-      oldText: "old",
-      newText: "new",
-    });
+    const handle = captured.mint({ ...CHILD_OWNER, field: "output" }, RAW_BODY);
     for (const wrong of [
-      { ...CHILD_OWNER, tabId: "tab-2", side: { kind: "diff" as const, diffIndex: 0 } },
-      { ...CHILD_OWNER, chatId: "chat-2", side: { kind: "diff" as const, diffIndex: 0 } },
-      { ...CHILD_OWNER, toolCallId: "call-2", side: { kind: "diff" as const, diffIndex: 0 } },
-      { ...CHILD_OWNER, side: { kind: "diff" as const, diffIndex: 1 } },
-      { ...CHILD_OWNER, side: { kind: "raw" as const, field: "input" as const } },
+      { ...CHILD_OWNER, tabId: "tab-2", field: "output" as const },
+      { ...CHILD_OWNER, chatId: "chat-2", field: "output" as const },
+      { ...CHILD_OWNER, toolCallId: "call-2", field: "output" as const },
+      { ...CHILD_OWNER, field: "input" as const },
     ]) {
       assert.deepEqual(captured.resolve(handle, wrong), { ok: false, reason: "stale" });
     }

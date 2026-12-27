@@ -3,6 +3,7 @@
 // queued (resume) drains one per settlement; Discard/empty ends the pause.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type {
   ChatAggregate,
@@ -40,7 +41,7 @@ const CAPABILITIES: PeerCapabilities = {
   sessionDelete: false,
   sessionTitle: false,
   sessionFork: false,
-  sessionOptions: false, authStatus: false, authLogout: false,
+  sessionOptions: false, authStatus: false, authLogout: false, quota: false,
   additionalDirectories: true,
   mcpStdio: true,
   mcpHttp: true,
@@ -87,6 +88,7 @@ function makeFixture(version: ProtocolVersion): Fixture {
     sessionOptions: async () => ({}),
     authenticate: async () => {},
     authStatus: async () => ({ state: "unknown" }),
+    quotaStatus: async () => ({ pools: [] }),
     logout: async () => {},
     close: () => {},
   };
@@ -106,7 +108,7 @@ function makeFixture(version: ProtocolVersion): Fixture {
     onQueuedChange: (projection) => queued.push(projection),
   };
   const chat = createChatAggregate({ agentDefinition: definition, cwd: "/ws", chatId: `chat-pause-v${version}`, deps });
-  return { chat, prompts, queued, update: (params) => hooks.onUpdate(params) };
+  return { chat, prompts, queued, update: (params) => deliverV1(hooks, params) };
 }
 
 const promptText = (call: PromptCall): string =>
@@ -145,8 +147,8 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn one");
       await until(() => f.prompts.length === 1);
-      f.chat.enqueuePrompt("q a");
-      f.chat.enqueuePrompt("q b");
+      f.chat.enqueuePrompt({ text: "q a" });
+      f.chat.enqueuePrompt({ text: "q b" });
       assert.equal(f.chat.queuedProjection().count, 2);
 
       await stopRunningTurn(f, version);
@@ -168,14 +170,14 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn one");
       await until(() => f.prompts.length === 1);
-      f.chat.enqueuePrompt("q a");
-      f.chat.enqueuePrompt("q b");
+      f.chat.enqueuePrompt({ text: "q a" });
+      f.chat.enqueuePrompt({ text: "q b" });
       await stopRunningTurn(f, version);
       await first;
       await settle();
 
       assert.equal(f.chat.busyForSend(), true, "a paused FIFO still counts as busy for send");
-      f.chat.enqueuePrompt("q c");
+      f.chat.enqueuePrompt({ text: "q c" });
       for (let i = 0; i < 20; i += 1) await settle();
       const projection = f.chat.queuedProjection();
       assert.equal(projection.count, 3, "the new row joins the paused FIFO at the back");
@@ -194,8 +196,8 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn one");
       await until(() => f.prompts.length === 1);
-      f.chat.enqueuePrompt("q a");
-      f.chat.enqueuePrompt("q b");
+      f.chat.enqueuePrompt({ text: "q a" });
+      f.chat.enqueuePrompt({ text: "q b" });
       await stopRunningTurn(f, version);
       await first;
       for (let i = 0; i < 20; i += 1) await settle();
@@ -230,8 +232,8 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn one");
       await until(() => f.prompts.length === 1);
-      f.chat.enqueuePrompt("q a");
-      f.chat.enqueuePrompt("q b");
+      f.chat.enqueuePrompt({ text: "q a" });
+      f.chat.enqueuePrompt({ text: "q b" });
       const identity = f.chat.turnIdentity();
       assert.equal(identity.status, "active");
       if (identity.status !== "active") return;
@@ -261,8 +263,8 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn one");
       await until(() => f.prompts.length === 1);
-      f.chat.enqueuePrompt("q a");
-      f.chat.enqueuePrompt("q b");
+      f.chat.enqueuePrompt({ text: "q a" });
+      f.chat.enqueuePrompt({ text: "q b" });
       await stopRunningTurn(f, version);
       await first;
       await settle();
@@ -276,7 +278,7 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       assert.equal(cleared.lastDelta, "cleared");
       assert.equal(f.chat.resumeQueue(), false, "nothing left to resume");
 
-      f.chat.enqueuePrompt("after discard");
+      f.chat.enqueuePrompt({ text: "after discard" });
       await until(() => f.prompts.length === 2, "a later enqueue starts unpaused");
       assert.equal(promptText(f.prompts[1]!), "after discard");
       settleTurn(f, version, 1, "end_turn");
@@ -291,7 +293,7 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn one");
       await until(() => f.prompts.length === 1);
-      const queued = f.chat.enqueuePrompt("only queued");
+      const queued = f.chat.enqueuePrompt({ text: "only queued" });
       await stopRunningTurn(f, version);
       await first;
       await settle();
@@ -302,7 +304,7 @@ describe("queue pause after Stop (queue-steer §5.5 / §11.17)", () => {
       assert.equal(empty.paused, undefined);
       assert.equal(empty.lastDelta, "removed");
 
-      f.chat.enqueuePrompt("fresh");
+      f.chat.enqueuePrompt({ text: "fresh" });
       await until(() => f.prompts.length === 2, "fresh enqueue is unpaused");
       assert.equal(promptText(f.prompts[1]!), "fresh");
       settleTurn(f, version, 1, "end_turn");
@@ -327,8 +329,8 @@ describe("queue pause with send-now next rows (queue-steer §5.5/§11.17)", () =
     await f.chat.start();
     const first = f.chat.prompt("turn one");
     await until(() => f.prompts.length === 1);
-    f.chat.enqueuePrompt("q head");
-    f.chat.enqueueNextPrompt("n next", undefined, { idempotencyKey: "key-next" });
+    f.chat.enqueuePrompt({ text: "q head" });
+    f.chat.enqueueNextPrompt({ text: "n next", idempotencyKey: "key-next" });
     await stopRunningTurn(f, 2);
     await first;
     for (let i = 0; i < 20; i += 1) await settle();
@@ -365,7 +367,7 @@ describe("queue pause with send-now next rows (queue-steer §5.5/§11.17)", () =
     await f.chat.start();
     const first = f.chat.prompt("turn one");
     await until(() => f.prompts.length === 1);
-    f.chat.enqueueNextPrompt("only next");
+    f.chat.enqueueNextPrompt({ text: "only next" });
     await stopRunningTurn(f, 2);
     await first;
     for (let i = 0; i < 20; i += 1) await settle();
@@ -391,8 +393,8 @@ describe("queue pause with send-now next rows (queue-steer §5.5/§11.17)", () =
     await f.chat.start();
     const first = f.chat.prompt("turn one");
     await until(() => f.prompts.length === 1);
-    f.chat.enqueuePrompt("q head");
-    f.chat.enqueueNextPrompt("n next");
+    f.chat.enqueuePrompt({ text: "q head" });
+    f.chat.enqueueNextPrompt({ text: "n next" });
     await stopRunningTurn(f, 2);
     await first;
     for (let i = 0; i < 20; i += 1) await settle();

@@ -14,7 +14,7 @@ import type { CatalogEntry } from "../../discovery/catalog.js";
 import type { PanelViewName } from "../../wire/intentValidator.js";
 import type { FlowTransition } from "../../wire/panelState.js";
 import type { HostMessage } from "../../wire/protocol.js";
-import type { createAgentManagementController } from "../../webview/agentManagementController.js";
+import type { createAgentManagementController } from "../agentManagementController.js";
 
 
 export type WelcomeHandlerCtx = {
@@ -106,7 +106,7 @@ export function createWelcomeHandlers(ctx: WelcomeHandlerCtx): FamilyHandlers<ty
           return;
         }
         // Never start on a claimed-but-unwritten grant: a failed flush refuses the launch.
-        const flushed = await flushConsentDurably(ctx.deps.consent);
+        const flushed = await flushConsentDurably(ctx.deps.consent, granted.entry);
         if (!flushed.ok) {
           ctx.deps.log.error(`panel: consent could not be saved — launch refused: ${errorSummary(flushed.error)}`);
           ctx.post(flushed.notice);

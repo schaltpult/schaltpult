@@ -34,6 +34,25 @@ describe("project configuration store", () => {
     assert.deepEqual(store.agentDefinitionsFor("p1").smoke, sampleAgentDefinition);
   });
 
+  it("keeps every project's agents and settings when the file is damaged later, and goes on once it is repaired", async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const path = join(stateDir, "configuration.json");
+    const store = createConfigurationStore({ stateDir, log: noopLog });
+    await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
+    await store.saveSetting({ projectId: "p2", key: "autoApprovePermissions", value: "ask", expectedRevision: null });
+    const good = await readFile(path, "utf8");
+    await writeFile(path, "{ damaged", "utf8");
+    const refused = await store.saveSetting({ projectId: "p1", key: "autoApprovePermissions", value: "allowAll", expectedRevision: null });
+    assert.equal(!refused.ok && refused.reason, "config-error");
+    assert.equal((await store.load()).state, "error", "the damage stays visible");
+    assert.deepEqual(store.agentDefinitionsFor("p1").smoke, sampleAgentDefinition);
+    assert.deepEqual(store.settingsFor("p2"), { autoApprovePermissions: "ask" });
+    assert.equal(await readFile(path, "utf8"), "{ damaged");
+    await writeFile(path, good, "utf8");
+    assert.equal((await store.saveSetting({ projectId: "p1", key: "autoApprovePermissions", value: "allowAll", expectedRevision: null })).ok, true);
+    assert.equal((await store.load()).state, "ready");
+  });
+
   it("the same save submitted twice with the current revision is idempotent", async () => {
     const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
     const store = createConfigurationStore({ stateDir, log: noopLog });
@@ -66,6 +85,19 @@ describe("project configuration store", () => {
 });
 
 describe("raw-preserving global writer", () => {
+  it("refuses to replace an invalid entry of the same name", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const path = join(dir, "agents.json");
+    const text = JSON.stringify({ mine: { command: 5, note: "keep me" } });
+    await writeFile(path, text, "utf8");
+    const file = createAgentDefinitionFile({ path, log: noopLog });
+    const result = await file.saveAgentDefinition({ name: "mine", agentDefinition: { command: "/bin/new" }, expectedRevision: null });
+    assert.equal(!result.ok && result.reason, "config-error");
+    assert.match((!result.ok && result.diagnostic) || "", /invalid entry "mine"/);
+    assert.equal(await readFile(path, "utf8"), text);
+    assert.equal((await file.saveAgentDefinition({ name: "other", agentDefinition: { command: "/bin/new" }, expectedRevision: null })).ok, true);
+  });
+
   it("re-reads the file inside the mutation FIFO so a hand edit survives a UI save", async () => {
     const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
     const path = join(dir, "agents.json");

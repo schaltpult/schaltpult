@@ -10,12 +10,6 @@ import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 
 // --- Visible flow -----------------------------------------------------------
 
-/** A temporary workflow covering the view while the covered chat keeps
- * registry focus and keeps running (consent) or owns the overlay (catalog). */
-export type CoverFlow =
-  | { t: "consent"; pendingChatId: string; coveredChatId: string }
-  | { t: "select-agent"; coveredChatId: string };
-
 export type VisibleFlow =
   | { t: "welcome" }
   | { t: "add-form" }
@@ -24,7 +18,8 @@ export type VisibleFlow =
   /** The restricted child Chat view — the ROOT chatId stays
    * the owning connection; childId names the displayed child transcript. */
   | { t: "show-child"; chatId: string; childId: string }
-  | CoverFlow;
+  /** Covers the view while the covered chat keeps registry focus and keeps running. */
+  | { t: "consent"; pendingChatId: string; coveredChatId: string };
 
 export type PanelFlowState = { epoch: number; flow: VisibleFlow };
 
@@ -40,7 +35,6 @@ export type FlowTransition =
   | { t: "add-form" }
   | { t: "transitioning" }
   | { t: "cover-consent"; pendingChatId: string; coveredChatId: string }
-  | { t: "cover-select-agent"; coveredChatId: string }
   /** Dismiss a cover: restore the covered chat's show-chat view. Ignored when
    * no cover is up or the cover has no covered chat (nothing to restore). */
   | { t: "dismiss-cover" };
@@ -62,10 +56,7 @@ export function applyFlowTransition(
     return { status: "ignored", reason: "stale-epoch" };
   }
   if (transition.t === "dismiss-cover") {
-    const covered =
-      state.flow.t === "consent" || state.flow.t === "select-agent"
-        ? state.flow.coveredChatId
-        : "";
+    const covered = state.flow.t === "consent" ? state.flow.coveredChatId : "";
     if (covered === "") return { status: "ignored", reason: "not-covered" };
     return {
       status: "applied",
@@ -79,9 +70,7 @@ export function applyFlowTransition(
           pendingChatId: transition.pendingChatId,
           coveredChatId: transition.coveredChatId,
         }
-      : transition.t === "cover-select-agent"
-        ? { t: "select-agent", coveredChatId: transition.coveredChatId }
-        : transition;
+      : transition;
   return { status: "applied", state: { epoch: state.epoch + 1, flow } };
 }
 
@@ -106,8 +95,6 @@ export function visibleViewOf(flow: VisibleFlow): {
       return { view: "show-child", chatId: flow.chatId };
     case "consent":
       return { view: "consent", chatId: flow.pendingChatId };
-    case "select-agent":
-      return { view: "select-agent", chatId: flow.coveredChatId };
   }
 }
 

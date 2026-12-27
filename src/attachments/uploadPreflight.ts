@@ -18,9 +18,6 @@ export type PreflightVerdict =
   | { ok: false; refusal: "unrepresentable"; attachmentId: string; reason: string }
   | { ok: false; refusal: "too-large"; frameBytes: number };
 
-/** A draft with no host-held bytes has no representation on this wire. */
-const NO_HELD_BYTES = "this attachment has no host-held bytes to send";
-
 export function preflightUpload(input: {
   text: string;
   drafts: readonly AttachmentDraft[];
@@ -30,9 +27,6 @@ export function preflightUpload(input: {
   const total = { bytes: 0 };
   const blocks: ContentBlock[] = [{ type: "text", text: input.text }];
   for (const draft of input.drafts) {
-    if (!("imageBytes" in draft || "bytes" in draft)) {
-      return { ok: false, refusal: "unrepresentable", attachmentId: draft.id, reason: NO_HELD_BYTES };
-    }
     const representation = representByteAttachment(draft, input.capabilities, total);
     if (representation.status === "failed") {
       return {

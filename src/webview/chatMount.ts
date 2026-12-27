@@ -1,3 +1,5 @@
+import { commandOf } from "../wire/clientCommands.js";
+import type { ClientCommand, EmitCommand } from "../wire/clientCommands.js";
 import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import type { HostMessage } from "../wire/protocol.js";
 import { openSavedPrompts, handleChatKey } from "./chatActions.js";
@@ -18,7 +20,7 @@ import {
   dropForeignRecovery,
   frameInScope,
 } from "../client/chatModel.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import { tagScrollableRegions } from "./cardParts.js";
 import { buildSettledElicitationCard, buildSettledPermissionCard } from "./settledCards.js";
 import {
@@ -64,7 +66,7 @@ export const DRAFT_RECOVERED = "draft-recovered";
 // SessionOptionsLite + the panel view model live in statusBar.ts (one home).
 
 export interface ChatBridge {
-  post(message: Record<string, unknown>): void;
+  post(message: ClientCommand): void;
   subscribe(listener: (message: unknown) => void): () => void;
   ready(): void;
   getState?(): unknown;
@@ -73,14 +75,12 @@ export interface ChatBridge {
 
 // --- Host-message dispatch tags (8G1) ---------------------------------------
 //
-// `update` owns 40 of the 67 HostMessage tags; the other 27 belong to the
+// `update` owns 38 of the 65 HostMessage tags; the other 27 belong to the
 // browser shell and are tolerated by doing nothing. The tuples are exported
 // for the runtime partition test; the guards below make tsc reject a missing,
 // removed or doubly-classified tag.
 
 export const CHAT_MOUNT_TAGS = [
-  "replacement/catalog",
-  "replacement/dismiss",
   "view",
   "session-meta",
   "display-defaults",
@@ -115,7 +115,6 @@ export const CHAT_MOUNT_TAGS = [
   "captured/copy-outcome",
   "captured/answer",
   "captured/copy-text",
-  "captured/body",
   "captured/refused",
   "option-error",
   "notice",
@@ -186,7 +185,7 @@ export function mountChatView({ root, bridge, capabilities = {}, memory = create
   /** Bounded per-mount pending store, pruned on every terminal
    * outcome, every view render and disposal. */
   const pendingBodies = injectedPendingBodies ?? new PendingCapturedBodies();
-  const vscode = { postMessage: (message: Record<string, unknown>) => { if (!disposed) bridge.post(message); }, getState: bridge.getState, setState: bridge.setState };
+  const vscode = { postMessage: (message: ClientCommand) => { if (!disposed) bridge.post(message); }, getState: bridge.getState, setState: bridge.setState };
   const chatVisibility = new ChatVisibility();
   const childStrip = createChildStrip(chatVisibility, root, (kind, mode) => emit("ui/display-mode", { kind, mode }));
   function byId(id: string): HTMLElement | null {
@@ -229,12 +228,10 @@ function composerSnapshot(): ComposerState {
     recoveryBlocked: viewState.recovery.recoveryCard !== null && viewState.recovery.recoveryCard.chatId === viewState.session.currentChatId && viewState.recovery.recoveryCard.kind !== "none",
     // Browser-only shared acceptance boundary and queue copy.
     sharedQueue: capabilities.sharedQueue === true,
-    owner: viewState.compose.owner,
     bannerText: viewState.session.bannerText,
     commands: viewState.session.availableCommands,
     optionsOpen: viewState.session.optionsPanelOpen,
     attachments: viewState.compose.attachments,
-    attachmentNotices: viewState.compose.attachmentNotices,
     attachSupported: viewState.compose.attachSupported,
     imageUnsupported: viewState.compose.imageUnsupported,
     sendNowOffered: viewState.session.sendNowOffered,
@@ -278,13 +275,11 @@ function disposeComposer(): void {
 
 
 
-function emit(command: string, extra?: Record<string, unknown>): void {
-  vscode.postMessage({ command, ...extra });
-}
+const emit: EmitCommand = (command, ...[fields]) => vscode.postMessage(commandOf(command, fields));
 
-const cards = createChatCards({ root, viewState, capabilities, byId, emit, composerUpdate });
+const cards = createChatCards({ root, viewState, byId, emit, composerUpdate });
 const header = createChatHeader({
-  viewState, capabilities, byId, emit,
+  viewState, byId, emit,
   refreshStatusBar: () => refreshStatusBar(),
   scrollToRow: (rowId) => messageRecords.scrollToRow(rowId),
 });
@@ -367,27 +362,29 @@ function dismissStalled(refocus: boolean): void {
 
 /** Settled audit cards stay in [data-role='timeline'] as the historical record. */
 function renderSettledCards(): void {
-  const timeline = byId(El.Timeline);
-  if (!timeline) return;
-  for (const c of viewState.interactions.permissionSettled) {
-    viewState.interactions.questionTimeline?.place(buildSettledPermissionCard(c, (index) => {
-      emit("tool/open-location", { chatId: viewState.session.currentChatId, interactionId: c.interactionId, index });
-    }, { openLocation: capabilities.openLocation, presentation: capabilities.presentation }),
-    c.interactionId, c.afterItemId, false, c.interactionOrder);
-  }
-  for (const c of viewState.interactions.settledElicitations) {
-    const card = buildSettledElicitationCard(c);
-    viewState.interactions.questionTimeline?.place(card, c.interactionId, c.afterItemId, true, c.interactionOrder);
-    // Settled cards are mounted through this path, not
-    // updateActive — tag their overflowing pre/table once they are attached.
-    tagScrollableRegions(card);
-  }
-  viewState.interactions.questionTimeline?.retain(new Set([
-    ...viewState.interactions.permissionSettled.map(c => c.interactionId),
-    ...viewState.interactions.permissionPending.map(c => c.interactionId),
-    ...viewState.interactions.pendingElicitations.map(c => c.interactionId),
-    ...viewState.interactions.settledElicitations.map(c => c.interactionId),
-  ]));
+  const questions = viewState.interactions.questionTimeline;
+  if (!byId(El.Timeline) || questions === undefined) return;
+  questions.together(() => {
+    for (const c of viewState.interactions.permissionSettled) {
+      questions.settle(JSON.stringify(c), () => buildSettledPermissionCard(c, (index) => {
+        emit("tool/open-location", { chatId: viewState.session.currentChatId, interactionId: c.interactionId, index });
+      }, { openLocation: capabilities.openLocation }),
+      c.interactionId, c.afterItemId, false, c.interactionOrder);
+    }
+    for (const c of viewState.interactions.settledElicitations) {
+      let built: HTMLElement | undefined;
+      questions.settle(JSON.stringify(c), () => (built = buildSettledElicitationCard(c)), c.interactionId, c.afterItemId, true, c.interactionOrder);
+      // Settled cards are mounted through this path, not
+      // updateActive — tag their overflowing pre/table once they are attached.
+      if (built !== undefined) tagScrollableRegions(built);
+    }
+    questions.retain(new Set([
+      ...viewState.interactions.permissionSettled.map(c => c.interactionId),
+      ...viewState.interactions.permissionPending.map(c => c.interactionId),
+      ...viewState.interactions.pendingElicitations.map(c => c.interactionId),
+      ...viewState.interactions.settledElicitations.map(c => c.interactionId),
+    ]));
+  });
 }
 
 /** Patch the mounted interaction-forms component to the current host state. */
@@ -454,14 +451,6 @@ const UPDATE_HANDLERS = {
     "message/set": (msg) => { messageRecords.hostMessages.apply(msg); refreshFieldMarkers(); return; },
     "message/clear": (msg) => { messageRecords.hostMessages.apply(msg); refreshFieldMarkers(); return; },
     "messages": (msg) => { messageRecords.hostMessages.apply(msg); refreshFieldMarkers(); return; },
-    "replacement/catalog": (msg) => {
-      cards.renderReplacementCatalog(msg);
-      return;
-    },
-    "replacement/dismiss": (msg) => {
-      cards.dismissReplacement(msg);
-      return;
-    },
     "view": (msg) => {
       // The defaults are global: adopted before the view mounts, so every
       // scope it reads a mode for already resolves under them.
@@ -495,7 +484,7 @@ const UPDATE_HANDLERS = {
         if (msg.chatId !== viewState.session.currentChatId) {
           reading.reportAnchor(viewState.session.currentChatId);
         } else {
-          // Stage 4 (refreshed only): a same-chat rebuild must not move the
+          // Stage 4: a same-chat rebuild must not move the
           // reader. Captured from the live timeline before chatShell replaces it.
           reading.setReadingPosition(reading.captureReadingPosition());
         }
@@ -506,16 +495,13 @@ const UPDATE_HANDLERS = {
         modelFavorites = msg.modelFavorites ?? {};
         if (typeof msg.composerHeight === "number" && Number.isFinite(msg.composerHeight)) {
           pendingComposerHeight = msg.composerHeight;
-          // Stage 4: the host scalar defaults to COMPOSER_DEFAULT_PX on every
-          // view post; any other value carries a user's resize.
-          // In the refreshed browser mount the local saved state
-          // decides — a saved 120px must not read as "never saved" just
-          // because it equals the host default. The native sentinel is kept.
-          if (capabilities.presentation !== "refreshed" && msg.composerHeight !== COMPOSER_DEFAULT_PX) viewState.compose.heightSaved = true;
+          // VS Code posts COMPOSER_DEFAULT_PX until the user resizes; any other
+          // value is the user's own. The browser posts none and keeps its own.
+          if (msg.composerHeight !== COMPOSER_DEFAULT_PX) viewState.compose.heightSaved = true;
         }
-      } else if (msg.view !== "show-child") {
-        // The child view owns no root scroll position — the child's
-        // slots live host-side; no anchor is ever reported from it.
+      } else if (msg.view !== "show-child" || viewState.handles.anchorReporter === null) {
+        // Also into a subagent: the way back must find the root's place. A
+        // mount with a reporter has reported it while the reader scrolled.
         reading.reportAnchor(viewState.session.currentChatId);
       }
       if (msg.view !== "show-chat") modelFavorites = {}; // never linger across a view switch
@@ -566,7 +552,7 @@ const UPDATE_HANDLERS = {
       // Full-list replacement: re-evaluate popup (active clamped) AND the
       // Empty-state hint from the same last-pushed list.
       composerUpdate(); // banner/commands ride the composer state snapshot
-      viewState.compose.handle?.slash.refreshFromInput();
+      viewState.compose.handle?.slash.refreshFromPush();
       // The context stats always update in place; an options push (or
       // pendingPicks change) additionally updates the pickers. Controls-only
       // patching never reaches the footer, and the panel's meta push always
@@ -673,9 +659,9 @@ const UPDATE_HANDLERS = {
       if (typeof msg.ready === "boolean") {
         if (msg.ready) viewState.handles.timelineView?.resetReconnect();
         // The guidance names the starting state until ready.
-        if (change.readyChanged && capabilities.presentation === "refreshed") viewState.handles.timelineView?.refreshEmpty();
-        // The refreshed bar's pending pill is readiness-scoped.
-        if (change.readyChanged && capabilities.presentation === "refreshed") refreshStatusBar();
+        if (change.readyChanged) viewState.handles.timelineView?.refreshEmpty();
+        // The bar's pending pill is readiness-scoped.
+        if (change.readyChanged) refreshStatusBar();
       }
       // A new turn ends the "current" life of the previous turn's records.
       if (change.newTurn) {
@@ -712,6 +698,7 @@ const UPDATE_HANDLERS = {
       // purely from it (reload/replay determinism by construction).
       if (!applyQueuedPrompts(viewState, msg)) return;
       composerUpdate();
+      if (viewState.session.optionsPanelOpen) updateOptionsView();
       return;
     },
     "queued-prompt-text": (msg) => {
@@ -845,24 +832,12 @@ const UPDATE_HANDLERS = {
       // open-location-result and the copy outcome; no body text on this frame.
       if (!frameInScope(viewState, msg)) return;
       if (viewState.handles.timelineView === null) return;
-      if (msg.kind === "raw") {
-        // The host rechecks the full owner tuple on the handle
-        // and releases the body under it, so the page arms the token before
-        // asking. A copy-text frame for an unarmed token never reaches the
-        // clipboard; the browser only forwards bounded ids.
-        pendingBodies.arm(msg.token, { kind: "raw", chatId: msg.chatId, toolCallId: msg.toolCallId, field: msg.field });
-        emit("captured/copy", { token: msg.token, chatId: msg.chatId, toolCallId: msg.toolCallId, field: msg.field });
-        return;
-      }
-      if (msg.kind !== "diff") return;
-      const state: import("./toolRowTypes.js").DiffViewState = { state: "loading" };
-      if (!viewState.handles.timelineView.diffState(msg.chatId, msg.toolCallId, msg.diffIndex, state)) return;
-      pendingBodies.arm(msg.token, {
-        kind: "diff", chatId: msg.chatId, toolCallId: msg.toolCallId, diffIndex: msg.diffIndex,
-      });
-      // Bounded ids + the opaque token only. Never a path, text or client cap.
-      emit("captured/resolve", { token: msg.token, chatId: msg.chatId, toolCallId: msg.toolCallId, diffIndex: msg.diffIndex });
-      return;
+      // The host rechecks the full owner tuple on the handle
+      // and releases the body under it, so the page arms the token before
+      // asking. A copy-text frame for an unarmed token never reaches the
+      // clipboard; the browser only forwards bounded ids.
+      pendingBodies.arm(msg.token, { chatId: msg.chatId, toolCallId: msg.toolCallId, field: msg.field });
+      emit("captured/copy", { token: msg.token, chatId: msg.chatId, toolCallId: msg.toolCallId, field: msg.field });
     },
     "captured/copy-text": (msg) => {
       // The page performs the clipboard write the host cannot
@@ -870,7 +845,7 @@ const UPDATE_HANDLERS = {
       // moves only on the host's captured/copy-outcome frame.
       if (!frameInScope(viewState, msg)) return;
       const pending = pendingBodies.get(msg.token);
-      if (pending === undefined || pending.kind !== "raw" || pending.chatId !== msg.chatId
+      if (pending === undefined || pending.chatId !== msg.chatId
         || pending.toolCallId !== msg.toolCallId || pending.field !== msg.field) return;
       pendingBodies.take(msg.token);
       const ack = (outcome: "copied" | "failed" | "no-adapter"): void => {
@@ -893,41 +868,14 @@ const UPDATE_HANDLERS = {
       }
       return;
     },
-    "captured/body": (msg) => {
-      const pending = pendingBodies.get(msg.token);
-      // The body frame is keyed by its opaque token; its scope is the arm's
-      // chat plus the frame's child claim (the server always names it).
-      if (pending === undefined || pending.chatId !== viewState.session.currentChatId) return;
-      if (!frameInScope(viewState, { chatId: pending.chatId, ...(msg.childId !== undefined ? { childId: msg.childId } : {}) })) return;
-      // Each side is its own field; a mismatched arm never touches the row.
-      if (pending.kind !== msg.kind) return;
-      pendingBodies.take(msg.token);
-      if (viewState.handles.timelineView === null) return;
-      if (msg.kind === "diff" && pending.kind === "diff") {
-        viewState.handles.timelineView.diffState(pending.chatId, pending.toolCallId, pending.diffIndex,
-          { state: "ready", oldText: msg.oldText, newText: msg.newText });
-      }
-      return;
-    },
     "captured/refused": (msg) => {
       // A refusal is terminal for the token it names, even when
       // a scope guard keeps the refusal itself off the DOM.
-      if (msg.kind === "diff") {
-        pendingBodies.dropWhere(entry => entry.kind === "diff" && entry.chatId === msg.chatId
-          && entry.toolCallId === msg.toolCallId && entry.diffIndex === msg.diffIndex);
-      }
-      if (msg.kind === "raw") {
-        pendingBodies.dropWhere(entry => entry.kind === "raw" && entry.chatId === msg.chatId
-          && entry.toolCallId === msg.toolCallId && entry.field === msg.field);
-      }
+      pendingBodies.dropWhere(entry => entry.chatId === msg.chatId
+        && entry.toolCallId === msg.toolCallId && entry.field === msg.field);
       if (!frameInScope(viewState, msg) || viewState.handles.timelineView === null) return;
       // The code is mapped to a fixed literal in the row; never echoed.
-      if (msg.kind === "raw") {
-        viewState.handles.timelineView.copyOutcome(msg.chatId, msg.toolCallId, msg.field, "failed");
-        return;
-      }
-      viewState.handles.timelineView.diffState(msg.chatId, msg.toolCallId, msg.diffIndex,
-        { state: "refused", reason: msg.reason });
+      viewState.handles.timelineView.copyOutcome(msg.chatId, msg.toolCallId, msg.field, "failed");
       return;
     },
     "option-error": (msg) => {

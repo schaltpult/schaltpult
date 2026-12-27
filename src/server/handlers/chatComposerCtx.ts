@@ -1,6 +1,7 @@
 // The composer handlers' connection-facts port. Extracted from chatComposer.ts
 // so the chat/send child does not import its parent back.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { AttachmentDraft } from "../../attachments/attachmentDraft.js";
 import type { ReceiptView } from "../../application/submissionReceipts.js";
 import type {
@@ -34,7 +35,7 @@ export type ChatComposerHandlersCtx = {
     readonly maxPromptFrameBytes?: number;
   };
   readonly ingress: UploadIngress;
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly post: (message: HostMessage) => void;
   readonly log: Log;
   publishRoots(): void;

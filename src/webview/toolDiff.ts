@@ -1,37 +1,14 @@
-// The tool row's diff rendering: structured and captured diffs, the inline
-// viewers and the keyed host-driven viewer state. Split from toolRow.ts
-// unchanged.
+// The tool row's diff rendering: structured and captured diffs in inline viewers.
 
-import { type DisclosureKey } from "./viewPreferences.js";
-import { lineDiff, type DiffLine, type LineDiffResult } from "../presentation/lineDiff.js";
-import { structuredChanges, structuredFiles, structuredResult, type StructuredChange, type StructuredFile } from "../presentation/diffView.js";
+import { type DiffLine, type LineDiffResult } from "../presentation/lineDiff.js";
+import { blockDiff, structuredChanges, structuredFiles, structuredResult, type StructuredChange, type StructuredFile } from "../presentation/diffView.js";
 import { h } from "./dom.js";
 import { basename } from "../util/format.js";
 import { fieldsOf } from "../util/guards.js";
-import { mountDisclosure } from "./toolDisclosure.js";
-import type { DiffViewState, ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
-
-// Only the viewer's own states; refusal sentences come from the catalog (4F).
-const DIFF_STATUS: Record<string, string> = {
-  loading: "Loading captured diff…",
-  ready: "Captured diff shown. Content is from the time of the tool call.",
-};
+import type { ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
 
 /** Shown instead of an inline body when either side is over the line cap. */
 const DIFF_TOO_LARGE = "Diff too large to show inline";
-
-/** The reason of a refusal the row decided itself (the host never answered). */
-export const DIFF_LOCAL_TIMEOUT = "timeout";
-
-/** The viewer's own state text. A host refusal is a chat message in the bar (4F):
- * the row keeps its retryable state and shows no second copy of the sentence.
- * A timeout has no host message, so the row says it itself. */
-function diffStatusText(state: DiffViewState): string {
-  if (state.state === "refused") {
-    return state.reason === DIFF_LOCAL_TIMEOUT ? "Captured diff unavailable. Try Review diff again." : "";
-  }
-  return DIFF_STATUS[state.state] ?? "";
-}
 
 /** One text-only line row: old number | new number | op | text. The op column
  * keeps the sign visible in forced colors, where the tint is dropped. */
@@ -110,8 +87,8 @@ function changeNode(change: StructuredChange): HTMLElement {
   return row;
 }
 
-/** The refreshed v2 diff viewer: unified hunks from the patch, with the same
- *  side-by-side toggle as the captured viewer, its two panes built from the
+/** The v2 diff viewer: unified hunks from the patch, with the same
+ *  side-by-side toggle as `mountInlineDiff`, its two panes built from the
  *  hunks (there is no full old/new file text for a patch). */
 function mountHunkInlineDiff(files: readonly StructuredFile[], result: LineDiffResult): InlineDiff {
   const path = files[0]?.path ?? "";
@@ -155,16 +132,6 @@ function diffNote(text: string): HTMLElement {
   return note;
 }
 
-export interface DiffViewer {
-  root: HTMLElement;
-  status: HTMLElement;
-  old: HTMLElement;
-  oldBody: HTMLElement;
-  fresh: HTMLElement;
-  newBody: HTMLElement;
-  apply(state: DiffViewState, path: string): void;
-}
-
 /** A truncated side cannot be laid out as a diff; the note is the
  * explicit refusal, and the tool row offers no host round-trip for it. */
 const DIFF_UNAVAILABLE = "Captured diff unavailable. The stored diff content is missing or truncated.";
@@ -186,7 +153,7 @@ interface InlineDiff {
 }
 
 /** The inline diff is the review surface. The toggle names the
- * view it switches *to*; the side panes reuse the captured viewer's markup. */
+ * view it switches *to*. */
 function mountInlineDiff(path: string, oldText: string | null, newText: string, result: LineDiffResult): InlineDiff {
   const root = h("div", "diff-viewer");
   root.dataset.role = "diff-viewer";
@@ -221,72 +188,19 @@ function mountInlineDiff(path: string, oldText: string | null, newText: string, 
   return { root, toggle };
 }
 
-/** One inert, read-only viewer (native). Every dynamic value is
- * text-only; there is no innerHTML sink, focus call, tab stop or Escape entry
- * here. The refreshed row's inline diff is the review surface, so
- * this host-driven viewer stays native-only. */
-function mountDiffViewer(path: string): DiffViewer {
-  const root = h("div", "diff-viewer");
-  root.dataset.role = "diff-viewer";
-  root.setAttribute("role", "group");
-  root.setAttribute("aria-label", `Captured diff for ${basename(path)}`);
-  const status = h("p", "diff-status");
-  status.dataset.role = "diff-status";
-  status.setAttribute("hidden", "");
-  const older = mountDiffSide("old", "Previous content");
-  const fresh = mountDiffSide("new", "New content");
-  const old = older.side;
-  const oldBody = older.body;
-  const newBody = fresh.body;
-  root.append(status, old, fresh.side);
-  const apply = (state: DiffViewState, nextPath: string): void => {
-    root.dataset.state = state.state;
-    root.setAttribute("aria-label", `Captured diff for ${basename(nextPath)}`);
-    status.textContent = diffStatusText(state);
-    status.hidden = false;
-    const ready = state.state === "ready";
-    const oldVisible = ready && state.oldText !== null;
-    old.hidden = !oldVisible;
-    fresh.side.hidden = !ready;
-    if (state.state === "loading" || state.state === "refused") {
-      status.removeAttribute("hidden");
-      oldBody.textContent = "";
-      newBody.textContent = "";
-      return;
-    }
-    status.hidden = true;
-    oldBody.textContent = state.oldText ?? "";
-    newBody.textContent = state.newText;
-  };
-  apply({ state: "loading" }, path);
-  return { root, status, old, oldBody, fresh: fresh.side, newBody, apply };
-}
-
-/** One diff entry inside the dynamic zone. */
-export interface DiffSurface {
-  states: Map<number, DiffViewState>;
-  viewers: Map<number, DiffViewer>;
-  /** One deadline per index while the viewer is `loading`; any other
-   * state ends it, and `dispose` clears every entry. */
-  deadlines: Map<number, ReturnType<typeof setTimeout>>;
-  /** The one writer for a keyed viewer state; it resyncs the stored
-   * dynamic-zone signature so streaming patches never rebuild the row. */
-  apply(index: number, state: DiffViewState): void;
-}
-
-export function mountDiffRow(item: ToolRowItem, index: number, env: ToolRowEnv, diff: DiffSurface): HTMLElement {
+export function mountDiffRow(item: ToolRowItem, index: number, env: ToolRowEnv): HTMLElement {
   const wrap = h("div", "diff-row");
-  updateDiffRow(wrap, item, index, env, diff);
+  updateDiffRow(wrap, item, index, env);
   return wrap;
 }
 
-/** Native Review diff for a v2 diff: one modify change with an untruncated patch. */
+/** VS Code's Review diff for a v2 diff: one modify change with an untruncated patch. */
 function canReviewStructured(changes: readonly { operation?: unknown }[], d: Record<string, unknown>): boolean {
   return changes.length === 1 && changes[0]?.operation === "modify"
     && typeof d.patchText === "string" && d.patchTruncated !== true;
 }
 
-/** The host-opened native diff editor button (no inline loading state). */
+/** The host-opened native diff editor button. */
 function reviewButton(env: ToolRowEnv, toolCallId: string, index: number): HTMLElement {
   const review = h("button", "review-diff");
   review.textContent = "Review diff";
@@ -305,11 +219,10 @@ function unavailableReviewButton(): HTMLElement {
   return review;
 }
 
-function updateDiffRow(wrap: HTMLElement, item: ToolRowItem, index: number, env: ToolRowEnv, diff: DiffSurface): void {
+function updateDiffRow(wrap: HTMLElement, item: ToolRowItem, index: number, env: ToolRowEnv): void {
   const raw = diffAt(item, index);
   if (raw === undefined) return;
   const d = fieldsOf(raw);
-  const refreshed = env.presentation === "refreshed";
   const toolCallId = String(item.toolCallId ?? "");
   wrap.dataset.diffIndex = String(index);
   const path = h("div", "mono diff-path");
@@ -334,108 +247,45 @@ function updateDiffRow(wrap: HTMLElement, item: ToolRowItem, index: number, env:
     const files = structuredFiles(d);
     const result = structuredResult(files);
     if (result.hunks.length === 0) return; // no patch: change lines only
-    if (refreshed) {
-      const head = h("div", "diff-head");
-      const headPath = h("div", "mono diff-path");
-      headPath.textContent = files[0]?.path ?? String(d.path ?? "");
-      headPath.title = headPath.textContent;
-      const viewer = mountHunkInlineDiff(files, result);
-      head.append(headPath, viewer.toggle);
-      wrap.append(head, viewer.root);
-      if (env.hostDiffReview === true && canReviewStructured(changes, d)) wrap.append(reviewButton(env, toolCallId, index));
-      return;
-    }
-    const unified = mountUnified();
-    unified.dataset.role = "diff-unified";
-    appendUnified(unified, result);
-    wrap.append(unified);
-    // Native Review diff is offered for one modify patch only; the host still
-    // refuses it unless the hunks reverse-apply to the file exactly.
-    if (canReviewStructured(changes, d)) wrap.append(reviewButton(env, toolCallId, index));
+    const head = h("div", "diff-head");
+    const headPath = h("div", "mono diff-path");
+    headPath.textContent = files[0]?.path ?? String(d.path ?? "");
+    headPath.title = headPath.textContent;
+    const viewer = mountHunkInlineDiff(files, result);
+    head.append(headPath, viewer.toggle);
+    wrap.append(head, viewer.root);
+    if (env.hostDiffReview === true && canReviewStructured(changes, d)) wrap.append(reviewButton(env, toolCallId, index));
     return;
   }
   const truncated = d.oldTruncated === true || d.newTruncated === true || typeof d.newText !== "string";
-  // The refreshed inline view is the review surface — no
-  // Review button and no host round-trip. Over the cap or truncated, the
+  // The inline view is the review surface, without a host round-trip; VS Code
+  // adds a button for its own diff editor. Over the cap or truncated, the
   // row keeps the host's escaped excerpt plus one explicit note.
-  if (refreshed) {
-    const head = h("div", "diff-head");
-    head.append(path);
-    wrap.append(head);
-    if (truncated) {
-      const preview = h("div", "raw-detail diff-preview");
-      preview.innerHTML = String(d.previewHtml ?? "");
-      wrap.append(preview, diffNote(DIFF_UNAVAILABLE));
-      if (env.hostDiffReview === true) wrap.append(unavailableReviewButton());
-      return;
-    }
-    const result = lineDiff(typeof d.oldText === "string" ? d.oldText : null, d.newText as string);
-    if ("tooLarge" in result) {
-      const preview = h("div", "raw-detail diff-preview");
-      preview.innerHTML = String(d.previewHtml ?? "");
-      wrap.append(preview, diffNote(DIFF_TOO_LARGE));
-      if (env.hostDiffReview === true) wrap.append(reviewButton(env, toolCallId, index));
-      return;
-    }
-    const viewer = mountInlineDiff(
-      String(d.path ?? ""),
-      typeof d.oldText === "string" ? d.oldText : null,
-      d.newText as string,
-      result,
-    );
-    head.appendChild(viewer.toggle);
-    wrap.append(viewer.root);
+  const head = h("div", "diff-head");
+  head.append(path);
+  wrap.append(head);
+  const result = truncated ? undefined : blockDiff(d);
+  if (result === undefined) {
+    const preview = h("div", "raw-detail diff-preview");
+    preview.innerHTML = String(d.previewHtml ?? "");
+    wrap.append(preview, diffNote(DIFF_UNAVAILABLE));
+    if (env.hostDiffReview === true) wrap.append(unavailableReviewButton());
+    return;
+  }
+  if ("tooLarge" in result) {
+    const preview = h("div", "raw-detail diff-preview");
+    preview.innerHTML = String(d.previewHtml ?? "");
+    wrap.append(preview, diffNote(DIFF_TOO_LARGE));
     if (env.hostDiffReview === true) wrap.append(reviewButton(env, toolCallId, index));
     return;
   }
-  wrap.append(path);
-  const preview = h("div", "raw-detail diff-preview");
-  preview.innerHTML = String(d.previewHtml ?? ""); // host-escaped excerpt
-  wrap.appendChild(preview);
-  // The old lines are already in the unified view, so the browser drops the
-  // duplicate disclosure; the native path keeps it.
-  if (typeof d.oldHtml === "string" && d.oldHtml.length > 0) {
-    const id = String(item.id ?? "");
-    const key: DisclosureKey = { chatId: env.chatId(), scope: env.scope(), itemId: id, kind: "prev" };
-    const prev = mountDisclosure("Details — previous content", d.oldHtml, key, env, null, () => String(item.toolCallId ?? ""));
-    prev.setOpen(env.prefs.isOpen(key));
-    wrap.appendChild(prev.wrap);
-  }
-  const review = h("button", "review-diff");
-  if (truncated) {
-    review.textContent = "Review diff — unavailable (content missing or truncated)";
-    review.disabled = true;
-    review.setAttribute("aria-disabled", "true");
-    review.title = "The captured diff content is missing or truncated";
-  } else {
-    review.textContent = "Review diff";
-    review.addEventListener("click", () => {
-      // A refused diff is retryable; only a live
-      // non-refused state suppresses duplicates. State lands before the
-      // emit so a synchronous local outcome cannot be overwritten.
-      const existing = diff.states.get(index);
-      if (env.enableDiffViewer === true && existing !== undefined && existing.state !== "refused") return;
-      if (env.enableDiffViewer === true) diff.apply(index, { state: "loading" });
-      env.emit({ t: "review-diff", toolCallId, diffIndex: index });
-    });
-  }
-  wrap.appendChild(review);
-  const existingState = diff.states.get(index);
-  if (env.enableDiffViewer === true && existingState !== undefined) {
-    applyDiffState(wrap, index, d, existingState, diff);
-  }
-}
-
-/** Creates or patches the keyed viewer in place; a later answer reuses the
- * same nodes, preserving the Review button's identity and focus. */
-export function applyDiffState(wrap: HTMLElement, index: number, d: Record<string, unknown>, state: DiffViewState, diff: DiffSurface): void {
-  diff.states.set(index, state);
-  const path = String(d.path ?? "");
-  let viewer = diff.viewers.get(index);
-  if (viewer === undefined) {
-    viewer = mountDiffViewer(path);
-    diff.viewers.set(index, viewer);
-  }
-  viewer.apply(state, path);
-  if (viewer.root.parentElement !== wrap) wrap.appendChild(viewer.root);
+  const viewer = mountInlineDiff(
+    String(d.path ?? ""),
+    typeof d.oldText === "string" ? d.oldText : null,
+    d.newText as string,
+    result,
+  );
+  head.appendChild(viewer.toggle);
+  wrap.append(viewer.root);
+  if (env.hostDiffReview === true) wrap.append(reviewButton(env, toolCallId, index));
 }

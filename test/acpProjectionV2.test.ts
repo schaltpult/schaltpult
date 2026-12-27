@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { captureSessionOptions, captureSessionOptionsV2, parseAvailableCommandsV2, parseConfigOptionsV2 } from "../src/domain/acpProjection.js";
+import { parseAvailableCommandsV2, parseConfigOptionsV2 } from "../src/domain/acpProjection.js";
 
 const FIXTURES = path.join(__dirname, "..", "..", "test", "fixtures", "protocol", "v2");
 const fixture = (name: string): Record<string, unknown> =>
@@ -139,24 +139,5 @@ describe("acpProjectionV2", () => {
       { name: "future-input", description: "X" },
     ]);
     assert.equal(parseAvailableCommandsV2("junk"), undefined);
-  });
-
-  it("captureSessionOptionsV2 has no modes source (D11)", () => {
-    const update = fixture("config-option-update");
-    const captured = captureSessionOptionsV2({ sessionId: "s1", configOptions: update.configOptions });
-    assert.ok(captured.source === "configOptions");
-    assert.equal(captured.options.length, 3);
-
-    assert.deepEqual(
-      captureSessionOptionsV2({ sessionId: "s1", configOptions: [], modes: { currentModeId: "m1", availableModes: [{ id: "m1", name: "M" }] } }),
-      { source: "none" },
-      "v2 ignores modes even when a peer wrongly sends them",
-    );
-    assert.deepEqual(captureSessionOptionsV2({ sessionId: "s1" }), { source: "none" });
-    assert.deepEqual(captureSessionOptionsV2("junk"), { source: "none" });
-
-    // The v1 never-both cascade still falls back to modes.
-    const v1 = captureSessionOptions({ sessionId: "s1", modes: { currentModeId: "m1", availableModes: [{ id: "m1", name: "M" }] } });
-    assert.equal(v1.source, "modes");
   });
 });

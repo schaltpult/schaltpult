@@ -421,7 +421,13 @@ export function createOverview(opts: {
   }
 
   function renderConfirmation(els: CardEls, card: CardSummary, conf: CardConfirmation | undefined): void {
-    // Conversation-scoped, inside the affected card only.
+    // Conversation-scoped, inside the affected card only. An unchanged question
+    // stays as it is, with the focus.
+    const drawn = conf === undefined ? undefined
+      : JSON.stringify([card.title, card.agentDisplayName, conf, ui.confirmStopPending === card.chatId]);
+    if (drawn !== undefined && els.localDrawn === drawn) return;
+    els.localDrawn = drawn;
+    const focusedButton = Array.from(els.local.querySelectorAll("button")).findIndex(button => button === document.activeElement);
     els.local.textContent = "";
     if (!conf) {
       if (ui.confirmStopPending === card.chatId) ui.confirmStopPending = null; // settled host-side
@@ -460,6 +466,7 @@ export function createOverview(opts: {
     });
     box.append(text, stop, keep);
     els.local.appendChild(box);
+    if (focusedButton >= 0) (stop.disabled ? keep : [stop, keep][focusedButton])?.focus();
     refreshLocalUi();
   }
 
@@ -624,9 +631,7 @@ export function createOverview(opts: {
         renderConfirmation(els, card, snapshot.confirmations?.find((c) => c.chatId === card.chatId));
         renderChildren(els, card);
       },
-      placement: "insert-new-after-previous",
-      placeFirst: (els) => list.insertBefore(els.item, (list.children[0] as HTMLElement | undefined) ?? null),
-      placeAfter: (els, previous) => previous.item.after(els.item),
+      element: (els) => els.item,
       removeStale: "after-pass",
       onRemove: (removed) => {
         // §14.3 focus fallback: removing the focused card moves focus to the
@@ -640,6 +645,8 @@ export function createOverview(opts: {
           if (gone !== undefined) {
             for (const row of gone.childRows.values()) row.item.remove();
             gone.item.remove();
+            // The menu dies with its card; its button cannot take the focus back.
+            if (ui.menuOpener === gone.menuButton) ui.openActionMenu?.close(false);
           }
           // dm5: the card's open child confirmation dies with the card.
           if (ui.childConfirmKey !== null && ui.childConfirmKey.startsWith(`${id}/`)) {
@@ -648,7 +655,10 @@ export function createOverview(opts: {
           }
           cards.delete(id);
         }
-        if (ui.renamingChatId !== null && removed.includes(ui.renamingChatId)) ui.renamingChatId = null;
+        if (ui.renamingChatId !== null && removed.includes(ui.renamingChatId)) {
+          ui.renamingChatId = null;
+          refreshLocalUi();
+        }
         if (focusedBefore !== null && removed.includes(focusedBefore)) {
           const at = before.indexOf(focusedBefore);
           const survivor = before.slice(at + 1).find((id) => cards.has(id))

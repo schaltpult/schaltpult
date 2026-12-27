@@ -14,7 +14,7 @@ import { LOGIN_URL_VARIABLE, parseOptions, USAGE, UsageError, type Options } fro
 import { startOwnServer, stopLocalServer } from "./ownServer.js";
 import { takeStartLock } from "./startLock.js";
 import { createTheme } from "./theme.js";
-import { prepareTuiSettings, readTuiSettings } from "./tuiSettings.js";
+import { changeTuiKeys, prepareTuiSettings, readTuiSettings } from "./tuiSettings.js";
 
 const EDITOR_SIGNAL_MS = 1000;
 
@@ -127,7 +127,10 @@ function main(): void {
     editSettings: async () => {
       prepareTuiSettings(settingsPath);
       await edit(settingsPath);
+      const { keys, problems } = readTuiSettings(settingsPath);
+      return { keys, ...(problems.length === 0 ? {} : { notice: `${settingsPath}: ${problems.join(" ")}` }) };
     },
+    changeKeys: changes => changeTuiKeys(settingsPath, changes),
     ...(process.env.SSH_CONNECTION || !(process.env.WAYLAND_DISPLAY || process.env.DISPLAY) ? {} : { readClipboardImage }),
     keptTextsPath: join(state.stateDir, "tui-unsent.json"),
     viewSettingsPath: join(state.stateDir, "tui-view.json"),

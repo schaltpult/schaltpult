@@ -89,3 +89,35 @@ test("in a narrow window it is a drawer, and a subagent opens from it", async ({
     await ctx.dispose();
   }
 });
+
+test("what waits to be sent stands in the sidebar instead of above the message box", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await scripted();
+  try {
+    await openChat(page, ctx.server.url, ctx.project, "v2");
+    await send(page, "cancel-inserted");
+    await expect(page.locator("#app")).toContainText("Working until stopped");
+    const queue = async (text: string) => { await page.locator("#app [data-role='composer-input']").fill(text); await page.keyboard.press("Enter"); };
+    await queue("later");
+    await queue("and this");
+    const strip = page.locator("#app [data-role='queue-preview']");
+    const queued = page.locator("#chat-sidebar [data-section='queue']");
+    await expect(strip).toContainText("later");
+    await page.keyboard.press("Alt+i");
+    await expect(queued).toContainText("later");
+    await expect(queued).toContainText("2 queued");
+    await expect(strip).toBeHidden();
+    await page.keyboard.press("Alt+i");
+    await expect(strip).toBeVisible();
+    await page.keyboard.press("Alt+i");
+    await queued.getByRole("button", { name: "Remove: later" }).click();
+    await expect(queued.locator("li")).toHaveCount(1);
+    await expect(queued).toContainText("and this");
+    await expect(queued.locator("button:focus, button:focus-visible")).toHaveCount(1);
+    await queued.getByRole("button", { name: /^Clear all/ }).click();
+    await expect(queued).toHaveCount(0);
+    await expect(strip).toBeHidden();
+  } finally {
+    await ctx.dispose();
+  }
+});

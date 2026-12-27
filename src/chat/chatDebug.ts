@@ -4,8 +4,7 @@
 // `[chat=<id> generation=<n>]` prefix so one chat can be grepped. Never pass message content here: IDs, counts, types, enum values and
 // durations only; agent-supplied text goes through the redactor first.
 
-import { isNormalizedUpdate } from "../protocol/normalized.js";
-import { isPlainObject } from "../util/guards.js";
+import type { NormalizedUpdate } from "../protocol/normalized.js";
 import type { Log } from "../util/log.js";
 
 type ChatDebugDeps = { readonly log: Log; readonly now?: () => number };
@@ -58,48 +57,27 @@ function enumToken(value: unknown): string | undefined {
 type ObservedTool = { id: string; kind?: string; status?: string };
 type ObservedUpdate = { response?: string; tool?: ObservedTool };
 
-/** What one session/update means for the trace; both wire forms (raw v1, normalized v2).
+/** What one session/update means for the trace.
  * `response` names agent output; user echoes, state and metadata are not a response. */
-function observedUpdate(update: unknown): ObservedUpdate {
-  if (isNormalizedUpdate(update)) {
-    switch (update.kind) {
-      case "message":
-      case "messageChunk":
-        return update.role === "user" ? {} : { response: update.role === "thought" ? "thought" : "message" };
-      case "tool": {
-        const { kind, status } = update.fields;
-        return {
-          response: "tool",
-          tool: {
-            id: update.toolCallId,
-            ...(kind.kind === "set" ? { kind: enumToken(kind.value) } : {}),
-            ...(status.kind === "set" ? { status: enumToken(status.value) } : {}),
-          },
-        };
-      }
-      case "plan":
-      case "terminal":
-        return { response: update.kind };
-      default:
-        return {};
-    }
-  }
-  if (!isPlainObject(update)) return {};
-  switch (update.sessionUpdate) {
-    case "agent_message_chunk":
-      return { response: "message" };
-    case "agent_thought_chunk":
-      return { response: "thought" };
-    case "plan":
-      return { response: "plan" };
-    case "tool_call":
-    case "tool_call_update":
+function observedUpdate(update: NormalizedUpdate): ObservedUpdate {
+  switch (update.kind) {
+    case "message":
+    case "messageChunk":
+      return update.role === "user" ? {} : { response: update.role === "thought" ? "thought" : "message" };
+    case "tool": {
+      const { kind, status } = update.fields;
       return {
         response: "tool",
-        ...(typeof update.toolCallId === "string"
-          ? { tool: { id: update.toolCallId, kind: enumToken(update.kind), status: enumToken(update.status) } }
-          : {}),
+        tool: {
+          id: update.toolCallId,
+          ...(kind.kind === "set" ? { kind: enumToken(kind.value) } : {}),
+          ...(status.kind === "set" ? { status: enumToken(status.value) } : {}),
+        },
       };
+    }
+    case "plan":
+    case "terminal":
+      return { response: update.kind };
     default:
       return {};
   }
@@ -114,7 +92,7 @@ const TOOL_ENDED = new Set(["completed", "failed", "cancelled"]);
  * per streamed chunk. */
 export type TurnLog = {
   start(): void;
-  observe(ident: ChatIdent, sessionId: string, subagent: boolean, update: unknown): void;
+  observe(ident: ChatIdent, sessionId: string, subagent: boolean, update: NormalizedUpdate): void;
   end(ident: ChatIdent, outcome: string, via?: string): void;
 };
 

@@ -9,22 +9,18 @@ import { composeMessage } from "../src/messages/compose.js";
 import type { StatusSink } from "../src/messages/deliveryMessages.js";
 import type { MessageCode, MessageScope, UserMessage } from "../src/messages/model.js";
 import {
-  attachmentCapKey,
   attachmentNotAddedKey,
   attachmentRefusedKey,
   attachmentUnknownKey,
   capturedCopyFailedKey,
-  capturedRefusedKey,
   clearIngressNotices,
   filesRefusedFailure,
   filesRefusedKey,
-  raiseAttachmentCap,
   raiseAttachmentNotAdded,
   raiseAttachmentRefused,
   raiseAttachmentUnknown,
   raiseAttachmentUploadCap,
   raiseCapturedCopyOutcome,
-  raiseCapturedRefused,
   raiseSubmissionAttachmentRefusal,
   submissionRefusalCode,
   submissionRefusalKey,
@@ -83,33 +79,10 @@ describe("refusal messages (4F)", () => {
   });
 
   describe("captured bodies", () => {
-    it("a diff refusal is one chat entry with the fixed sentence", () => {
+    it("a failed copy outcome is the fixed Copy failed sentence", () => {
       const { sink, raised } = recordingSink();
-      raiseCapturedRefused(sink, {
-        chatId: "c1",
-        toolCallId: "call_1",
-        side: { kind: "diff", diffIndex: 0 },
-        reason: "stale",
-        targetTabId: "tab-1",
-      });
-      assert.deepEqual(raised.map((m) => [m.code, m.text]), [
-        ["captured.refused", "Captured diff unavailable. Try Review diff again."],
-      ]);
-      assert.equal(raised[0]!.key, "captured-refused:c1:call_1:diff:0:tab:tab-1", "the acting tab owns its key");
-      assert.deepEqual(raised[0]!.scope, { kind: "chat", chatId: "c1" });
-    });
-
-    it("a raw refusal and a failed copy outcome share the fixed Copy failed sentence", () => {
-      const { sink, raised } = recordingSink();
-      raiseCapturedRefused(sink, {
-        chatId: "c1",
-        childId: "k1",
-        toolCallId: "call_1",
-        side: { kind: "raw", field: "input" },
-        reason: "unavailable",
-      });
       raiseCapturedCopyOutcome(sink, { chatId: "c1", childId: "k1", toolCallId: "call_1", field: "input", outcome: "missing" });
-      assert.deepEqual(raised.map((m) => m.text), ["Copy failed.", "Copy failed."]);
+      assert.deepEqual(raised.map((m) => m.text), ["Copy failed."]);
       assert.equal(raised[0]!.key, capturedCopyFailedKey("c1", "call_1", "input"));
       assert.deepEqual(raised[0]!.scope, { kind: "chat", chatId: "c1", childId: "k1" });
     });
@@ -125,15 +98,13 @@ describe("refusal messages (4F)", () => {
       const chat = "0193a0f2-7c1e-7000-8000-000000000001";
       const tab = "0193a0f2-7c1e-7000-8000-000000000002";
       for (const key of [
-        capturedRefusedKey(chat, long, { kind: "diff", diffIndex: 0 }, tab),
-        capturedRefusedKey(chat, "call_" + "a".repeat(90) + "|fc_x", { kind: "diff", diffIndex: 0 }, tab),
+        capturedCopyFailedKey(chat, "call_" + "a".repeat(90) + "|fc_x", "input", tab),
         capturedCopyFailedKey(chat, long, "input", tab),
-        capturedRefusedKey("c1", "call\n\t\u007f1", { kind: "diff", diffIndex: 0 }),
+        capturedCopyFailedKey("c1", "call\n\t\u007f1", "input"),
       ]) {
         assert.ok(key.length <= MAX_MESSAGE_KEY_LENGTH, `key is ${key.length} long: ${key}`);
         assert.equal(parseMessageDismiss({ key }).ok, true, `dismiss accepts ${JSON.stringify(key)}`);
       }
-      assert.equal(capturedRefusedKey("c1", "call_1", { kind: "diff", diffIndex: 0 }), "captured-refused:c1:call_1:diff:0");
       assert.equal(capturedCopyFailedKey("c1", "call_1", "input"), "captured-copy-failed:c1:call_1:input");
       assert.notEqual(
         capturedCopyFailedKey("c1", long, "input"),
@@ -161,11 +132,7 @@ describe("refusal messages (4F)", () => {
       assert.equal(parseMessageDismiss({ key: optionKey }).ok, true);
     });
 
-    it("keys every diff side of one call separately", () => {
-      assert.notEqual(
-        capturedRefusedKey("c1", "call_1", { kind: "diff", diffIndex: 0 }),
-        capturedRefusedKey("c1", "call_1", { kind: "diff", diffIndex: 1 }),
-      );
+    it("keys every field of one call separately", () => {
       assert.notEqual(
         capturedCopyFailedKey("c1", "call_1", "input"),
         capturedCopyFailedKey("c1", "call_1", "output"),
@@ -219,16 +186,13 @@ describe("refusal messages (4F)", () => {
       assert.equal(raised[0]!.key, attachmentNotAddedKey("c1", "file"));
     });
 
-    it("the native picker's truncation and skipped ids have their own sentences", () => {
+    it("skipped ids have their own sentence", () => {
       const { sink, raised } = recordingSink();
-      raiseAttachmentCap(sink, { chatId: "c1", dropped: 2 });
       raiseAttachmentUnknown(sink, { chatId: "c1", count: 1 });
       assert.deepEqual(raised.map((m) => m.text), [
-        "Only 20 attachments per chat — 2 files were not added.",
         "One attachment could not be found and was not sent.",
       ]);
-      assert.equal(raised[0]!.key, attachmentCapKey("c1"));
-      assert.equal(raised[1]!.key, attachmentUnknownKey("c1"));
+      assert.equal(raised[0]!.key, attachmentUnknownKey("c1"));
     });
 
     it("an accepted upload retires the keys it raised", () => {

@@ -107,7 +107,13 @@ export async function stopLocalServer(find: () => Promise<LocalServerRecord | un
   if (record === undefined || record.origin !== origin || await signInLocally(record, createServerLink(origin).http) !== "joined") return "The server was not found any more.";
   const { pid } = record;
   if (pid === undefined) return "This server is too old to be stopped from here. Stop it where it was started.";
-  process.kill(pid, "SIGTERM");
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch (error) {
+    // It ended by itself since it answered.
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return undefined;
+    throw error;
+  }
   const end = Date.now() + STOP_TIMEOUT_MS;
   while (Date.now() < end) {
     try { process.kill(pid, 0); } catch { return undefined; }

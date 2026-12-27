@@ -3,19 +3,21 @@
 // chat-lifetime auto-approve toggle. Owner scope and the shared row/queue
 // sequence counter arrive as ports; the aggregate keeps ONE `seq`.
 
-import type { PermissionOptionView, RegisterPendingInteraction } from "../connection/agentRequestTypes.js";
+import type { OpenRequestOptions, PermissionOptionView, RegisterPendingInteraction } from "../connection/agentRequestTypes.js";
+import type { TurnState } from "../domain/turn.js";
 import type { createTimelineReducer } from "../timeline/reducer.js";
 import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import type { SubagentTree } from "../subagents/subagentTree.js";
 import type { ChildIdentity, PolicySnapshot, RequestOwnerScope } from "../subagents/interactions.js";
-import { policyApplicationProbe, rootRequestKey, snapshotEffectivePolicy, trackerKeyFor } from "../subagents/interactions.js";
-import type { OfferedRule, PendingInteraction } from "../wire/interactionTypes.js";
+import { rootRequestKey, snapshotEffectivePolicy, trackerKeyFor } from "../subagents/interactions.js";
+import type { AnsweredElicitation, AnsweredPermission, OfferedRule, PendingInteraction } from "../wire/interactionTypes.js";
 import { fieldsOf } from "../util/guards.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { chatDebug } from "./chatDebug.js";
 import { describeDraft } from "./permissionRules.js";
 import { scopeName } from "./permissionScope.js";
+import { createRequestTracker, type Resolution, type TrackedRequest } from "./requestTracker.js";
 import type { ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
 
 /** The one "allow once" answer a rule may give; undefined unless it is certain
@@ -41,19 +43,23 @@ export type ChatInteractionsCtx = {
   current(): GenerationOwner | undefined;
   /** The aggregate's shared sequence counter (`nextRowId`, `nextQueueId`, interaction order). */
   nextSeq(): number;
+  turn(): TurnState;
+  turnToken(): number;
+  applyTurn(owner: GenerationOwner, event: { type: "requestPending" | "requestResolved" }): boolean;
 };
 
+/** How a request ended, as its audit card shows it. */
+type SettledAs =
+  | { kind: "answered"; optionId: string; autoPicked: boolean }
+  | { kind: "elicitation"; outcome: AnsweredElicitation["outcome"] }
+  | { kind: "cancelled" };
+
 export type ChatInteractions = {
-  keyOfCard(card: PendingInteraction): string;
   publishInteractions(owner: GenerationOwner): void;
-  clearSettledRequestContext(owner: GenerationOwner, card: PendingInteraction): void;
-  registerPending(owner: GenerationOwner, input: RegisterPendingInteraction): void;
-  dismissPending(owner: GenerationOwner, requestId: string | number, scope?: RequestOwnerScope): void;
-  freezeCancelled(owner: GenerationOwner, card: PendingInteraction): void;
-  pushAnswered(owner: GenerationOwner, card: Extract<PendingInteraction, { kind: "permission" }>, chosenOptionId: string, autoPicked: boolean): void;
+  openRequest<R>(owner: GenerationOwner, requestId: string | number, options: OpenRequestOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;
+  cancelCard(owner: GenerationOwner, card: PendingInteraction): boolean;
+  reanchor(owner: GenerationOwner, removed: ReadonlySet<string>, previous: string | null, settled: "keep" | "drop"): void;
   completeElicitationOn(owner: GenerationOwner, elicitationId: string): boolean;
-  autoApprovePick(card: Extract<PendingInteraction, { kind: "permission" }>): PermissionOptionView | undefined;
-  maybeAutoApprove(owner: GenerationOwner, card: Extract<PendingInteraction, { kind: "permission" }>): void;
   resolveInteraction(interactionId: string, result: unknown): boolean;
   cancelInteraction(interactionId: string): boolean;
   setAutoApprove(enabled: boolean): void;
@@ -61,7 +67,7 @@ export type ChatInteractions = {
 };
 
 export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractions {
-  const { chatId, cwd, agentDefinition, deps, reducer, subagents, watchdog, owns, current, nextSeq } = ctx;
+  const { chatId, cwd, agentDefinition, deps, reducer, subagents, watchdog, owns, current, nextSeq, turn, turnToken, applyTurn } = ctx;
   let autoApproveChat = false; // Chat-lifetime only — dies with the aggregate
 
   // Host-owned pending interaction cards — register/dismiss/resolve
@@ -116,19 +122,8 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     if (policy.mode !== "ask" || rule === undefined || deps.permissionRules?.allows(rule.draft) !== true) return policy;
     return { mode: "rule", name: scopeName(rule.draft.scope) };
   }
-  function registerPending(owner: GenerationOwner, input: RegisterPendingInteraction): void {
-    if (!owns(owner)) return;
-    const trackerId = trackerKeyFor(
-      input.requestId,
-      input.child !== undefined ? { childId: input.child.childId, idKind: input.child.idKind } : undefined,
-    );
-    const dup = owner.interactions.find((c) => keyOfCard(c) === trackerId);
-    if (dup) {
-      // Mirror requestTracker semantics — a duplicate agent requestId
-      // never registers a second card; the first stays the live one.
-      deps.log.warn(`chatAggregate: duplicate agent requestId ${String(input.requestId)} — duplicate card dropped`);
-      return;
-    }
+  /** The card of a new request: its place, its owner and the policy at receipt. */
+  function cardOf(owner: GenerationOwner, trackerId: string, input: RegisterPendingInteraction): PendingInteraction {
     reducer.boundary();
     const position = { afterItemId: reducer.snapshot().at(-1)?.id ?? null };
     const interactionOrder = nextSeq();
@@ -149,7 +144,7 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     const policy = input.kind === "permission" ? policyFor(rule) : undefined;
     // The raw frame has served its purpose; the card keeps what it shows.
     const { facts: _facts, ...shown } = { facts: undefined, ...input };
-    owner.interactions.push({
+    return {
       ...shown,
       ...position,
       interactionOrder,
@@ -158,57 +153,20 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
       ...(child !== undefined ? { child } : {}),
       ...(policy !== undefined ? { policy } : {}),
       ...(rule !== undefined ? { rule } : {}),
-    } as PendingInteraction);
-    chatDebug(deps, owner.identity, `interaction requested (kind=${input.kind}, interactionId=interaction-${interactionOrder}, subagent=${child !== undefined})`);
-    publishInteractions(owner);
+    } as PendingInteraction;
   }
-  function dismissPending(owner: GenerationOwner, requestId: string | number, scope?: RequestOwnerScope): void {
-    if (!owns(owner)) return;
-    const id = trackerKeyFor(requestId, scope);
-    const card = owner.interactions.find((c) => keyOfCard(c) === id);
-    if (!card) return;
-    owner.interactions = owner.interactions.filter((c) => c !== card);
-    clearSettledRequestContext(owner, card);
-    // A dismissed request freezes as a visible "Cancelled" audit card.
-    freezeCancelled(owner, card);
-    publishInteractions(owner);
-  }
-  /** Freeze a pending card as a visible "Cancelled" audit record —
-   * the single invariant shared by dismiss, superseded resolve, and malformed
-   * resolve paths; a card must never vanish silently. */
-  function freezeCancelled(owner: GenerationOwner, card: PendingInteraction): void {
-    chatDebug(deps, owner.identity, `interaction settled (kind=${card.kind}, interactionId=${card.interactionId}, outcome=cancelled)`);
-    if (card.kind === "permission") {
-      owner.answered.push({
-        interactionId: card.interactionId,
-        afterItemId: card.afterItemId,
-        interactionOrder: card.interactionOrder,
-        title: card.title,
-        toolKind: card.toolKind,
-        rawInput: card.rawInput,
-        locations: card.locations,
-        options: card.options,
-        chosenOptionId: "",
-        autoPicked: false,
-        outcome: "cancelled",
-        ...(card.child !== undefined ? { child: card.child } : {}),
-      });
-      owner.answered = owner.answered.slice(-10); // audit tail only, never unbounded
-    } else {
-      owner.answeredElicitations.push({ ...card, outcome: "cancelled" });
-      owner.answeredElicitations = owner.answeredElicitations.slice(-10);
+
+  /** The card's visible record once it is settled; the last ten of each kind stay. */
+  function record(owner: GenerationOwner, card: PendingInteraction, as: SettledAs): void {
+    const outcome = as.kind === "elicitation" ? as.outcome : as.kind;
+    chatDebug(deps, owner.identity, `interaction settled (kind=${card.kind}, interactionId=${card.interactionId}, outcome=${outcome}${as.kind === "answered" ? `, autoPicked=${as.autoPicked}` : ""})`);
+    if (card.kind === "elicitation") {
+      const settled = as.kind === "elicitation" ? as.outcome : "cancelled";
+      owner.answeredElicitations = [...owner.answeredElicitations, { ...card, outcome: settled }].slice(-10);
+      return;
     }
-  }
-  function pushAnswered(owner: GenerationOwner, card: Extract<PendingInteraction, { kind: "permission" }>, chosenOptionId: string, autoPicked: boolean): void {
-    chatDebug(deps, owner.identity, `interaction settled (kind=permission, interactionId=${card.interactionId}, outcome=answered, autoPicked=${autoPicked})`);
-    owner.interactions = owner.interactions.filter((c) => c.interactionId !== card.interactionId);
-    clearSettledRequestContext(owner, card);
-    // The receipt-time snapshot's source rides the record
-    // only for an actual auto-pick — no re-decision here.
-    const policy = card.policy;
-    const autoApprovalSource =
-      !autoPicked || policy === undefined || policy.mode === "ask" ? undefined : policy.mode === "rule" ? "rule" : policy.source;
-    owner.answered.push({
+    const policy = as.kind === "answered" && as.autoPicked && card.policy?.mode !== "ask" ? card.policy : undefined;
+    const answer: AnsweredPermission = {
       interactionId: card.interactionId,
       afterItemId: card.afterItemId,
       interactionOrder: card.interactionOrder,
@@ -217,14 +175,119 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
       rawInput: card.rawInput,
       locations: card.locations,
       options: card.options,
-      chosenOptionId,
-      autoPicked,
-      outcome: "answered",
-      ...(autoApprovalSource !== undefined ? { autoApprovalSource } : {}),
-      ...(autoPicked && policy?.mode === "rule" ? { autoApprovalRule: policy.name } : {}),
+      chosenOptionId: as.kind === "answered" ? as.optionId : "",
+      autoPicked: as.kind === "answered" && as.autoPicked,
+      outcome: as.kind === "answered" ? "answered" : "cancelled",
+      // Whose policy answered, frozen at receipt; only for a real automatic answer.
+      ...(policy?.mode === "rule" ? { autoApprovalSource: "rule", autoApprovalRule: policy.name } : {}),
+      ...(policy?.mode === "allowAll" ? { autoApprovalSource: policy.source } : {}),
       ...(card.child !== undefined ? { child: card.child } : {}),
-    });
-    owner.answered = owner.answered.slice(-10); // audit tail only, never unbounded
+    };
+    owner.answered = [...owner.answered, answer].slice(-10);
+  }
+
+  /** Takes a card out of the pending ones, exactly once, and leaves its record. */
+  function close(owner: GenerationOwner, card: PendingInteraction, as: SettledAs): void {
+    if (!owner.interactions.includes(card)) return;
+    owner.interactions = owner.interactions.filter((c) => c !== card);
+    clearSettledRequestContext(owner, card);
+    record(owner, card, as);
+    publishInteractions(owner);
+  }
+
+  /** The one end of a request from this side: the agent gets the resolution and
+   * the card its record. False: the request had already ended. */
+  function settle(owner: GenerationOwner, card: PendingInteraction, resolution: Resolution<unknown>, as: SettledAs): boolean {
+    // A retired owner's cards still get their record: retirement ends the
+    // requests of its subagents after it took the owner's authority.
+    const wasOwned = owns(owner);
+    // The record is set first: ending the request closes a card that is still open as cancelled.
+    settling.set(card, as);
+    const resolved = owner.tracker.resolve(keyOfCard(card), resolution);
+    settling.delete(card);
+    if (!wasOwned || owns(owner)) close(owner, card, resolved ? as : { kind: "cancelled" });
+    return resolved;
+  }
+  const settling = new WeakMap<PendingInteraction, SettledAs>();
+
+  /** Opens an agent request: its card, its answer and the root turn that waits
+   * for it are one unit. The request ends through `settle`, or because the agent
+   * withdraws it, the turn is cancelled or the generation ends; all of these
+   * close the card. */
+  function openRequest<R>(
+    owner: GenerationOwner,
+    requestId: string | number,
+    { card: input, ...options }: OpenRequestOptions<R>,
+    scope?: RequestOwnerScope,
+  ): TrackedRequest<R> {
+    const key = trackerKeyFor(requestId, scope);
+    if (!owns(owner)) {
+      // A separate registration cannot collide with even a duplicate retired ID.
+      const retired = createRequestTracker<R>(deps.log);
+      const request = retired.track(key, { responder: options.responder, cancelledResult: options.cancelledResult });
+      retired.teardown();
+      return request;
+    }
+    const existing = owner.tracker.get(key);
+    if (existing) {
+      deps.log.warn(`chatAggregate: duplicate agent requestId ${String(requestId)} — duplicate card dropped`);
+      return existing as TrackedRequest<R>;
+    }
+    const childScoped = scope?.childId !== undefined;
+    const card = input === undefined ? undefined : cardOf(owner, key, input);
+    if (card !== undefined) {
+      owner.interactions.push(card);
+      chatDebug(deps, owner.identity, `interaction requested (kind=${card.kind}, interactionId=${card.interactionId}, subagent=${childScoped})`);
+    }
+    // The turn that waits for this request; a later turn is not its business.
+    let waitingTurn: number | undefined;
+    const request = owner.tracker.track(key, {
+      ...options,
+      // Cancelling the root turn never settles a subagent's request.
+      turnScoped: !childScoped,
+      onSettled: () => {
+        if (!owns(owner)) return;
+        if (card !== undefined) close(owner, card, settling.get(card) ?? { kind: "cancelled" });
+        if (owns(owner) && waitingTurn !== undefined && waitingTurn === turnToken()) applyTurn(owner, { type: "requestResolved" });
+        if (owns(owner)) options.onSettled?.();
+      },
+    }) as TrackedRequest<R>;
+    if (request.settled) return request; // withdrawn before it was registered
+    if (card !== undefined) publishInteractions(owner);
+    // A listener may have answered the card, cancelled it or ended the chat.
+    if (request.settled || !owns(owner)) return request;
+    if (!childScoped && turn().phase === "cancelRequested") {
+      owner.tracker.cancelPending();
+      return request;
+    }
+    if (card?.kind === "permission") {
+      // Decided on the policy at receipt: a later change affects later requests only.
+      const pick = autoApprovePick(card);
+      if (pick !== undefined) {
+        const result = { outcome: { outcome: "selected", optionId: pick.optionId } };
+        settle(owner, card, { kind: "result", result }, { kind: "answered", optionId: pick.optionId, autoPicked: true });
+        return request;
+      }
+    }
+    // Subagent work is independent of the root prompt turn.
+    if (!childScoped && applyTurn(owner, { type: "requestPending" })) {
+      waitingTurn = turnToken();
+      if (request.settled && owns(owner)) applyTurn(owner, { type: "requestResolved" });
+    }
+    return request;
+  }
+
+  /** The transcript rows `removed` are gone: a card after one of them moves to
+   * the row before. Settled cards of removed history can go with it. */
+  function reanchor(owner: GenerationOwner, removed: ReadonlySet<string>, previous: string | null, settled: "keep" | "drop"): void {
+    const orphaned = (card: { afterItemId?: string | null }): boolean =>
+      typeof card.afterItemId === "string" && removed.has(card.afterItemId);
+    const audits = [...owner.answered, ...owner.answeredElicitations].filter(orphaned);
+    const open = owner.interactions.filter(orphaned);
+    if (audits.length + open.length === 0) return;
+    for (const card of settled === "keep" ? [...open, ...audits] : open) card.afterItemId = previous;
+    owner.answered = owner.answered.filter((card) => !orphaned(card));
+    owner.answeredElicitations = owner.answeredElicitations.filter((card) => !orphaned(card));
     publishInteractions(owner);
   }
   /** Three-id rule — the ACP elicitationId matches only a tracked,
@@ -249,70 +312,29 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     // The narrowest grant wins: a permanent one only when nothing else is offered.
     return card.options.find((o) => o.kind === "allow_once") ?? card.options.find((o) => o.kind === "allow_always");
   }
-  /** Registration-time decision — a request pending when the toggle
-   * flips was never registered under it, so it is never auto-answered. */
-  function maybeAutoApprove(owner: GenerationOwner, card: Extract<PendingInteraction, { kind: "permission" }>): void {
-    if (!owns(owner)) return;
-    policyApplicationProbe.count++;
-    // The ONLY policy-application function, deciding on the
-    // receipt-time snapshot — a later toggle affects subsequent requests only.
-    const pick = autoApprovePick(card);
-    if (!pick) return; // no allow option — the visible card stays pending
-    const resolved = owner.tracker.resolve(keyOfCard(card), {
-      kind: "result",
-      result: { outcome: { outcome: "selected", optionId: pick.optionId } },
-    });
-    if (resolved) pushAnswered(owner, card, pick.optionId, true);
-  }
   function resolveInteraction(interactionId: string, result: unknown): boolean {
     const owner = current();
-    if (!owner || !owns(owner)) return false;
-    const card = owner.interactions.find((c) => c.interactionId === interactionId);
-    if (!card) return false;
-    const resolved = owner.tracker.resolve(keyOfCard(card), { kind: "result", result });
-    if (resolved && card.kind === "permission") {
+    const card = owner?.interactions.find((c) => c.interactionId === interactionId);
+    if (owner === undefined || card === undefined || !owns(owner)) return false;
+    if (card.kind === "permission") {
       const optionId = fieldsOf(fieldsOf(result).outcome).optionId;
-      if (owns(owner) && typeof optionId === "string") {
-        pushAnswered(owner, card, optionId, false);
-        return resolved;
-      }
-      // malformed outcome — freeze as a visible cancelled audit record
-      // instead of dropping the card below with no trace.
-      if (owns(owner)) freezeCancelled(owner, card);
+      // A malformed outcome leaves a visible cancelled record, never no trace.
+      return settle(owner, card, { kind: "result", result }, typeof optionId === "string"
+        ? { kind: "answered", optionId, autoPicked: false }
+        : { kind: "cancelled" });
     }
-    owner.interactions = owner.interactions.filter((c) => c.interactionId !== interactionId);
-    clearSettledRequestContext(owner, card);
-    if (!resolved && owns(owner)) {
-      // The tracker was already settled (superseded/duplicate id) —
-      // freeze the card as a visible cancelled audit record, never let it
-      // vanish silently.
-      freezeCancelled(owner, card);
-    }
-    if (resolved && card.kind === "elicitation" && owns(owner)) {
-      // Frozen elicitation audit record (renderer keeps the finished
-      // URL card visible; elicitation/complete flips `finished` later).
-      const action = fieldsOf(result).action;
-      const outcome = action === "accept" || action === "decline" || action === "cancel" ? action : "cancelled";
-      owner.answeredElicitations.push({ ...card, outcome });
-      owner.answeredElicitations = owner.answeredElicitations.slice(-10);
-      chatDebug(deps, owner.identity, `interaction settled (kind=elicitation, interactionId=${card.interactionId}, outcome=${outcome})`);
-    }
-    if (owns(owner)) publishInteractions(owner);
-    return resolved;
+    // The finished URL card stays visible; elicitation/complete flips `finished` later.
+    const action = fieldsOf(result).action;
+    const outcome = action === "accept" || action === "decline" || action === "cancel" ? action : "cancelled";
+    return settle(owner, card, { kind: "result", result }, { kind: "elicitation", outcome });
+  }
+  function cancelCard(owner: GenerationOwner, card: PendingInteraction): boolean {
+    return settle(owner, card, { kind: "cancelled" }, { kind: "cancelled" });
   }
   function cancelInteraction(interactionId: string): boolean {
     const owner = current();
-    if (!owner || !owns(owner)) return false;
-    const card = owner.interactions.find((c) => c.interactionId === interactionId);
-    if (!card) return false;
-    const resolved = owner.tracker.resolve(keyOfCard(card), { kind: "cancelled" });
-    if (!resolved) owner.cancelRequested.add(keyOfCard(card)); // the tracker entry is not registered yet
-    owner.interactions = owner.interactions.filter((c) => c.interactionId !== interactionId);
-    clearSettledRequestContext(owner, card);
-    // The card must never vanish silently — cancelled audit record.
-    freezeCancelled(owner, card);
-    if (owns(owner)) publishInteractions(owner);
-    return resolved;
+    const card = owner?.interactions.find((c) => c.interactionId === interactionId);
+    return owner !== undefined && card !== undefined && owns(owner) && cancelCard(owner, card);
   }
   function setAutoApprove(enabled: boolean): void {
     autoApproveChat = enabled;
@@ -323,16 +345,11 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
   }
 
   return {
-    keyOfCard,
     publishInteractions,
-    clearSettledRequestContext,
-    registerPending,
-    dismissPending,
-    freezeCancelled,
-    pushAnswered,
+    openRequest,
+    cancelCard,
+    reanchor,
     completeElicitationOn,
-    autoApprovePick,
-    maybeAutoApprove,
     resolveInteraction,
     cancelInteraction,
     setAutoApprove,

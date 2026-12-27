@@ -1,5 +1,7 @@
 // The "always allow" rules in the settings drawer: each in full, with Remove.
 
+import type { ServerFrameOf } from "../../wire/standaloneFrames.js";
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import { PERMISSION_RULE_COPY as COPY } from "../../presentation/permissionRulesView.js";
 import type { PermissionRulesAnswer } from "../../wire/protocol.js";
 
@@ -7,10 +9,10 @@ export type PermissionRulesList = {
   readonly element: HTMLElement;
   /** Ask the server for this project's rules; without a project there are none. */
   read(projectId: string | undefined): void;
-  receive(message: Record<string, unknown>): void;
+  receive(answer: ServerFrameOf<"permission-rules">): void;
 };
 
-export function createPermissionRulesList(post: (message: Record<string, unknown>) => void): PermissionRulesList {
+export function createPermissionRulesList(post: (message: ClientCommand) => void): PermissionRulesList {
   let shownProject: string | undefined;
   const element = document.createElement("section");
   element.id = "settings-permission-rules";
@@ -78,9 +80,8 @@ export function createPermissionRulesList(post: (message: Record<string, unknown
       }
       post({ command: "settings/permission-rules" });
     },
-    receive(message) {
-      if (message.projectId !== shownProject || !Array.isArray(message.rules)) return;
-      const answer = message as unknown as PermissionRulesAnswer;
+    receive(answer) {
+      if (answer.projectId !== shownProject) return;
       const done = removing !== undefined && !answer.rules.some(rule => rule.id === removing);
       removing = undefined;
       show(answer, done ? COPY.removed : "");

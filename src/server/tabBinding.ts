@@ -7,6 +7,7 @@
 // closure `let` that moved is the byte-store subscription handle, now a field of
 // `TabBindingState`. No module-scope mutable state.
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ProjectRuntimes } from "./projects.js";
 import type { ProjectMessageCenters } from "./messageCenters.js";
 import type { ProjectTabOriginEvent } from "./projectEvents.js";
@@ -51,7 +52,7 @@ export type TabBindingCtx = {
   readonly seenOpenInFlight: Set<string>;
   readonly authSubscriptions: Map<string, () => void>;
   post(message: HostMessage): void;
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
   log: Log;
   postAttachments(chatId: string): void;
   attachFacts(projectId: string): void;

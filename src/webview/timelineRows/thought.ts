@@ -7,12 +7,13 @@ import { applyDisclosureOpen } from "../disclosure.js";
 import { icon } from "../icons.js";
 import { type DisclosureKey } from "../viewPreferences.js";
 import { h } from "../dom.js";
-import type { DecorateCodeBlocks, Item, ThoughtRowHandle, TimelineEnv } from "../timelineView.js";
+import { createHtmlBody } from "../htmlBody.js";
+import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timelineView.js";
 
 /** Collapsible thought row with a truthful mm:ss clock.
  * Running defaults open and ticks; done defaults collapsed and freezes at
  * endedAt − createdAt. An explicit toggle always wins over both defaults. */
-export function buildThoughtRow(item: Item, env: TimelineEnv, refreshed: boolean, decorateCodeBlocks: DecorateCodeBlocks, formatElapsed: (ms: number) => string, thoughtRows: Map<string, ThoughtRowHandle>): HTMLElement {
+export function buildThoughtRow(item: Item, env: TimelineEnv, decorateCodeBlocks: DecorateCodeBlocks, formatElapsed: (ms: number) => string): RowHandle {
   const id = typeof item.id === "string" ? item.id : "";
   const key = (): DisclosureKey => ({ chatId: env.chatId(), scope: env.scope(), itemId: id, kind: "thought" });
   const row = h("article", "row md thought");
@@ -23,15 +24,12 @@ export function buildThoughtRow(item: Item, env: TimelineEnv, refreshed: boolean
   toggle.setAttribute("type", "button");
   toggle.setAttribute("aria-label", "Toggle reasoning");
   toggle.setAttribute("aria-controls", bodyId);
-  const glyph = createDisclosureGlyph(refreshed ? 12 : 14);
+  const glyph = createDisclosureGlyph(12);
   toggle.appendChild(glyph.el);
   const label = h("span", "thought-label");
   label.textContent = "Reasoning";
-  if (refreshed) {
-    // One card, one leading chevron and the brain kind glyph.
-    row.dataset.presentation = "refreshed";
-    toggle.appendChild(icon("brain", 14));
-  }
+  // One card, one leading chevron and the brain kind glyph.
+  toggle.appendChild(icon("brain", 14));
   toggle.appendChild(label);
   const body = h("div", "thought-body md");
   body.id = bodyId;
@@ -60,16 +58,15 @@ export function buildThoughtRow(item: Item, env: TimelineEnv, refreshed: boolean
     const created = createdAtOf();
     if (created === undefined) { dropElapsed(); stopTimer(); return; } // no clock without a host createdAt
     const ms = (endedAtOf() ?? Date.now()) - created;
-    // A sub-second refreshed run reads as "now"; it never earns
-    // a 00:00 chip. The native row keeps its shipped clock.
-    if (!refreshed || ms >= 1000) {
+    // A sub-second run reads as "now"; it never earns a 00:00 chip.
+    if (ms >= 1000) {
       if (elapsed === null) {
         elapsed = h("span", "thought-elapsed");
         elapsed.id = allocateDomId("thought-elapsed");
         // UI review 25: focus on the toggle announces the duration too.
         toggle.setAttribute("aria-describedby", elapsed.id);
         // The chip is a right-aligned sibling of the head control.
-        (refreshed ? head : toggle).appendChild(elapsed);
+        head.appendChild(elapsed);
       }
       elapsed.textContent = formatElapsed(ms);
     } else {
@@ -102,25 +99,19 @@ export function buildThoughtRow(item: Item, env: TimelineEnv, refreshed: boolean
     applyOpen(!open);
   });
 
-  const handle: ThoughtRowHandle = {
-    update(next: Item) {
-      const hadEnded = endedAtOf() !== undefined;
-      current = { ...next };
-      // Finalizing the run auto-collapses once — only without a user choice.
-      if (!hadEnded && endedAtOf() !== undefined && !env.prefs.hasExplicitChoice(key())) {
-        env.prefs.setDefault(key(), false);
-      }
-      body.innerHTML = String(current.html ?? "");
-      if (refreshed) decorateCodeBlocks(body, env.copyText);
-      applyOpen(resolveOpen());
-      syncClock();
-    },
-    reResolve: () => applyOpen(resolveOpen()),
-    item: (): Item => ({ ...current }),
-    dispose: stopTimer,
+  const showHtml = createHtmlBody(body, added => decorateCodeBlocks(added, env.copyText));
+  const update = (next: Item): void => {
+    const hadEnded = endedAtOf() !== undefined;
+    current = { ...next };
+    // Finalizing the run auto-collapses once — only without a user choice.
+    if (!hadEnded && endedAtOf() !== undefined && !env.prefs.hasExplicitChoice(key())) {
+      env.prefs.setDefault(key(), false);
+    }
+    showHtml(String(current.html ?? ""));
+    applyOpen(resolveOpen());
+    syncClock();
   };
-  thoughtRows.set(id, handle);
   // Initial mount runs the same path as an update (one writer, no drift).
-  handle.update(item);
-  return row;
+  update(item);
+  return { el: row, update, reResolve: () => applyOpen(resolveOpen()), dispose: stopTimer };
 }

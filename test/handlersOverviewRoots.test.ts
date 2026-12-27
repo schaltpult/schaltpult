@@ -9,7 +9,7 @@ import { createIdleGroupExpansionState, createExpansionState } from "../src/agen
 import type { ChildRowSummary } from "../src/agentOverview/contract.js";
 import type { RequestOwner, RootAttentionInput } from "../src/subagents/attention.js";
 import { createProjectEvents } from "../src/server/projectEvents.js";
-import type { AuthorizedMemberFor } from "../src/server/handlers/authorizedMember.js";
+import type { AuthorizedOf } from "../src/server/authority/types.js";
 import {
   createOverviewRootsHandlers,
   type OverviewRootsHandlersCtx,
@@ -35,7 +35,7 @@ type OverviewFamilyCommand =
   | "overview/close-confirm"
   | "overview/close-cancel";
 
-type OverviewAuthorized = AuthorizedMemberFor<OverviewFamilyCommand>;
+type OverviewAuthorized = AuthorizedOf<OverviewFamilyCommand>;
 
 type Harness = {
   project: FakeProject;

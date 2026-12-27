@@ -1,11 +1,10 @@
-import type { InteractionCapabilities } from "../webview/interactionForms.js";
-import { CHAT_PRESENTATION } from "../webview/presentation.js";
+import type { InteractionCapabilities } from "../webview/capabilities.js";
 
 type CopyText = (text: string) => Promise<"copied" | "copy-failed">;
 
 /**
  * 54 Phase Nyquist: the browser shell's renderer capabilities are a pure,
- * testable seam. The VSIX mount shares only the presentation (CHAT_PRESENTATION).
+ * testable seam.
  */
 export function createWebappChatCapabilities(copyText: CopyText, saveText?: InteractionCapabilities["saveText"], newChat?: InteractionCapabilities["newChat"]): InteractionCapabilities {
   return {
@@ -15,8 +14,6 @@ export function createWebappChatCapabilities(copyText: CopyText, saveText?: Inte
     viewportReports: true,
     sharedQueue: true,
     hostConfirmedCopy: true,
-    enableDiffViewer: true,
-    ...CHAT_PRESENTATION,
     externalViewMenu: true,
     childOwnerDesignation: true,
     copyText,

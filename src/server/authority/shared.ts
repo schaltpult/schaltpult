@@ -4,10 +4,12 @@
 // bodies are moved verbatim from commandAuthority.ts.
 import { validatePanelIntent, type PanelHostState, type PanelIntent } from "../../wire/intentValidator.js";
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
-import type { AuthorityFacts, AuthorityVerdict, AuthorizedCommand, CommandTarget } from "./types.js";
+import type { AuthorityFacts, AuthorityVerdict, AuthorizedCommand, CommandPayloads, CommandTarget } from "./types.js";
+import type { AuthorityCommand, COMMAND_TABLE } from "../../protocol/commandTable.js";
+import type { BrowserCommand } from "../../wire/browserCommands.js";
 import { AUTHORITY_KEYS, CHAT_ID_SHAPE, MAX_NAME_LENGTH, checkKeys, type PayloadResult } from "./payloads.js";
 
-export type AuthorityCommandName = AuthorizedCommand["command"];
+export type AuthorityCommandName = AuthorityCommand;
 
 type ContextBase<C extends AuthorityCommandName> = {
   /** The wire command name, narrowed to the commands the authorizer serves. */
@@ -161,15 +163,15 @@ export function answerOwner(
   return { ok: true, requestId };
 }
 
-/** One generic chat-target command. The shared panel validator accepted the
- * intent and every command in the group carries the same target shape; this
- * is the single place the command/intent association is erased. */
-export function panelChatTargetCommand(
-  command: AuthorizedCommand["command"],
-  target: Extract<CommandTarget, { kind: "chat" }>,
-  intent: PanelIntent,
-): AuthorizedCommand {
-  return { command, target, intent } as AuthorizedCommand;
+/** One authorized command that carries an intent. The shared validator
+ * accepted the intent for this very command; this is the single place that
+ * association is erased. */
+export function intentVerdict<C extends AuthorityCommandName>(
+  command: C,
+  target: CommandTarget & { kind: TargetKindOf<C> },
+  intent: { command: string },
+): AuthorityVerdict {
+  return { ok: true, command: { command, target, intent } as unknown as AuthorizedCommand };
 }
 
 /** Target kinds whose project may be absent (the table lets the command run unclaimed). */
@@ -177,22 +179,16 @@ type OptionalProjectKind = "configuration" | "settings" | "traffic" | "report" |
 /** Target kinds that always name a project; the authorizer is wrapped in `projectBound`. */
 type BoundProjectKind = "project" | "files" | "duplicate" | "release";
 
-/** The target kind the command table declares for `C`: a combinator call that
- * names any other kind fails to compile, as the old literal targets did. */
-type TargetKindOf<C extends AuthorityCommandName> = CommandEntryOf<C>["target"]["kind"];
-/** The table entries whose command set covers all of `C` (an entry may list more commands than `C`). */
-type CommandEntryOf<C extends AuthorityCommandName, M = AuthorizedCommand> =
-  M extends { command: infer K } ? ([C] extends [K] ? M : never) : never;
+type TargetKindOf<C extends AuthorityCommandName> = (typeof COMMAND_TABLE)[C]["target"];
 
-/** The payload the command table declares for `C` (never when it carries none). */
-type PayloadOf<C extends AuthorityCommandName> =
-  Extract<AuthorizedCommand, { command: C }> extends { payload: infer P } ? P : never;
+/** The payload of `C`, for a command that has one. */
+type PayloadOf<C extends AuthorityCommandName> = C extends keyof CommandPayloads ? CommandPayloads[C] : never;
 
 /**
  * The verdict of an authorizer whose whole job is one target kind plus, when
  * the command carries one, its validated payload. This is the single place the
  * command/target/payload association is erased for the management-style
- * commands, as `panelChatTargetCommand` is for the chat-target group.
+ * commands, as `intentVerdict` is for the commands with an intent.
  */
 function targetVerdict(
   command: AuthorityCommandName,
@@ -229,21 +225,18 @@ export function payloadAuthorizer(
   };
 }
 
-/** "Refuse any key outside `keys`, then name the target": a payload-free command. */
-export function keysOnlyAuthorizer<C extends AuthorityCommandName>(
+/** "Refuse any undeclared key, then name the target": a payload-free command. */
+export function keysOnlyAuthorizer<C extends BrowserCommand>(
   targetKind: TargetKindOf<C> & OptionalProjectKind,
-  keys: readonly string[],
 ): Authorizer<C>;
-export function keysOnlyAuthorizer<C extends AuthorityCommandName>(
+export function keysOnlyAuthorizer<C extends BrowserCommand>(
   targetKind: TargetKindOf<C> & BoundProjectKind,
-  keys: readonly string[],
 ): BoundAuthorizer<C>;
 export function keysOnlyAuthorizer(
   targetKind: OptionalProjectKind | BoundProjectKind,
-  keys: readonly string[],
 ): Authorizer {
   return (envelope, ctx) => {
-    const refusal = checkKeys(envelope, keys, ctx.command);
+    const refusal = checkKeys(envelope, ctx.command as BrowserCommand);
     if (refusal !== undefined) return refuse(refusal);
     return targetVerdict(ctx.command, targetKind, ctx.projectId);
   };

@@ -4,6 +4,7 @@
 // the three the owners keep private are named here and pinned by a test.
 
 import { FILES_HINT_KEY } from "../files/contract.js";
+import { FILES_TREE_HEIGHT_KEY } from "./filesState.js";
 import {
   DENSITY_STORAGE_KEY,
   THEME_DARK_STORAGE_KEY,
@@ -48,6 +49,7 @@ export const RESET_SESSION_STORAGE_KEYS: readonly string[] = [
   RESUME_KEY,
   PENDING_ACTIONS_KEY,
   FILES_HINT_KEY,
+  FILES_TREE_HEIGHT_KEY,
   SWITCH_TARGET_KEY,
   COLLAPSED_GROUPS_KEY,
   INPUT_ROUND_KEY,

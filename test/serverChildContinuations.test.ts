@@ -291,37 +291,19 @@ describe("phase 56 child continuations (real server, real agent)", () => {
     await writeFile(server.releasePath, "go");
   });
 
-  it("serves the child's diff and raw bodies to its child-bound handle and reports truncation honestly", async function () {
+  it("serves the child's raw bodies to its child-bound handle and reports truncation honestly", async function () {
     this.timeout(90_000);
     assert.ok(client !== undefined);
     await promptRoot("child:tool", "child-tool:ready");
     const childId = await displayChild();
     await waitForChildTool(childId, "smoke-child-tool");
 
-    // Diff side: one answer, then the body for the exact owner.
-    const answerFrom = client.frames.length;
-    capturedBody({ toolCallId: "smoke-child-tool", diffIndex: 0 });
-    const answerOrRefusal = await client.waitFor(
-      frame => (frame.t === "captured/answer" || frame.t === "captured/refused") && frame.toolCallId === "smoke-child-tool",
-      "captured answer smoke-child-tool",
-      answerFrom,
-    );
-    assert.equal(answerOrRefusal.t, "captured/answer", `unexpected refusal: ${String(answerOrRefusal.reason)}`);
-    const answer = answerOrRefusal;
-    assert.equal(answer.kind, "diff");
-    assert.equal(answer.childId, childId, "the answer is bound to the displayed child");
-    const token = String(answer.token);
-    client.send({ command: "captured/resolve", projectId: projectId(), tabId: client.tabId, chatId, toolCallId: "smoke-child-tool", diffIndex: 0, token, childId });
-    const body = await client.waitFor(frame => frame.t === "captured/body", "the captured diff body", answerFrom);
-    assert.equal(body.kind, "diff");
-    assert.equal(body.oldText, "old captured line");
-    assert.equal(body.newText, "new captured line");
-
     // Raw input: the exact captured text through the copy path.
     const copyFrom = client.frames.length;
     capturedBody({ toolCallId: "smoke-child-tool", field: "input", childId });
     const rawAnswer = await waitForCapturedAnswer("smoke-child-tool", copyFrom);
     assert.equal(rawAnswer.field, "input");
+    assert.equal(rawAnswer.childId, childId, "the answer is bound to the displayed child");
     client.send({
       command: "captured/copy", projectId: projectId(), tabId: client.tabId, chatId, toolCallId: "smoke-child-tool",
       field: "input", token: String(rawAnswer.token), childId,
@@ -335,17 +317,13 @@ describe("phase 56 child continuations (real server, real agent)", () => {
     const outcome = await client.waitFor(frame => frame.t === "captured/copy-outcome", "the copy outcome", copyFrom);
     assert.equal(outcome.outcome, "copied");
 
-    // Truncation: a capped raw output and a truncated diff side refuse with the
-    // shipped codes and mint nothing.
+    // Truncation: a capped raw output refuses with the shipped code
+    // and mints nothing.
     const truncatedFrom = client.frames.length;
     capturedBody({ toolCallId: "smoke-child-tool", field: "output" });
     const rawRefusal = await waitForRefusal("smoke-child-tool", truncatedFrom);
     assert.equal(rawRefusal.reason, "truncated");
     assert.equal("token" in rawRefusal, false);
-    capturedBody({ toolCallId: "smoke-child-tool", diffIndex: 1 });
-    const diffRefusal = await waitForRefusal("smoke-child-tool", truncatedFrom);
-    assert.equal(diffRefusal.reason, "truncated");
-    assert.equal("token" in diffRefusal, false);
   });
 
   it("refuses cross-scope, foreign, wrong-side and stale requests with zero mints", async function () {
@@ -357,7 +335,7 @@ describe("phase 56 child continuations (real server, real agent)", () => {
 
     // Mint one child handle; every later refusal must add no answer.
     const mintFrom = client.frames.length;
-    capturedBody({ toolCallId: "smoke-child-tool", diffIndex: 0 });
+    capturedBody({ toolCallId: "smoke-child-tool", field: "input" });
     const answer = await waitForCapturedAnswer("smoke-child-tool", mintFrom);
     const token = String(answer.token);
 
@@ -369,14 +347,14 @@ describe("phase 56 child continuations (real server, real agent)", () => {
 
     // Wrong side and an unknown handle both end stale.
     client.send({
-      command: "captured/resolve", projectId: projectId(), chatId, toolCallId: "smoke-child-tool",
-      field: "input", token, childId,
+      command: "captured/copy", projectId: projectId(), chatId, toolCallId: "smoke-child-tool",
+      field: "output", token, childId,
     });
     const wrongSide = await waitForRefusal("smoke-child-tool", crossFrom + 1);
     assert.equal(wrongSide.reason, "stale");
     client.send({
-      command: "captured/resolve", projectId: projectId(), chatId, toolCallId: "smoke-child-tool",
-      diffIndex: 0, token: "not-a-handle", childId,
+      command: "captured/copy", projectId: projectId(), chatId, toolCallId: "smoke-child-tool",
+      field: "input", token: "not-a-handle", childId,
     });
     const staleFrom = client.frames.length;
     const stale = await waitForRefusal("smoke-child-tool", staleFrom);
@@ -385,13 +363,13 @@ describe("phase 56 child continuations (real server, real agent)", () => {
     // A child claim while the root is displayed is refused whole.
     await returnToRoot();
     const forgedFrom = client.frames.length;
-    capturedBody({ toolCallId: "smoke-child-tool", diffIndex: 0, childId });
+    capturedBody({ toolCallId: "smoke-child-tool", field: "input", childId });
     const forged = await waitForRefusal("smoke-child-tool", forgedFrom);
     assert.equal(forged.reason, "stale");
 
     // The child-only call id exists in no root item: child-scope-unavailable.
     const rootScopeFrom = client.frames.length;
-    capturedBody({ toolCallId: "smoke-child-only", diffIndex: 0 });
+    capturedBody({ toolCallId: "smoke-child-only", field: "input" });
     const rootScope = await waitForRefusal("smoke-child-only", rootScopeFrom);
     assert.equal(rootScope.reason, "child-scope-unavailable");
 
@@ -401,7 +379,7 @@ describe("phase 56 child continuations (real server, real agent)", () => {
       const otherFrom = other.frames.length;
       other.send({
         command: "captured/body", projectId: projectId(), tabId: other.tabId, chatId,
-        toolCallId: "smoke-child-tool", diffIndex: 0,
+        toolCallId: "smoke-child-tool", field: "input",
       });
       const foreign = await other.waitFor(
         frame => frame.t === "captured/refused" && frame.toolCallId === "smoke-child-tool",

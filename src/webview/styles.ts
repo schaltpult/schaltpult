@@ -145,7 +145,6 @@ export const PANEL_RULES = `
   .tool .loc, .diff-row .review-diff { min-height: var(--ui-control-height-sm); margin: var(--ui-space-xxs) var(--ui-space-xs) var(--ui-space-xxs) 0; }
   /* 54-04 (UI-SPEC §6.2/§6.3): compact stacked read-only captured diff. */
   .diff-viewer { --tool-diff-view-max: 320px; box-sizing: border-box; margin: var(--ui-space-md) 0; display: flex; flex-direction: column; gap: var(--ui-space-md); max-height: var(--tool-diff-view-max); overflow-y: auto; overflow-x: hidden; border-top: 1px solid var(--ui-border); padding-top: var(--ui-space-md); }
-  .diff-viewer .diff-status { color: var(--ui-text-muted); margin: 0; overflow-wrap: anywhere; }
   .diff-side { border-left: 2px solid var(--ui-border); padding: var(--ui-space-xs) var(--ui-space-md); min-height: 0; }
   .diff-side-new { background: var(--vscode-editorWidget-background); }
   .diff-side-label { font-size: var(--vscode-ui-font-size2, 12px); color: var(--ui-text-muted); margin: 0 0 var(--ui-space-xs) 0; }
@@ -169,6 +168,15 @@ export const PANEL_RULES = `
   .crash { border: 1px solid var(--vscode-inputValidation-errorBorder, red); border-radius: var(--ui-radius-lg); padding: var(--ui-space-md); margin: var(--ui-space-md) 0; }
   .crash .text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--ui-font-mono); font-size: var(--ui-text-sm); }
   .placeholder, .row.thought { color: var(--ui-text-muted); font-style: italic; }
+  /* Context compaction: a quiet line, with the summary folded below. */
+  .compaction-line { display: flex; align-items: center; gap: var(--ui-space-xs); min-height: 24px; color: var(--ui-text-muted); font: inherit; text-align: left; overflow-wrap: anywhere; }
+  .compaction-line[hidden], .compaction-error[hidden], .compaction-body[hidden] { display: none; }
+  .compaction-toggle { padding: 0; border: none; background: transparent; cursor: pointer; }
+  .compaction-toggle:hover { color: var(--ui-text); }
+  .compaction-line > .acp-icon { flex: none; }
+  .compaction-label { min-width: 0; }
+  .compaction-error { color: var(--ui-failed); overflow-wrap: anywhere; }
+  .compaction-body { margin-block-start: var(--ui-space-xs); padding-inline-start: var(--ui-space-lg); border-inline-start: 2px solid var(--ui-border); color: var(--ui-text-muted); overflow-wrap: anywhere; }
   .image-reject { display: block; max-width: 100%; box-sizing: border-box; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); padding: var(--ui-space-xs) var(--ui-space-md); margin: var(--ui-space-xs) 0; color: var(--ui-text-muted); font-size: var(--ui-text-base); line-height: var(--ui-leading-relaxed); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* 25-03 (FIX-04): the image-reject full label moves inside the ellipsized row. */
   .clip-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -186,6 +194,7 @@ export const PANEL_RULES = `
   .thought-body { overflow-wrap: anywhere; }
   /* 25-03 (FIX-01): plan row — glyph column + wrapping content, no interactivity. */
   .row.plan { display: block; }
+  .plan-path { font-family: var(--ui-font-mono); font-size: var(--ui-text-sm); color: var(--ui-text-muted); overflow-wrap: anywhere; }
   .plan-entries { list-style: none; margin: 0; padding: 0; }
   .plan-entry { display: flex; gap: var(--ui-space-xs); align-items: baseline; padding: 0; }
   .plan-entry + .plan-entry { margin-top: var(--ui-space-xs); }
@@ -200,7 +209,6 @@ export const PANEL_RULES = `
   .composer textarea:focus-visible { outline: 1px solid var(--ui-focus); }
   .composer button { align-self: flex-end; flex: none; }
   [data-role='composer-btn'] { display: inline-flex; align-items: center; justify-content: center; gap: var(--ui-space-xs); }
-  .composer-action-icon { display: inline-flex; align-items: center; justify-content: center; align-self: center; line-height: 0; }
   .composer-actions svg { display: block; flex: none; }
   .composer-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--ui-space-md); flex: none; }
   .resize-handle { height: 4px; padding: var(--ui-space-xxs) 0; margin-top: 0; cursor: ns-resize; touch-action: none; }
@@ -232,11 +240,9 @@ export const PANEL_RULES = `
   /* UI-REVIEW 29 BLOCKER: the reason is the only shrinkable part of the
      one-line chip — it ellipsizes instead of pushing Remove out of view. */
   .attachment-chip .attach-error { color: var(--ui-error); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  [data-role=attachment-notices] { display: flex; flex-direction: column; gap: var(--ui-space-xxs); padding: var(--ui-space-xxs) 0; }
-  .attachment-notice { color: var(--ui-text-muted); font-size: var(--ui-text-base); line-height: var(--ui-leading-relaxed); }
-  /* 09-07 (UI-SPEC rows 87/103): the oversize-pick notice mirrors
-     .attachment-notice but in the Error color — visible, never sr-only. */
-  .composer-file-note.attachment-notice-error, .composer-paste-note.attachment-notice-error { color: var(--ui-error); font-size: var(--ui-text-base); line-height: var(--ui-leading-relaxed); padding: var(--ui-space-xxs) 0; }
+  /* 09-07 (UI-SPEC rows 87/103): the composer's notes about a refused
+     attachment are in the Error color — visible, never sr-only. */
+  .composer-file-note.attachment-notice-error, .composer-length-note.attachment-notice-error, .composer-paste-note.attachment-notice-error { color: var(--ui-error); font-size: var(--ui-text-base); line-height: var(--ui-leading-relaxed); padding: var(--ui-space-xxs) 0; }
   .attachment-chip .attachment-remove { background: none; border: none; cursor: pointer; color: inherit; font: inherit; min-height: var(--ui-control-height-sm); min-width: 20px; padding: 0 var(--ui-space-xxs); flex: none; align-self: center; }
   /* 17-03 (QUEUE-06, UI-SPEC §1-3): queue surfaces — the strip is a borderless
      section of the composer card with one bottom divider, bounded at 96px
@@ -256,8 +262,8 @@ export const PANEL_RULES = `
   .queue-item .queue-show:hover { color: var(--ui-text); }
   .queue-item .queue-show:focus-visible { outline: 1px solid var(--ui-focus); }
   .queue-item .queue-show:is([aria-disabled='true'], [aria-busy='true']) { color: var(--ui-text-muted); text-decoration: none; cursor: default; opacity: .6; }
-  .queue-item[data-state='scheduled'] { flex-wrap: wrap; }
-  .queue-item[data-state='scheduled'] .queue-text { flex-basis: 100%; }
+  .queue-item:is([data-state='scheduled'], [data-state='limit']) { flex-wrap: wrap; }
+  .queue-item:is([data-state='scheduled'], [data-state='limit']) .queue-text { flex-basis: 100%; }
   .queue-item[data-state='scheduled'] .queue-item-state { flex: 1 1 auto; font-size: var(--ui-text-sm); color: var(--ui-text-muted); }
   .queue-item[data-held] .queue-item-state { color: var(--ui-text); font-weight: 600; }
   .queue-action:is([aria-disabled='true']) { text-decoration: none; cursor: default; opacity: .6; }
@@ -356,7 +362,7 @@ export const PANEL_RULES = `
   /* 05-03 interaction cards (UI-SPEC: 16px card padding, 24px option hit area, 2 weights) */
   .permission-card { border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); padding: var(--ui-space-xl); margin: var(--ui-space-md) 0; }
   .permission-card .card-title { font-weight: 600; margin-bottom: var(--ui-space-md); }
-  .permission-card .meta, .permission-card .frozen-line, .queue-depth { color: var(--ui-text-muted); font-size: var(--ui-text-sm); }
+  .permission-card .meta, .queue-depth { color: var(--ui-text-muted); font-size: var(--ui-text-sm); }
   .tool .open-failure { color: var(--ui-text-muted); font-size: var(--ui-text-sm); margin: var(--ui-space-xxs) 0; }
   .permission-card .raw { word-break: break-all; overflow-wrap: anywhere; }
   .permission-card .opts { display: flex; flex-wrap: wrap; gap: var(--ui-space-md); margin: var(--ui-space-md) 0; position: sticky; bottom: 0; background: var(--ui-surface-panel); }
@@ -366,7 +372,6 @@ export const PANEL_RULES = `
   .permission-card .opts .opt-reject { border-color: var(--ui-border-error); color: var(--ui-failed); }
   .permission-card .badge-auto { color: var(--ui-warning); font-size: var(--ui-text-sm); margin-right: var(--ui-space-md); }
   .permission-card .auto-approval-source { font-size: var(--ui-text-sm); line-height: var(--ui-leading-normal); color: var(--ui-text-muted); margin: var(--ui-space-xs) 0 0; overflow-wrap: anywhere; }
-  .permission-card .frozen-line { margin-top: var(--ui-space-xs); }
   .permission-card .rule-offer-row, .permission-card .rule-confirm .opts { position: static; }
   .permission-card .rule-offer-row[hidden] { display: none; }
   .permission-card .rule-confirm { border-top: 1px solid var(--ui-border); margin-top: var(--ui-space-md); padding-top: var(--ui-space-md); }
@@ -390,6 +395,17 @@ export const PANEL_RULES = `
   .elicitation-card .choices .choice.sel, [data-role=options-panel] .choices .choice.sel { border-color: var(--ui-selected);
     background: var(--ui-selected); color: var(--ui-text-selected); }
   .elicitation-card .choices .choice-row { display: flex; align-items: center; gap: var(--ui-space-xs); }
+  .elicitation-card .choices[data-described] { flex-direction: column; flex-wrap: nowrap; gap: var(--ui-space-sm); }
+  .elicitation-card .choices[data-described] .choice-row { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .elicitation-card .choice-about { grid-column: 2; }
+  .elicitation-card :is(.choice-about, .field-help) { color: var(--ui-text-muted); overflow-wrap: anywhere; white-space: pre-line; }
+  .elicitation-card .field-help { color: var(--ui-text); margin-bottom: var(--ui-space-xs); }
+  .question-tabs { display: flex; flex-wrap: wrap; gap: var(--ui-space-xs); margin: var(--ui-space-md) 0; border-block-end: 1px solid var(--ui-border); }
+  .question-tab { min-height: var(--ui-control-height); padding: 0 var(--ui-space-md); border: 0; border-block-end: 2px solid transparent; background: transparent; color: var(--ui-text-muted); font: inherit; cursor: pointer; }
+  .question-tab[aria-selected='true'] { border-block-end-color: var(--ui-selected); color: var(--ui-text); font-weight: 600; }
+  .question-tab[data-invalid='true'] { color: var(--vscode-errorForeground); }
+  .question-tab:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: -2px; }
+  .question-page[hidden] { display: none; }
   .elicitation-card .field-error { color: var(--ui-border-error); font-size: var(--ui-text-sm); margin-top: var(--ui-space-xxs); }
   .elicitation-card .opts { display: flex; flex-wrap: wrap; gap: var(--ui-space-md); margin-top: var(--ui-space-md); background: var(--ui-surface-panel); }
   .queue-depth { color: var(--ui-text-muted); font-size: var(--ui-text-sm); margin-top: var(--ui-space-xs); }
@@ -422,11 +438,6 @@ export const PANEL_RULES = `
   /* 06.1 step 2: bottom status bar — session controls left, stats right */
   [data-role='status-bar'] { display: flex; flex-wrap: wrap; gap: var(--ui-space-md); align-items: center; justify-content: space-between; padding: var(--ui-space-xxs) 0; font-size: var(--ui-text-sm); flex: none; }
   [data-role='status-bar'] .status-controls { display: flex; flex-wrap: wrap; gap: var(--ui-space-sm); align-items: center; }
-  /* Native bar only: the Model control takes the row's leftover width, so a
-     long model name is shown instead of cut at the input's default size. */
-  [data-role='status-bar']:not([data-presentation='refreshed']) .status-controls { flex: 1 1 auto; min-width: 0; }
-  [data-role='status-bar']:not([data-presentation='refreshed']) .status-controls > .model-picker { flex: 1 1 auto; min-width: 120px; }
-  [data-role='status-bar']:not([data-presentation='refreshed']) .model-picker-input { width: 100%; box-sizing: border-box; }
   [data-role='status-bar'] .status-stats { max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
   [data-role='status-bar'] .options-opener { background: transparent; border: none; color: var(--ui-text); font: inherit; cursor: pointer; min-height: var(--ui-control-height-sm); text-decoration: underline; }
   [data-role='status-bar'] .options-opener:disabled { cursor: default; color: var(--ui-text-muted); text-decoration: none; }
@@ -483,6 +494,8 @@ export const PANEL_RULES = `
   [data-role=options-panel] .choices { display: flex; flex-wrap: wrap; gap: var(--ui-space-md); margin-top: var(--ui-space-xs); }
   [data-role=options-panel] .choices .choice { min-height: var(--ui-control-height); padding: var(--ui-space-xs) var(--ui-space-lg); border: 1px solid var(--ui-border); background: transparent; color: var(--ui-text); cursor: pointer; }
   [data-role=options-panel] .group-label { color: var(--ui-text-muted); font-size: var(--ui-text-sm); flex-basis: 100%; }
+  [data-role=options-panel] .auto-continue { margin: var(--ui-space-md) 0 0; padding: 0; border: 0; min-width: 0; }
+  [data-role=options-panel] .auto-continue-choice { display: flex; align-items: center; gap: var(--ui-space-xs); margin-top: var(--ui-space-xs); }
   [data-role=options-panel] .auto-approve { display: flex; align-items: center; gap: var(--ui-space-xs); margin-top: var(--ui-space-lg); }
   /* 05-04 slash-command popup (D-10) — directly above the composer */
   :is([data-role='slash-popup'], [data-role='file-popup']) { border: 1px solid var(--ui-border); background: var(--ui-surface-widget); border-radius: var(--ui-radius-lg); margin: var(--ui-space-xs) 0; max-height: 240px; max-width: 100%; overflow-y: auto; }
@@ -573,6 +586,7 @@ export const PANEL_RULES = `
   .row-actions[hidden] { display: none; }
   .row-action, .row-action-status { display: flex; align-items: center; gap: var(--ui-space-xs); min-height: 24px; padding: 0 var(--ui-space-xs); color: var(--ui-text-muted); font-size: var(--ui-text-xs); white-space: nowrap; }
   .row-action:hover, .row-action:focus-visible { color: var(--ui-text); }
+  .row.user > .joined-note { margin-block-start: var(--ui-space-xxs); color: var(--ui-text-muted); font-size: var(--ui-text-sm); }
   /* Beside the prompt bubble, outside its box: the buttons must not size the message. */
   .row.user:has(> .row-actions) { position: relative; }
   .row.user > .row-actions { position: absolute; inset-block-end: var(--ui-space-xs); inset-inline-end: calc(100% + var(--ui-space-xs)); margin: 0; }
@@ -666,7 +680,7 @@ export const PANEL_RULES = `
   }
   /* The composer toolbar's status bar (the browser mounts the bar inside the
      composer's action row; the VS Code bar is a sibling, so these never match
-     there) and the elements only the refreshed presentation builds. */
+     there) and the elements only the chat builds. */
   @keyframes acp-shimmer { to { background-position: -200% 0; } }
   .composer [data-role="status-bar"] {
     order: 1;
@@ -823,7 +837,7 @@ export const PANEL_RULES = `
     .banner .view-menu { inset-inline-start: 0; inset-inline-end: auto; }
     .banner { padding-block-end: var(--ui-space-lg); }
   }
-  /* Elements only the refreshed presentation builds: the tool row's diff stat and
+  /* The chat's own elements: the tool row's diff stat and
      chip, the plan card's header and progress bar, the permission card's head and
      settled receipt, the consent card's head, icon, title, warning and facts. */
   .row.tool .tool-target {

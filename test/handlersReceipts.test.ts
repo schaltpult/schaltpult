@@ -3,6 +3,7 @@
 // mismatches, a settle race, a newer draft) are exercised here; the success
 // paths use the runtime's acceptance store through the fake project.
 
+import { writable } from "./support/writable.js";
 import assert from "node:assert/strict";
 import type {
   SubmissionAcceptanceRecord,
@@ -91,7 +92,7 @@ function harness(options: {
     frames,
     acks,
     viewContext,
-    setFocus: next => { state.focusedChatId = next; },
+    setFocus: next => { writable(state).focusedChatId = next; },
     setDraft: next => { draft = next; },
     ctx,
   };

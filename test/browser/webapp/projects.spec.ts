@@ -517,7 +517,16 @@ test("a missing row offers Forget and disappears only after a successful write",
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await page.locator("#projects-toggle").click();
     await expect(row.locator("span[data-badge='missing']")).toHaveCount(1);
+    // The question says what stays; "no" changes nothing.
     await row.locator(".forget-project").click();
+    const question = page.locator("[data-role='confirm-dialog']");
+    await expect(question).toContainText("API keys");
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(row).toHaveCount(1);
+    await expect(row.locator(".forget-project")).toBeFocused();
+    await row.locator(".forget-project").click();
+    await question.getByRole("button", { name: "Forget project" }).click();
     await expect(row).toHaveCount(0);
     await expect(page.locator("#project-message")).toHaveAttribute("data-result", "forgotten");
     const listed = await page.evaluate(async () => (await fetch("/api/projects")).json()) as { projects: Array<{ id: string }> };

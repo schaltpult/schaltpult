@@ -3,6 +3,7 @@
 // jump. State lives inside the factory; exposed collections and the pendingJump
 // accessor stay live (never copied at construction).
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import { h } from "./dom.js";
 import { buildPanelLite } from "./statusBar.js";
 import { cssEscape } from "./cssEscape.js";
@@ -20,7 +21,7 @@ export type ChatMessageRecordsPort = {
   readonly viewState: ReturnType<typeof createChatViewState>;
   byId(id: string): HTMLElement | null;
   findIdOr(id: string): HTMLElement | undefined;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
 };
 
 export function createChatMessageRecords(port: ChatMessageRecordsPort) {

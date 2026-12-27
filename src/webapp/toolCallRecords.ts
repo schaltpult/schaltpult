@@ -5,15 +5,17 @@
 // DOM, no transport.
 
 import { isPlainObject } from "../util/guards.js";
+import { createTranscript, type Transcript } from "../client/transcript.js";
 import { permissionLocationsOf, toolCwdOf, toolLocationsOf, type ToolPathLocation } from "../files/toolPaths.js";
 
 type ChatItem = Record<string, unknown>;
+type TranscriptOp = Parameters<Transcript["apply"]>[0];
 
 export type ToolCallRecords = {
   /** Observe one host frame (unknown shapes are ignored). */
   noteFrame(frame: Record<string, unknown>): void;
   /** The current items of one displayed scope (root when childId is absent). */
-  itemsFor(chatId: string, childId: string | undefined): ChatItem[];
+  itemsFor(chatId: string, childId: string | undefined): readonly ChatItem[];
   toolLocation(chatId: string, childId: string | undefined, toolCallId: string, locationIndex: number): ToolPathLocation | undefined;
   /** A tool item's host-attached receipt-time cwd (absent when the item lacks one). */
   toolCwd(chatId: string, childId: string | undefined, toolCallId: string): string | undefined;
@@ -33,32 +35,26 @@ function keyBelongsToChat(key: string, chatId: string): boolean {
   return key.startsWith(`${chatId}${SEPARATOR}`);
 }
 
-function idOf(value: unknown): string | undefined {
-  if (!isPlainObject(value)) return undefined;
-  return typeof value.id === "string" && value.id.length > 0 ? value.id : undefined;
-}
-
 export function createToolCallRecords(): ToolCallRecords {
-  const scopes = new Map<string, Map<string, ChatItem>>();
+  const scopes = new Map<string, Transcript>();
   const childCwds = new Map<string, string>();
   const permissions = new Map<string, Map<string, ToolPathLocation[]>>();
 
-  function toolItemOf(map: Map<string, ChatItem> | undefined, toolCallId: string): ChatItem | undefined {
-    if (map === undefined) return undefined;
-    for (const item of map.values()) {
-      if (item.type === "tool" && item.toolCallId === toolCallId) return item;
-    }
-    return undefined;
+  const itemsOf = (chatId: string, childId: string | undefined): readonly ChatItem[] =>
+    (scopes.get(scopeKey(chatId, childId))?.items() ?? []) as unknown as readonly ChatItem[];
+
+  function toolItemOf(chatId: string, childId: string | undefined, toolCallId: string): ChatItem | undefined {
+    return itemsOf(chatId, childId).find(item => item.type === "tool" && item.toolCallId === toolCallId);
   }
 
-  function scopeMap(chatId: string, childId: string | undefined): Map<string, ChatItem> {
+  function scopeOf(chatId: string, childId: string | undefined): Transcript {
     const key = scopeKey(chatId, childId);
-    let map = scopes.get(key);
-    if (map === undefined) {
-      map = new Map();
-      scopes.set(key, map);
+    let scope = scopes.get(key);
+    if (scope === undefined) {
+      scope = createTranscript();
+      scopes.set(key, scope);
     }
-    return map;
+    return scope;
   }
 
   function setChildCwd(chatId: string, childId: string, value: unknown): void {
@@ -87,14 +83,8 @@ export function createToolCallRecords(): ToolCallRecords {
     const chatId = frame.chatId;
     if (typeof chatId !== "string" || chatId.length === 0) return;
     const childId = typeof frame.childId === "string" ? frame.childId : undefined;
-    const items = frame.items;
-    if (!Array.isArray(items)) return;
-    const map = new Map<string, ChatItem>();
-    for (const item of items) {
-      const id = idOf(item);
-      if (id !== undefined && isPlainObject(item)) map.set(id, item);
-    }
-    scopes.set(scopeKey(chatId, childId), map);
+    if (!Array.isArray(frame.items)) return;
+    scopeOf(chatId, childId).replace({ items: frame.items } as Parameters<Transcript["replace"]>[0]);
   }
 
   function noteOp(frame: Record<string, unknown>): void {
@@ -103,30 +93,12 @@ export function createToolCallRecords(): ToolCallRecords {
     const childId = typeof frame.childId === "string" ? frame.childId : undefined;
     const op = frame.op;
     if (!isPlainObject(op)) return;
-    const map = scopeMap(chatId, childId);
-    if (op.kind === "append") {
-      const item = op.item;
-      const id = idOf(item);
-      if (id !== undefined && isPlainObject(item)) map.set(id, item);
-      return;
-    }
-    if (typeof op.id !== "string" || op.id.length === 0) return;
-    if (op.kind === "remove") {
-      map.delete(op.id);
-      return;
-    }
-    if (op.kind === "patch") {
-      const existing = map.get(op.id);
-      if (existing === undefined || !isPlainObject(op.patch)) return;
-      const merged: ChatItem = typeof op.patch.type === "string"
-        ? { ...op.patch, id: op.id }
-        : { ...existing, ...op.patch };
-      // A later patch never retargets an earlier tool call's receipt cwd.
-      const kept = toolCwdOf(existing) ?? toolCwdOf(op.patch);
-      if (kept === undefined) delete merged.receiptCwd;
-      else merged.receiptCwd = kept;
-      map.set(op.id, merged);
-    }
+    const scope = scopeOf(chatId, childId);
+    const id = op.kind === "patch" && typeof op.id === "string" ? op.id : undefined;
+    // A later patch never retargets an earlier tool call's receipt cwd.
+    const receiptCwd = id === undefined ? undefined : toolCwdOf(scope.get(id) ?? {});
+    scope.apply(op as unknown as TranscriptOp);
+    if (id !== undefined && receiptCwd !== undefined) scope.apply({ kind: "patch", id, patch: { receiptCwd } } as unknown as TranscriptOp);
   }
 
   function noteView(frame: Record<string, unknown>): void {
@@ -136,7 +108,7 @@ export function createToolCallRecords(): ToolCallRecords {
       // A root presentation retains only this chat's root scope and resets it;
       // every other chat and this chat's child scopes are no longer displayed.
       pruneToScope(chatId, undefined);
-      scopes.set(scopeKey(chatId, undefined), new Map());
+      scopeOf(chatId, undefined).clear();
       return;
     }
     if (frame.view === "show-child") {
@@ -144,7 +116,7 @@ export function createToolCallRecords(): ToolCallRecords {
       if (typeof childId !== "string" || childId.length === 0) return;
       // Keep the displayed root scope plus the displayed child's scope.
       pruneToScope(chatId, childId);
-      scopes.set(scopeKey(chatId, childId), new Map());
+      scopeOf(chatId, childId).clear();
       const dirs = frame.dirs;
       const cwd = isPlainObject(dirs) && typeof dirs.cwd === "string" && dirs.cwd.length > 0
         ? dirs.cwd
@@ -195,17 +167,17 @@ export function createToolCallRecords(): ToolCallRecords {
       }
     },
     itemsFor(chatId, childId) {
-      return [...(scopes.get(scopeKey(chatId, childId))?.values() ?? [])];
+      return itemsOf(chatId, childId);
     },
     toolLocation(chatId, childId, toolCallId, locationIndex) {
       if (!Number.isInteger(locationIndex) || locationIndex < 0) return undefined;
-      const item = toolItemOf(scopes.get(scopeKey(chatId, childId)), toolCallId);
+      const item = toolItemOf(chatId, childId, toolCallId);
       return item === undefined ? undefined : toolLocationsOf(item)[locationIndex];
     },
     toolCwd(chatId, childId, toolCallId) {
       // Receipt cwds belong to child scope only; root rows resolve against the project.
       if (childId === undefined) return undefined;
-      const item = toolItemOf(scopes.get(scopeKey(chatId, childId)), toolCallId);
+      const item = toolItemOf(chatId, childId, toolCallId);
       return item === undefined ? undefined : toolCwdOf(item);
     },
     permissionLocation(chatId, interactionId, index) {

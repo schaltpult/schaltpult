@@ -3,9 +3,11 @@
 // Shared mutable collections pass by reference; the permitted let and the row
 // menu opener lets are read through port functions.
 
+import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 import type {
   AgentsCommandHint,
   AgentsPermittedAction,
+  AgentsRowConfirm,
   AgentsRowView,
 } from "../agentsView/contract.js";
 import { h, setText, toggleHidden } from "./dom.js";
@@ -21,6 +23,7 @@ export interface AgentsIntents {
   remove(agentName: string): void;
   copySessionId(sessionId: string, agentName?: string, cwd?: string): void;
   forgetSession(sessionId: string, agentName?: string, cwd?: string): void;
+  deleteSession(agentName: string, cwd: string, sessionId: string): void;
   loadMore(agentName: string): void;
   openSession(agentName: string, cwd: string, sessionId: string): void;
   consent(agentName: string, revision?: string): void;
@@ -45,6 +48,9 @@ const ELLIPSIS_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>';
 const CHAT_SVG = `${SVG_OPEN}<path d="M3 3.5h10v7H8l-3 2.5v-2.5H3z"/></svg>`;
 const COPY_SVG = `${SVG_OPEN}<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v0M3.5 10.5h-1a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v1"/></svg>`;
+/** A trash can with a cross: more than "forget". */
+const DELETE_SVG =
+  `${SVG_OPEN}<path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.5 7l3 3M9.5 7l-3 3"/></svg>`;
 const TRASH_SVG = `${SVG_OPEN}<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5M6.8 7v4M9.2 7v4"/></svg>`;
 const INFO_SVG = `${SVG_OPEN}<circle cx="8" cy="8" r="5.5"/><path d="M8 7.5v3.5M8 5.4v.01"/></svg>`;
 const ERROR_SVG = `${SVG_OPEN}<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.5M8 11v.01"/></svg>`;
@@ -88,11 +94,15 @@ export type RowEls = {
   copyBtn?: HTMLButtonElement;
   /** Session rows: forget button — local rows only. */
   forgetBtn?: HTMLButtonElement;
+  /** Session rows: delete at the agent, where it offers that. */
+  deleteBtn?: HTMLButtonElement;
   /** Host-projected transient feedback; absent when none. */
   statusEl?: HTMLElement;
   /** Two-step inline confirmation block; built on open. */
   inline?: HTMLElement;
-  inlineKind?: "consent" | "forget";
+  inlineKind?: AgentsRowConfirm["kind"];
+  /** What the block asks: the row's own confirmation, or a deletion question. */
+  inlineQuestion?: InlineQuestion;
   inlinePrompt?: HTMLElement;
   inlineFacts?: HTMLElement;
   inlineNotes?: HTMLElement;
@@ -106,6 +116,14 @@ export type RowEls = {
   /** The permitted-action surface this row was built with. */
   actionsSig: string;
 };
+
+export type InlineQuestion = "own" | "delete" | "delete-again";
+
+/** The question the block shows, while the row still has it. */
+export function shownConfirm(row: AgentsRowView | undefined, question: InlineQuestion = "own"): AgentsRowConfirm | undefined {
+  if (question === "own") return row?.confirm;
+  return row?.deletion?.[question === "delete" ? 0 : 1];
+}
 
 const ROW_STATUS_CLASS = "row-status";
 
@@ -137,7 +155,7 @@ export type AgentsRowsPort = {
   openMenu(rowId: string, opener: HTMLElement, pointer?: { x: number; y: number }): void;
   closeMenu(): void;
   activateRow(rowId: string): void;
-  openBlock(rowId: string): void;
+  openBlock(rowId: string, question?: InlineQuestion): void;
   closeBlock(rowId: string, restoreFocus?: boolean): void;
   visibleIds(): string[];
   focusRow(id: string): void;
@@ -153,7 +171,7 @@ export function createAgentRows(port: AgentsRowsPort) {
   } = port;
 
   function buildInline(els: RowEls, row: AgentsRowView): void {
-    const confirm = row.confirm;
+    const confirm = shownConfirm(row, els.inlineQuestion);
     if (confirm === undefined) return;
     const block = h("div", "agents-inline");
     block.setAttribute("role", "group");
@@ -182,8 +200,13 @@ export function createAgentRows(port: AgentsRowsPort) {
       e.stopPropagation();
       const cur = current.get(row.id);
       const reviewed = els.inlineRevision;
+      if (els.inlineQuestion === "delete") return openBlock(row.id, "delete-again");
       closeBlock(row.id);
-      if (cur?.confirm?.kind === "consent" && cur.agentName !== undefined) {
+      if (els.inlineQuestion === "delete-again") {
+        if (cur?.deletion !== undefined && cur.agentName !== undefined && cur.cwd !== undefined && cur.sessionId !== undefined) {
+          intents.deleteSession(cur.agentName, cur.cwd, cur.sessionId);
+        }
+      } else if (cur?.confirm?.kind === "consent" && cur.agentName !== undefined) {
         // Only the revision the user opened can be granted; an agent definition that
         // changed since collapsed the block (patchInline) and needs a re-open.
         if (reviewed !== undefined) intents.consent(cur.agentName, reviewed);
@@ -195,6 +218,7 @@ export function createAgentRows(port: AgentsRowsPort) {
       e.stopPropagation();
       closeBlock(row.id);
     });
+    block.addEventListener("click", (e) => e.stopPropagation()); // a click on the question is not one on its row
     block.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -205,7 +229,7 @@ export function createAgentRows(port: AgentsRowsPort) {
   }
 
   function patchInline(els: RowEls, row: AgentsRowView): void {
-    const confirm = row.confirm;
+    const confirm = shownConfirm(row, els.inlineQuestion);
     if (confirm === undefined || els.inline === undefined) return;
     const json = JSON.stringify(confirm);
     if (json === els.inlineJson) return;
@@ -239,6 +263,13 @@ export function createAgentRows(port: AgentsRowsPort) {
     }
     setText(els.inlineConfirmBtn!, confirm.confirmLabel);
     setText(els.inlineCancelBtn!, confirm.cancelLabel);
+    // The last question has "keep" where "continue" was: a double click deletes nothing.
+    // Moved only when needed: a moved button loses the focus.
+    const [first, last] = els.inlineQuestion === "delete-again"
+      ? [els.inlineCancelBtn!, els.inlineConfirmBtn!]
+      : [els.inlineConfirmBtn!, els.inlineCancelBtn!];
+    const buttons = first.parentElement;
+    if (buttons !== null && buttons.children[0] !== first) buttons.insertBefore(first, last);
     // A pushed snapshot is not a user action: only hand focus back to the row
     // when it was inside the block that is vanishing, never pull it from
     // elsewhere (the chat composer, another control).
@@ -299,6 +330,8 @@ export function createAgentRows(port: AgentsRowsPort) {
     return permits("refresh") && row.refreshable !== false;
   }
 
+  const canDelete = (row: AgentsRowView): boolean => permits("delete-session") && row.deletion !== undefined;
+
   function actionsSignature(row: AgentsRowView): string {
     if (row.type === "agent") {
       return [
@@ -311,6 +344,7 @@ export function createAgentRows(port: AgentsRowsPort) {
       return [
         permits("copy-session-id") ? "copy" : "",
         permits("forget-session") && row.source === "local" ? "forget" : "",
+        canDelete(row) ? "delete" : "",
       ].filter(Boolean).join("|");
     }
     return "";
@@ -357,7 +391,7 @@ export function createAgentRows(port: AgentsRowsPort) {
     if (row.type === "session") {
       const canCopy = permits("copy-session-id");
       const canForget = permits("forget-session") && row.source === "local";
-      if (!canCopy && !canForget) return;
+      if (!canCopy && !canForget && !canDelete(row)) return;
       const actions = h("span", "row-actions");
       if (canCopy) {
         const copy = actionBtn("", "Copy Session ID", COPY_SVG);
@@ -382,6 +416,15 @@ export function createAgentRows(port: AgentsRowsPort) {
         });
         actions.appendChild(forget);
         els.forgetBtn = forget;
+      }
+      if (canDelete(row)) {
+        const remove = actionBtn("row-delete", SESSION_DELETION_COPY.action, DELETE_SVG);
+        remove.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openBlock(row.id, "delete");
+        });
+        actions.appendChild(remove);
+        els.deleteBtn = remove;
       }
       els.item.insertBefore(actions, els.inline ?? null);
       els.actions = actions;
@@ -499,13 +542,14 @@ export function createAgentRows(port: AgentsRowsPort) {
 
     // Inline confirmation data: a removed confirm tears the block down; a
     // changed one patches in place so an open block keeps its facts and focus.
-    if (row.confirm === undefined) {
+    if (shownConfirm(row, els.inlineQuestion) === undefined) {
       if (els.inline !== undefined) {
         els.inline.remove();
         els.inline = undefined;
         els.inlineKind = undefined;
         els.inlineJson = undefined;
         els.inlineRevision = undefined;
+        els.inlineQuestion = undefined;
         els.item.classList.remove("has-inline");
         if (row.type !== "agent") els.item.removeAttribute("aria-expanded");
       }
@@ -533,11 +577,12 @@ export function createAgentRows(port: AgentsRowsPort) {
       els.menuBtn = undefined;
       els.copyBtn = undefined;
       els.forgetBtn = undefined;
+      els.deleteBtn = undefined;
       buildActions(row, els);
       els.actionsSig = sig;
     }
   }
 
 
-  return { buildInline, buildRow, patchRow };
+  return { buildInline, patchInline, buildRow, patchRow };
 }

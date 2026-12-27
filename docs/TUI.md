@@ -135,7 +135,8 @@ and the chat (right), one message line, one status line.
   most half of the column). Drags stop where 18 columns, 40 columns of chat or
   two lines of a pane would be lost. The choice and the sizes are kept in
   `tui-view.json` in the state root and removed by the reset.
-- **Chat list.** State, agent and directory per chat, unread mark `*`, pinned
+- **Chat list.** State and agent per chat, the directory when it is
+  not that of the project, unread mark `*`, pinned
   chats first (`Pinned` in the second line), and the
   chat's subagents below it. `>` marks the open entry. A group of idle
   subagents is one row that opens and closes. When another project has a live
@@ -157,11 +158,16 @@ Going back to a chat returns to the place where you were reading, as long as the
 client runs.
 
 Tools, diffs and thoughts are one line each; a running thought and a failed tool
-are open. A click opens or closes one, `F6` all of them. The menu's "Display of
-reasoning" and "Display of tool calls" choose Auto-collapse, Collapsed, Show or
-Hide with the meaning of the web app, except that a choice counts for every chat
-of this client. It is kept in `tui-view.json`. A failed tool is never hidden.
-Diffs are shown as far as the server sends them.
+are open. Two or more finished tool calls in a row fold into one line with their
+number, changed lines and kinds, as in the web app; a click opens and closes it,
+and so does a search that finds text inside. "Show" does not fold them. A click
+opens or closes one row, `F6` all of them. A context compaction is one line too;
+its summary stays folded until you open it. The menu's "Display of reasoning" and
+"Display of tool calls" choose Auto-collapse, Collapsed, Show or Hide with the
+meaning of the web app; `Alt+T` and `Alt+R` go to the next one. A difference is
+that a choice counts for every chat of this client. It is kept in
+`tui-view.json`. A failed tool is never hidden. Diffs are shown as far as the
+server sends them.
 
 A chat counts as read after a key press or a wheel turn while the terminal has
 the focus and the chat is in front, not merely because text was drawn.
@@ -182,6 +188,7 @@ the chat, send a message, or go away again and miss something new.
 | `F4`, `Ctrl+N` | Start a new chat |
 | `F5` | Menu |
 | `F6` | Show or hide details |
+| `Alt+T`, `Alt+R` | Next display of tool calls, of reasoning |
 | `F7` | Go to the next chat that needs an answer, in any project |
 | `Tab` | Move between message box, question, chat list and agents |
 | `Enter` | Send, or choose the selected entry |
@@ -195,7 +202,7 @@ the chat, send a message, or go away again and miss something new.
 | `Alt+E` | Write the message in your editor |
 | `Alt+O` | Model and other options of this chat |
 | `Alt+M` | What you can do with the selected chat, agent or session; the same as a right click on it. Elsewhere: with the open chat |
-| `F10`, `Alt+I` | Show or hide "This chat": context use, plan and running work |
+| `F10`, `Alt+I` | Show or hide "This chat": context use, plan, running work and queued messages |
 | `Up` | In an empty message box: earlier messages |
 | `PgUp`, `PgDn`, `Ctrl+Home`, `End` | Scroll |
 | `F12`, `Alt+K`, `Ctrl+Shift+F` | Find a text in this chat, also in folded tools and thoughts; `Enter`, `Shift+Enter`: next, previous match |
@@ -223,10 +230,10 @@ themselves.
 ### This chat
 
 A pane at the right with the context use and cost (a warning from 80 % on), the
-agent's latest plan with its progress, and what runs: subagents and background
+usage limits of the account where the agent reports them, the agent's latest plan with its progress, and what runs: subagents and background
 work. From 140 columns on it stands beside the conversation and comes by itself
-while there is a plan or something runs. `F10`, `Alt+I`, or "Sidebar: context, plan
-and running work" in the menu (`F5`), hides it, or shows it also without either. In a narrower
+while there is a plan or something runs. `F10`, `Alt+I`, or "Sidebar: context, plan,
+running and queued work" in the menu (`F5`), hides it, or shows it also without either. In a narrower
 terminal the key opens it in a window.
 
 A click on the plan or on running work goes to it in the conversation, or opens
@@ -268,8 +275,16 @@ client says so. Without 24-bit colour the nearest of 256 colours are used.
 
 ### Your own keys and colours
 
-`tui-settings.json` in the state root is written by hand; "This terminal
-client" in the menu opens it in your editor. It is read at the start.
+"Keys: show and change" in the menu lists every action with its first and other
+keys. Choose one, then "First key" or "Second key", and press the new key; it
+counts at once. A key that another action has is taken from it only after a
+question, and never when it is the only one there. "Use the usual keys" takes
+your choice back, for one action or for all. Keys marked "fixed" cannot be
+changed.
+
+The choices are in `tui-settings.json` in the state root, which can also be
+written by hand; "This terminal client" in the menu opens it in your editor.
+Keys count when the editor ends, colours from the next start.
 
 ```json
 {
@@ -279,7 +294,7 @@ client" in the menu opens it in your editor. It is read at the start.
 ```
 
 - **Actions:** `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `rowMenu`,
-  `options`, `sidebar`, `details`, `nextInput`, `projects`, `focus`, `sendOther`,
+  `options`, `sidebar`, `details`, `toolDisplay`, `reasoningDisplay`, `nextInput`, `projects`, `focus`, `sendOther`,
   `pasteImage`, `close`, `quit`, `previousMessage`, `nextMessage`,
   `ownMessages`, `findInChat`, `earlierMessages`, `writeInEditor`, `follow`,
   `lineUp`, `lineDown`. An action in the file has only the keys given there.
@@ -308,7 +323,8 @@ closes it.
   next chat that needs input. The chat need not be open. A chat of another
   project can only be opened.
 - **Agent:** a new chat; in the open project also edit and remove its definition.
-- **Saved session:** open, copy its id, and forget it where that is possible.
+- **Saved session:** open, copy its id, forget it, and delete it at the agent,
+  where that is possible. Deleting asks twice, with "Keep session" selected.
 - **Subagent, project header:** open it; start a chat in the project or fold it.
 
 Some terminals keep the right button for a menu of their own; use `Alt+M` there.
@@ -319,13 +335,20 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
   definition shows its exact command, arguments and environment names and needs
   consent, as in the web app. `Esc` declines.
 - **Send.** The text stays in the box until the server has accepted it. While
-  the agent works, `Enter` queues; the menu lists and removes queued messages.
+  the agent works, `Enter` queues; the menu lists and removes queued messages, and
+  sends one now where the agent takes messages during a turn. A message on its
+  way stays above the box as "Sending now", "Sent, waiting for the agent" or
+  "Sends next" until the agent has it.
 - **Send later.** The menu entry asks when: `20m`, `2h`, `18:30` or
   `tomorrow 8:00`. The message then waits under "Queued messages", where you can
   send it now, change its time or text, or cancel it. The server must keep
   running and the chat must stay open: a server that this client started ends
   with it. The rules are the web app's, see `docs/WEBAPP.md` (**Send later**).
   A text of several lines is changed in your editor.
+- **After a usage limit** a line above the message box says when it resets. The
+  menu entry **Continue …** sends a message then, and **Continue by itself after
+  a usage limit** does so without asking. See `docs/WEBAPP.md` (**After a
+  usage limit**).
 - **Write in your editor.** `Alt+E` opens the text of the message box in the
   editor, through a private temporary file that is removed afterwards. Closing
   the editor puts the text back into the box; nothing is sent.
@@ -419,6 +442,11 @@ above the message box. The panel does not take the keyboard while you type;
 Nothing is cut silently: the panel counts hidden lines, and the answers stay
 visible below a long text.
 
+A form with several questions shows one at a time, with a line of all of them on
+top: `*` is a required one without an answer, `✓` an answered one, `!` one to
+correct. `Left` and `Right` go to another question, except in a text field, and
+so does "Next question". **Send** and **Decline** count for all of them.
+
 ### Unsent text
 
 Drafts are kept per chat while the client runs. The draft of a chat that is
@@ -447,7 +475,7 @@ that. `Esc` returns to the chat.
 
 The Agents pane opens saved sessions. "Saved sessions" in the menu lists the sessions of every agent of the project:
 open, copy the session id, load more, and forget. An agent that needs consent or
-a sign-in first says so in its row. What is listed and what "forget" removes is
+a sign-in first says so in its row. What is listed and what "forget" and "delete" remove is
 specified in `docs/WEBAPP.md` (**History**).
 
 ## Project files
@@ -488,8 +516,17 @@ Links are opened only for allowed address types, after you choose them, with
 ## Status for the terminal
 
 Terminals that support the Program Status Protocol (OSC 7501) are told
-`working`, `blocked` (a chat needs an answer or a sign-in) or `idle`, for the
-chats of all projects. The message holds a count of chats, never titles or questions.
+what the chats of all projects do; the first that is true counts:
+
+- `blocked`: a question or a permission request is open that you are not looking
+  at, or a chat needs a sign-in. Nothing else.
+- `working`: an agent works.
+- `error`, `done`: a turn failed or ended, and you have not pressed a key or come
+  back to the window since.
+- `idle`: anything else, also after you stopped a turn yourself.
+
+The number in the title of the terminal counts the chats with a question or a
+sign-in. The message holds a count of chats, never titles or questions.
 The status is removed on exit. `PI_PROGRAM_STATUS=1` sends it without asking the
 terminal, `0` never sends it.
 
@@ -497,7 +534,8 @@ terminal, `0` never sends it.
 
 While the terminal is in the background, the client rings the bell and sends a
 desktop notification (OSC 9) when an agent of any project finishes, fails
-or needs an answer. It says what happened, whether that was in another project,
+or needs an answer. At the end of a turn there is no bell in a terminal that
+supports the protocol above: it shows the end itself. It says what happened, whether that was in another project,
 or how many chats have news, never a title or the name of a project. This needs a terminal that reports its focus; a multiplexer may pass on
 only the bell. "This terminal client" in the menu turns it off.
 

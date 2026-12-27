@@ -4,12 +4,14 @@ import { agent, methods, ndJsonStream, RequestError, type AgentConnection, type 
 
 // 40-10 tracer evidence: real fs markers for initialize/session-new, opt-in
 // via SMOKE_MARKER (a temp path the test owns). Env joins the consent identity.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 const fixtureRequire = createRequire(pathToFileURL(process.argv[1] ?? ''));
 const { finishSmokePrompt, markSmokeStart, runSmokePromptBranches, settleCancelledPrompt } = fixtureRequire(process.argv[1]?.endsWith('.ts') ? './smokePromptHandlers.ts' : './smokePromptHandlers.js') as typeof import('./smokePromptHandlers.js');
 const mark = (line: string) => { if (process.env.SMOKE_MARKER) { try { appendFileSync(process.env.SMOKE_MARKER, `${line}\n`); } catch { /* markers are best-effort evidence */ } } };
+// A process that dies at start, from the moment the test creates this file.
+if (process.env.SMOKE_EXIT_AT_START_FILE && existsSync(process.env.SMOKE_EXIT_AT_START_FILE)) process.exit(3);
 
 // 49.1-07 (REVIEW WR-03): a closed or errored transport is the only signal that
 // the server which owned this agent is gone. A pending timer or a leftover

@@ -91,7 +91,7 @@ const app = agent({ name: 'receipt-smoke' })
       mark('prompt-refused');
       // -32602 (invalid params): a definite refusal that proves the request
       // never ran (49 WR-01); auth/session codes have their own host copy.
-      throw new RequestError(-32602, 'receipt smoke refuses the prompt');
+      throw new RequestError(-32602, `receipt smoke refuses the prompt${text.includes('and leak') ? ` ${process.env.SMOKE_MARKER}` : ''}`);
     }
 
     if (text.startsWith('hold')) {

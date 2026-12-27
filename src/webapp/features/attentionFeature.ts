@@ -2,6 +2,7 @@
 // main.ts. The moved bodies are the pre-split text; only module-scope reads
 // became `ctx.*`. No module-scope mutable state.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import { icon } from "../../webview/icons.js";
 import type { ShellController } from "../shell.js";
 import type { ShellNavigation } from "../../client/navigation.js";
@@ -16,8 +17,8 @@ export const PAGE_TITLE = "Schaltpult";
 export type AttentionFeatureCtx = {
   readonly shell: ShellController;
   readonly pendingAuthority: Map<string, PendingAuthority>;
-  
-  readonly session: Pick<ViewSessionState, "selection" | "awaitingNextInput">;postToHost(message: Record<string, unknown>): void;
+  readonly session: Pick<ViewSessionState, "selection" | "awaitingNextInput" | "currentChatId">;
+  postToHost(message: ClientCommand): void;
   navigation: Pick<ShellNavigation, "release">;
   /** Chats and subagents that wait: in the open project, and in the others. */
   waiting?(): { readonly own: number; readonly elsewhere: number };
@@ -71,7 +72,10 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
   /** One derived render: pending state, bell glyph and count badge together. */
   function renderAttention(): void {
     const { own, elsewhere } = ctx.waiting?.() ?? { own: 0, elsewhere: 0 };
-    const count = Math.max(pendingAnswerCount(ctx.pendingAuthority), own) + elsewhere;
+    // The server settles requests only for the chat on screen; what the map still
+    // has of other chats can be answered long since. The overview counts those.
+    const displayed = ctx.session.currentChatId === undefined ? undefined : ctx.pendingAuthority.get(ctx.session.currentChatId);
+    const count = Math.max(displayed === undefined ? 0 : pendingAnswerCount(displayed), own) + elsewhere;
     const pending = count > 0;
     // All a tab in the background shows is its title.
     const title = pending ? `(${count}) ${PAGE_TITLE}` : PAGE_TITLE;

@@ -2,12 +2,12 @@
 // chat state that carries it, the stop decision, and the shared popover.
 
 import assert from "node:assert/strict";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { captureStop, createStopGuard, type StopCaptureInput } from "../src/application/stopGuard.js";
 import { projectBackgroundWork, type BackgroundSource } from "../src/chat/backgroundWork.js";
 import { buildRootSnapshot } from "../src/agentOverview/rootsProjection.js";
 import { backgroundRunningText, closeWarningText } from "../src/presentation/backgroundText.js";
 import { KEEP, set } from "../src/protocol/normalized.js";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
 import type { ToolItem } from "../src/timeline/types.js";
 import { noopLog } from "../src/util/log.js";
 import type { BackgroundItemView } from "../src/wire/protocol.js";
@@ -69,12 +69,12 @@ describe("background tool calls in the timeline", () => {
     kind: "tool", toolCallId: id, create: true, upsert: true,
     fields: { ...fields, title: set(id), status: set(status), capabilities: set({ cancel: true }) },
   });
-  const statusOf = (reducer: ReturnType<typeof createTimelineReducer>, id: string): string | undefined =>
+  const statusOf = (reducer: ReturnType<typeof createV1TimelineReducer>, id: string): string | undefined =>
     reducer.rows().find((row): row is ToolItem => row.type === "tool" && row.toolCallId === id)?.status;
 
   it("stay live and stoppable when unfinished calls are closed or marked for cancel", () => {
     for (const close of ["closeOpenRuns", "markToolsCancelRequested"] as const) {
-      const reducer = createTimelineReducer("c", { log: noopLog });
+      const reducer = createV1TimelineReducer("c", { log: noopLog });
       reducer.apply(tool("listed", "in_progress"));
       reducer.apply(tool("stale", "in_progress"));
       reducer.setBackgroundTools(["listed"]);
@@ -86,7 +86,7 @@ describe("background tool calls in the timeline", () => {
   });
 
   it("are running again when the list arrives after the local close, unless the agent ended them", () => {
-    const reducer = createTimelineReducer("c", { log: noopLog });
+    const reducer = createV1TimelineReducer("c", { log: noopLog });
     reducer.apply(tool("open", "in_progress"));
     reducer.apply(tool("ended", "completed"));
     reducer.closeOpenRuns();
@@ -96,7 +96,7 @@ describe("background tool calls in the timeline", () => {
   });
 
   it("offers Stop only for the terminal the row's Stop would reach", () => {
-    const reducer = createTimelineReducer("c", { log: noopLog });
+    const reducer = createV1TimelineReducer("c", { log: noopLog });
     reducer.apply({
       kind: "tool", toolCallId: "both", create: true, upsert: true,
       fields: { ...fields, title: set("both"), status: set("completed"), content: set([{ type: "terminal", terminalId: "a" }, { type: "terminal", terminalId: "b" }]) },
@@ -129,7 +129,7 @@ describe("background work and closing a chat", () => {
 
   it("says what is still running", () => {
     assert.equal(backgroundRunningText(0), undefined);
-    assert.equal(closeWarningText(captureStop(quiet)), undefined);
+    assert.equal(closeWarningText(captureStop(quiet)), "Nothing in this chat is running or waiting any more.");
     assert.equal(closeWarningText(captureStop({ ...quiet, background: ["a"] })), "1 background task is still running in this chat.");
     assert.equal(
       closeWarningText(captureStop({ ...quiet, background: ["a", "b"], draft: { kind: "present", text: "x" } })),

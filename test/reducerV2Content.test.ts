@@ -3,7 +3,7 @@
 // every assertion here is v2-only; the v1 golden file guards the other path.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { Envelope, ImageItem, PlaceholderItem, PlanItem, TimelineBudget, TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { CLEAR, KEEP, set, type NormalizedContentBlock, type NormalizedUpdate, type Patch } from "../src/protocol/normalized.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
@@ -13,10 +13,10 @@ import { pngWith } from "./support/png.js";
 
 const FIXED_NOW = 1_760_000_000_000;
 const make = (render?: (text: string) => string) =>
-  createTimelineReducer("v2-content", { now: () => FIXED_NOW, ...(render !== undefined ? { render } : {}) });
+  createV1TimelineReducer("v2-content", { now: () => FIXED_NOW, ...(render !== undefined ? { render } : {}) });
 const text = (value: string) => ({ type: "text", text: value });
 const chunk = (role: "user" | "agent" | "thought", value: string, messageId: string): NormalizedUpdate => ({
-  kind: "messageChunk", role, messageId, append: text(value),
+  kind: "messageChunk", keyed: true, role, messageId, append: text(value),
 });
 const message = (
   role: "user" | "agent" | "thought",
@@ -77,7 +77,7 @@ describe("v2 timeline messages (V5)", () => {
     const label = (r: ReturnType<typeof make>) => r.snapshot().flatMap((item) => item.type === "placeholder" ? [item.label] : []);
     const odd = { type: "_example.com/map" };
     const chunked = make();
-    chunked.apply({ kind: "messageChunk", role: "agent", messageId: "m1", append: odd });
+    chunked.apply({ kind: "messageChunk", keyed: true, role: "agent", messageId: "m1", append: odd });
     assert.deepEqual(label(chunked), ["[_example.com/map]"]);
     assert.equal(chunked.apply(message("agent", "m1", set([odd]))), null, "the same message changes nothing");
     const whole = make();
@@ -120,7 +120,7 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
   const imageBlock = (): NormalizedContentBlock => ({ type: "image", data: IMG_B64, mimeType: "image/png" });
   const badImageBlock = (): NormalizedContentBlock => ({ type: "image", data: "not-base64", mimeType: "image/png" });
   const chunkContent = (content: NormalizedContentBlock): NormalizedUpdate => ({
-    kind: "messageChunk", role: "agent", messageId: "m", append: content,
+    kind: "messageChunk", keyed: true, role: "agent", messageId: "m", append: content,
   });
   const shape = (items: TimelineItem[]) => items.map((item) => {
     if (item.type === "agent" || item.type === "user" || item.type === "thought") return `${item.type}:${item.text}`;
@@ -132,7 +132,7 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
   const imageOf = (items: TimelineItem[]) => items.find((item): item is ImageItem => item.type === "image");
   function makeFeed(budget?: TimelineBudget) {
     const presented: Envelope[] = [];
-    const r = createTimelineReducer("v2-content", {
+    const r = createV1TimelineReducer("v2-content", {
       now: () => FIXED_NOW,
       onPresent: (env) => { presented.push(env); },
       ...(budget !== undefined ? { budget } : {}),

@@ -169,6 +169,46 @@ describe("project catalog persistence", () => {
     }
   });
 
+  it("keeps what a second server saved, and never writes over a file damaged meanwhile", async () => {
+    const stateDir = await tempState();
+    const file = join(stateDir, "projects.json");
+    const [one, two] = [createProjectCatalog({ stateDir, log: noopLog }), createProjectCatalog({ stateDir, log: noopLog })];
+    await Promise.all([one.load(), two.load()]);
+    const add = (catalog: typeof one, dir: string) => catalog.ensureProject({ chosenPath: dir, canonicalDir: dir });
+    const first = await add(one, "/one");
+    const second = await add(two, "/two");
+    assert.ok(first.ok && second.ok);
+    const names = async () => (JSON.parse(await readFile(file, "utf8")) as { projects: { canonicalDir: string }[] }).projects.map(project => project.canonicalDir);
+    assert.deepEqual(await names(), ["/one", "/two"]);
+    assert.equal((await one.touchOpenedAt(second.record.id)).ok, true);
+    assert.equal((await two.forget(first.record.id)).ok, true);
+    assert.deepEqual(await one.touchOpenedAt(first.record.id), { ok: false, reason: "not-found" });
+    assert.deepEqual(await names(), ["/two"]);
+
+    const damaged = "{ half an edit";
+    await writeFile(file, damaged);
+    const refused = await add(one, "/three");
+    assert.equal(!refused.ok && refused.reason, "catalog-error");
+    assert.equal(await readFile(file, "utf8"), damaged);
+    const kept = await one.load();
+    assert.deepEqual(kept.state === "ready" && kept.projects.map(project => project.canonicalDir), ["/two"], "the known projects still open");
+  });
+
+  it("gives a project in use its record back under the same id", async () => {
+    const stateDir = await tempState();
+    const catalog = createProjectCatalog({ stateDir, log: noopLog });
+    const projects = createProjectRuntimes(catalog);
+    const dir = await realpath(await tempProject());
+    const selected = await projects.select(dir);
+    assert.ok(selected.ok);
+    await rm(join(stateDir, "projects.json"));
+    assert.equal((await catalog.touchOpenedAt(selected.projectId)).ok, false);
+    assert.equal((await projects.open(selected.projectId)).ok, false);
+    const again = await projects.select(dir);
+    assert.equal(again.ok && again.projectId, selected.projectId);
+    assert.equal((await projects.open(selected.projectId)).ok, true);
+  });
+
   it("saving never creates an entry inside the selected project directory", async () => {
     const stateDir = await tempState();
     const dir = await realpath(await tempProject());

@@ -40,6 +40,7 @@ import {
   parentKeyOf,
   projectChildRows,
   realChildRows,
+  attentionDescendantsOf,
 } from "./childRows.js";
 import type { CancelActivation } from "../subagents/cancellation.js";
 import { clearChildUnread, nextInputOwner, type RequestOwner, type RootAttentionInput } from "../subagents/attention.js";
@@ -428,7 +429,8 @@ export function createOverviewCoordinator(
         ...(state.lastActivityAt !== undefined ? { lastActivityAt: state.lastActivityAt } : {}),
         ...(state.sessionId !== undefined ? { sessionId: state.sessionId } : {}),
         // Children ride the card only when the tree has rows (empty — a childless card carries no children/disclosure at all).
-        ...(children.length > 0 ? { children } : {}),
+        // A waiting subagent counts for "Next input", as in the browser.
+        ...(children.length > 0 ? { children, descendants: attentionDescendantsOf(children) } : {}),
         // The descendant rollup survives collapse
         // and never reports errors.
         ...(descendantSummary !== undefined ? { descendantSummary } : {}),

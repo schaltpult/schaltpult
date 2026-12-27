@@ -1,6 +1,7 @@
 // "Saved prompts" over the transcript, in the web app and in VS Code: pick
 // one, save the message in the box under a name, remove one.
 
+import { MESSAGE_CAP, tooLongText } from "../client/composerSubmission.js";
 import { SAVED_PROMPTS_COPY, searchSavedPrompts } from "../presentation/savedPromptsView.js";
 import type { NamedPrompt, SavedPromptsAnswer } from "../wire/protocol.js";
 import { h } from "./dom.js";
@@ -48,6 +49,7 @@ export function createSavedPromptsPanel(container: HTMLElement, env: SavedPrompt
       event.preventDefault();
       const text = env.draft();
       if (text.trim() === "") { state.textContent = SAVED_PROMPTS_COPY.nothingToSave; return; }
+      if (text.length > MESSAGE_CAP) { state.textContent = tooLongText(text.length); return; }
       if (name.value.trim() === "") { name.focus(); return; }
       state.textContent = "";
       saving = name.value;

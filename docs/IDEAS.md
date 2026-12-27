@@ -79,28 +79,6 @@ editor at the line, through a link such as `vscode://file/<path>:<line>`.
 - Off by default and saved per browser. Refuse `javascript:`, `data:`, `file:`
   and similar link patterns.
 
-## Visible context compaction
-
-A row in the transcript when the agent compacts its context: "Compacting
-context…", then "Context compacted" with the summary folded below. *(Suggested
-2026-12-25.)*
-
-- The agent forgets a part of the conversation, and today nothing says so. It
-  completes the notice at 80% context use.
-- ACP v2 updates (`compaction_update`, `compaction_summary_chunk`) are parsed
-  already, but the reducer drops them. On v1 the capability is not advertised.
-- Check first which of the used agents send them.
-- One shared reducer and presenter for all clients; no new dependency.
-
-## Delete a session at the agent
-
-Remove a saved session at the agent (`session/delete`), not only from the local
-list as today. *(Suggested 2026-12-25.)*
-
-- Offer it only when the agent advertises it.
-- It cannot be undone, so it needs its own confirmation and words that differ
-  clearly from "forget".
-
 ## Continue with another agent
 
 "Continue with…" opens a new chat with another agent and puts the conversation,
@@ -148,3 +126,12 @@ Let the agent work in a second folder too, such as a shared library.
 
 - **Better not:** the page shows what tools reported, not what is on the disk
   (D-62). An undo could damage newer edits. *(2026-12-25.)*
+
+## Unread mark for chats of other projects
+
+Chats of other projects never show the unread mark `*` in the chat list, so
+unseen output there goes unnoticed. *(Suggested 2026-12-27.)*
+
+- The project feed leaves out the read state on purpose (`projectCardOf` in
+  `src/agentOverview/projectFeed.ts`), so this needs a decision and a change
+  to the feed.

@@ -1,11 +1,11 @@
 // 57-01 browser-evidence fixture: a REAL ACP agent that advertises session
 // list/load/resume, pages a configurable session list and records every
-// observable event to HISTORY_MARKER. It never registers a session deletion
-// method (HIST-07: Forget is local-only; session/delete is never issued).
+// observable event to HISTORY_MARKER. A session/delete is always
+// recorded, so a test can prove that Forget never sends one.
 //
 // Environment:
 //   HISTORY_MARKER         marker file path
-//   HISTORY_CAPS           comma list of list,load,resume (default all three)
+//   HISTORY_CAPS           comma list of list,load,resume,delete (default the first three)
 //   HISTORY_SESSIONS       number of listed sessions (default 0)
 //   HISTORY_PAGE           page size (default 2)
 //   HISTORY_AUTH           none|required (default none)
@@ -17,6 +17,8 @@
 //   HISTORY_LOAD_DELAY_MS  delay added to every session/load and session/resume
 //   HISTORY_TITLES         plain|markup (default plain) markup gives the newest session a markup-bearing title
 //   HISTORY_LOAD           gone|unsupported|error|ok (default ok)
+//   HISTORY_DELETE         ok|gone|error|exit|hang (default ok); exit ends the process instead of answering
+//   HISTORY_DELETE_DELAY_MS delay added to every session/delete
 //   HISTORY_UPDATED        newest|ascending|equal (default newest) newest lists newest first; ascending
 //                          lists the OLDEST first (page order contradicts time order); equal gives every
 //                          row one timestamp. Used to prove the host never re-sorts the agent's page order.
@@ -147,6 +149,7 @@ const app = agent({ name: 'history-agent' })
         sessionCapabilities: {
           ...(capNames.includes('list') ? { list: {} } : {}),
           ...(capNames.includes('resume') ? { resume: {} } : {}),
+          ...(capNames.includes('delete') ? { delete: {} } : {}),
         },
       },
       agentInfo: { name: 'history-agent', version: '1' },
@@ -182,6 +185,18 @@ const app = agent({ name: 'history-agent' })
     if (listFail === 'first' && cursor === undefined) throw new RequestError(-32603, 'session/list failed');
     if (listFail === 'second' && cursor !== undefined) throw new RequestError(-32603, 'session/list failed');
     return pageOf(cursor, cwd);
+  })
+  .onRequest(methods.agent.session.delete, async ({ params }) => {
+    const id = String((params as { sessionId?: unknown }).sessionId);
+    mark(`session-delete ${id}`);
+    await delay(Number.parseInt(process.env.HISTORY_DELETE_DELAY_MS ?? '0', 10) || 0);
+    switch (process.env.HISTORY_DELETE) {
+      case 'gone': throw new RequestError(-32002, 'session not found', { sessionId: id });
+      case 'error': throw new RequestError(-32603, 'the disk is full');
+      case 'exit': return process.exit(3);
+      case 'hang': return new Promise<never>(() => {});
+      default: return {};
+    }
   })
   .onRequest(methods.agent.session.load, async ({ params, signal }) => {
     const id = String((params as { sessionId?: unknown }).sessionId);

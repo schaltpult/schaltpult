@@ -309,3 +309,22 @@ describe("child viewport reporter (56-13, SUB-15) — browser capability only", 
     } finally { harness.handle.dispose(); }
   });
 });
+
+describe("the root's place without viewport reports", () => {
+  it("is reported when a subagent opens, and never from the subagent's transcript", () => {
+    const harness = mount({ viewportReports: false });
+    try {
+      harness.receive(tableView(CHAT));
+      harness.receive({ t: "snapshot", chatId: CHAT, rev: 1, items: items(20) });
+      const root = harness.root.querySelector("[data-role='timeline']")!;
+      root.clientHeight = 100;
+      root.scrollTop = 60;
+      bootChild(harness);
+      const reports = rootReports(harness.frames);
+      assert.equal(reports.length, 1);
+      assert.deepEqual({ ...reports[0] }, { command: "chat/anchor", chatId: CHAT, anchorItemId: "r3", pinned: false });
+      harness.receive(tableView("root-2"));
+      assert.equal(rootReports(harness.frames).length, 1, "the subagent's rows are not the root's place");
+    } finally { harness.handle.dispose(); }
+  });
+});

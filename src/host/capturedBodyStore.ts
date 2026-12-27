@@ -9,29 +9,15 @@ export type CapturedBodyOwner = {
    * Part of owner equality, so a handle is never valid in another scope. */
   childId?: string;
   toolCallId: string;
-  side:
-    | { kind: "diff"; diffIndex: number }
-    | { kind: "raw"; field: "input" | "output" };
+  field: "input" | "output";
 };
 
-/** Each captured side travels as its own field, so no
- * separator or escaping scheme can move text across sides. */
-export type CapturedBodyText =
-  | {
-      kind: "diff";
-      oldText: string | null;
-      newText: string;
-      /** A v2 diff's renderable patch, capped at capture. */
-      patchText?: string;
-    }
-  | { kind: "raw"; text: string };
-
 export type CapturedBodyResolve =
-  | { ok: true; body: CapturedBodyText }
+  | { ok: true; text: string }
   | { ok: false; reason: "stale" };
 
 export type CapturedBodyStore = {
-  mint(owner: CapturedBodyOwner, body: CapturedBodyText): string;
+  mint(owner: CapturedBodyOwner, text: string): string;
   resolve(handle: string, owner: CapturedBodyOwner): CapturedBodyResolve;
   dropConnection(tabId: string): void;
 };
@@ -46,22 +32,13 @@ function defaultRandomId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function sameSide(a: CapturedBodyOwner["side"], b: CapturedBodyOwner["side"]): boolean {
-  if (a.kind !== b.kind) return false;
-  return a.kind === "diff" && b.kind === "diff"
-    ? a.diffIndex === b.diffIndex
-    : a.kind === "raw" && b.kind === "raw"
-      ? a.field === b.field
-      : false;
-}
-
 function sameOwner(a: CapturedBodyOwner, b: CapturedBodyOwner): boolean {
   return (
     a.tabId === b.tabId &&
     a.chatId === b.chatId &&
     a.childId === b.childId &&
     a.toolCallId === b.toolCallId &&
-    sameSide(a.side, b.side)
+    a.field === b.field
   );
 }
 
@@ -78,18 +55,18 @@ export function createCapturedBodyStore(opts: {
   // Insertion order is eviction order; a resolve never promotes an entry.
   const entries = new Map<string, {
     owner: CapturedBodyOwner;
-    body: CapturedBodyText;
+    text: string;
     expiresAt: number;
   }>();
 
   const stale = (): CapturedBodyResolve => ({ ok: false, reason: "stale" });
 
   return {
-    mint(owner, body) {
+    mint(owner, text) {
       let handle = randomId();
       // A colliding source must not overwrite another owner's capability.
       while (entries.has(handle)) handle = randomId();
-      entries.set(handle, { owner, body, expiresAt: now() + ttlMs });
+      entries.set(handle, { owner, text, expiresAt: now() + ttlMs });
       while (entries.size > maxEntries) {
         const oldest = entries.keys().next().value;
         if (oldest === undefined) break;
@@ -101,7 +78,7 @@ export function createCapturedBodyStore(opts: {
       const entry = entries.get(handle);
       if (entry === undefined) return stale();
       if (now() >= entry.expiresAt || !sameOwner(entry.owner, owner)) return stale();
-      return { ok: true, body: entry.body };
+      return { ok: true, text: entry.text };
     },
     dropConnection(tabId) {
       for (const [handle, entry] of entries) {

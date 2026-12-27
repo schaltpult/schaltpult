@@ -116,9 +116,3 @@ export function openSessionOutcomeEffects(outcome: OpenSessionMessageOutcome): O
       return {};
   }
 }
-
-/** One outcome → catalog message key mapping for both hosts. Undefined = no
- * shared sentence (the host words it or stays silent). */
-export function openSessionMessageKey(outcome: OpenSessionMessageOutcome): OpenSessionMessageKey | undefined {
-  return openSessionOutcomeEffects(outcome).noticeKey;
-}

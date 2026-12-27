@@ -15,8 +15,8 @@ type State = "connecting" | "authorized" | "unauthorized" | "disconnected";
  * live value. */
 export type DuplicateFeatureCtx = {
   readonly shell: ShellController;
-  
-  readonly session: Pick<ViewSessionState, "selection">;socket(): ClientSocket | undefined;
+  readonly session: Pick<ViewSessionState, "selection">;
+  socket(): ClientSocket | undefined;
   flushChatAnchor(): void;
   connectionState(): State;
   connectionIsLive(): boolean;
@@ -28,8 +28,8 @@ export type DuplicateFeature = {
   mount(): void;
   syncAvailability(): void;
   refreshButtonState(): void;
-  onTicket(ticket: unknown): void;
-  onResult(outcome: unknown, reason: unknown): void;
+  onTicket(ticket: string): void;
+  onResult(outcome: "cloned" | "failed", reason: string | undefined): void;
   onExpired(): void;
   onDisconnected(): void;
 };
@@ -72,21 +72,6 @@ export function createDuplicateFeature(ctx: DuplicateFeatureCtx): DuplicateFeatu
     applyDuplicateButtonState(duplicateAction.busy());
   }
 
-  function onTicket(ticket: unknown): void {
-    if (typeof ticket === "string" && ticket.length > 0) duplicateAction.onTicket(ticket);
-  }
-
-  function onResult(outcome: unknown, reason: unknown): void {
-    duplicateAction.onResult(
-      outcome === "cloned" ? "cloned" : "failed",
-      typeof reason === "string" && reason.length > 0 ? reason : undefined,
-    );
-  }
-
-  function onExpired(): void {
-    duplicateAction.onExpired();
-  }
-
   function onDisconnected(): void {
     duplicateAction.onDisconnected();
   }
@@ -99,9 +84,9 @@ export function createDuplicateFeature(ctx: DuplicateFeatureCtx): DuplicateFeatu
     mount,
     syncAvailability: syncDuplicateAvailability,
     refreshButtonState,
-    onTicket,
-    onResult,
-    onExpired,
+    onTicket: ticket => duplicateAction.onTicket(ticket),
+    onResult: (outcome, reason) => duplicateAction.onResult(outcome, reason),
+    onExpired: () => duplicateAction.onExpired(),
     onDisconnected,
   };
 }

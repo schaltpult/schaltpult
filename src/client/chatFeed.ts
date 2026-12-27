@@ -131,6 +131,7 @@ export function createChatFeed(): ChatFeed {
         patchHeader({
           ...(typeof frame.stateWord === "string" ? { stateWord: frame.stateWord } : {}),
           ...(frame.account === undefined ? {} : { account: frame.account }),
+          ...(frame.quota === undefined ? {} : { quota: frame.quota }),
           ...(frame.forkOffered === undefined ? {} : { forkOffered: frame.forkOffered }),
         });
         return;

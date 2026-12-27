@@ -4,6 +4,7 @@
 // recovery confirmations and the per-connection restart lease are read and
 // written through `ctx.state`. No module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import {
   armRestartGuarded,
   cancelCapturedTurn,
@@ -35,8 +36,8 @@ import {
 import type { ProjectRuntimes } from "../projects.js";
 import type { ActivationPorts, ProjectRuntime } from "../projectTypes.js";
 import { liveChat } from "../liveChat.js";
-import type { ConsentPurpose, TabContext } from "../tabContext.js";
-import type { AuthorizedMemberFor } from "./authorizedMember.js";
+import type { ConsentPurpose, TabLaunch } from "../tabContext.js";
+import type { TargetedOf } from "../authority/types.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 
@@ -60,14 +61,7 @@ export const CHAT_TURN_RECOVERY_COMMANDS = [
 
 export type ChatTurnRecoveryCommand = (typeof CHAT_TURN_RECOVERY_COMMANDS)[number];
 
-/** The family commands with `intent` optional: no body here reads it, but the
- * members require it (and `chat/cancel-turn` types it as `never`), while the
- * characterisation tests build only `command` + `target`. */
-type RelaxedIntent<T> = T extends { intent: infer Intent }
-  ? Omit<T, "intent"> & { intent?: Intent }
-  : T;
-
-type ChatTurnRecoveryAuthorized = RelaxedIntent<AuthorizedMemberFor<ChatTurnRecoveryCommand>>;
+type ChatTurnRecoveryAuthorized = TargetedOf<ChatTurnRecoveryCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
@@ -76,7 +70,7 @@ export type ChatTurnRecoveryHandlersCtx = {
     readonly projects: ProjectRuntimes;
     readonly catalogFor: (projectId: string | undefined) => CatalogEntry[];
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly post: (message: HostMessage) => void;
   readonly log: Log;
   readonly recoveryCtl: ConversationRecovery;
@@ -89,10 +83,12 @@ export type ChatTurnRecoveryHandlersCtx = {
   setLoadOverlayState(chatId: string, up: boolean, label?: string): void;
   presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
   requestReconnectConsent(runtime: ProjectRuntime, entry: CatalogEntry, chatId: string): Promise<boolean>;
+  /** True when the tab is away: it learns the outcome when it returns. */
+  recordLaunchOutcome(launch: TabLaunch, outcome: NonNullable<TabLaunch["outcome"]>): boolean;
   activationPorts(runtime: ProjectRuntime): ActivationPorts;
   ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
   ensureAuthSubscribed(runtime: ProjectRuntime): void;
-  readonly state: Pick<ConnectionState, "recoveryConfirmations" | "restartRefusalPosted" | "view" | "focusedChatId" | "context" | "viewContext" | "lease">;
+  readonly state: Pick<ConnectionState, "recoveryConfirmations" | "restartRefusalPosted" | "view" | "focusedChatId" | "context" | "viewContext" | "lease" | "launchingChatId">;
 } & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime" | "pendingRuntime" | "entryOf" | "viewportExtras">;
 
 export type ChatTurnRecoveryHandlers = {
@@ -148,17 +144,28 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
         ctx.postRecovery(chatId);
         return;
       }
-      const launch: NonNullable<TabContext["launch"]> = { agentName: agentDefinition.name };
+      const launch: TabLaunch = { agentName: agentDefinition.name, sourceChatId: chatId };
       const tabContext = ctx.state.context;
       if (tabContext !== undefined) tabContext.launch = launch;
+      // The registration shows the new chat before its start settles. When that start
+      // fails, the chat is gone: go back to the source chat, unless the user moved on.
+      const returnToSource = (): void => {
+        const application = runtime.application();
+        if (launch.chatId === undefined || application?.registry.get(chatId) === undefined) return;
+        const { view, focusedChatId } = ctx.state;
+        const onEndedLaunch = focusedChatId === launch.chatId || (view === "welcome" && focusedChatId === "");
+        if (onEndedLaunch) ctx.presentLiveChat(runtime, application, chatId);
+      };
       try {
         const { application: activated } = runtime.activate(ctx.activationPorts(runtime));
         ctx.ensureFactsSubscribed(runtime, activated);
         ctx.ensureAuthSubscribed(runtime);
         const outcome = await startReplacementSession(activated.service, agentDefinition, { chatId, cwd: entry.cwd });
         if (outcome.kind !== "started") {
+          const notice = replacementOutcomeNotice(outcome, agentDefinition.name);
+          if (notice !== undefined) ctx.recordLaunchOutcome(launch, { kind: "failed", notice: { ...notice, chatId } });
           if (ctx.state.lease === "active") {
-            const notice = replacementOutcomeNotice(outcome, agentDefinition.name);
+            returnToSource();
             if (notice !== undefined) ctx.send({ ...notice, chatId });
             ctx.postRecovery(chatId);
             if (outcome.kind === "consent-required") {
@@ -167,8 +174,13 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
           }
           return;
         }
-        if (ctx.state.lease !== "active") return;
         const started = outcome.chatId;
+        if (ctx.recordLaunchOutcome(launch, { kind: "started", chatId: started })) {
+          const surface = tabContext?.surface;
+          if (surface?.kind === "chat" && surface.chatId === started) moveReplacementDraft(ctx.state.viewContext.displayStore, chatId, started);
+          return;
+        }
+        if (ctx.state.lease !== "active") return;
         const created = ctx.state.view === "show-chat" && ctx.state.focusedChatId === started && activated.registry.get(started) !== undefined;
         if (!created) return;
         // Transfer exactly once, after the host confirmed the new chat.
@@ -176,13 +188,18 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
         if (draft === undefined) return;
         ctx.send({ t: "tab/restore", chatId: started, draft, draftRevision: ctx.state.viewContext.displayStore.draftRevisionOf(started), ...ctx.viewportExtras(started) });
       } catch (error) {
+        const notice = noticeFrame("recovery.new-session-failed", { reason: errorMessage(error) }, { chatId, tone: "error" });
+        ctx.recordLaunchOutcome(launch, { kind: "failed", notice });
         if (ctx.state.lease === "active") {
-          ctx.send(noticeFrame("recovery.new-session-failed", { reason: errorMessage(error) }, { chatId, tone: "error" }));
+          returnToSource();
+          ctx.send(notice);
           ctx.postRecovery(chatId);
         }
       } finally {
         const currentContext = ctx.state.context;
-        if (ctx.state.lease === "active" && currentContext?.launch === launch) currentContext.launch = undefined;
+        if (ctx.state.lease === "active" && currentContext !== undefined && currentContext.launch === launch) currentContext.launch = undefined;
+        // Settled: a later end of the new chat is a stop, not a failed launch.
+        if (launch.chatId !== undefined && ctx.state.launchingChatId === launch.chatId) ctx.state.launchingChatId = undefined;
         runtime.endLaunch(agentDefinition.name);
       }
     })());

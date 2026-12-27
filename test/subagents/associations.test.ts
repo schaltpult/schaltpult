@@ -4,7 +4,7 @@
 // the navigation-target projection.
 
 import assert from "node:assert/strict";
-import { adaptSubagentUpdate, type SubagentUpdateWire } from "../../src/protocol/subagentWire.js";
+import { subagentOps } from "../support/v1Updates.js";
 import {
   applyAssociation,
   bumpDiagnostic,
@@ -14,15 +14,15 @@ import {
   type TreeState,
 } from "../../src/subagents/associations.js";
 
-function wire(childSessionId: string, fields: Record<string, unknown> = {}): SubagentUpdateWire {
-  return { sessionUpdate: "subagent_update", sessionId: childSessionId, ...fields } as SubagentUpdateWire;
+function wire(childSessionId: string, fields: Record<string, unknown> = {}): Record<string, unknown> {
+  return { sessionUpdate: "subagent_update", sessionId: childSessionId, ...fields };
 }
 
 const ROOT = "root-s";
 const CTX = { rootChatId: "chat-1", rootSessionId: ROOT, generation: 1 };
 
 function announce(state: TreeState, child: string, parent: string, fields: Record<string, unknown> = {}) {
-  return applyAssociation(state, adaptSubagentUpdate(wire(child, fields)), { ...CTX, enclosingSessionId: parent });
+  return applyAssociation(state, subagentOps(wire(child, fields)), { ...CTX, enclosingSessionId: parent });
 }
 
 describe("subagents/associations (19-02)", () => {
@@ -131,7 +131,7 @@ describe("subagents/associations (19-02)", () => {
     // restoring generation, same chain (a under the same root session):
     const cont = applyAssociation(
       retired,
-      adaptSubagentUpdate(wire("a")),
+      subagentOps(wire("a")),
       { rootChatId: CTX.rootChatId, rootSessionId: ROOT, generation: 2, restoring: true, enclosingSessionId: ROOT },
     );
     assert.equal(cont.result.kind, "retained-candidate");
@@ -152,12 +152,12 @@ describe("subagents/associations (19-02)", () => {
     let staged = retireGeneration(announce(createTreeState(), "a", ROOT).state, ROOT);
     staged = applyAssociation(
       staged,
-      adaptSubagentUpdate(wire("x", {})),
+      subagentOps(wire("x", {})),
       { rootChatId: CTX.rootChatId, rootSessionId: ROOT, generation: 3, restoring: true, enclosingSessionId: ROOT },
     ).state;
     const conflicting = applyAssociation(
       staged,
-      adaptSubagentUpdate(wire("a")),
+      subagentOps(wire("a")),
       { rootChatId: CTX.rootChatId, rootSessionId: ROOT, generation: 3, restoring: true, enclosingSessionId: "x" },
     );
     assert.equal(conflicting.result.kind, "rejected");

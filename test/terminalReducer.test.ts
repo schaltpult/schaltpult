@@ -4,13 +4,13 @@
 // a streamed reference both render the output that already arrived.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { Envelope, ToolItem } from "../src/timeline/types.js";
 import { createPresentationScheduler } from "../src/timeline/presentationScheduler.js";
 import { CLEAR, KEEP, set, type NormalizedTerminalFields, type NormalizedUpdate } from "../src/protocol/normalized.js";
 
 const FIXED_NOW = 1_760_000_000_000;
-const make = () => createTimelineReducer("v2-terminals", { now: () => FIXED_NOW });
+const make = () => createV1TimelineReducer("v2-terminals", { now: () => FIXED_NOW });
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
 
 function terminalFields(overrides: Partial<NormalizedTerminalFields> = {}): NormalizedTerminalFields {
@@ -171,7 +171,7 @@ describe("v2 terminal entities (V6)", () => {
 
   it("coalesces output chunks per flush and leaves the open thought run alone", () => {
     const presented: Envelope[] = [];
-    const r = createTimelineReducer("v2-terminals", {
+    const r = createV1TimelineReducer("v2-terminals", {
       now: () => FIXED_NOW,
       scheduler: createPresentationScheduler({ schedule: () => {}, cancel: () => {} }),
       onPresent: (env) => presented.push(env),

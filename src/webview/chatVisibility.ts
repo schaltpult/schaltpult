@@ -5,11 +5,7 @@
 // host-supplied defaults (the user's last cycle, else the display setting,
 // else auto), so a webview recreation starts from them too.
 
-import { isVisibilityMode, MODE_CYCLE, type VisibilityMode } from "../wire/visibilityMode.js";
-
-export function nextMode(mode: VisibilityMode): VisibilityMode {
-  return MODE_CYCLE[(MODE_CYCLE.indexOf(mode) + 1) % MODE_CYCLE.length]!;
-}
+import { isVisibilityMode, nextMode, type VisibilityMode } from "../wire/visibilityMode.js";
 
 export interface VisibilityKey {
   chatId: string;

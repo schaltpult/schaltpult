@@ -2,10 +2,10 @@
 // Split from reducer.ts unchanged.
 
 import type { ConfigOptionView, SlashCommandView } from "../domain/acpProjection.js";
-import type { NormalizedRole, Patch } from "../protocol/normalized.js";
+import type { NormalizedRole, NormalizedUpdate, Patch } from "../protocol/normalized.js";
 
 /** Tool row status vocabulary; protocol statuses map onto these. */
-export type ToolRowStatus = "running" | "done" | "failed" | "cancel-requested";
+export type ToolRowStatus = "running" | "paused" | "done" | "failed" | "cancelled" | "cancel-requested";
 
 /** Host stamp assigned once at accept; optional so legacy
  * snapshots and hand-written fixtures restore without re-stamping. */
@@ -160,12 +160,29 @@ export interface PlanItem extends TimelineStamp {
   id: string;
   entries: PlanEntryView[];
   emptyLabel: string;
-  /** v2 markdown plan: host-rendered through the agent-text sanitizer. */
+  /** Markdown plan: host-rendered through the agent-text sanitizer. */
   markdownHtml?: string;
-  /** v2 markdown plan source (kept beside markdownHtml for the Markdown export). */
+  /** Markdown plan source (kept beside markdownHtml for the Markdown export). */
   markdown?: string;
-  /** v2: the agent-owned planId; absent on v1 rows (v1 keys are synthetic). */
+  /** The file that holds a Markdown plan, when the agent named one. */
+  path?: string;
+  /** The agent-owned planId; absent for v1's `plan`, whose keys are synthetic. */
   planId?: string;
+}
+
+/** The agent shortened its context here; keyed by the agent-owned compactionId. */
+export interface CompactionItem extends TimelineStamp {
+  type: "compaction";
+  id: string;
+  compactionId: string;
+  /** Open enum: in_progress, completed, failed, cancelled or the agent's own word. */
+  status: string;
+  /** Host-built words for the status. */
+  label: string;
+  /** What the agent kept, as Markdown; empty when it sent no summary. */
+  text: string;
+  html: string;
+  error?: string;
 }
 
 /** A `locations` entry — line is a 1-based integer, optional. */
@@ -214,7 +231,19 @@ export interface ToolPatchFileView {
 /** Non-text content entries in arrival order (nothing dropped). */
 export type ToolBlockView =
   | { kind: "diff"; index: number }
-  | { kind: "label"; label: string };
+  | { kind: "label"; label: string }
+  | ToolSessionBlock;
+
+/** Another session this call works on. `open` is there once the session is one
+ *  the user can go to: a subagent, or without a `childId` the root conversation. */
+export interface ToolSessionBlock {
+  kind: "session";
+  sessionId: string;
+  label: string;
+  open?: { childId?: string };
+}
+/** What a session id stands for in this chat. */
+export type SessionTarget = { readonly label: string; readonly childId?: string };
 
 /** One rendered agent-owned terminal (v2 only). Host-computed strings; the
  *  renderer never formats status text itself. */
@@ -259,7 +288,7 @@ export interface DirectedMessageItem extends TimelineStamp {
 export type TimelineItem =
   | UserItem | AgentItem | ThoughtItem | ToolItem
   | StderrItem | CrashItem | PlaceholderItem | NoticeItem | ImageItem
-  | DirectedMessageItem | PlanItem;
+  | DirectedMessageItem | PlanItem | CompactionItem;
 
 export type TimelineOp =
   | { kind: "append"; item: TimelineItem }
@@ -319,7 +348,7 @@ export type BackgroundTerminalFacts = {
 export interface TimelineReducer {
   /** There are two accepted shapes: a parsed v1 `session/update` payload
    * (adapted here) and a `NormalizedUpdate` (V4+ wires it directly). */
-  apply(update: unknown): Envelope | null;
+  apply(update: NormalizedUpdate): Envelope | null;
   /** True when the last `apply` accepted the update but only queued its
    * presentation (so it returned null); callers still observe accepted work. */
   lastApplyDeferred(): boolean;
@@ -340,6 +369,9 @@ export interface TimelineReducer {
   /** 25 review N-01: settle ONLY the open thought run, leaving tool rows
    * untouched — child lifecycle turns must never rewrite tool outcomes. */
   finalizeThought(): Envelope | null;
+  /** The agent is gone or confirmed a Stop: no end will come for a compaction
+   * that still runs. Should one come after all, it replaces this. */
+  cancelCompactions(): Envelope[];
   /** Host-appended row (crash/stderr/notice): closes any active text and
    * becomes part of the timeline — snapshot replay keeps host rows too. */
   hostAppend(item: TimelineItem): TimelineOp | null;
@@ -371,16 +403,18 @@ export interface TimelineReducer {
    *  whatever the turn does: the local "unfinished means over" rules skip them,
    *  and one those rules already closed is running again. */
   setBackgroundTools(toolCallIds: readonly string[]): Envelope[];
+  /** Look the sessions named by tool calls up again: subagents came or got a new title. */
+  refreshSessionLinks(): Envelope[];
   backgroundTool(toolCallId: string): BackgroundToolFacts | undefined;
   backgroundTerminal(terminalId: string): BackgroundTerminalFacts | undefined;
   /** The live rows in order: no copy and no presentation flush. Read-only. */
   rows(): readonly TimelineItem[];
   /** The row showing an entity, by the cursor anchor's type and id. */
-  rowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
+  rowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call" | "compaction", id: string): string | undefined;
   /** The first row of an entity shown as several rows, else `rowOfEntity`. */
-  firstRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
+  firstRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call" | "compaction", id: string): string | undefined;
   /** The last row of an entity, including its image/placeholder rows; else `rowOfEntity`. */
-  lastRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call", id: string): string | undefined;
+  lastRowOfEntity(type: "user_message" | "agent_message" | "agent_thought" | "session_message" | "tool_call" | "compaction", id: string): string | undefined;
   /** Set or clear a message row's fork and rewind actions; null when nothing changed. */
   setRowActions(rowId: string, actions: Pick<UserItem, "forkAction" | "rewind">): TimelineOp | null;
   /** Put the time of the turn that just ended on its last row. */

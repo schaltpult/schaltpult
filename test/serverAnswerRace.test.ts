@@ -327,7 +327,7 @@ describe("server answer race: exactly-once settlement and losing-tab outcome", f
 
       // The stopping fact the stop transaction publishes before retirement.
       const application = fx.projects.get(projectId)!.application()!;
-      application.facts.notifyStop(chatId, application.registry.get(chatId)!.chat.snapshot());
+      application.facts.notifyStop(chatId);
       await settle(12);
 
       view.send({ command: "overview/activate", projectId, chatId });

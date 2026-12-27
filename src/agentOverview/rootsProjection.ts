@@ -155,8 +155,7 @@ export function buildRootSnapshot(given: RootSnapshotInput): Omit<OverviewSnapsh
     };
   });
   // A descendant's unresolved request is effective needs-input
-  // for its root, so the counts-adjacent Next control is offered (native roots
-  // carry no descendants, so their counts are unchanged).
+  // for its root, so the counts-adjacent Next control is offered.
   const counts = projectCounts(
     input.roots.map((root, index) => ({
       primary: projected[index].primary,

@@ -15,16 +15,18 @@ import { h } from "./dom.js";
 import { basename } from "../util/format.js";
 import { fieldsOf, isObjectLike } from "../util/guards.js";
 import type { VisibilityMode } from "../wire/visibilityMode.js";
-import { CAPTURED_PENDING_DEADLINE_MS, mountDisclosure, type CopyOutcome, type Disclosure } from "./toolDisclosure.js";
+import { mountDisclosure, type CopyOutcome, type Disclosure } from "./toolDisclosure.js";
 import { mountTerminalBlock, terminalViews, type TerminalBlockHandle } from "./toolTerminal.js";
+import { isSuccessStatus } from "../presentation/toolRuns.js";
+import { createHtmlBody } from "./htmlBody.js";
 import { diffTotals } from "../presentation/diffView.js";
-import { DIFF_LOCAL_TIMEOUT, applyDiffState, diffAt, mountDiffRow, type DiffSurface } from "./toolDiff.js";
-import type { ToolRowItem, DiffViewState, ToolRowEnv, ToolRowHandle } from "./toolRowTypes.js";
+import { diffAt, mountDiffRow } from "./toolDiff.js";
+import type { ToolRowItem, ToolRowEnv, ToolRowHandle } from "./toolRowTypes.js";
 
 
 
 
-/** Stage 3b: the kind glyph a refreshed tool row leads with. Unknown kinds
+/** Stage 3b: the kind glyph a tool row leads with. Unknown kinds
  * (the protocol allows extensions) fall back to the generic tool icon. */
 const KIND_ICONS: Record<string, IconName> = {
   read: "file-search",
@@ -47,8 +49,8 @@ interface StatusChip {
   spinner: boolean;
 }
 
-/** Stage 3b: the native row's status words, moved into a chip. The timeline
- * maps protocol statuses to done/failed/running/cancel-requested before they
+/** Stage 3b: the status words in a chip. The timeline
+ * maps protocol statuses to done/failed/running/paused/cancelled/cancel-requested before they
  * reach the row; the raw spellings stay here so a direct mount keeps its word. */
 function statusChip(status: string): StatusChip {
   switch (status) {
@@ -70,46 +72,30 @@ function statusChip(status: string): StatusChip {
   }
 }
 
-/** Success never draws a pill: the kind icon carries the ok colour and the
- * state word stays in the row as visually hidden text (D-32). */
-export function isSuccessStatus(status: string): boolean {
-  return status === "done" || status === "completed";
-}
-
-
-
-
-
-
 /** Signature of the dynamic zone — changed shape/content rebuilds it, pure
  * streaming html/status patches never touch it. */
-function dynSignature(item: ToolRowItem, diff: DiffSurface, refreshed: boolean): string {
+function dynSignature(item: ToolRowItem): string {
   const parts: string[] = [];
   const blocks = Array.isArray(item.blocks) ? item.blocks : [];
   for (const block of blocks) {
     if (isObjectLike(block) && block.kind === "label") {
       parts.push(`label:${String(block.label ?? "")}`);
+    } else if (isObjectLike(block) && block.kind === "session") {
+      parts.push(`session:${JSON.stringify([block.label, block.open])}`);
     } else if (isObjectLike(block)) {
       const index = Number(block.index ?? 0);
       const d = fieldsOf(diffAt(item, index));
-      const view = diff.states.get(index);
-      // Loading is intentionally omitted: activation must not rebuild the
-      // dynamic zone, or the focused Review button loses node identity.
-      const viewTerm = view === undefined || view.state === "loading" ? "none"
-        : `${view.state}:${view.state === "ready" ? `${view.oldText ?? "null"}:${view.newText}:${view.displayPath ?? ""}` : view.reason}`;
-      // Refreshed rows render the whole body inline, but the preview only
+      // The row renders the whole body inline, but the preview only
       // covers the first 2000 chars of newText, so the full (host-capped)
       // newText joins the signature; oldHtml above already covers the old side.
       // A length alone would miss a same-length rewrite past the preview.
-      const textTerm = refreshed
-        ? `:${d.oldText === null ? "null" : "old"}:${String(d.newText ?? "")}`
-        : "";
+      const textTerm = `:${d.oldText === null ? "null" : "old"}:${String(d.newText ?? "")}`;
       // v2 blocks rebuild when their authoritative change list or parsed
       // patch changes; the raw patch is the last-resort body.
       const structuredTerm = Array.isArray(d.changes)
         ? `:structured:${JSON.stringify(d.changes)}:${JSON.stringify(d.files ?? [])}:${String(d.patchText ?? "").length}:${d.patchInvalid === true}:${d.patchTruncated === true}`
         : "";
-      parts.push(`diff:${index}:${String(d.path ?? "")}:${String(d.previewHtml ?? "")}:${String(d.oldHtml ?? "")}:${d.oldTruncated === true}:${d.newTruncated === true}:${typeof d.newText}:${viewTerm}${textTerm}${structuredTerm}`);
+      parts.push(`diff:${index}:${String(d.path ?? "")}:${String(d.previewHtml ?? "")}:${String(d.oldHtml ?? "")}:${d.oldTruncated === true}:${d.newTruncated === true}:${typeof d.newText}${textTerm}${structuredTerm}`);
     }
   }
   const locs = Array.isArray(item.locations) ? item.locations : [];
@@ -126,47 +112,36 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
   const toolMode = (): VisibilityMode =>
     env.visibility?.toolMode({ chatId: env.chatId(), scope: env.scope() }) ?? "auto";
   const toolCallId = (): string => String(item.toolCallId ?? "");
-  const refreshed = env.presentation === "refreshed";
 
   const root = h("div", "row tool");
   root.dataset.id = id;
   root.dataset.toolCallId = String(item.toolCallId ?? "");
-  if (refreshed) root.dataset.presentation = "refreshed";
 
   const bodyId = allocateDomId("tool-body");
   const toggle = h("button", "tool-toggle");
   toggle.setAttribute("aria-label", "Toggle tool output");
   toggle.setAttribute("aria-controls", bodyId);
-  const glyph = createDisclosureGlyph(refreshed ? 12 : 14);
+  const glyph = createDisclosureGlyph(12);
   const title = h("span");
   const statusEl = h("span");
-  let kindEl: SVGSVGElement | null = null;
-  let kindName: IconName | null = null;
-  let kindSpan: HTMLElement | null = null;
-  let diffStat: HTMLElement | null = null;
-  let diffStatAdd: HTMLElement | null = null;
-  let diffStatDel: HTMLElement | null = null;
-  if (refreshed) {
-    kindName = kindIconName(String(item.kind ?? "other"));
-    kindEl = icon(kindName, 16);
-    title.className = "tool-target";
-    kindSpan = h("span", "sr-only");
-    statusEl.className = "acp-chip";
-    // The two counts sit before the chip. `role="img"` gives the computed
-    // label a role to hang on; a bare span's aria-label is not exposed.
-    diffStat = h("span", "tool-diffstat");
-    diffStat.setAttribute("role", "img");
-    diffStat.hidden = true;
-    diffStatAdd = h("span", "diffstat-add tnum");
-    diffStatDel = h("span", "diffstat-del tnum");
-    diffStat.append(diffStatAdd, diffStatDel);
-    toggle.append(glyph.el, kindEl, title, kindSpan, diffStat, statusEl);
-  } else {
-    toggle.append(glyph.el, title, statusEl);
-  }
+  let kindName = kindIconName(String(item.kind ?? "other"));
+  let kindEl = icon(kindName, 16);
+  title.className = "tool-target";
+  const kindSpan = h("span", "sr-only");
+  statusEl.className = "acp-chip";
+  // The two counts sit before the chip. `role="img"` gives the computed
+  // label a role to hang on; a bare span's aria-label is not exposed.
+  const diffStat = h("span", "tool-diffstat");
+  diffStat.setAttribute("role", "img");
+  diffStat.hidden = true;
+  const diffStatAdd = h("span", "diffstat-add tnum");
+  const diffStatDel = h("span", "diffstat-del tnum");
+  diffStat.append(diffStatAdd, diffStatDel);
+  toggle.append(glyph.el, kindEl, title, kindSpan, diffStat, statusEl);
   const body = h("div", "tool-body");
   body.id = bodyId;
   const content = h("div", "content");
+  const showContent = createHtmlBody(content);
   const dyn = h("div", "tool-dyn");
   body.append(content, dyn);
 
@@ -202,39 +177,6 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
   let signature = "";
   let chipSignature = "";
   let disposed = false;
-  const diff: DiffSurface = {
-    states: new Map(),
-    viewers: new Map(),
-    deadlines: new Map(),
-    apply(index, state) {
-      const raw = diffAt(item, index);
-      if (raw === undefined) return;
-      const d = fieldsOf(raw);
-      const row = root.querySelector<HTMLElement>(`[data-diff-index="${index}"]`);
-      if (row === null || row === undefined) return;
-      applyDiffState(row, index, d, state, diff);
-      // Resync after every transition: a refused-to-loading retry used to
-      // leave the stored signature on the refused term, so the next patch
-      // rebuilt the zone and replaced the focused Review button.
-      signature = dynSignature(item, diff, refreshed);
-      const armed = diff.deadlines.get(index);
-      if (state.state === "loading") {
-        // A host loading frame (captured/answer) never extends the bound.
-        if (armed === undefined && typeof setTimeout === "function") {
-          const handle = setTimeout(() => {
-            diff.deadlines.delete(index);
-            const current = diff.states.get(index);
-            if (disposed || current === undefined || current.state !== "loading") return;
-            diff.apply(index, { state: "refused", reason: DIFF_LOCAL_TIMEOUT });
-          }, CAPTURED_PENDING_DEADLINE_MS);
-          diff.deadlines.set(index, handle);
-        }
-      } else if (armed !== undefined) {
-        if (typeof clearTimeout === "function") clearTimeout(armed);
-        diff.deadlines.delete(index);
-      }
-    },
-  };
 
   const syncDisclosure = (
     field: "rawInputHtml" | "rawOutputHtml",
@@ -262,8 +204,24 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
     return current;
   };
 
+  const sessionReference = (block: object): HTMLElement => {
+    const { label, open } = fieldsOf(block);
+    const text = String(label ?? "");
+    if (!isObjectLike(open)) {
+      const plain = h("div", "tool-label");
+      plain.textContent = text;
+      return plain;
+    }
+    const { childId } = fieldsOf(open);
+    const link = h("button", "loc session-link");
+    link.type = "button";
+    link.textContent = `Open conversation — ${text}`;
+    link.addEventListener("click", () => env.emit({ t: "open-session", ...(typeof childId === "string" ? { childId } : {}) }));
+    return link;
+  };
+
   const renderDyn = (): void => {
-    const next = dynSignature(item, diff, refreshed);
+    const next = dynSignature(item);
     if (next === signature && dyn.children.length > 0) return; // untouched — focus identity preserved
     signature = next;
     dyn.textContent = "";
@@ -273,8 +231,10 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
         const label = h("div", "tool-label");
         label.textContent = String(block.label ?? "");
         dyn.appendChild(label);
+      } else if (isObjectLike(block) && block.kind === "session") {
+        dyn.appendChild(sessionReference(block));
       } else if (isObjectLike(block)) {
-        dyn.appendChild(mountDiffRow(item, Number(block.index ?? 0), env, diff));
+        dyn.appendChild(mountDiffRow(item, Number(block.index ?? 0), env));
       }
     }
     for (const [i, loc] of (Array.isArray(item.locations) ? item.locations : []).entries()) {
@@ -345,13 +305,11 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
       if (field === "input") inputDisc?.copy?.setOutcome(outcome);
       else outputDisc?.copy?.setOutcome(outcome);
     },
-    setDiffState(index, state) {
-      if (env.enableDiffViewer !== true) return;
-      diff.apply(index, state);
-    },
     update(next: ToolRowItem) {
       if (disposed) return;
-      Object.assign(item, next); // full snapshots; the row keeps one item view
+      // Full snapshots; the row keeps one item view. A field that is gone is a fact too.
+      for (const field of Object.keys(item)) if (!Object.hasOwn(next, field)) delete (item as Record<string, unknown>)[field];
+      Object.assign(item, next);
       const status = String(item.status ?? "running");
       // Transition policy: under Auto-collapse the first failure opens
       // once, absent an explicit user choice; it never re-forces after the
@@ -361,58 +319,52 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
       applyOpen(resolveOpen());
       const titleText = String(item.title ?? "");
       const kind = String(item.kind ?? "other");
-      if (refreshed) {
-        const success = isSuccessStatus(status);
-        const nextKind = kindIconName(kind);
-        if (kindEl !== null && nextKind !== kindName) {
-          const replaced = icon(nextKind, 16);
-          kindEl.replaceWith(replaced);
-          kindEl = replaced;
-          kindName = nextKind;
-        }
-        kindEl?.classList.toggle("kind-ok", success);
-        title.textContent = titleText;
-        toggle.title = titleText;
-        if (kindSpan !== null) kindSpan.textContent = `(${kind})`;
-        const chip = statusChip(status);
-        if (success) {
-          statusEl.className = `status-${status} sr-only`;
-          statusEl.removeAttribute("data-tone");
-          const nextChip = `success|${chip.text}`;
-          if (nextChip !== chipSignature) {
-            chipSignature = nextChip;
-            statusEl.textContent = chip.text;
-          }
-        } else {
-          statusEl.className = `acp-chip status-${status}`;
-          const nextChip = `${chip.tone ?? ""}|${chip.spinner}|${chip.text}`;
-          if (nextChip !== chipSignature) {
-            chipSignature = nextChip;
-            if (chip.tone === null) statusEl.removeAttribute("data-tone");
-            else statusEl.dataset.tone = chip.tone;
-            statusEl.textContent = "";
-            if (chip.spinner) statusEl.append(icon("loader", 12));
-            statusEl.append(document.createTextNode(chip.text));
-          }
-        }
-        if (diffStat !== null && diffStatAdd !== null && diffStatDel !== null) {
-          const totals = diffTotals(item);
-          diffStat.hidden = totals.added === 0 && totals.removed === 0;
-          diffStatAdd.textContent = `+${totals.added}`;
-          diffStatDel.textContent = `−${totals.removed}`;
-          if (diffStat.hidden) diffStat.removeAttribute("aria-label");
-          else diffStat.setAttribute(
-            "aria-label",
-            `${totals.added} line${totals.added === 1 ? "" : "s"} added, ${totals.removed} removed`,
-          );
+      // Success never draws a pill: the kind icon carries the ok colour and the
+      // state word stays in the row as visually hidden text (D-32).
+      const success = isSuccessStatus(status);
+      const nextKind = kindIconName(kind);
+      if (nextKind !== kindName) {
+        const replaced = icon(nextKind, 16);
+        kindEl.replaceWith(replaced);
+        kindEl = replaced;
+        kindName = nextKind;
+      }
+      kindEl.classList.toggle("kind-ok", success);
+      title.textContent = titleText;
+      toggle.title = titleText;
+      kindSpan.textContent = `(${kind})`;
+      const chip = statusChip(status);
+      if (success) {
+        statusEl.className = `status-${status} sr-only`;
+        statusEl.removeAttribute("data-tone");
+        const nextChip = `success|${chip.text}`;
+        if (nextChip !== chipSignature) {
+          chipSignature = nextChip;
+          statusEl.textContent = chip.text;
         }
       } else {
-        title.textContent = `${titleText} (${kind})`;
-        statusEl.className = `status-${status}`;
-        statusEl.textContent = ` — ${status}`;
+        statusEl.className = `acp-chip status-${status}`;
+        const nextChip = `${chip.tone ?? ""}|${chip.spinner}|${chip.text}`;
+        if (nextChip !== chipSignature) {
+          chipSignature = nextChip;
+          if (chip.tone === null) statusEl.removeAttribute("data-tone");
+          else statusEl.dataset.tone = chip.tone;
+          statusEl.textContent = "";
+          if (chip.spinner) statusEl.append(icon("loader", 12));
+          statusEl.append(document.createTextNode(chip.text));
+        }
       }
+      const totals = diffTotals(item);
+      diffStat.hidden = totals.added === 0 && totals.removed === 0;
+      diffStatAdd.textContent = `+${totals.added}`;
+      diffStatDel.textContent = `−${totals.removed}`;
+      if (diffStat.hidden) diffStat.removeAttribute("aria-label");
+      else diffStat.setAttribute(
+        "aria-label",
+        `${totals.added} line${totals.added === 1 ? "" : "s"} added, ${totals.removed} removed`,
+      );
       // The ONLY html sinks — host-rendered, never parsed here.
-      content.innerHTML = String(item.html ?? "");
+      showContent(String(item.html ?? ""));
       const nextInput = syncDisclosure("rawInputHtml", "rawInputTruncated", "raw-input", inputDisc);
       const nextOutput = syncDisclosure("rawOutputHtml", "rawOutputTruncated", "raw-output", outputDisc);
       if (nextInput !== inputDisc || nextOutput !== outputDisc) {
@@ -436,13 +388,6 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
       disposed = true;
       inputDisc?.dispose();
       outputDisc?.dispose();
-      for (const handle of diff.deadlines.values()) {
-        if (typeof clearTimeout === "function") clearTimeout(handle);
-      }
-      diff.deadlines.clear();
-      for (const viewer of diff.viewers.values()) viewer.root.remove();
-      diff.viewers.clear();
-      diff.states.clear();
       terminalBlocks.clear();
       terminalZone = null;
       toolStop = null;
@@ -459,19 +404,15 @@ export function createToolRowHost(env: ToolRowEnv): {
   build(item: ToolRowItem): HTMLElement;
   /** In-place keyed update; false when no mounted row owns the id. */
   update(id: string, item: ToolRowItem): boolean;
-  /** Re-resolve every mounted row's openness from the current display mode
-   * (the timeline's visibility seam) — never a rebuilt row. */
   open(id: string): void;
-  reResolveAll(): void;
+  /** Openness again from the current display mode — never a rebuilt row. */
+  reResolve(id: string): void;
   /** Dispose one keyed handle — the hide path unmounts tool
    * rows individually and must release their disclosure timers with them. */
   dispose(id: string): boolean;
   /** Host-confirmed copy outcome, chat-scoped and toolCallId-keyed.
    * Returns false when the chat or row is not presented. */
   copyOutcome(chatId: string, toolCallId: string, field: "input" | "output", outcome: CopyOutcome): boolean;
-  /** Chat-scoped captured diff state, keyed by call and diff index. */
-  diffOutcome(chatId: string, toolCallId: string, diffIndex: number, state: DiffViewState): boolean;
-  disposeAll(): void;
 } {
   const handles = new Map<string, ToolRowHandle>();
   function withHandle(chatId: string, toolCallId: string, fn: (handle: ToolRowHandle) => boolean): boolean {
@@ -498,19 +439,12 @@ export function createToolRowHost(env: ToolRowEnv): {
     open(id) {
       handles.get(id)?.open();
     },
-    reResolveAll() {
-      for (const handle of handles.values()) handle.reResolve();
+    reResolve(id) {
+      handles.get(id)?.reResolve();
     },
     copyOutcome(chatId, toolCallId, field, outcome) {
       return withHandle(chatId, toolCallId, (handle) => {
         handle.setCopyOutcome(field, outcome);
-        return true;
-      });
-    },
-    diffOutcome(chatId, toolCallId, diffIndex, state) {
-      return withHandle(chatId, toolCallId, (handle) => {
-        if (handle.root.querySelector(`[data-diff-index="${diffIndex}"]`) == null) return false;
-        handle.setDiffState(diffIndex, state);
         return true;
       });
     },
@@ -520,10 +454,6 @@ export function createToolRowHost(env: ToolRowEnv): {
       handle.dispose();
       handles.delete(id);
       return true;
-    },
-    disposeAll() {
-      for (const handle of handles.values()) handle.dispose();
-      handles.clear();
     },
   };
 }

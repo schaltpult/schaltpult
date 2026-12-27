@@ -51,21 +51,15 @@ export function createPanelAttention(port: PanelAttentionPort): {
       // Displayed ids derive from the same view-target
       // predicate the host snapshot uses — never from a count slice.
       const target = displayedTarget();
-      const childTarget = target?.kind === "child" ? target : undefined;
-      const rootTarget = target?.kind === "root" ? target : undefined;
-      const displayedInteractionIds = !displayed
+      const targetCards = !displayed || target === undefined
         ? []
-        : childTarget !== undefined
-          ? pending
-              .filter((c) => c.child?.childId === childTarget.childId)
-              .slice(0, 1) // The Chat renderer shows ONE active card.
-              .map((c) => c.interactionId)
-          : rootTarget !== undefined
-            ? pending
-                .filter((c) => c.child === undefined)
-                .slice(0, 1)
-                .map((c) => c.interactionId)
-            : [];
+        : pending.filter((c) => c.child?.childId === (target.kind === "child" ? target.childId : undefined));
+      // The chat draws every permission card, but one question at a time
+      // (webview/interactionForms.ts).
+      const activeQuestion = targetCards.find((c) => c.kind === "elicitation");
+      const displayedInteractionIds = targetCards
+        .filter((c) => c.kind === "permission" || c === activeQuestion)
+        .map((c) => c.interactionId);
       return {
         chatId,
         generation: identity.generation,

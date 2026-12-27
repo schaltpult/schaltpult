@@ -7,8 +7,6 @@
 //   - a throw, or a rejected promise, is never silent: it goes to the sink as an
 //     unexpected error (`internal.unexpected` plus a diagnostics entry);
 //   - a handler that returns nothing, or a successful `Result`, is unchanged.
-//
-// Handlers are not converted yet: today they all return void.
 
 import { CATALOG, messageTextUnchecked } from "./catalog.js";
 import type { Failure } from "./failure.js";

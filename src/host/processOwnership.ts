@@ -80,6 +80,19 @@ export function createProcessOwnership(deps: { log: Log }): ProcessOwnership {
   };
 }
 
+/** Spawns a process and keeps it in the inventory until its retirement is
+ * confirmed. The exit of the root process alone proves nothing: a descendant
+ * can still run. */
+export function spawnOwned<T extends ProcessOwner>(
+  ownership: Pick<ProcessOwnership, "acquire" | "release">,
+  spawn: (onRetired: () => void) => T,
+): T {
+  let owner: T | undefined;
+  owner = spawn(() => { if (owner !== undefined) ownership.release(owner); });
+  ownership.acquire(owner);
+  return owner;
+}
+
 export type ShutdownDeadline = {
   /** Resolves after the synchronous force sweep at expiry. */
   readonly completion: Promise<void>;

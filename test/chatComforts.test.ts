@@ -53,6 +53,26 @@ describe("saved messages", () => {
     assert.doesNotMatch(JSON.stringify(state.writes[state.writes.length - 1]!.value), /secret|another/);
   });
 
+  it("forgets the texts of exactly one session, across a restart", async () => {
+    const { open, state } = store();
+    const prompts = open();
+    prompts.record({ ...SESSION, text: "gone" });
+    prompts.record({ ...SESSION, text: "gone too" });
+    prompts.record({ ...SESSION, sessionId: "s2", text: "other session" });
+    prompts.record({ ...SESSION, cwd: "/q", text: "other folder" });
+    prompts.record({ ...SESSION, agentName: "demo", text: "other agent" });
+    prompts.forget(SESSION.agentName, SESSION.cwd, SESSION.sessionId);
+    await prompts.flush();
+    const kept = ["other agent", "other folder", "other session"];
+    assert.deepEqual(prompts.list().map(prompt => prompt.text), kept);
+    const reopened = open();
+    assert.deepEqual(reopened.list().map(prompt => prompt.text), kept);
+    const writes = state.writes.length;
+    reopened.forget(SESSION.agentName, SESSION.cwd, SESSION.sessionId);
+    await reopened.flush();
+    assert.equal(state.writes.length, writes, "nothing matched, nothing is written");
+  });
+
   it("finds by words of the text and of the chat's title, in any order", () => {
     const prompts = [{ text: "Fix the login", at: 1, title: "Website" }, { text: "Write tests", at: 2 }];
     assert.deepEqual(searchPrompts(prompts, "LOGIN fix").map(prompt => prompt.text), ["Fix the login"]);
@@ -66,6 +86,7 @@ describe("saved messages", () => {
 
 describe("events of a chat", () => {
   const card = (primary: CardPrimaryState, queued = 0) => [{ projectId: "p", projectName: "P", card: { chatId: "c", title: "T", primary, queued } }];
+  const asks = () => { const [one] = card("needs-input"); return [{ ...one!, card: { ...one!.card, pendingRequests: ["permission" as const] } }]; };
   function kinds(...states: ReturnType<typeof card>[]): string[] {
     const watcher = createChatEventWatcher();
     return states.flatMap(cards => watcher.observe(cards)).map(event => event.kind);
@@ -74,11 +95,14 @@ describe("events of a chat", () => {
   it("tells the end of a turn, a failure and a question once", () => {
     assert.deepEqual(kinds(card("working"), card("ready"), card("ready")), ["finished"]);
     assert.deepEqual(kinds(card("working"), card("crashed"), card("crashed")), ["failed"]);
-    assert.deepEqual(kinds(card("working"), card("needs-input"), card("needs-input"), card("working"), card("ready")), ["needs-answer", "finished"]);
+    assert.deepEqual(kinds(card("working"), asks(), asks(), card("working"), card("ready")), ["needs-answer", "finished"]);
   });
 
   it("says nothing about the first look, the user's own stop, or a turn with more in the queue", () => {
-    assert.deepEqual(kinds(card("needs-input")), []);
+    assert.deepEqual(kinds(asks()), []);
+    assert.deepEqual(kinds(card("working"), card("needs-input"), card("working")), [], "a wait that asks nothing");
+    assert.deepEqual(kinds(card("working"), card("needs-input"), asks()), ["needs-answer"]);
+    assert.deepEqual(kinds(card("working"), card("sign-in-required"), card("sign-in-required")), ["needs-sign-in"]);
     assert.deepEqual(kinds(card("working"), card("cancelling"), card("ready")), []);
     assert.deepEqual(kinds(card("working", 1), card("ready", 1)), []);
   });

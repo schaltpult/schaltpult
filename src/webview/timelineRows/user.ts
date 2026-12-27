@@ -2,15 +2,21 @@
 // parameters carry.
 
 import { h } from "../dom.js";
-import type { Item, TimelineEnv } from "../timelineView.js";
+import { JOINED_TEXT } from "../../presentation/queueText.js";
+import type { Item, RowHandle, TimelineEnv } from "../timelineView.js";
 import { appendRowActions } from "./rowActions.js";
 
 /** A user message row: plain text, an attachment summary and validated image previews. */
-export function buildUserRow(item: Item, env: Pick<TimelineEnv, "chatId" | "emit">): HTMLElement {
+export function buildUserRow(item: Item, env: Pick<TimelineEnv, "chatId" | "emit">): RowHandle {
   const id = typeof item.id === "string" ? item.id : "";
   const row = h("div", "row user");
   row.dataset.id = id;
   row.textContent = String(item.text ?? ""); // user content: plain text only
+  if ((item as { joined?: unknown }).joined === true) {
+    const note = h("div", "joined-note");
+    note.textContent = JOINED_TEXT;
+    row.appendChild(note);
+  }
   // Attachment summary — labels only, textContent only
   // (never paths, never rendered content).
   const labels = (item as { attachments?: { name: string }[] }).attachments;
@@ -41,5 +47,5 @@ export function buildUserRow(item: Item, env: Pick<TimelineEnv, "chatId" | "emit
     row.appendChild(img);
   }
   appendRowActions(row, item, env);
-  return row;
+  return { el: row };
 }

@@ -20,6 +20,8 @@ function fixture(opts: { capable?: boolean } = {}) {
   let folders: string[] = ["/ws"];
   let refreshes = 0;
   const targets: DiscoveryTarget[] = [];
+  const reconciled: string[][] = [];
+  let open: string[] = [];
   const coord = createHistoryDiscoveryCoordinator({
     readSetting: () => undefined,
     workspaceFolderPaths: () => folders,
@@ -36,7 +38,8 @@ function fixture(opts: { capable?: boolean } = {}) {
       authenticate: async () => {},
       authMethods: () => [],
     },
-    reconcile: () => {},
+    reconcile: (input) => { reconciled.push(input.sessions.map(session => session.sessionId)); },
+    openSessionIds: () => open,
     refreshTree: () => {
       refreshes += 1;
     },
@@ -45,6 +48,10 @@ function fixture(opts: { capable?: boolean } = {}) {
   return {
     coord,
     targets,
+    reconciled,
+    setOpen(value: string[]) {
+      open = value;
+    },
     refreshCount: () => refreshes,
     setCapable(value: boolean) {
       capable = value;
@@ -177,6 +184,7 @@ describe("history discovery coordinator: catalog removal", () => {
         authMethods: () => [],
       },
       reconcile: () => {},
+      openSessionIds: () => [],
       refreshTree: () => {},
       log: noopLog,
     });
@@ -195,5 +203,48 @@ describe("history discovery coordinator: catalog removal", () => {
     coord.onCatalogChanged();
     assert.equal(targets.length, 2, "re-adding starts a fresh listing");
     assert.equal(coord.snapshotListings().a?.launchIdentity, targets[1]!.launchIdentity);
+  });
+});
+
+describe("history discovery coordinator: deleted and open sessions", () => {
+  const row = (sessionId: string) => ({ sessionId, cwd: "/ws", title: undefined, lastActiveAt: undefined });
+  const shown = (f: ReturnType<typeof fixture>) => f.coord.snapshotListings().mock?.state.rows.map(entry => entry.sessionId);
+
+  it("keeps a deleted session away when an older listing still delivers it", () => {
+    const f = fixture();
+    f.coord.expandAgent("mock");
+    const target = f.targets[0]!;
+    f.coord.handleEvent(target, { type: "start" });
+    f.coord.handleEvent(target, { type: "page", rows: [row("a"), row("gone")], nextCursor: "2", restart: true });
+    f.coord.dropSession("mock", "gone");
+    assert.deepEqual(shown(f), ["a"]);
+    f.coord.handleEvent(target, { type: "page", rows: [row("gone"), row("b")], nextCursor: null, restart: false });
+    assert.deepEqual(shown(f), ["a", "b"]);
+
+    // The next listing keeps the known rows until its own answer, which counts.
+    f.coord.handleEvent(target, { type: "start" });
+    assert.deepEqual(shown(f), ["a", "b"]);
+    f.coord.handleEvent(target, { type: "page", rows: [row("gone")], nextCursor: null, restart: true });
+    assert.deepEqual(shown(f), ["gone"]);
+  });
+
+  it("keeps the local entry of an open chat that a finished listing does not name", () => {
+    const f = fixture();
+    f.coord.expandAgent("mock");
+    f.setOpen(["just-started"]);
+    f.coord.handleEvent(f.targets[0]!, { type: "page", rows: [row("a")], nextCursor: null, restart: true });
+    f.coord.handleEvent(f.targets[0]!, { type: "complete", rows: [] });
+    assert.deepEqual(f.reconciled, [["a", "just-started"]]);
+  });
+
+  it("lists again after only an env value changed, and never holds the value", () => {
+    const f = fixture();
+    f.setDefinition({ ...definition("agent"), env: { API_KEY: "secret-one" } });
+    f.coord.expandAgent("mock");
+    f.setDefinition({ ...definition("agent"), env: { API_KEY: "secret-two" } });
+    f.setCapable(false); // consent for the new definition is still missing
+    f.coord.onCatalogChanged();
+    assert.equal(f.coord.snapshotListings().mock, undefined, "the other account's sessions are gone");
+    assert.doesNotMatch(f.targets[0]!.launchIdentity, /secret/);
   });
 });

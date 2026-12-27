@@ -3,9 +3,220 @@
 All notable changes to Schaltpult are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and this project (loosely) adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.14.0] - 2026-12-27
+
+### Added
+
+- The transcript shows when the agent compacts its context, with the summary it
+  kept folded below, where the agent reports it.
+- **Delete a session at the agent** from its row in the Agents view, in every
+  client. Offered only when the agent supports it and the chat is closed. It
+  cannot be undone, so two questions come first. The messages sent in it also
+  leave **Search earlier messages**. **Forget** still removes only the local
+  entry.
+- Plans and notices from more agents: Schaltpult now tells agents on ACP v1 that
+  it takes them. Such a plan keeps one row and can be Markdown; a notice appears
+  in the message bar.
+- A Markdown plan shows the path of its file, when the agent names one.
+- A tool call that works on a subagent links to that subagent's conversation.
+- A paused tool call says "paused" and no longer looks as if it were running.
+- Terminal client: **Keys** in the menu lists every action with its first and
+  second key and changes them: choose an action and press the new key. It counts
+  at once.
+- Terminal client: finished tool calls in a row fold into one line, as in the
+  web app and VS Code.
+- Terminal client: `Alt+T` and `Alt+R` go to the next display mode of tool calls
+  and of reasoning.
+- **Send now** on a message that is already queued, in every client, while the
+  agent runs on ACP v2. It overtakes the messages queued before it.
+- **Continue after a usage limit**, in every client. When the agent stops at a
+  limit and reports it (ACP error `-32003`, for example current claude-agent-acp),
+  the queue area says when it resets and offers to send a message then. Queued
+  messages wait until that.
+- **Continue by itself after a usage limit**, for one chat, in every client: only
+  after short limits (up to 24 hours) or after any. Off by default. The waiting
+  message can be changed or cancelled as before, and after three limits in a row
+  the chat asks again.
+- **Plan usage** in "This chat" (web app and terminal client): how much of each
+  usage limit is used and when it resets, where the agent reports it, such as a
+  current claude-agent-acp. Every client says once when a limit is nearly reached.
+- "This chat" lists the messages that wait to be sent, with their buttons. While
+  it does, they are not shown above the message box too.
+- Terminal client: the buttons for waiting messages also stand above the message
+  box. Where they do not fit, **Manage** opens them in a window.
+- A form with several questions has a tab for each in the web app and VS Code, with
+  a mark for answered and required ones. The terminal client shows one at a time;
+  `Left` and `Right` go to another.
+- A message that the agent took during a turn says "Added to the running turn".
+
+### Changed
+
+- Terminal client: a chat in the list names its directory only when it is not
+  that of the open project, as in the web app.
+- Web app and terminal client: an edit of `agents.json` or `settings.json` by
+  hand counts at once, without a restart. A file with an error leaves the last
+  good version in use, and a message says so.
+- Web app server: only one server may use a state directory. A second one refuses
+  to start and names the first, because each would undo the other's changes.
+- An agent whose consent cannot be saved does not start, in every client. The
+  consent is withdrawn.
+- Web app: **Forget** on a project asks first and says what stays on the server.
+- Web app: Settings shows what the selected scope stores itself, or what it
+  inherits.
+- VS Code: the queue of waiting messages looks and reads as in the web app.
+- VS Code: removing an agent closes all its chats, also when one of them does not
+  stop. The agent then stays, and a message says how many did not stop. Queued
+  messages that were cleared are counted.
+
+### Fixed
+
+- Question forms show the question itself. Before, some agents' forms showed only
+  a short title. What an option means is now visible text in the web app and VS
+  Code, and a required choice is marked.
+- Terminal client: closing a chat that has queued messages from the list or the
+  menu shows its question. Before, it was hidden, and the key seemed to do nothing.
+- Terminal client: the terminal's own status and title say that a chat needs you
+  only while a question or a permission request is open that you are not looking
+  at, or a sign-in is needed. The end of a turn is reported as "done" and a failed
+  one as "error", and such a terminal gets no bell for them.
+- Every client: the notification "The agent needs your answer" comes only for a
+  question or a permission request. A sign-in has its own text.
+- Reasoning stays open and keeps scrolling when you send a message during a turn.
+  Before, it folded at once, and what the agent went on thinking stayed hidden.
+- Web app and VS Code: the chat keeps following the newest text when the queue or
+  the message box grows. Before, it stopped as if you had scrolled up. If you did
+  scroll up inside a long message that is still growing, the text no longer moves.
+- Terminal client: a message on its way to a busy agent stays visible above the
+  message box. Before, it was shown nowhere until the agent took it.
+- "Sending…" stays until its own message has arrived, also when you send another.
+- An option that you change again while the first message is starting keeps the
+  newer choice, and the message runs with it. Before, the older choice was sent
+  last and won. If the agent refuses one choice, the others stay as they are.
+- A tool call that the agent ended as cancelled says "cancelled". Before, it
+  looked for good as if the agent had yet to stop it.
+- After a **Stop**, "Compacting context…" no longer stays when the agent does
+  not say how the compaction ended.
+- An agent's image is shown when its type is written `image/jpg` or with capital
+  letters.
+- An agent's option whose value is empty, such as "Default", can be chosen.
+- When a reconnect fails because the login has expired, the chat offers the
+  sign-in. Some agents' wording made it count as a deleted session, and its
+  history entry and unsent text were removed.
+- Closing a chat asks first when only a subagent waits for your answer. Before,
+  the chat closed at once and the question was cancelled.
+- VS Code, agent form, when the name already exists: **Cancel** removes only the
+  question and saves nothing, and **Override & save** saves what the form shows
+  now, only over the agent that the question names.
+- VS Code: a deleted session no longer comes back into the list when an older
+  listing is still loading, and an open chat keeps its entry, title and pin when
+  a listing that does not know it yet ends.
+- VS Code: when only an environment value of an agent changes, for example
+  another account, its old list of sessions goes.
+- Web app and terminal client: a project that a second server or an editor added
+  to `projects.json` stays when this server saves the next change.
+- Password sign-in: addresses of one IPv6 network count as one client for the
+  delay after wrong passwords, and only two passwords are checked at a time.
+  An address that signed in before has one more check to itself, so others
+  cannot keep it out.
+- Web app and terminal client: when **Start a new session** on the recovery card
+  fails, the old chat is shown again, and when another window closes the new
+  chat, this one says so. Before, both left a chat on screen that was gone.
+- Pinned chats and reopened sessions move to their place in the list at once.
+- An update from the agent no longer takes the keyboard focus from the close
+  question, the queue, the session options, a form or the inactivity warning,
+  and no longer swallows a click on a queued message.
+- Slash commands: a list closed with Escape stays closed, the chosen row stays
+  in sight, and a choice with the mouse keeps the message box focused.
+- A finished tool call no longer keeps its **Stop** button.
+- Agents view: a click on the text of a question no longer opens the session,
+  and a row folds at once also when its agent is slow to stop.
+- An optional multiple choice can be left blank again after a choice is undone.
+- Links to paths such as `~/../other` open the right file.
+- Web app: the number in the title no longer counts questions answered in
+  another window, the launcher keeps a first message that is too long and closes
+  when you choose the chat behind it, and the project list is read again when
+  its drawer opens.
+- Terminal client: the help window and files with very long lines scroll to
+  their end, and a command or file name with control characters is not offered,
+  so it cannot act on the terminal.
+- Terminal client: a long list of values no longer hides the name of its menu
+  row, such as "Session options…".
+- One very long queue of unsent messages no longer makes the saved drafts of
+  other chats disappear.
+- An "always allow" rule that was removed in one window and saved again in
+  another counts in both.
+- VS Code: no notification for permission questions that are all on screen.
+- VS Code: a favorite model whose saving failed goes back to what is saved, also
+  after several quick changes, and is not saved along later.
+- Question forms: a slow pattern from an agent no longer blocks the page or the
+  server. It is checked only on answers short enough for it, or left out, and
+  some harmless ones, such as a version with an optional "v", are now checked.
+- Files and diffs of a tool call open also when the agent uses a very long id.
+- Terminal client: changing a key keeps the permissions of the settings file,
+  and **Stop** for a server that has just ended no longer shows an error.
+- Web app and VS Code: a message over 100,000 characters is no longer cut without
+  a word. The message box keeps the whole text, says how long it is, and does not
+  send it until it is shorter.
+- Web app: **Send later** keeps the chosen time when the message is refused.
+- A pasted image file no longer leaves its path in the saved draft, and a file
+  that could not be attached because the chat stopped taking input is reported.
+- After an attachment is removed, the keyboard focus stays in the list.
+- Web app: a failed request while the page loads, or a failed switch of project,
+  no longer makes the tab forget its last chat.
+- Web app: a folder typed on the start page is kept when the list of projects
+  arrives, and **Reset** also resets the height of the file tree.
+- VS Code: `Esc` stops a turn again after a chat disappeared from the overview
+  while its menu or rename field was open.
+- **Review changes**: an open file no longer folds when a sixth file changes.
+- Keys and other launch values of an agent no longer appear in the reason of a
+  failed message or start, or in the log lines about it.
+- A damaged `configuration.json` no longer takes agents and settings from memory,
+  and a new global agent no longer replaces an invalid entry of the same name.
+- Web app and terminal client: a message that the server has not confirmed yet
+  goes out only once when you switch chats and return, and a message in a second
+  chat no longer loses track of the first.
+- Web app: the first message is no longer lost when you close the launcher, and
+  comes back when the start fails or is declined.
+- Web app, agent form: **Save** also saves raw JSON that was typed but not applied,
+  or refuses it. What you type during a save stays, and only a change of the same
+  agent shows a notice.
+- Web app: an unfinished edit in Settings can no longer be saved in another scope
+  or project.
+- Web app: a command marked in the slash list stays marked when the agent sends a
+  new list, so `Enter` runs the one you chose.
+- Web app: while the connection is lost, the auto-approve boxes, **Save** and
+  **Remove** of saved prompts and the subagent rows are inactive, like the rest.
+- ACP v2: the options of a subagent are shown. Before, the list was empty. Skills
+  no longer turn into slash commands when the agent updates its commands.
+- A tool call that was still open when a session is resumed without its history is
+  no longer marked as done: it may still run.
+- An agent's error that reads "chat is not ready" counts as a failed message.
+  Before, the message went back into the queue.
+- After a reconnect, an idle chat no longer offers **Send now**.
+- A message that was not delivered and is sent again while another request runs
+  shows its result, and a saved session that fails to open again says so.
+- **Start a new session** while the connection is lost: the outcome shows when the
+  connection returns, the draft moves along, and a failed start leads back to the
+  old chat.
+- Web app: a tab that reconnects shows the chat's usage, title, queue and recovery
+  cards at once, and no longer stays on a chat that is gone.
+- The list of an agent's sessions ends with an error when the agent does not start
+  within 3 minutes or leaves a page unanswered for 1 minute. Before, it could load
+  forever.
+- Long answers of a subagent, and chats with large diffs, take less work to show.
+- Text selected in an answer stays selected while the answer grows below it.
+- The output of a running command follows its end only when you are there.
+- The "new" marker appears also when the first unread row is hidden.
+- VS Code: the **Stop chat** list offers whole chats only, and stopping a chat with
+  attached files that were not sent asks first.
+- VS Code: opening a subagent keeps the place where you were reading, **Next
+  input** counts waiting subagents, and the message box keeps the height you set
+  when the panel is opened again.
+- Terminal client: an option can be set back while its change is on its way.
 
 ## [0.13.0] - 2026-12-25
 
@@ -356,7 +567,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.13.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.14.0...main
+[0.14.0]: https://github.com/schaltpult/schaltpult/compare/0.13.0...0.14.0
 [0.13.0]: https://github.com/schaltpult/schaltpult/compare/0.12.0...0.13.0
 [0.12.0]: https://github.com/schaltpult/schaltpult/compare/0.11.0...0.12.0
 [0.11.0]: https://github.com/schaltpult/schaltpult/compare/0.10.0...0.11.0

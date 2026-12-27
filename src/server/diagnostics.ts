@@ -6,39 +6,10 @@
 // the connection's bound project before calling `read`).
 
 import { oneLine as sanitizeLogText } from "../util/log.js";
+import type { DiagnosticEntry, DiagnosticEntryBase } from "../wire/standaloneFrames.js";
 
-export type DiagnosticKind =
-  | "launch"
-  | "handshake"
-  | "lifecycle"
-  | "stderr"
-  | "crash"
-  | "error"
-  // Phase-specific discovery operations.
-  | "discovery-setup"
-  | "discovery-handshake"
-  | "discovery-listing";
-
-type EntryBase = {
-  seq: number;
-  at: string;
-  projectId: string;
-  chatId?: string;
-  /** Discovery scope: never set together with chatId. */
-  operationId?: string;
-  agentName?: string;
-};
-
-export type DiagnosticEntry =
-  | (EntryBase & { kind: "launch"; executable: string; argCount: number; cwd: string })
-  | (EntryBase & { kind: "lifecycle"; outcome: string })
-  | (EntryBase & { kind: "handshake"; outcome: string; detail: string })
-  | (EntryBase & { kind: "error"; outcome: string; detail: string })
-  | (EntryBase & { kind: "stderr"; text: string })
-  | (EntryBase & { kind: "crash"; outcome: string; text: string })
-  | (EntryBase & { kind: "discovery-setup"; operationId: string; agentName: string; outcome: string; detail: string })
-  | (EntryBase & { kind: "discovery-handshake"; operationId: string; agentName: string; outcome: string; detail: string })
-  | (EntryBase & { kind: "discovery-listing"; operationId: string; agentName: string; outcome: string; detail: string });
+export type { DiagnosticEntry };
+export type DiagnosticKind = DiagnosticEntry["kind"];
 
 type ChatScope = { chatId?: string; operationId?: never; agentName?: never };
 
@@ -126,7 +97,7 @@ export function createDiagnostics(opts: {
   };
 
   function entryOf(projectId: string, input: DiagnosticInput): DiagnosticEntry {
-    const base: EntryBase = {
+    const base: DiagnosticEntryBase = {
       seq: ++seq,
       at: now().toISOString(),
       projectId,

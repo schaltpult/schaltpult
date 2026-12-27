@@ -1,8 +1,8 @@
 // The chats of the other projects, as this client knows them. It subscribes
 // anew on every connection: a subscription ends with its socket.
 
-import { PROJECT_FEED_FEATURE, type ProjectFeedFrame, type ProjectGroup } from "../agentOverview/projectFeed.js";
-import { framesOf, type ShellFrameHandler } from "./frameHandler.js";
+import { PROJECT_FEED_FEATURE, type ProjectGroup } from "../agentOverview/projectFeed.js";
+import { framesOf, type ShellFrames } from "./frameHandler.js";
 import type { ClientSocket } from "./ports.js";
 
 export type ProjectFeedState = {
@@ -17,7 +17,7 @@ export type ProjectFeed = {
   /** To call for each authorized connection. */
   connected(ws: ClientSocket, features: readonly string[]): void;
   disconnected(): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
 };
 
 /** `known`: what an earlier client on this page heard last. It counts as current,
@@ -38,7 +38,7 @@ export function createProjectFeed(changed: () => void, known?: readonly ProjectG
       if (state.current) set({ ...state, current: false });
     },
     // "first": it concerns no project, chat or view of this client.
-    frames: framesOf<ProjectFeedFrame>("first", frame => {
+    frames: framesOf("first", frame => {
       if (!Array.isArray(frame.groups) || typeof frame.rev !== "number" || frame.rev <= rev) return;
       rev = frame.rev;
       set({ groups: frame.groups, current: true });

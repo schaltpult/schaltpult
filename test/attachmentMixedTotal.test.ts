@@ -23,8 +23,9 @@ const caps = {
 const pasted = (id: string, mib: number) => ({
   id,
   name: `${id}.png`,
-  imageBytes: Buffer.concat([PNG, Buffer.alloc(mib * MIB - PNG.length)]),
-  sniffedMime: "image/png",
+  kind: "image" as const,
+  bytes: Buffer.concat([PNG, Buffer.alloc(mib * MIB - PNG.length)]),
+  mimeType: "image/png",
 });
 
 const clientFile = (id: string, bytes: number) => ({

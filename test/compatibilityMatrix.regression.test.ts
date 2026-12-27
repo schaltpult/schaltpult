@@ -16,10 +16,8 @@
 
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadHostPanel, startChat, activateChat, waitFor } from "./support/panelHostHarness.js";
-import { DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides } from "./mocks/agent.js";
+import { attachFiles, takesFiles, loadHostPanel, startChat, activateChat, waitFor } from "./support/panelHostHarness.js";
 import {
   createHistoryStore,
   createHistoryRecorder,
@@ -95,31 +93,19 @@ describe("COMP-02 matrix: settings compatibility", () => {
 });
 
 describe("COMP-02 matrix: two-chat attachment isolation", () => {
-  const withEmbeddedContext = (): MockAgentOverrides => ({
-    initialize: {
-      ...DEFAULT_INITIALIZE_RESPONSE,
-      agentCapabilities: { promptCapabilities: { embeddedContext: true } },
-    },
-  });
   const lastDto = (h: ReturnType<typeof loadHostPanel>, chatId: string) =>
     (h.posts.filter((p) => p.t === "chat-attachments") as Record<string, unknown>[])
       .filter((p) => p.chatId === chatId)
       .pop()!;
 
   it("A's attachment send failure leaves B's attachment send untouched (and vice versa)", async () => {
-    const tmp = await fs.mkdtemp(join(tmpdir(), "compat-"));
-    const good = join(tmp, "b-notes.txt");
-    await fs.writeFile(good, "chat B content", "utf8");
-    let next: { fsPath: string }[] = [{ fsPath: "/nonexistent-att-dir/gone.txt" }];
-    const h = loadHostPanel(withEmbeddedContext, undefined, {
-      pickAttachments: async () => next,
-    });
+    const h = loadHostPanel(takesFiles);
     const a = await startChat(h);
     const b = await startChat(h);
 
-    // A attaches the doomed file; its send fails at the per-attachment read.
+    // A attaches bytes that are no text; its send fails for that attachment.
     await activateChat(h, a);
-    await h.receive({ command: "chat/attach", chatId: a });
+    await h.receive({ command: "chat/attach-client-file", chatId: a, name: "blob.bin", bytesBase64: Buffer.from([0xff, 0xfe, 0x00]).toString("base64") });
     const aIds = (lastDto(h, a).attachments as { id: string }[]).map((x) => x.id);
     await h.receive({ command: "chat/send", chatId: a, text: "from A", attachmentIds: aIds });
     assert.equal(h.toolsFor(a).mock.received.prompt.length, 0, "A sent no frame");
@@ -130,14 +116,13 @@ describe("COMP-02 matrix: two-chat attachment isolation", () => {
 
     // B attaches a real file and sends — A's failure must not disturb it.
     await activateChat(h, b);
-    next = [{ fsPath: good }];
-    await h.receive({ command: "chat/attach", chatId: b });
+    await attachFiles(h, b, "b-notes.txt");
     const bIds = (lastDto(h, b).attachments as { id: string }[]).map((x) => x.id);
     await h.receive({ command: "chat/send", chatId: b, text: "from B", attachmentIds: bIds });
     const frame = await waitFor(() => h.toolsFor(b).mock.received.prompt.at(-1))!;
     assert.deepEqual({ ...(frame.prompt[0] as object) }, { type: "text", text: "from B" });
     assert.equal(frame.prompt[1]!.type, "resource");
-    assert.equal((frame.prompt[1] as { resource: { text: string } }).resource.text, "chat B content");
+    assert.equal((frame.prompt[1] as { resource: { text: string } }).resource.text, "text of b-notes.txt");
     assert.equal(h.toolsFor(a).mock.received.prompt.length, 0, "A still has zero frames");
 
     // Draft isolation survives switching: A's failed draft stays A's.
@@ -145,32 +130,21 @@ describe("COMP-02 matrix: two-chat attachment isolation", () => {
     const dto = lastDto(h, a);
     const atts = dto.attachments as { name: string; error?: string }[];
     assert.equal(atts.length, 1, "A's failed attachment retained");
-    assert.match(atts[0]!.error ?? "", /could not be read/);
+    assert.match(atts[0]!.error ?? "", /cannot receive binary files/);
     assert.ok(!JSON.stringify(dto).includes("b-notes.txt"), "none of B's data in A's DTO");
   });
 });
 
 describe("COMP-02 matrix: metadata-only persistence (HIST-03)", () => {
-  const withEmbeddedContext = (): MockAgentOverrides => ({
-    initialize: {
-      ...DEFAULT_INITIALIZE_RESPONSE,
-      agentCapabilities: { promptCapabilities: { embeddedContext: true } },
-    },
-  });
-
   it("after a send-with-attachments cycle the persisted store carries metadata only", async () => {
     const state = memoryState();
     const store = createHistoryStore(state, { flushMs: 10_000 });
-    const content = "TOP-SECRET-ATTACHMENT-BYTES";
-    const tmp = await fs.mkdtemp(join(tmpdir(), "compat-hist-"));
-    const file = join(tmp, "secret-notes.txt");
-    await fs.writeFile(file, content, "utf8");
-    const h = loadHostPanel(withEmbeddedContext, undefined, {
-      pickAttachments: async () => [{ fsPath: file }],
+    const content = "text of secret-notes.txt";
+    const h = loadHostPanel(takesFiles, undefined, {
       history: createHistoryRecorder(store),
     });
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "secret-notes.txt");
     const dto = (h.posts.filter((p) => p.t === "chat-attachments") as Record<string, unknown>[])
       .filter((p) => p.chatId === chatId)
       .pop()!;
@@ -187,7 +161,6 @@ describe("COMP-02 matrix: metadata-only persistence (HIST-03)", () => {
     assert.ok(!persisted.includes(content), "no attachment content in the store");
     assert.ok(!persisted.includes("resource_link"), "no wire blocks in the store");
     assert.ok(!persisted.includes("secret-notes.txt"), "no attachment names in the store");
-    assert.ok(!persisted.includes(file), "no host paths in the store");
     // Structural: every entry matches the metadata-only shape exactly.
     const payload = state.get(HISTORY_STORAGE_KEY) as { version: number; entries: HistoryEntry[] };
     assert.equal(payload.version, 1);

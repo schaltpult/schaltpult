@@ -4,7 +4,7 @@
 // AND key order) and the exact log lines, including the cap/skip interplay.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer, v1Update } from "./support/v1Updates.js";
 import type { PlanEntryView, PlanItem, TimelineItem } from "../src/timeline/types.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 import type { Log } from "../src/util/log.js";
@@ -45,20 +45,20 @@ function view(content: string, status: string, priority: string, known?: KnownFl
   };
 }
 
-function make(): { reducer: ReturnType<typeof createTimelineReducer>; logs: string[] } {
+function make(): { reducer: ReturnType<typeof createV1TimelineReducer>; logs: string[] } {
   const logs: string[] = [];
-  const reducer = createTimelineReducer("plan-vocab", { now: () => FIXED_NOW, log: collectLog((line) => logs.push(line)) });
+  const reducer = createV1TimelineReducer("plan-vocab", { now: () => FIXED_NOW, log: collectLog((line) => logs.push(line)) });
   return { reducer, logs };
 }
 
-function outcome(reducer: ReturnType<typeof createTimelineReducer>, logs: string[], op: string | undefined): Outcome {
+function outcome(reducer: ReturnType<typeof createV1TimelineReducer>, logs: string[], op: string | undefined): Outcome {
   return { op, entries: planRows(reducer.snapshot())[0]?.entries ?? [], logs };
 }
 
-/** Raw v1 wire plan payload through `reducer.apply` (the normaliser runs inside). */
+/** Raw v1 wire plan payload through `normalizeV1Update`, then the reducer. */
 function applyV1(entries: unknown): Outcome {
   const { reducer, logs } = make();
-  const env = reducer.apply({ sessionUpdate: "plan", entries });
+  const env = reducer.apply(v1Update({ sessionUpdate: "plan", entries }));
   return outcome(reducer, logs, env?.op.kind);
 }
 

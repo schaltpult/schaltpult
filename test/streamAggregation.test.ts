@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { TOOL_TEXT_CAP } from "../src/timeline/toolContent";
 import type { Envelope, TimelineItem } from "../src/timeline/types";
 import { renderMarkdown } from "../src/timeline/markdown";
@@ -21,7 +21,7 @@ describe("stream aggregation", () => {
     for (const id of ["stable"]) {
       for (const deltas of [["", "ha", "ha", " ", "!", " you", "'d", "\n", "next"]]) {
         it(`${kind} preserves exact deltas ${JSON.stringify(deltas)} with ID ${String(id)}`, () => {
-          const r = createTimelineReducer("c");
+          const r = createV1TimelineReducer("c");
           const ops = deltas.map(delta => copy(r.apply(chunk(kind, delta, id))!));
           assert.equal(r.snapshot().length, deltas.length === 0 ? 0 : 1);
           assert.deepEqual(texts(r.snapshot()), deltas.length === 0 ? [] : [deltas.join("")]);
@@ -45,7 +45,7 @@ describe("stream aggregation", () => {
   }
 
   it("does not reopen A after B, or infer equivalence across identity presence changes", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const ids = ["a", "b", "a", undefined, "", null, undefined];
     ids.forEach((id, i) => r.apply(chunk("agent", String(i), id)));
     assert.deepEqual(texts(r.snapshot()), ["0", "1", "2", "3", "4", "56"]);
@@ -53,7 +53,7 @@ describe("stream aggregation", () => {
   });
 
   it("same ID reused across kinds preserves ordered segments", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     for (const kind of ["thought", "agent", "user", "agent", "thought"] as const) r.apply(chunk(kind, kind, "a"));
     assert.deepEqual(r.snapshot().map(item => item.type), ["thought", "agent", "user", "agent", "thought"]);
     assert.deepEqual(texts(r.snapshot()), ["thought", "agent", "user", "agent", "thought"]);
@@ -62,7 +62,7 @@ describe("stream aggregation", () => {
   for (const id of ["same"]) {
     for (const block of blocks) {
       it(`keeps repeated ${block.type} in place between text with ${String(id)} ID`, () => {
-        const r = createTimelineReducer("c");
+        const r = createV1TimelineReducer("c");
         r.apply(chunk("agent", "before", id));
         r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: block });
         r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: block });
@@ -81,17 +81,17 @@ describe("stream aggregation", () => {
     { sessionUpdate: "plan", entries: [] },
   ]) {
     it(`${boundary.sessionUpdate} closes continuation even without output`, () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       r.apply(chunk("agent", "before", "a")); r.apply(boundary); r.apply(chunk("agent", "after", "a"));
       assert.deepEqual(texts(r.snapshot().filter(item => item.type === "agent")), ["before", "after"]);
     });
   }
 
   it("tool identity/status/caps survive text boundaries", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply(chunk("agent", "before"));
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: "T", kind: "execute", status: "pending" });
-    for (const [status, expected] of [["in_progress", "running"], ["failed", "failed"], ["cancelled", "cancel-requested"], ["completed", "done"]]) {
+    for (const [status, expected] of [["in_progress", "running"], ["failed", "failed"], ["cancelled", "cancelled"], ["completed", "done"]]) {
       const env = r.apply({ sessionUpdate: "tool_call_update", toolCallId: "t", status,
         content: [{ type: "content", content: { type: "text", text: "x".repeat(TOOL_TEXT_CAP + 1) } }] });
       assert.ok(env?.op.kind === "patch");
@@ -106,7 +106,7 @@ describe("stream aggregation", () => {
 
   it("metadata closes the anonymous run and unknown variants are visible diagnostics", () => {
     const logs: string[] = [];
-    const r = createTimelineReducer("c", { log: collectLog(line => logs.push(line)) });
+    const r = createV1TimelineReducer("c", { log: collectLog(line => logs.push(line)) });
     try {
       r.apply(chunk("agent", "before"));
       for (const sessionUpdate of ["available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update"]) {
@@ -128,7 +128,7 @@ describe("stream aggregation", () => {
   });
 
   it("malformed chunks neither mutate text nor infer boundaries", () => {
-    const r = createTimelineReducer("c"); r.apply(chunk("agent", "before", "a"));
+    const r = createV1TimelineReducer("c"); r.apply(chunk("agent", "before", "a"));
     for (const invalid of [null, [], {}, { sessionUpdate: 1 },
       { sessionUpdate: "agent_message_chunk", content: { type: "text", text: 42 } },
       { ...chunk("agent", "bad"), messageId: 42 },
@@ -145,7 +145,7 @@ describe("stream aggregation", () => {
 
   for (const deltas of [["*em", "phasis*"], ["```js\n", "const x = 1;", "\n```"], ["<scr", "ipt>alert(1)</script>", " [x](java", "script:alert(1))"]]) {
     it(`renders split Markdown from accumulated source ${JSON.stringify(deltas)}`, () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       deltas.forEach(delta => r.apply(chunk("agent", delta)));
       const item = r.snapshot()[0]; assert.ok(item.type === "agent");
       assert.equal(item.text, deltas.join("")); assert.equal(item.html, renderMarkdown(deltas.join("")));
@@ -159,7 +159,7 @@ describe("stream aggregation", () => {
       "boundary", { sessionUpdate: "tool_call_update", toolCallId: "t", status: "completed" }, chunk("thought", "think"), chunk("thought", "ing")];
     function replay() {
       // 25-01 (FIX-04): two runs must share one clock to be comparable.
-      const r = createTimelineReducer("c", { now: () => 1_760_000_000_000 }); const ops: Envelope[] = [];
+      const r = createV1TimelineReducer("c", { now: () => 1_760_000_000_000 }); const ops: Envelope[] = [];
       for (const event of events) {
         if (event === "boundary") { const before = r.snapshot(); assert.equal(r.boundary(), undefined); assert.deepEqual(r.snapshot(), before); }
         else { const env = r.apply(event); if (env) ops.push(copy(env)); }

@@ -3,6 +3,8 @@
 // an earlier run come back without anything being sent.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type {
   ChatAggregate,
@@ -40,7 +42,7 @@ const CAPABILITIES: PeerCapabilities = {
   sessionDelete: false,
   sessionTitle: false,
   sessionFork: false,
-  sessionOptions: false, authStatus: false, authLogout: false,
+  sessionOptions: false, authStatus: false, authLogout: false, quota: false,
   additionalDirectories: true,
   mcpStdio: true,
   mcpHttp: true,
@@ -97,6 +99,7 @@ function makeFixture(version: ProtocolVersion): Fixture {
     sessionOptions: async () => ({}),
     authenticate: async () => {},
     authStatus: async () => ({ state: "unknown" }),
+    quotaStatus: async () => ({ pools: [] }),
     logout: async () => {},
     close: () => {},
   };
@@ -123,7 +126,7 @@ function makeFixture(version: ProtocolVersion): Fixture {
     onQueuedChange: (projection) => queued.push(projection),
   };
   const chat = createChatAggregate({ agentDefinition: definition, cwd: "/ws", chatId: `chat-later-v${version}`, deps });
-  return { chat, prompts, queued, update: (params) => hooks.onUpdate(params), order,
+  return { chat, prompts, queued, update: (params) => deliverV1(hooks, params), order,
     async clock(ms) {
       now += ms;
       while (wake !== undefined && wake.at <= now) {
@@ -163,7 +166,7 @@ for (const version of [1, 2] as const) describe(`scheduled messages (v${version}
   it("sends a due message to an idle chat as a prompt, and takes it out of the saved copy first", async () => {
     const f = makeFixture(version);
     await f.chat.start();
-    f.chat.schedulePrompt("later", undefined, START + 10 * MINUTE);
+    f.chat.schedulePrompt({ text: "later" }, START + 10 * MINUTE);
     assert.equal(f.chat.queuedProjection().count, 0, "it does not count as queued");
     assert.deepEqual(f.chat.unsentRows(), [{ text: "later", sendAt: START + 10 * MINUTE }]);
     await f.clock(9 * MINUTE);
@@ -181,8 +184,8 @@ for (const version of [1, 2] as const) describe(`scheduled messages (v${version}
     await f.chat.start();
     const turn = f.chat.prompt("turn");
     await until(() => f.prompts.length === 1);
-    f.chat.schedulePrompt("later", undefined, START + MINUTE);
-    f.chat.enqueuePrompt("queued");
+    f.chat.schedulePrompt({ text: "later" }, START + MINUTE);
+    f.chat.enqueuePrompt({ text: "queued" });
     await f.clock(MINUTE);
     assert.deepEqual(rows(f), [["queued", undefined, undefined], ["later", undefined, undefined]]);
     settleTurn(f, version, 0);
@@ -198,7 +201,7 @@ for (const version of [1, 2] as const) describe(`scheduled messages (v${version}
   it("holds a message that is more than 15 minutes late until it gets a new time", async () => {
     const f = makeFixture(version);
     await f.chat.start();
-    f.chat.schedulePrompt("later", undefined, START + MINUTE);
+    f.chat.schedulePrompt({ text: "later" }, START + MINUTE);
     await f.clock(17 * MINUTE);
     assert.equal(f.prompts.length, 0);
     assert.deepEqual(rows(f), [["later", "scheduled", "late"]]);
@@ -223,7 +226,7 @@ for (const version of [1, 2] as const) describe(`scheduled messages (v${version}
     assert.equal(paused, true);
     assert.deepEqual(rows(f), [["one", undefined, undefined], ["later", "scheduled", "restart"]]);
     assert.equal(items[0]!.missingAttachments, 2);
-    assert.equal(f.chat.sendScheduled(items[1]!.id), true);
+    assert.equal(f.chat.sendWaiting(items[1]!.id), true);
     await until(() => f.prompts.length === 1);
     assert.equal(promptText(f.prompts[0]!), "later");
     settleTurn(f, version, 0);
@@ -240,7 +243,7 @@ for (const version of [1, 2] as const) describe(`scheduled messages (v${version}
     const f = makeFixture(version);
     await f.chat.start();
     f.chat.restoreUnsent([{ text: "one" }]);
-    f.chat.schedulePrompt("later", undefined, START + MINUTE);
+    f.chat.schedulePrompt({ text: "later" }, START + MINUTE);
     await f.clock(MINUTE);
     assert.equal(f.prompts.length, 0);
     assert.deepEqual(rows(f), [["one", undefined, undefined], ["later", undefined, undefined]]);
@@ -250,11 +253,194 @@ for (const version of [1, 2] as const) describe(`scheduled messages (v${version}
   it("can be cancelled", async () => {
     const f = makeFixture(version);
     await f.chat.start();
-    f.chat.schedulePrompt("later", undefined, START + MINUTE);
+    f.chat.schedulePrompt({ text: "later" }, START + MINUTE);
     f.chat.removeQueued(f.chat.queuedProjection().items[0]!.id);
     await f.clock(2 * MINUTE);
     assert.equal(f.prompts.length, 0);
     assert.deepEqual(rows(f), []);
+    await f.chat.close();
+  });
+});
+
+const RESET = START + 60 * MINUTE;
+const limitError = (resetsAt: string | undefined = new Date(RESET).toISOString()): RequestError =>
+  new RequestError(-32003, "5-hour limit reached", resetsAt === undefined ? undefined : { poolId: "plan", resetsAt });
+
+for (const version of [1, 2] as const) describe(`usage limit (v${version})`, () => {
+  const texts = (f: Fixture): string[] => f.prompts.map(promptText);
+  const notices = (f: Fixture): string[] => f.chat.snapshot().items.flatMap(item => item.type === "notice" ? [item.text] : []);
+
+  /** The turn of prompt `index` stops at the limit after the agent began. */
+  async function stopAtLimit(f: Fixture, index: number, resetsAt?: string | null, done = () => f.chat.queuedProjection().limit !== undefined): Promise<void> {
+    const error = resetsAt === null ? new RequestError(-32003, "limit") : limitError(resetsAt);
+    if (version === 1) {
+      f.chat.appendNotice("the agent did something");
+      f.prompts[index]!.deferred.reject(error);
+    } else {
+      f.prompts[index]!.deferred.resolve({ accepted: { messageId: `m${index}` }, completion: "state" });
+      for (let i = 0; i < 5; i += 1) await settle();
+      f.update({
+        sessionId: "s1",
+        update: { kind: "foregroundState", state: "idle", stopReason: "error", error: { code: error.code, message: error.message, data: error.data } },
+      });
+    }
+    await until(done);
+  }
+
+  async function atLimit(resetsAt?: string | null): Promise<Fixture> {
+    const f = makeFixture(version);
+    await f.chat.start();
+    const turn = f.chat.prompt("work");
+    await until(() => f.prompts.length === 1);
+    await stopAtLimit(f, 0, resetsAt);
+    await turn;
+    return f;
+  }
+
+  it("offers to go on after the reset, and does so before the queued messages", async () => {
+    const f = makeFixture(version);
+    await f.chat.start();
+    const turn = f.chat.prompt("work");
+    await until(() => f.prompts.length === 1);
+    f.chat.enqueuePrompt({ text: "queued" });
+    await stopAtLimit(f, 0);
+    await turn;
+    const { limit, paused } = f.chat.queuedProjection();
+    assert.equal(paused, true, "the queue would run into the same limit");
+    assert.equal(limit?.resetsAt, RESET);
+    assert.ok(limit!.continueAt! >= RESET + MINUTE && limit!.continueAt! < RESET + 2 * MINUTE);
+    assert.equal(notices(f).filter(text => text.includes("has reached a usage limit")).length, 1);
+    assert.equal(f.chat.continueAfterLimit(), true);
+    assert.equal(f.chat.queuedProjection().limit, undefined);
+    assert.equal(f.chat.continueAfterLimit(), false, "a second tab changes nothing");
+    await f.clock(60 * MINUTE);
+    assert.deepEqual(texts(f), ["work"], "not before the reset");
+    await f.clock(2 * MINUTE);
+    assert.deepEqual(texts(f), ["work", "Continue where you left off."]);
+    settleTurn(f, version, 1);
+    await until(() => f.prompts.length === 3);
+    assert.equal(texts(f)[2], "queued");
+    settleTurn(f, version, 2);
+    await f.chat.close();
+  });
+
+  it("offers again when the limit still holds, and keeps the queue waiting", async () => {
+    const f = await atLimit();
+    f.chat.continueAfterLimit();
+    await f.clock(62 * MINUTE);
+    assert.equal(f.prompts.length, 2);
+    f.chat.enqueuePrompt({ text: "queued" });
+    await stopAtLimit(f, 1, new Date(START + 180 * MINUTE).toISOString());
+    for (let i = 0; i < 10; i += 1) await settle();
+    assert.equal(f.chat.queuedProjection().limit?.resetsAt, START + 180 * MINUTE);
+    assert.equal(f.prompts.length, 2, "nothing goes out by itself");
+    await f.chat.close();
+  });
+
+  it("goes on by itself when the chat is set to, and asks again after three limits in a row", async () => {
+    const f = makeFixture(version);
+    await f.chat.start();
+    f.chat.setAutoContinue("short");
+    assert.equal(f.chat.queuedProjection().autoContinue, "short");
+    const turn = f.chat.prompt("work");
+    await until(() => f.prompts.length === 1);
+    const waits = () => f.chat.queuedProjection().items.some(({ state }) => state === "scheduled");
+    for (const hit of [0, 1]) {
+      await stopAtLimit(f, hit, new Date(START + 60 * MINUTE * (hit + 1)).toISOString(), waits);
+      assert.equal(f.chat.queuedProjection().limit, undefined, "no question");
+      await f.clock(63 * MINUTE);
+      await until(() => f.prompts.length === hit + 2);
+    }
+    await turn;
+    await stopAtLimit(f, 2, new Date(START + 200 * MINUTE).toISOString());
+    assert.equal(waits(), false, "the third one asks");
+    f.chat.setAutoContinue("short");
+    assert.equal(waits(), true, "setting it again takes the open offer");
+    await f.chat.close();
+  });
+
+  it("goes on by itself after a weekly limit only with \"Any limit\"", async () => {
+    const week = new Date(START + 7 * 24 * 60 * MINUTE).toISOString();
+    const f = makeFixture(version);
+    await f.chat.start();
+    f.chat.setAutoContinue("short");
+    const turn = f.chat.prompt("work");
+    await until(() => f.prompts.length === 1);
+    await stopAtLimit(f, 0, week);
+    await turn;
+    assert.equal(f.chat.queuedProjection().items.length, 0);
+    f.chat.setAutoContinue("any");
+    assert.equal(f.chat.queuedProjection().items.length, 1);
+    assert.equal(f.chat.queuedProjection().limit, undefined);
+    await f.chat.close();
+  });
+
+  it("needs a time from the user when the agent named none, or one that cannot be read", async () => {
+    for (const reset of [null, "at some point"]) {
+      const f = await atLimit(reset);
+      assert.deepEqual(f.chat.queuedProjection().limit, {});
+      assert.equal(f.chat.continueAfterLimit(), false);
+      assert.equal(f.chat.continueAfterLimit(START + 5 * MINUTE), true);
+      await f.clock(5 * MINUTE);
+      assert.equal(texts(f)[1], "Continue where you left off.");
+      await f.chat.close();
+    }
+  });
+
+  it("goes away when dismissed, and when another message is sent", async () => {
+    const f = await atLimit();
+    assert.equal(f.chat.dismissLimit(), true);
+    assert.equal(f.chat.dismissLimit(), false);
+    assert.equal(f.chat.queuedProjection().limit, undefined);
+    await f.chat.close();
+    const g = await atLimit();
+    void g.chat.prompt("something else");
+    await until(() => g.prompts.length === 2);
+    assert.equal(g.chat.queuedProjection().limit, undefined);
+    settleTurn(g, version, 1);
+    await g.chat.close();
+  });
+
+  it("goes on at once when the offer is taken long after the reset", async () => {
+    const f = await atLimit();
+    await f.clock(300 * MINUTE);
+    assert.equal(f.chat.continueAfterLimit(), true);
+    await f.clock(1_000);
+    assert.equal(texts(f)[1], "Continue where you left off.");
+    settleTurn(f, version, 1);
+    await f.chat.close();
+  });
+
+  it("Send now on the waiting row also lets the queue go on", async () => {
+    const f = makeFixture(version);
+    await f.chat.start();
+    void f.chat.prompt("work");
+    await until(() => f.prompts.length === 1);
+    f.chat.enqueuePrompt({ text: "queued" });
+    await stopAtLimit(f, 0);
+    f.chat.continueAfterLimit();
+    const row = f.chat.queuedProjection().items.find(item => item.state === "scheduled")!;
+    assert.equal(f.chat.sendWaiting(row.id), true);
+    await until(() => f.prompts.length === 2);
+    assert.equal(texts(f)[1], "Continue where you left off.");
+    assert.equal(f.chat.queuedProjection().paused, undefined);
+    settleTurn(f, version, 1);
+    await until(() => f.prompts.length === 3);
+    await f.chat.close();
+  });
+
+  it("sends the same message again when the agent never began", async () => {
+    const f = makeFixture(version);
+    await f.chat.start();
+    const turn = f.chat.prompt("work").catch((error: unknown) => error);
+    await until(() => f.prompts.length === 1);
+    f.prompts[0]!.deferred.reject(limitError());
+    const outcome = await turn;
+    // v2 says that the message was not inserted; v1 only that the turn ended.
+    assert.equal(outcome instanceof RequestError, version === 2);
+    assert.equal(f.chat.continueAfterLimit(), true);
+    await f.clock(62 * MINUTE);
+    assert.deepEqual(texts(f), ["work", "work"]);
     await f.chat.close();
   });
 });

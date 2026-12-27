@@ -7,6 +7,10 @@
 import { isPlainObject as isObject } from "../util/guards.js";
 import { mapValid } from "../util/mapValid.js";
 
+/** The agent chooses the id of a tool call and ACP sets no limit. Every check of
+ * one that comes back from a view uses this. */
+export const MAX_TOOL_CALL_ID_LENGTH = 4096;
+
 /** The single legacy-modes picker id. */
 export const LEGACY_MODE_OPTION_ID = "mode";
 
@@ -203,11 +207,6 @@ export type ConfigOptionViewV2 =
       currentValue: boolean;
     };
 
-/** Never-both rule is gone on v2: there is no `modes` source. */
-export type SessionOptionsViewV2 =
-  | { source: "configOptions"; options: ConfigOptionViewV2[] }
-  | { source: "none" };
-
 function parseSelectValuesV2(raw: unknown): ConfigOptionValueViewV2[] {
   return parseSelectEntries(raw, "groupId", (group, value) => ({
     value: value.value,
@@ -244,6 +243,30 @@ export function parseConfigOptionsV2(raw: unknown): ConfigOptionViewV2[] | undef
   });
 }
 
+/** v2 option list → the option view both protocol versions share. */
+export function configOptionViewsV2(raw: unknown): ConfigOptionView[] | undefined {
+  return parseConfigOptionsV2(raw)?.map((option) => {
+    const base = {
+      id: option.configId,
+      name: option.name,
+      ...(option.description !== undefined ? { description: option.description } : {}),
+      ...(option.category !== undefined ? { category: option.category } : {}),
+    };
+    if (option.type === "boolean") return { ...base, ...onOffFields(option.currentValue) };
+    return {
+      ...base,
+      currentValue: option.currentValue,
+      values: option.values.map((value) => ({
+        value: value.value,
+        label: value.label,
+        ...(value.description !== undefined ? { description: value.description } : {}),
+        // Display label first; the id is the fallback for groups without a name.
+        ...(value.group !== undefined ? { group: value.group } : value.groupId !== undefined ? { group: value.groupId } : {}),
+      })),
+    };
+  });
+}
+
 /** v2 slash commands: `type: "command"` entries only; other command kinds
  *  (custom, `skill`) MUST NOT be displayed as slash commands. A text input
  *  contributes its hint; any other/unrenderable input just hides the hint. */
@@ -263,12 +286,4 @@ export function parseAvailableCommandsV2(raw: unknown): SlashCommandView[] | und
     });
   }
   return out;
-}
-
-/** v2 setup response → options view. No `modes` fallback exists on v2. */
-export function captureSessionOptionsV2(response: unknown): SessionOptionsViewV2 {
-  const r = isObject(response) ? response : {};
-  const options = parseConfigOptionsV2(r.configOptions);
-  if (options !== undefined && options.length > 0) return { source: "configOptions", options };
-  return { source: "none" };
 }

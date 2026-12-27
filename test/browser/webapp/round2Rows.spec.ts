@@ -130,7 +130,7 @@ test("the composer focus ring is inset so the bottom scroller cannot clip it", a
     await expect(composer(page)).toBeEnabled();
     await composer(page).focus();
     const ring = await page.evaluate(() => {
-      const composer = document.querySelector(".composer[data-presentation='refreshed']") as HTMLElement;
+      const composer = document.querySelector(".composer") as HTMLElement;
       const bottom = composer.closest("[data-role='bottom']") as HTMLElement;
       const style = getComputedStyle(composer);
       const composerBox = composer.getBoundingClientRect();

@@ -157,4 +157,27 @@ describe("modelFavorites (39-02)", () => {
     assert.deepEqual(store.get("demo-agent", "model"), [], "the failed favorite is not projected");
     assert.deepEqual(store.forAgent("demo-agent"), {});
   });
+
+  it("goes back to what is really saved when several quick changes fail, and saves none of them later", async () => {
+    let failures = 2;
+    const stored = new Map<string, unknown>();
+    const state = memoryState({
+      stored,
+      update: async (key, value) => {
+        await Promise.resolve();
+        if (failures-- > 0) throw new Error("disk boom");
+        stored.set(key, value);
+      },
+    });
+    const store = createModelFavorites(state);
+    const quick = [store.set("a", "model", "one", true), store.set("a", "model", "two", true), store.set("a", "model", "three", true)];
+    assert.deepEqual(store.get("a", "model"), ["one", "two", "three"], "shown at once");
+    assert.deepEqual((await Promise.all(quick)).map(({ ok }) => ok), [false, false, true]);
+    assert.deepEqual(store.get("a", "model"), ["three"]);
+    assert.deepEqual(persistedAgents(state), { a: { model: ["three"] } });
+    failures = 2;
+    await Promise.all([store.set("a", "model", "four", true), store.set("a", "model", "three", false)]);
+    assert.deepEqual(store.get("a", "model"), ["three"]);
+    assert.deepEqual(persistedAgents(state), { a: { model: ["three"] } });
+  });
 });

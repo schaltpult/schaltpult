@@ -3,13 +3,8 @@
 // diagnostics — plus the structural no-forwarding source scan.
 
 import assert from "node:assert/strict";
-import {
-  adaptSessionMessage,
-  adaptSessionMessageChunk,
-  type SessionMessageWire,
-} from "../../src/protocol/subagentWire.js";
+import { createV1TimelineReducer, messageOps, messageChunkOps } from "../support/v1Updates.js";
 import { createDirectedMessageStore, DIRECTED_LINK_TITLES, type DirectedMessageStore } from "../../src/subagents/directedMessages.js";
-import { createTimelineReducer } from "../../src/timeline/reducer.js";
 import type { DirectedMessageItem, Envelope } from "../../src/timeline/types.js";
 import { noopLog } from "../../src/util/log.js";
 
@@ -22,7 +17,7 @@ function makeStore(enclosing: string, extraPorts?: { displayNameOf?(sessionId: s
   const diagnostics: string[] = [];
   // 31-04: the real reducer decides append-vs-patch; ops are recorded so the
   // store's call pattern is asserted against the production op shape.
-  const reducer = createTimelineReducer(`dm-store-${++storeSeq}`, { log: noopLog });
+  const reducer = createV1TimelineReducer(`dm-store-${++storeSeq}`, { log: noopLog });
   const ops: Envelope["op"][] = [];
   let seq = 0;
   const store: DirectedMessageStore = createDirectedMessageStore({
@@ -47,7 +42,7 @@ function makeStore(enclosing: string, extraPorts?: { displayNameOf?(sessionId: s
     restore: (items: readonly DirectedMessageItem[]) => store.restore(items),
     chunk: (messageId: string, text: string, content?: Record<string, unknown>) =>
       store.applyChunk(
-        adaptSessionMessageChunk({
+        messageChunkOps({
           sessionUpdate: "session_message_chunk",
           messageId,
           content: content ?? { type: "text", text },
@@ -56,11 +51,11 @@ function makeStore(enclosing: string, extraPorts?: { displayNameOf?(sessionId: s
       ),
     upsert: (fields: Record<string, unknown>, messageId = "m1") =>
       store.applyUpsert(
-        adaptSessionMessage({
+        messageOps({
           sessionUpdate: "session_message",
           messageId,
           ...fields,
-        } as SessionMessageWire),
+        }),
         enclosing,
       ),
   };

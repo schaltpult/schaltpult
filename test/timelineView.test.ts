@@ -31,7 +31,34 @@ describe("timelineView (B16/R03/A06)", () => {
     const empty = emptyNode(r);
     assert.ok(empty, "explicit empty node exists");
     assert.equal(empty.className, "empty");
-    assert.equal(empty.textContent, "No messages yet — send a prompt to begin.");
+    assert.equal(empty.textContent, "Ready. Send a message to begin.");
+  });
+
+  it("a change without a type keeps the other facts of the row", () => {
+    const r = renderer();
+    append(r, { type: "user", id: "u1", text: "hello" });
+    r.receive({ t: "op", chatId: "c", rev: 3, op: { kind: "patch", id: "u1", patch: { joined: true } } });
+    const text = textOf(r.rows().find((el) => el.dataset.id === "u1")!);
+    assert.match(text, /hello/);
+    assert.match(text, /Added to the running turn/);
+  });
+
+  it("an item that arrives twice keeps one row in its place", () => {
+    const r = renderer();
+    append(r, { type: "agent", id: "a1", html: "<p>one</p>" });
+    append(r, { type: "user", id: "u1", text: "next" }, 3);
+    append(r, { type: "agent", id: "a1", html: "<p>two</p>" }, 4);
+    assert.deepEqual(r.rows().map((el) => el.dataset.id), ["a1", "u1"]);
+    assert.equal(r.rows()[0]!.innerHTML, "<p>two</p>");
+  });
+
+  it("a message the agent took during a turn says so", () => {
+    const r = renderer();
+    append(r, { type: "user", id: "u1", text: "begins a turn" });
+    append(r, { type: "user", id: "u2", text: "steers", joined: true }, 3);
+    const texts = ["u1", "u2"].map((id) => textOf(r.rows().find((el) => el.dataset.id === id)!));
+    assert.doesNotMatch(texts[0]!, /running turn/);
+    assert.match(texts[1]!, /Added to the running turn/);
   });
 
   it("thought rows render sanitized markdown html in the thought body with the md/thought classes", () => {
@@ -80,7 +107,7 @@ describe("timelineView (B16/R03/A06)", () => {
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
     assert.equal(row.classList.contains("open"), true);
     assert.equal(text.hasAttribute("hidden"), false);
-    assert.ok(textOf(toggle).includes("stderr"), "label survives");
+    assert.ok(textOf(toggle).includes("Agent started · 1 log line"), "label survives");
   });
 
   it("A06: stderr disclosure state is keyed per chat and survives patches + switch replay", () => {
@@ -298,7 +325,8 @@ describe("timelineView thought rows (25-03 FIX-03)", () => {
     assert.equal(toggle.getAttribute("type"), "button");
     assert.equal(toggle.getAttribute("aria-label"), "Toggle reasoning");
     assert.equal(toggle.getAttribute("aria-controls"), row.querySelector(".thought-body")!.id);
-    const elapsed = toggle.querySelector(".thought-elapsed")!;
+    const elapsed = row.querySelector(".thought-elapsed")!;
+    assert.equal(elapsed.parent, toggle.parent, "the clock stands beside the toggle");
     assert.equal(toggle.getAttribute("aria-describedby"), elapsed.id, "the duration rides the focus announcement");
     assert.deepEqual(state(row), { expanded: "true", open: true, hidden: false });
     const glyph = toggle.querySelector(".toggle-glyph")!;
@@ -306,11 +334,11 @@ describe("timelineView thought rows (25-03 FIX-03)", () => {
     assert.equal(glyph.textContent, "", "no text marker remains");
     assert.deepEqual(
       toggle.children.map((c) => c.className),
-      ["toggle-glyph", "thought-label", "thought-elapsed"],
-      "glyph, then the Reasoning caption, then the clock",
+      ["toggle-glyph", "", "thought-label"],
+      "glyph, the brain icon, then the Reasoning caption",
     );
     assert.equal(toggle.querySelector(".thought-label")!.textContent, "Reasoning");
-    assert.match(toggle.querySelector(".thought-elapsed")!.textContent, /^\d{2,}:\d{2}$/);
+    assert.match(elapsed.textContent, /^\d{2,}:\d{2}$/);
     assert.equal(row.querySelectorAll("[aria-live]").length, 0, "no live region");
   });
 

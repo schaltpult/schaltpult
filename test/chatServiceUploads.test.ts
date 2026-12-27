@@ -1,9 +1,10 @@
 // 55-05 (UP-06): the application-level release matrix for queued bytes.
 // Exactly one owner crosses draft → submission → released: a sent submission
 // fires onSubmissionSent once, a dropped queued item fires onSubmissionDropped
-// once, and cancel, hold, refusal and replay fire neither. Same in-memory SDK
+// once, and cancel, refusal and replay fire neither. Same in-memory SDK
 // pairs as queuedSubmission.test.ts — no real children.
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import {
   client,
   methods,
@@ -74,7 +75,7 @@ function createFixture(opts?: {
           });
           const app = client({ name: "chat-service-uploads-test" }).onNotification(
             methods.client.session.update,
-            (ctx) => hooks.onUpdate(ctx.params),
+            (ctx) => deliverV1(hooks, ctx.params),
           );
           const conn: ClientConnection = app.connect(mock.app);
           return testV1Connection(conn);
@@ -174,7 +175,7 @@ describe("55-05 application release matrix", () => {
     await first.catch(() => undefined);
   });
 
-  it("a cancelled turn, a hold re-insert and every refusal fire neither release hook", async () => {
+  it("a cancelled turn and every refusal fire neither release hook", async () => {
     // Cancelled direct turn: the bytes move to failed work, not released.
     const cancelled = createFixture({
       port: true,
@@ -188,34 +189,6 @@ describe("55-05 application release matrix", () => {
     assert.deepEqual(cancelled.sent, [[cancelledChat, "cancel-1"]], "a cancelled turn settles sent once");
     assert.deepEqual(cancelled.dropped, [], "a cancelled turn is never a drop");
     await cancelled.service.closeConversation(cancelledChat);
-
-    // HOLD: the queued delivery re-inserts, so its record stays accepted and
-    // neither hook fires.
-    const entered = deferred<void>();
-    const release = deferred<void>();
-    const held = createFixture({
-      port: true,
-      agentOverrides: {
-        prompt: async () => {
-          if (held.prompts.length === 1) { entered.resolve(); await release.promise; return { stopReason: "end_turn" as const }; }
-          throw new RequestError(-32602, "chat is not ready");
-        },
-      },
-    });
-    const heldChat = await startedChat(held);
-    const first = accept(held, heldChat, { actionId: "hold-first", text: "first" });
-    await entered.promise;
-    held.sent.length = 0;
-    await accept(held, heldChat, { actionId: "hold-queued", text: "second" });
-    release.resolve();
-    await first;
-    await settle();
-    assert.equal(held.sent.some(pair => pair[1] === "hold-queued"), false, "a hold re-insert releases nothing");
-    assert.deepEqual(held.sent.filter(pair => pair[1] === "hold-first"), [[heldChat, "hold-first"]], "the delivered direct attempt still settles sent once");
-    assert.deepEqual(held.dropped, []);
-    assert.equal(chatOf(held, heldChat).queuedProjection().count, 1, "the held item is still queued");
-    assert.equal(held.service.acceptance().record(identity(heldChat), "hold-queued")?.outcome, "accepted");
-    await held.service.closeConversation(heldChat);
 
     // Refusals: busy (no failed-work owner), empty text, malformed id, conflict.
     const busyEntered = deferred<void>();

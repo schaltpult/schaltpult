@@ -140,4 +140,22 @@ describe("search feature (compiled module via shared fakeDom)", () => {
     assert.equal(JSON.stringify(results.map((r) => r.textContent)).includes("0 queued"), false);
     assert.equal(JSON.stringify(results.map((r) => r.textContent)).includes("Queued "), false);
   });
+
+  it("keeps the focus in the results when a snapshot draws them again", () => {
+    const card = (chatId: string) => ({
+      chatId, title: `match ${chatId}`, agentDisplayName: "demo-agent", agentKey: "demo-agent", directoryLabel: "ws", directoryFull: "/ws",
+      primary: "working", unread: false, draft: false, queued: 0, permittedActions: [],
+    });
+    const { search, regions, env } = setup({ overviewRev: 1, selection: { t: "none" }, cards: [card("a"), card("b")], counts: { open: 2 } });
+    search.mount();
+    search.open();
+    regions.searchInput.value = "match";
+    regions.searchInput.dispatch("input");
+    const first = regions.searchResults.querySelectorAll("button")[0]!;
+    first.focus();
+    search.renderResults();
+    const again = regions.searchResults.querySelectorAll("button")[0]!;
+    assert.notEqual(again, first);
+    assert.equal(env.document.activeElement, again);
+  });
 });

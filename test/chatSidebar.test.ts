@@ -41,6 +41,26 @@ describe("chat sidebar content", () => {
     assert.equal(context({}), undefined);
   });
 
+  it("gives the usage limits of the account with their reset time", () => {
+    const now = new Date(2027, 0, 5, 12).getTime();
+    const feed = feedOf();
+    const quota = (pools: object[] | null) => {
+      feed.apply({ t: "turn", chatId: "c1", phase: "idle", ready: true, stateWord: null, quota: pools === null ? null : { pools } } as unknown as HostMessage);
+      return chatSidebar(feed, undefined, undefined, now)!.quota;
+    };
+    const plan = { label: "Plan", meters: [
+      { label: "5-hour limit", percent: 85, resetsAt: now + 3_600_000, level: "warning" },
+      { label: "Weekly limit", percent: 12, resetsAt: now - 1 },
+    ] };
+    assert.deepEqual(quota([plan]), [
+      { label: "5-hour limit", percent: "85%", share: 0.85, about: "Resets today at 13:00", warn: true },
+      { label: "Weekly limit", percent: "", about: "Has reset", warn: false },
+    ]);
+    const extra = { label: "Extra usage", note: "Not available", meters: [{ label: "Cap", amount: "1.00 USD of 5.00 USD" }] };
+    assert.deepEqual(quota([plan, extra])![2], { label: "Extra usage: Cap", percent: "", about: "Not available · 1.00 USD of 5.00 USD", warn: false });
+    assert.equal(quota(null), undefined);
+  });
+
   it("shows the last plan and its progress", () => {
     const plan = (...items: object[]) => chatSidebar(feedOf(items), undefined, undefined)!.plan;
     const found = plan(planRow("p1", [entry("old", "completed")]), planRow("p2", [entry("a", "completed"), entry("b", "in_progress"), entry("c", "pending")]), { type: "agent", id: "a1", text: "x" })!;
@@ -70,5 +90,25 @@ describe("chat sidebar content", () => {
     ]);
     assert.deepEqual(sidebar.running.map(({ stopRowId }) => stopRowId), ["r1", undefined, "r2", undefined]);
     assert.equal(sidebarIsBusy(sidebar), true);
+  });
+
+  it("lists the messages that wait, the held one first, and not those on their way", () => {
+    const feed = feedOf([]);
+    assert.equal(chatSidebar(feed, undefined, undefined)!.queue, undefined);
+    const row = (id: string, more = {}) => ({ id, preview: `text ${id}`, truncated: false, attachments: 0, ...more });
+    const show = (items: unknown[], more = {}) => { feed.apply({ t: "queued-prompts", chatId: "c1", count: 3, items, ...more } as unknown as HostMessage); };
+    show([row("sent", { state: "sent" })]);
+    assert.equal(chatSidebar(feed, undefined, undefined)!.queue, undefined);
+    show([row("sent", { state: "sent" }), row("a"), row("b", { preview: "", attachments: 1 }), row("c"), row("late", { state: "scheduled", sendAt: 0, held: "late" })], { paused: true });
+    const { total, rows, actions } = chatSidebar(feed, undefined, undefined)!.queue!;
+    assert.equal(total, "3 queued, paused, 1 scheduled");
+    assert.deepEqual(rows.map(({ text, held }) => [text, held]), [["text late", true], ["text a", false], ["1 file", false], ["text c", false]]);
+    assert.match(rows[0]!.state, /^Not sent\./);
+    assert.deepEqual(actions.map(({ label }) => label), ["Send queued", "Discard"]);
+    assert.deepEqual(rows.slice(0, 2).map(row => row.actions.map(({ label }) => label)), [["Send now", "Edit", "Remove"], ["Remove"]]);
+    show([row("a")], { sendNowOffered: true });
+    const running = chatSidebar(feed, undefined, undefined)!.queue!;
+    assert.deepEqual(running.actions.map(({ run }) => run), [{ command: "chat/queue-clear" }]);
+    assert.deepEqual(running.rows[0]!.actions.map(({ run }) => run), [{ command: "chat/queue-send", id: "a" }, { command: "chat/queue-remove", id: "a" }]);
   });
 });

@@ -4,48 +4,13 @@
 // and to no other project. Snapshots are facts only — env never crosses here.
 
 import type { AgentDefinition } from "../connection/spawnTypes.js";
-import type { EffectiveAgentDefinition, AgentDefinitionScope } from "../discovery/catalog.js";
-import type { AdvertisedSessionOption } from "../domain/acpProjection.js";
+import type { AgentDefinitionLayer, EffectiveAgentDefinition } from "../discovery/catalog.js";
 import { documentRevision } from "./agentDefinitionStoreSupport.js";
-import type { SettingsKey, SettingsProjection } from "./settings.js";
+import type { ServerFrameOf } from "../wire/standaloneFrames.js";
 import type { MessageFrame } from "../messages/messageCenter.js";
 
-export type ConfigurationLayer = {
-  agentDefinition: AgentDefinition;
-  revision: string;
-};
-
-export type ConfigurationSnapshotEntry = {
-  name: string;
-  scope: AgentDefinitionScope;
-  entryRevision: string;
-  /** Whole agent definition from the defining layer; env omitted. */
-  agentDefinition: AgentDefinition;
-  layers: { global?: ConfigurationLayer; project?: ConfigurationLayer };
-};
-
-export type ProjectConfigurationEvent = {
-  t: "configuration/effective";
-  projectId: string;
-  /** Content revision of the snapshot — identical for read and broadcast. */
-  revision: string;
-  entries: ConfigurationSnapshotEntry[];
-  changed: string[];
-  /** Each agent's last advertised session options (ids and names) for the
-   * settings editor's hidden-options checkboxes; omitted when none. */
-  advertisedOptions?: Record<string, AdvertisedSessionOption[]>;
-};
-
-/** The scoped settings snapshot. A project override shields a
- * project from a global write, so this event is only published to projects
- * whose defining scope for the changed key is the one that was written. */
-export type ProjectSettingsEvent = {
-  t: "settings/effective";
-  projectId: string;
-  revision: string;
-  settings: SettingsProjection;
-  changed: SettingsKey[];
-};
+export type ProjectConfigurationEvent = ServerFrameOf<"configuration/effective">;
+export type ProjectSettingsEvent = ServerFrameOf<"settings/effective">;
 
 /** Another connection acted on a shared root. Internal — the acting
  * connection's subscription turns it into one project-scoped message for every
@@ -147,12 +112,12 @@ function withoutEnv(agentDefinition: AgentDefinition): AgentDefinition {
   return rest;
 }
 
-function layerWithoutEnv(layer: { agentDefinition: AgentDefinition; revision: string }): ConfigurationLayer {
+function layerWithoutEnv(layer: { agentDefinition: AgentDefinition; revision: string }): AgentDefinitionLayer {
   return { agentDefinition: withoutEnv(layer.agentDefinition), revision: layer.revision };
 }
 
 /** The broadcast/read projection — env is never serialized. */
-export function toConfigurationSnapshot(entries: readonly EffectiveAgentDefinition[]): ConfigurationSnapshotEntry[] {
+export function toConfigurationSnapshot(entries: readonly EffectiveAgentDefinition[]): EffectiveAgentDefinition[] {
   return entries.map(entry => ({
     name: entry.name,
     scope: entry.scope,
@@ -166,7 +131,7 @@ export function toConfigurationSnapshot(entries: readonly EffectiveAgentDefiniti
 }
 
 /** Management read: env included, still under the pre-rename wire key. */
-export function toManagementSnapshot(entries: readonly EffectiveAgentDefinition[]): ConfigurationSnapshotEntry[] {
+export function toManagementSnapshot(entries: readonly EffectiveAgentDefinition[]): EffectiveAgentDefinition[] {
   return entries.map(entry => ({
     name: entry.name,
     scope: entry.scope,

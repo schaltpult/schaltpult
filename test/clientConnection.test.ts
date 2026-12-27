@@ -120,7 +120,7 @@ function setup() {
     attention: { noteFrame: () => noop, takeFocusAfterOtherAnswer: () => false, focusIsStranded: () => false, focusLosingAnswerTarget: noop },
     ack: { beginPresentation: noop, ackedRevision: () => -1, noteRenderedFrame: noop },
     navigation,
-    launcher: { isStarting: () => false, hasPendingStart: () => false, setStarting: noop, reopenAfterFailure: noop },
+    launcher: { isStarting: () => false, hasPendingStart: () => false, setStarting: noop, reopenAfterFailure: () => true },
     chatView: () => session.currentChatId,
     viewPresentation: { present: record => { if (record.view === "show-chat") session.currentChatId = String(record.chatId); return "continue"; } },
     revisionHandoff: createRevisionHandoff({ revisions: createRevisionTracker(), childFrames: createChildFrameClassifier() }),

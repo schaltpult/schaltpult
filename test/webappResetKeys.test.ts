@@ -27,7 +27,7 @@ describe("web app reset keys", () => {
       "schaltpult.theme", "schaltpult.theme.dark", "schaltpult.theme.light",
     ]);
     assert.deepEqual([...RESET_SESSION_STORAGE_KEYS].sort(), [
-      "schaltpult.collapsedProjects", "schaltpult.files.v1", "schaltpult.inputRound", "schaltpult.lastChat", "schaltpult.lastProject", "schaltpult.pendingActions",
+      "schaltpult.collapsedProjects", "schaltpult.files.treeHeight", "schaltpult.files.v1", "schaltpult.inputRound", "schaltpult.lastChat", "schaltpult.lastProject", "schaltpult.pendingActions",
       "schaltpult.resume", "schaltpult.shell.agentsHeight", "schaltpult.shell.drawer", "schaltpult.shell.railWidth",
       "schaltpult.switchTarget",
     ]);

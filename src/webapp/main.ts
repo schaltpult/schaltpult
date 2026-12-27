@@ -1,3 +1,4 @@
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { mountAgentsView } from "../webview/agentsMount.js";
 import { mountOverviewView } from "../webview/overviewMount.js";
 import type { AgentsIntent, AgentsSnapshot } from "../agentsView/contract.js";
@@ -42,7 +43,7 @@ import { isImeComposing } from "../webview/ime.js";
 import { pressed } from "../webview/shortcuts.js";
 import type { ChatDisplay } from "../client/ackGate.js";
 import { createHostMessageFeed } from "../client/hostMessages.js";
-import type { ShellFrameHandler } from "../client/frameHandler.js";
+import type { ShellFrameHandler, ShellFrames } from "../client/frameHandler.js";
 import { icon } from "../webview/icons.js";
 import { readResumeToken } from "../client/resumeToken.js";
 import { parseFragment } from "../client/cloneBootstrap.js";
@@ -423,7 +424,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const failed = createFailedWorkFeature({
     shell,
     escapeStack,
-    stoppedWork: stop.stoppedWork,
+    recoveredText: () => stop.recoveredText(),
     session,
     stoppedChatId: () => stop.stoppedChatId(),
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
@@ -463,7 +464,10 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     // side effects that move focus into a section's own controls.
     escapeStack.open("drawer");
     shell.openDrawer(key);
-    if (key === "projects") projects.syncProjectFormState();
+    if (key === "projects") {
+      projects.syncProjectFormState();
+      void projects.loadRecents(); // another client may have changed the catalog
+    }
     if (key === "files" && shell.rightTab() === "files") files.openInDrawer();
     if (key === "settings" && !settings.isOpen()) settings.open();
     if (key === "diagnostics") diagnostics.open();
@@ -516,12 +520,18 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   });
   search.mount();
 
+  /** Going to a chat leaves the open launcher, also when that chat is behind it already. */
+  function leaveLauncher(): void {
+    if (escapeStack.isOpen("launcher")) launcher.close(false);
+  }
+
   /** The one zero-ACP activation path — a card click, a search
    * result and a strip row all record the navigation epoch and post this intent.
    * Nothing here answers, launches, closes or sends a session frame. */
   function requestRootActivation(chatId: string): boolean {
     // Not "live": in a project that shows no chat yet, this makes it live.
     if (!connectionFeature.connectionIsUsable()) return false;
+    leaveLauncher();
     navigation.request(chatId);
     postToHost({ command: "overview/activate", chatId });
     return true;
@@ -652,7 +662,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
 
   /** The hoisted names every earlier feature received at factory time. They
    * delegate to the bridge, which exists before any frame or send can run. */
-  function postToHost(message: Record<string, unknown>): void {
+  function postToHost(message: ClientCommand): void {
     if (scope.disposed()) return;
     commandBridge.postToHost(message);
   }
@@ -661,6 +671,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
    * server round-trip (the local URL-open failure path). */
   function deliverLocal(message: Record<string, unknown>): void {
     commandBridge.deliverLocal(message);
+    chatMount.noteAnswer(message);
   }
 
   /** The shell's chat head and the transcript-edge fade. */
@@ -676,8 +687,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   // through this bridge; every other shared-renderer intent is forwarded as-is.
   const agentsBridge = createAgentsBridge({
     post: message => {
-      const { command, ...extra } = message;
-      if (agentProjects.passesOwn(String(command), extra)) postToHost(message);
+      if (agentProjects.passesOwn(message)) postToHost(message);
     },
     actions: browserActions,
     openAgentManagement: () => configuration.open(),
@@ -688,7 +698,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const agentProjects = createAgentProjects({
     memory: agentsMemory,
     isOwnReady: () => attached && connectionFeature.connectionIsUsable(),
-    sendOwn: (command, extra) => { postToHost({ command, ...extra }); },
+    sendOwn: postToHost,
     http: scope.http, timers: scope.timers, openSocket: scope.openSocket,
     openProjectId: () => session.selection.kind === "present" ? session.selection.projectId : opening?.projectId,
     changed: agentsChanged,
@@ -830,6 +840,8 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
           const chatId = fields.chatId;
           if (typeof chatId === "string") requestRootActivation(chatId);
           return;
+        } else if (command === "overview/select-child") {
+          leaveLauncher();
         } else if (command === "overview/next-input") {
           if (nextElsewhere()) return;
           navigation.release();
@@ -957,7 +969,14 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     },
     release: projectId => connectionFeature.release(projectId),
     rememberProject,
-    clearStoredChat,
+    forgetStoredChat() {
+      let stored: string | null = null;
+      try { stored = sessionStorage.getItem(LAST_CHAT_KEY); } catch { /* storage is a hint only */ }
+      clearStoredChat();
+      return () => {
+        try { if (stored !== null) sessionStorage.setItem(LAST_CHAT_KEY, stored); } catch { /* storage is a hint only */ }
+      };
+    },
     restart: (target, canonicalDir) => {
       markResumable();
       if (page === undefined) location.reload();
@@ -1119,7 +1138,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
    * surface. `stage` preserves the old chain: Files ran after the presentation
    * suffix that every frame passes, so it is "late", never "early". 8F8: each
    * feature owns its slice; the spread order is the old literal order. */
-  const SHELL_FRAME_HANDLERS: ReadonlyMap<string, ShellFrameHandler> = new Map<string, ShellFrameHandler>([
+  const SHELL_FRAME_HANDLERS: ShellFrames = new Map<string, ShellFrameHandler>([
     ...tabLifecycle.frames,
     ...projectFeed.frames,
     ...diagnostics.frames,
@@ -1306,14 +1325,10 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     showChatSurface: () => shell.showSurface("chat"),
     display: () => shell.regions.chat.dataset.display as ChatDisplay | undefined,
     clearEndedSurfaces: () => {
-      stop.stopEnded.hidden = true;
-      stop.stopExpired.hidden = true;
       // A live root replaces the ended surface.
       shell.regions.resumeEnded.hidden = true;
       receipts.clearResumeEnded();
-      // The host-confirmed chat supersedes an empty stopped-work surface;
-      // retained work with remaining actions stays reachable.
-      stop.stoppedWork.hidden = !stop.stoppedWorkHasAction();
+      stop.onChatSurface();
     },
     navigation,
     chatMount,

@@ -5,9 +5,6 @@
 //
 // Presentation phases and v1/v2 differences are variants, so a `sent` row
 // without an item or a cancel handle without a delivery cannot be built.
-// The v2 held-batch draft-restore ledger is a nested union: `restored` (the
-// one-draft-per-batch latch) and `deferred` (a Stop waits to learn whether
-// the in-flight prompt was inserted) are mutually exclusive.
 
 import type { QueuedPromptItem } from "./promptQueue.js";
 
@@ -21,24 +18,15 @@ export type DeliveryProtocolVersion = 1 | 2;
  * v2 keeps it through insertion, first "delivering" then "sent". */
 export type DeliveryWire = "v1-handoff" | "v2-delivering" | "v2-sent";
 
-/** v2 (V9 D6b): the held-batch draft restore ledger. */
-export type DeliveryRestore =
-  /** No draft restored yet and no deferred restore pending. */
-  | { readonly kind: "fresh" }
-  /** The batch already restored exactly one draft. */
-  | { readonly kind: "restored" }
-  /** A Stop cancelled the queue while an ownerless prompt was in flight; the
-   * item is restored only if that prompt turns out to have been inserted. */
-  | { readonly kind: "deferred"; readonly item: QueuedPromptItem };
-
+/** `restored`: this batch of held v2 prompts already gave one draft back. */
 export type ChatDeliveryState =
-  | { readonly phase: "idle"; readonly restore: DeliveryRestore }
+  | { readonly phase: "idle"; readonly restored: boolean }
   | {
       readonly phase: "handoff";
       readonly item: QueuedPromptItem;
       readonly wire: DeliveryWire;
       readonly cancel?: DeliveryCancelHandle;
-      readonly restore: DeliveryRestore;
+      readonly restored: boolean;
     };
 
 export type DeliveryRow = {
@@ -47,7 +35,7 @@ export type DeliveryRow = {
 };
 
 export function idleDelivery(): ChatDeliveryState {
-  return { phase: "idle", restore: { kind: "fresh" } };
+  return { phase: "idle", restored: false };
 }
 
 export function deliveryRowOf(state: ChatDeliveryState): DeliveryRow | undefined {
@@ -59,16 +47,7 @@ export function deliveryCancelOf(state: ChatDeliveryState): DeliveryCancelHandle
   return state.phase === "handoff" ? state.cancel : undefined;
 }
 
-/** The old `v2CancelledRestored` latch. */
-export function restoredFlagOf(state: ChatDeliveryState): boolean {
-  return state.restore.kind === "restored";
-}
-
-export function deferredRestoreOf(state: ChatDeliveryState): QueuedPromptItem | undefined {
-  return state.restore.kind === "deferred" ? state.restore.item : undefined;
-}
-
-/** v1 only projects a handoff for an owner-carrying item; v2 projects every
+/** v1 only projects a handoff for an item with an owner; v2 projects every
  * delivery until insertion. */
 export function beginDelivery(
   state: ChatDeliveryState,
@@ -76,13 +55,13 @@ export function beginDelivery(
   version: "v1" | "v2",
   cancel?: DeliveryCancelHandle,
 ): ChatDeliveryState {
-  if (version === "v1" && item.actionId === undefined) return state;
+  if (version === "v1" && item.owner === undefined) return state;
   return {
     phase: "handoff",
     item,
     wire: version === "v1" ? "v1-handoff" : "v2-delivering",
     ...(cancel !== undefined ? { cancel } : {}),
-    restore: state.restore,
+    restored: state.restored,
   };
 }
 
@@ -95,14 +74,14 @@ export function markDeliverySent(state: ChatDeliveryState, item: QueuedPromptIte
 /** The delivery of `item` left the handoff phase (settled, held or failed). */
 export function clearHandoff(state: ChatDeliveryState, item: QueuedPromptItem): ChatDeliveryState {
   if (state.phase !== "handoff" || state.item !== item) return state;
-  return { phase: "idle", restore: state.restore };
+  return { phase: "idle", restored: state.restored };
 }
 
 /** v1 clears the handoff when its prompt is on the wire; v2 keeps it until
  * insertion. The protocol is read from the owning generation at event time. */
 export function promptSent(state: ChatDeliveryState, version: DeliveryProtocolVersion | undefined): ChatDeliveryState {
   if (state.phase !== "handoff" || version === 2) return state;
-  return { phase: "idle", restore: state.restore };
+  return { phase: "idle", restored: state.restored };
 }
 
 /** Stop cancels the cancel handle but keeps the in-flight handoff. */
@@ -121,19 +100,10 @@ export function clearCancelFor(state: ChatDeliveryState, itemId: string): ChatDe
 
 /** A v2 ownerless cancellation restored the batch's single draft. */
 export function markCancelledRestored(state: ChatDeliveryState): ChatDeliveryState {
-  return withRestore(state, { kind: "restored" });
-}
-
-/** The deferred item was either restored or discarded. */
-export function clearDeferredRestore(state: ChatDeliveryState): ChatDeliveryState {
-  return state.restore.kind === "deferred" ? withRestore(state, { kind: "fresh" }) : state;
+  return { ...state, restored: true };
 }
 
 /** A fresh submission starts a new held batch. */
 export function resetDeliveryRestore(state: ChatDeliveryState): ChatDeliveryState {
-  return withRestore(state, { kind: "fresh" });
-}
-
-function withRestore(state: ChatDeliveryState, restore: DeliveryRestore): ChatDeliveryState {
-  return { ...state, restore };
+  return state.restored ? { ...state, restored: false } : state;
 }

@@ -6,7 +6,6 @@ import type { AttachmentDescriptor, SubmissionAcceptanceRecord, SubmissionIdenti
 import type { ReceiptView } from "../application/submissionReceipts.js";
 import { projectReceipts, projectRejected, uncertainCount } from "../application/submissionReceipts.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
-import { draftKind } from "../application/byteOwnership.js";
 import { projectQueuedPrompts, sendNowFactsOf } from "../presentation/chatSemantics.js";
 import { turnHealthFrame } from "../presentation/turnHealth.js";
 import { deliveryStatusKey, raiseDeliverySending, raiseDeliveryUncertain, turnShowsWork } from "../messages/deliveryMessages.js";
@@ -58,16 +57,14 @@ export function createChatPosters(ctx: ChatPostersCtx) {
     const caps = entry.chat.promptCapabilities();
     const supported = caps === null ? null : true;
     postedAttachSupport.set(chatId, supported);
-    post(ingress.project(chatId, { kind: "draft", tabId: conn.context.token, chatId }) as HostMessage);
+    post(ingress.project(chatId, { kind: "draft", tabId: conn.context.token, chatId }));
   }
 
-  /** The one descriptor mapper — `draftKind` keeps a pasted bitmap
-   * an image instead of the default `file` fallback. */
   const descriptorOf = (draft: AttachmentDraft): AttachmentDescriptor => ({
     id: draft.id,
     name: draft.name,
-    kind: draftKind(draft),
-    ...(draft.size !== undefined ? { size: draft.size } : {}),
+    kind: draft.kind,
+    size: draft.size,
   });
 
   /** A capability arriving (or a chat becoming presentable) is the one push

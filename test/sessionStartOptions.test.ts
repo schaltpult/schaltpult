@@ -5,6 +5,7 @@
 // never inherit stale picks.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { client, methods, RequestError, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
@@ -16,6 +17,7 @@ import { isAuthRequired } from "../src/util/errors.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides } from "./mocks/agent.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
+import { deferred } from "./support/deferred.js";
 import { settle } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
 
@@ -75,7 +77,7 @@ function makeFixture(overrides: MockAgentOverrides = {}, launchDefinition?: Agen
     createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const app = client({ name: "test" }).onNotification(
         methods.client.session.update,
-        (ctx) => hooks.onUpdate(ctx.params),
+        (ctx) => deliverV1(hooks, ctx.params),
       );
       const conn: ClientConnection = app.connect(mock.app);
       return testV1Connection(conn);
@@ -397,6 +399,144 @@ describe("option-error forwarding (Quick 261007-h2w, task 2)", () => {
       ["a", "b", "c"],
       "the webview receives all 3 models, not the one-model prefill",
     );
+  });
+});
+
+describe("an option changed while the first message starts", () => {
+  const EFFORT = "thought_level_anna";
+  const levels = ["low", "mid", "high"].map(value => ({ value, name: value }));
+
+  /** An agent that keeps its options and answers each change when told to. */
+  function slowAgent() {
+    const values: Record<string, string> = { [EFFORT]: "low", model: "x" };
+    const log: string[] = [];
+    const waiting: { name: string; answer(refuse?: boolean): Promise<void> }[] = [];
+    const configOptions = () => [
+      { ...MODEL_OPTION, currentValue: values.model },
+      { ...MODE_OPTION, currentValue: values[EFFORT], options: levels },
+    ];
+    const f = makeFixture({
+      newSession: () => ({ sessionId: "s1", configOptions: configOptions() }) as never,
+      setConfigOption: async (p) => {
+        const { configId, value } = p as { configId: string; value: string };
+        const gate = deferred<boolean>();
+        const name = `${configId === EFFORT ? "effort" : configId}=${value}`;
+        log.push(name);
+        waiting.push({ name, answer: async (refuse = false) => { gate.resolve(refuse); await settle(); } });
+        if (await gate.promise) throw new RequestError(-32003, `refused ${name}`);
+        values[configId] = value;
+        return { configOptions: configOptions() } as never;
+      },
+      prompt: () => { log.push(`prompt with ${values.model} ${values[EFFORT]}`); return { stopReason: "end_turn" as const }; },
+    });
+    const answer = async (name: string, refuse = false): Promise<void> => {
+      await settle();
+      const request = waiting.shift();
+      assert.equal(request?.name, name);
+      await request!.answer(refuse);
+    };
+    const shown = () => configs(f.chat.sessionOptions())?.options.find(o => o.id === EFFORT)?.currentValue;
+    return { ...f, log, answer, shown };
+  }
+
+  it("a newer choice replaces the one that waits behind another option", async () => {
+    const f = slowAgent();
+    await f.chat.start();
+    await f.chat.setOption("model", "y");
+    await f.chat.setOption(EFFORT, "high");
+    const sent = f.chat.prompt("hello");
+    await settle();
+    const newer = f.chat.setOption(EFFORT, "mid");
+    assert.equal(f.shown(), "mid");
+    await f.answer("model=y");
+    await f.answer("effort=mid");
+    assert.deepEqual(await newer, { ok: true });
+    await sent;
+    assert.deepEqual(f.log, ["model=y", "effort=mid", "prompt with y mid"]);
+    assert.equal(f.shown(), "mid");
+    await f.chat.dispose();
+  });
+
+  it("a newer choice follows the one that is being sent, before the message", async () => {
+    const f = slowAgent();
+    await f.chat.start();
+    await f.chat.setOption(EFFORT, "high");
+    const sent = f.chat.prompt("hello");
+    await settle();
+    const newer = f.chat.setOption(EFFORT, "mid");
+    await f.answer("effort=high");
+    assert.deepEqual(f.log, ["effort=high", "effort=mid"], "the message waits for the newer choice");
+    await f.answer("effort=mid");
+    assert.deepEqual(await newer, { ok: true });
+    await sent;
+    assert.equal(f.log.at(-1), "prompt with x mid");
+    assert.equal(f.shown(), "mid");
+    await f.chat.dispose();
+  });
+
+  it("a new model goes before the effort that still waits", async () => {
+    const f = slowAgent();
+    await f.chat.start();
+    await f.chat.setOption("model", "y");
+    await f.chat.setOption(EFFORT, "high");
+    const sent = f.chat.prompt("hello");
+    await settle();
+    void f.chat.setOption("model", "x");
+    for (const name of ["model=y", "model=x", "effort=high"]) await f.answer(name);
+    await sent;
+    assert.equal(f.log.at(-1), "prompt with x high");
+    await f.chat.dispose();
+  });
+
+  it("the refusal of a replaced choice is not reported and changes nothing", async () => {
+    const f = slowAgent();
+    await f.chat.start();
+    await f.chat.setOption(EFFORT, "high");
+    const sent = f.chat.prompt("hello");
+    await settle();
+    const newer = f.chat.setOption(EFFORT, "mid");
+    await f.answer("effort=high", true);
+    await f.answer("effort=mid");
+    assert.deepEqual(await newer, { ok: true });
+    await sent;
+    assert.equal(f.log.at(-1), "prompt with x mid");
+    assert.equal(f.shown(), "mid");
+    assert.deepEqual(f.optionErrors, []);
+    await f.chat.dispose();
+  });
+
+  it("the refusal of another early choice keeps a newer successful one", async () => {
+    const f = slowAgent();
+    await f.chat.start();
+    await f.chat.setOption(EFFORT, "high");
+    await f.chat.setOption("model", "y");
+    const sent = f.chat.prompt("hello");
+    await f.answer("effort=high");
+    void f.chat.setOption(EFFORT, "mid");
+    await f.answer("model=y", true);
+    await f.answer("effort=mid");
+    await sent;
+    assert.equal(f.log.at(-1), "prompt with x mid");
+    assert.equal(f.shown(), "mid");
+    assert.deepEqual(f.optionErrors.map(e => e.configId), ["model"]);
+    await f.chat.dispose();
+  });
+
+  it("the refusal of the newer choice goes to its caller and leaves the older one", async () => {
+    const f = slowAgent();
+    await f.chat.start();
+    await f.chat.setOption(EFFORT, "high");
+    const sent = f.chat.prompt("hello");
+    await settle();
+    const newer = f.chat.setOption(EFFORT, "mid");
+    await f.answer("effort=high");
+    await f.answer("effort=mid", true);
+    assert.deepEqual(await newer, { ok: false, reason: "refused effort=mid" });
+    await sent;
+    assert.equal(f.log.at(-1), "prompt with x high");
+    assert.equal(f.shown(), "high");
+    assert.deepEqual(f.optionErrors, [], "one report, not two");
+    await f.chat.dispose();
   });
 });
 

@@ -6,8 +6,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
-import { loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
-import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
+import { loadHostPanel, startChat } from "./support/panelHostHarness.js";
 
 describe("R01 protocol boundary extraction", () => {
 
@@ -43,48 +42,6 @@ describe("R01 protocol boundary extraction", () => {
       !resolved.some((r) => /chatAggregate|chatRegistry|panel\.js|spawn|authController/.test(r)),
       "protocol runtime graph must not import host modules",
     );
-  });
-
-  // CR-03 (09 review): a send-time read failure must not carry host paths
-  // across the bridge — chip DTO errors and prompt-error strings stay
-  // path-free even though the underlying fs error embeds the absolute path.
-  it("attachment read failures disclose no absolute path in any webview-facing DTO", async () => {
-    const secret = "/nonexistent-att-boundary/secret-dir/gone.txt";
-    const h = loadHostPanel(
-      () => ({
-        initialize: {
-          ...DEFAULT_INITIALIZE_RESPONSE,
-          agentCapabilities: { promptCapabilities: { embeddedContext: true } },
-        },
-      }),
-      undefined,
-      {
-      pickAttachments: async () => [{ fsPath: secret }],
-      },
-    );
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
-      { chatId: string; attachments: { id: string }[] } | undefined;
-    assert.ok(dto && dto.attachments.length === 1);
-    await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: dto.attachments.map((a) => a.id) });
-    // Sends settle after real-fs round-trips beyond h.receive()'s flush
-    // budget — observe the terminal post, don't assume settlement.
-    const err = await waitFor(
-      () => h.posts.find((p) => p.t === "prompt-error") as { reason?: string } | undefined,
-    );
-    await flushTwice();
-    assert.ok(err, "prompt-error posted");
-    const chipDto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
-      { attachments: { error?: string }[] } | undefined;
-    assert.ok(chipDto?.attachments[0]?.error, "chip carries the send error");
-    for (const p of h.posts) {
-      const serialized = JSON.stringify(p);
-      assert.ok(
-        !serialized.includes(secret) && !serialized.includes("/nonexistent-att-boundary"),
-        `absolute path leaked across the bridge: ${serialized.slice(0, 200)}`,
-      );
-    }
   });
 
   // 09-05 (T-9-17): client-file bytes stay host-side after handoff — no

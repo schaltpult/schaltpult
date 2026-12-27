@@ -4,6 +4,7 @@
 // comes from createStopResume, which needs these helpers first, so it is
 // attached late through `attachStartGranted`.
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ConnectionState } from "./connectionState.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
 import type { ChatApplication } from "../application/chatApplication.js";
@@ -27,18 +28,18 @@ export type ConsentSurfaceCtx = {
   readonly deps: {
     catalogFor(projectId: string | undefined): CatalogEntry[];
   };
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
   post(message: HostMessage): void;
   postWelcome(): void;
   presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
   activationPorts(runtime: ProjectRuntime): ActivationPorts;
   ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
   ensureAuthSubscribed(runtime: ProjectRuntime): void;
-} & Pick<ConnectionAccess, "setSurface" | "runSafely">;
+} & Pick<ConnectionAccess, "show" | "cover" | "runSafely">;
 
 export function createConsentSurface(ctx: ConsentSurfaceCtx) {
   const {
-    conn, deps, send, post, setSurface, postWelcome, presentLiveChat, runSafely,
+    conn, deps, send, post, show, cover, postWelcome, presentLiveChat, runSafely,
     activationPorts, ensureFactsSubscribed, ensureAuthSubscribed,
   } = ctx;
   let consentSeq = 0;
@@ -98,7 +99,7 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
     if (purpose.kind === "reconnect" && answer !== undefined) {
       pendingReconnectAnswer = { consentChatId: chatId, answer };
     }
-    setSurface({
+    cover("consent", {
       kind: "consent",
       chatId,
       agentName: entry.name,
@@ -109,7 +110,6 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
       },
       purpose,
     });
-    conn.view = "consent";
     const pending = consentPending();
     if (pending !== undefined) send(consentMessage(runtime, pending));
   }
@@ -128,9 +128,7 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
       presentLiveChat(runtime, application, chatId);
       return;
     }
-    conn.view = "welcome";
-    conn.focusedChatId = "";
-    setSurface({ kind: "launcher" });
+    show({ kind: "launcher" });
     postWelcome();
   }
 
@@ -163,8 +161,8 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
    * settles. A failed flush refuses the launch on every path, not just the
    * consent card that created the grant.
    */
-  async function consentIsDurable(runtime: ProjectRuntime): Promise<boolean> {
-    const flushed = await flushConsentDurably(runtime.consent);
+  async function consentIsDurable(runtime: ProjectRuntime, granted?: CatalogEntry): Promise<boolean> {
+    const flushed = await flushConsentDurably(runtime.consent, granted);
     if (!flushed.ok) {
       send(flushed.notice);
       return false;

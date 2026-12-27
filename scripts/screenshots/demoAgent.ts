@@ -21,6 +21,20 @@ const SESSION_ID = 'demo-session';
 /** Turns held open until session/cancel (tutorial Stop and queue capture). */
 const held = new Map<string, () => void>();
 
+/** The screenshots shift the clock; keep the reported reset times inside the frame. */
+const SHOTS_START = Date.parse(process.env.SCHALTPULT_SHOTS_CLOCK ?? '');
+const clockNow = (): number => Number.isFinite(SHOTS_START) ? SHOTS_START : Date.now();
+const quotaStatus = () => ({
+  pools: [{
+    poolId: 'plan',
+    label: 'Plan usage',
+    state: 'available',
+    meters: [
+      { meterId: 'five-hour', label: '5-hour', usedPercent: 42, resetsAt: new Date(clockNow() + 3 * 3_600_000).toISOString() },
+    ],
+  }],
+});
+
 const ANSWER = [
   'I hardened the retry loop in `src/http/client.ts`:',
   '',
@@ -101,6 +115,7 @@ const app = agent({ name: 'demo' })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: 1,
     agentCapabilities: {
+      quota: {},
       ...(PROMPT_CAPS ? { promptCapabilities: { image: true, audio: true, embeddedContext: true } } : {}),
       ...(HISTORY ? { loadSession: true, sessionCapabilities: { list: {} } } : {}),
     },
@@ -111,6 +126,7 @@ const app = agent({ name: 'demo' })
     if (typeof cwd === 'string' && cwd.length > 0) projectDir = cwd;
     return { sessionId: SESSION_ID };
   })
+  .onRequest(methods.agent.quota.status, () => quotaStatus())
   .onRequest(methods.agent.session.list, ({ params }) => {
     const cwd = (params as { cwd?: unknown }).cwd;
     const dir = typeof cwd === 'string' && cwd.length > 0 ? cwd : projectDir;
@@ -143,6 +159,34 @@ const app = agent({ name: 'demo' })
         await pause(Math.max(18, PACE / 12));
       }
     };
+    if (promptText.includes('release build')) {
+      let release!: () => void;
+      const stopped = new Promise<void>(resolve => { release = resolve; });
+      held.set(sessionId, release);
+      await update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Run the release build; the reviewer checks the changelog meanwhile.' } });
+      await update({
+        sessionUpdate: 'subagent_update',
+        sessionId: 'demo-reviewer',
+        title: 'Reviewer',
+        description: 'Checks the changelog while the build runs',
+        capabilities: { cancel: {} },
+        state: { state: 'running' },
+      });
+      await update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'demo-release',
+        title: 'Run the release build',
+        kind: 'execute',
+        status: 'in_progress',
+        content: [{ type: 'content', content: { type: 'text', text: 'Building the release bundle…' } }],
+      });
+      await stopped;
+      held.delete(sessionId);
+      await update({ sessionUpdate: 'subagent_update', sessionId: 'demo-reviewer', state: { state: 'idle', stopReason: 'cancelled' } });
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'demo-release', status: 'cancelled' });
+      await sendText('Stopped the release build.');
+      return { stopReason: 'cancelled' };
+    }
     if (promptText.includes('full test suite')) {
       let release!: () => void;
       const stopped = new Promise<void>(resolve => { release = resolve; });

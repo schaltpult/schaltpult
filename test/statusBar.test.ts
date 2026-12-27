@@ -132,20 +132,19 @@ describe("status bar (module-level)", () => {
       assert.equal(star.getAttribute("aria-pressed"), "true", "host favorites reach the star");
     });
 
-    it("an on/off option is a checkbox with its name, or its state where the name stands before it", () => {
+    it("an on/off option is a checkbox whose name stands before it and whose text is its state", () => {
       const sessionOptions = { source: "configOptions" as const, options: [{ type: "boolean" as const, id: "fast", name: "Fast mode", currentValue: "false", values: [{ value: "true", label: "On" }, { value: "false", label: "Off" }] }] };
       const calls = { select: [] as [string, string][], open: 0 };
-      const native = build({ sessionOptions }, calls);
-      const control = controlElOf(native, "fast");
+      const control = controlElOf(build({ sessionOptions }, calls), "fast");
       const box = control.querySelector("input")! as FakeElement & { checked: boolean };
       assert.equal(box.checked, false);
       assert.equal(box.getAttribute("aria-label"), "Fast mode");
-      assert.equal(control.querySelector(".option-toggle-text")!.textContent, "Fast mode");
+      assert.equal(control.querySelector(".option-toggle-text")!.textContent, "Off");
       box.checked = true;
       box.dispatch("change");
       assert.deepEqual(calls.select, [["fast", "true"]]);
-      const refreshed = controlElOf(build({ sessionOptions, presentation: "refreshed", pendingPicks: { fast: "true" } }), "fast");
-      assert.equal(refreshed.querySelector(".option-toggle-text")!.textContent, "On");
+      const picked = controlElOf(build({ sessionOptions, pendingPicks: { fast: "true" } }), "fast");
+      assert.equal(picked.querySelector(".option-toggle-text")!.textContent, "On");
     });
 
     it("pendingPicks override the picker value (optimistic apply)", () => {
@@ -164,19 +163,10 @@ describe("status bar (module-level)", () => {
       assert.equal(inputOf(barPick, "mode").value, "Ask", "stale pending pick likewise cannot be selected");
     });
 
-    it("pending view (sessionOptions null) renders a compact pending placeholder, no controls", () => {
+    it("pending options: no controls, and the note is a skeleton pill whose sentence stays as sr-only content", () => {
       const bar = build({ sessionOptions: null });
+      const note = bar.querySelector(".pending-note")!;
       assert.equal(bar.querySelectorAll(".session-control").length, 0);
-      assert.equal(bar.querySelectorAll("select").length, 0);
-      const note = bar.querySelector(".pending-note")!;
-      assert.ok(note, "pending placeholder present");
-      assert.equal(note.textContent, "Session options — pending");
-    });
-
-    it("refreshed: the pending note is a skeleton pill whose sentence stays as sr-only content", () => {
-      const bar = build({ sessionOptions: null, presentation: "refreshed" });
-      assert.equal(bar.dataset.presentation, "refreshed");
-      const note = bar.querySelector(".pending-note")!;
       assert.ok(note.classList.contains("acp-skeleton"), "the pill carries the skeleton");
       assert.equal(textOf(note), "Session options — pending", "text locators keep their sentence");
       assert.ok(note.find((el) => el.classList.contains("sr-only")), "the sentence is visually hidden");
@@ -219,7 +209,7 @@ describe("status bar (module-level)", () => {
       const marker = new FakeElement("span");
       const bar = build({}, undefined, { "option:Mode": marker });
       const controls = bar.find((e) => e.classList.contains("status-controls"))!;
-      const mode = controls.children.find((c) => c.dataset.configId === "mode")!;
+      const mode = controlElOf(bar, "mode").parent!; // the picker and its caption
       assert.equal(controls.children.indexOf(marker), controls.children.indexOf(mode) + 1, "after the Mode picker");
       assert.equal(bar.querySelector(".opt-error"), undefined, "the status bar no longer carries the error text");
     });
@@ -264,7 +254,7 @@ describe("status bar (module-level)", () => {
       assert.equal(footerOf(costOnly).title, "$0.2");
       assert.equal(meterOf(costOnly).style.display, "none");
 
-      const nothing = build({ usage: {}, presentation: "refreshed" });
+      const nothing = build({ usage: {} });
       assert.equal(footerOf(nothing).textContent, "Context unavailable", "nothing held → no context text");
       assert.equal(footerOf(nothing).className, "ctx-footer sr-only");
       assert.equal(footerOf(nothing).dataset.state, "unavailable");
@@ -277,13 +267,12 @@ describe("status bar (module-level)", () => {
       const bar = build({ usage: null });
       const footer = footerOf(bar);
       assert.equal(footer.textContent, "Context unavailable");
-      assert.equal(footer.className, "ctx-footer");
+      assert.equal(footer.className, "ctx-footer sr-only", "read out, not shown");
     });
 
-    it("refreshed: the footer declares unavailable/available; the native bar stays untouched", () => {
-      assert.equal(footerOf(build({ usage: null })).dataset.state, undefined, "no state attribute natively");
-      assert.equal(footerOf(build({ usage: null, presentation: "refreshed" })).dataset.state, "unavailable");
-      assert.equal(footerOf(build({ usage: { used: 1, size: 10 }, presentation: "refreshed" })).dataset.state, "available");
+    it("the footer declares unavailable/available", () => {
+      assert.equal(footerOf(build({ usage: null })).dataset.state, "unavailable");
+      assert.equal(footerOf(build({ usage: { used: 1, size: 10 } })).dataset.state, "available");
     });
 
     it("capacity unavailable/zero → used-token count, no invented percentage", () => {
@@ -517,11 +506,11 @@ describe("50-04: status-bar favorite failure carrier", () => {
     const marker = new FakeElement("span");
     const bar = build({ sessionOptions: VIEW_WITH_THOUGHT }, undefined, { "option:model": marker });
     const controls = controlsOf(bar);
-    const modelAt = controls.children.findIndex((c) =>
-      c.classList.contains("model-picker") && c.dataset.configId === "model");
+    const groupAt = (id: string) => controls.children.indexOf(controlElOf(bar, id).parent!);
+    const modelAt = groupAt("model");
     const markerAt = controls.children.indexOf(marker);
     const openerAt = controls.children.findIndex((c) => c.dataset.role === "options-opener");
-    const thoughtAt = controls.children.findIndex((c) => c.dataset.configId === "thought");
+    const thoughtAt = groupAt("thought");
     assert.ok(modelAt !== -1 && openerAt !== -1 && thoughtAt !== -1, "Model, Thought and opener present");
     assert.equal(markerAt, modelAt + 1, "the marker is the Model control's immediate next sibling");
     assert.ok(markerAt < thoughtAt && thoughtAt < openerAt, "the later picker stays below the marker");
@@ -556,7 +545,7 @@ describe("4B: favorite failure message in the status bar (renderer)", () => {
     assert.ok(marker, "the picker carries a marker");
     assert.equal(
       controls.children.indexOf(marker),
-      controls.children.indexOf(model) + 1,
+      controls.children.indexOf(model.parent!) + 1,
       "the inserted marker sits directly after the Model control",
     );
     assert.equal(barOf(r), bar, "bar element never replaced");

@@ -3,8 +3,7 @@
 // is the client's own. Rows come from the wire unchecked.
 
 import { fieldsOf } from "../util/guards.js";
-import { structuredChanges, structuredFiles } from "./diffView.js";
-import { lineDiff } from "./lineDiff.js";
+import { blockDiff, structuredChanges, structuredFiles } from "./diffView.js";
 
 export const FIND_COPY = {
   action: "Find in this chat…",
@@ -37,11 +36,11 @@ function diffHolds(block: Record<string, unknown>, holds: Holds): boolean {
     if (block.patchInvalid === true) return holds(block.patchText);
     return structuredFiles(block).some(file => file.hunks.some(hunk => holds(hunk.lines.map(line => line.text).join("\n"))));
   }
-  if (typeof block.newText !== "string" || block.oldTruncated === true || block.newTruncated === true) return false;
+  if (typeof block.newText !== "string") return false;
   // Comparing two files takes long; most hold the text nowhere.
   if (!holds(block.oldText, block.newText)) return false;
-  const diff = lineDiff(typeof block.oldText === "string" ? block.oldText : null, block.newText);
-  return !("tooLarge" in diff) && diff.hunks.some(hunk => holds(hunk.lines.map(line => line.text).join("\n")));
+  const diff = blockDiff(block);
+  return diff !== undefined && !("tooLarge" in diff) && diff.hunks.some(hunk => holds(hunk.lines.map(line => line.text).join("\n")));
 }
 
 export function rowHolds(item: object, pattern: RegExp): boolean {
@@ -55,8 +54,9 @@ export function rowHolds(item: object, pattern: RegExp): boolean {
         || listOf(row.blocks).some(block => holds(block.label))
         || listOf(row.terminals).some(terminal => holds(terminal.command, terminal.text))
         || listOf(row.diffs).some(block => diffHolds(block, holds));
-    case "plan": return holds(row.markdown) || listOf(row.entries).some(entry => holds(entry.content));
+    case "plan": return holds(row.markdown, row.path) || listOf(row.entries).some(entry => holds(entry.content));
     case "sessionMessage": return holds(row.label, row.content);
+    case "compaction": return holds(row.label, row.error, row.text);
     case "image": return holds(row.alt, row.title);
     case "placeholder": return holds(row.label);
     default: return holds(row.text, row.subLine);

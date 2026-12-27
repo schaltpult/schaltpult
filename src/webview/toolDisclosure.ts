@@ -178,7 +178,7 @@ export function mountDisclosure(label: string, html: string, key: DisclosureKey,
   detail.id = allocateDomId("disclosure-detail");
   detail.innerHTML = html; // host-built escaped text, never markdown
   toggle.setAttribute("aria-controls", detail.id);
-  const glyph = createDisclosureGlyph(env.presentation === "refreshed" ? 12 : 14);
+  const glyph = createDisclosureGlyph(12);
   toggle.appendChild(glyph.el);
   const labelSpan = h("span");
   labelSpan.textContent = label;

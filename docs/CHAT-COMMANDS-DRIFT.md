@@ -21,8 +21,7 @@ Both hosts build the validator's `PanelHostState` through one pure function, `pr
 left, so the function takes only the facts (`HostStateInput`).
 
 Not options, because the two hosts already agree (the shared function holds the one rule): the chat id of
-the view (`consent`, `show-chat`, `show-child` own one; the panel also has `select-agent`, a view the
-browser lacks), the displayed scope's tool items, the session options (shown chat only, cached options
+the view (`consent`, `show-chat`, `show-child` own one), the displayed scope's tool items, the session options (shown chat only, cached options
 until the chat has its own), the recovery gate, load overlay, restart offer and restart confirmation (all
 `show-chat` only), the open chat ids and the pending close.
 

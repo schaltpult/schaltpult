@@ -3,6 +3,7 @@
 // No module-scope mutable state. The files half of the visibility transition is
 // the files feature's callback; this module keeps main's original branch order.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import { visibleRatio, type AckInputs, type ChatDisplay, type Rect } from "../../client/ackGate.js";
 import { createReadAcks } from "../../client/readAcks.js";
 import { childKey } from "../../client/childFrames.js";
@@ -16,9 +17,9 @@ export type ReadAckFeatureCtx = {
   /** Ends the listeners outside the shell. */
   readonly signal: AbortSignal;
   readonly shell: ShellController;
-  
-  readonly session: Pick<ViewSessionState, "currentChatId" | "currentChildId">;reconnectState(): ConnectionState | undefined;
-  postToHost(message: Record<string, unknown>): void;
+  readonly session: Pick<ViewSessionState, "currentChatId" | "currentChildId">;
+  reconnectState(): ConnectionState | undefined;
+  postToHost(message: ClientCommand): void;
   onVisibilityChange(): void;
   forgetChildFrame(chatId: string, childId: string): void;
   forgetChildResync(key: string): void;

@@ -21,7 +21,8 @@ import { createActionMenu, type ActionMenu } from "./actionMenu.js";
 import { h, toggleHidden } from "./dom.js";
 import { createAgentsFilter } from "./agentsFilter.js";
 import { reconcileKeyed } from "./reconcile.js";
-import { createAgentRows, type AgentsIntents, type RowEls, type ScopeBadges } from "./agentsRows.js";
+import { createAgentRows, shownConfirm, type AgentsIntents, type InlineQuestion, type RowEls, type ScopeBadges } from "./agentsRows.js";
+import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 
 export interface AgentsComponent {
   readonly root: HTMLElement;
@@ -204,6 +205,9 @@ export function createAgentsView(opts: {
       if (permits("forget-session") && row.source === "local" && row.confirm !== undefined) {
         items.push({ label: "Forget Session", run: () => openBlock(rowId) });
       }
+      if (permits("delete-session") && row.deletion !== undefined) {
+        items.push({ label: SESSION_DELETION_COPY.action, run: () => openBlock(rowId, "delete") });
+      }
     }
     if (items.length === 0) return;
     openActionMenu = createActionMenu({
@@ -228,14 +232,17 @@ export function createAgentsView(opts: {
 
   // --- Inline two-step confirmation --------------------------
 
-  function openBlock(rowId: string): void {
+  function openBlock(rowId: string, question: InlineQuestion = "own"): void {
     if (disposed) return;
     const row = current.get(rowId);
     const els = rows.get(rowId);
-    if (row?.confirm === undefined || els === undefined) return;
+    const confirm = shownConfirm(row, question);
+    if (row === undefined || confirm === undefined || els === undefined) return;
+    els.inlineQuestion = question;
     if (els.inline === undefined) agentRows.buildInline(els, row);
+    else agentRows.patchInline(els, row);
     if (els.inline === undefined) return;
-    els.inlineRevision = row.confirm.kind === "consent" ? row.confirm.revision : undefined;
+    els.inlineRevision = confirm.kind === "consent" ? confirm.revision : undefined;
     openBlocks.add(rowId);
     els.item.classList.add("has-inline");
     if (row.type !== "agent") els.item.setAttribute("aria-expanded", "true");
@@ -254,7 +261,7 @@ export function createAgentsView(opts: {
     const row = current.get(rowId);
     if (row !== undefined && row.type !== "agent") els.item.removeAttribute("aria-expanded");
     // Escape/Cancel return focus to the owning row action.
-    const target = els.inlineKind === "forget" ? els.forgetBtn : els.item;
+    const target = els.inlineKind === "forget" ? els.forgetBtn : els.inlineKind === "delete" ? els.deleteBtn : els.item;
     if (restoreFocus && !disposed && target?.isConnected === true) {
       // A session row's actions are visibility-hidden until the row is hovered
       // or the roving owner; a pointer that left the row while the block was
@@ -430,9 +437,7 @@ export function createAgentsView(opts: {
       entries: rows,
       build: (row) => agentRows.buildRow(row),
       patch: (els, row) => agentRows.patchRow(els, row),
-      placement: "insert-new-after-previous",
-      placeFirst: (els) => list.insertBefore(els.item, (list.children[0] as HTMLElement | undefined) ?? null),
-      placeAfter: (els, previous) => previous.item.after(els.item),
+      element: (els) => els.item,
       removeStale: "after-pass",
       onRemove: (stale) => {
         for (const id of stale) {

@@ -31,12 +31,6 @@ export function detectPathFamily(path: string): PathFamily {
   return path.startsWith("\\\\") || /^[A-Za-z]:/.test(path) ? "windows" : "posix";
 }
 
-/** Normalized comparison key for containment: Windows paths fold separators
- * and case (including drive letters); POSIX paths stay exact. */
-export function pathComparisonKey(path: string, family: PathFamily): string {
-  return family === "windows" ? path.replace(/\//g, "\\").toLowerCase() : path;
-}
-
 /** Resolve an agent-reported path against the captured host cwd. Absolute
  * paths resolve within their own family root; "~"-prefixed paths expand
  * against `home` (agents emit `~/…` even for absolute intents); relative
@@ -74,7 +68,7 @@ export function resolveAgentPath(path: string, cwd: string, home?: string): stri
       return joinFloored([], homeSegs, rest, sep, home.slice(0, 3));
     }
     const homeSegs = segments(home.startsWith("/") ? home.slice(1) : home);
-    return joinFloored(homeSegs, [], rest, "/", "/");
+    return joinFloored([], homeSegs, rest, "/", "/");
   }
   // Relative: strip trailing separators (both forms), never a family root's own.
   const anchor = /^[A-Za-z]:[\\/]$/.test(cwd) || cwd === "/" || cwd === "\\\\"

@@ -2,7 +2,7 @@ import { cssEscape } from "./cssEscape.js";
 import { resyncTimelineToolRuns } from "./toolRun.js";
 import { TURN_RECEIPT_CLASS } from "./turnReceiptRows.js";
 
-type QuestionRow = { el: HTMLElement; afterItemId: string | null | undefined; hidesEmpty: boolean; order: number | undefined };
+type QuestionRow = { el: HTMLElement; afterItemId: string | null | undefined; hidesEmpty: boolean; order: number | undefined; settled?: string };
 
 function isRowAnchor(el: HTMLElement): boolean {
   return (el.dataset.id !== undefined && el.dataset.id !== "") || el.classList.contains("tool-run")
@@ -23,6 +23,17 @@ function topLevelRowOf(timeline: HTMLElement, row: HTMLElement): HTMLElement | u
 /** Question rows retain their registration position across settlement and replay. */
 export function createQuestionTimeline(timeline: HTMLElement) {
   const rows = new Map<string, QuestionRow>();
+  /** A regroup of the folded tool runs is due once `together` ends. */
+  let batch: { due: boolean } | undefined;
+
+  function dropEmptyState(): void {
+    timeline.querySelector("[data-role='timeline-empty']")?.remove();
+  }
+
+  function regroup(): void {
+    if (batch !== undefined) batch.due = true;
+    else resyncTimelineToolRuns(timeline);
+  }
 
   function attach(row: QuestionRow, reposition = false): void {
     const children = Array.from(timeline.children) as HTMLElement[];
@@ -58,7 +69,28 @@ export function createQuestionTimeline(timeline: HTMLElement) {
     timeline.insertBefore(row.el, orderedNext ?? next ?? null);
   }
 
-  return {
+  const timelineRows = {
+    /** Several changes, one regroup. */
+    together(change: () => void): void {
+      if (batch !== undefined) return change();
+      const mine = { due: false };
+      batch = mine;
+      try { change(); } finally { batch = undefined; }
+      if (mine.due) resyncTimelineToolRuns(timeline);
+    },
+    /** The card of an answered request. `content` is all that it shows: while
+     * that stays, so does the card, with what the user opened in it. */
+    settle(content: string, build: () => HTMLElement, interactionId: string, afterItemId?: string | null, hidesEmpty = true, order?: number): void {
+      const row = rows.get(interactionId);
+      const kept = row?.settled === content ? row.el.children[0] as HTMLElement | undefined : undefined;
+      if (row !== undefined && kept !== undefined && row.el.isConnected
+        && row.afterItemId === afterItemId && row.order === order && row.hidesEmpty === hidesEmpty) {
+        if (hidesEmpty) dropEmptyState();
+        return;
+      }
+      timelineRows.place(kept ?? build(), interactionId, afterItemId, hidesEmpty, order);
+      rows.get(interactionId)!.settled = content;
+    },
     place(card: HTMLElement, interactionId: string, afterItemId?: string | null, hidesEmpty = true, order?: number): void {
       let row = rows.get(interactionId);
       if (row === undefined) {
@@ -77,10 +109,11 @@ export function createQuestionTimeline(timeline: HTMLElement) {
       if (!row.el.contains(card)) {
         row.el.textContent = "";
         row.el.appendChild(card);
+        delete row.settled;
       }
       attach(row, moved);
-      if (hidesEmpty) timeline.querySelector("[data-role='timeline-empty']")?.remove();
-      resyncTimelineToolRuns(timeline);
+      if (hidesEmpty) dropEmptyState();
+      regroup();
     },
     retain(ids: Set<string>): void {
       for (const [id, row] of rows) {
@@ -89,12 +122,12 @@ export function createQuestionTimeline(timeline: HTMLElement) {
           rows.delete(id);
         }
       }
-      resyncTimelineToolRuns(timeline);
+      regroup();
     },
     restore(): void {
       for (const row of rows.values()) attach(row);
-      if ([...rows.values()].some(row => row.hidesEmpty)) timeline.querySelector("[data-role='timeline-empty']")?.remove();
-      resyncTimelineToolRuns(timeline);
+      if ([...rows.values()].some(row => row.hidesEmpty)) dropEmptyState();
+      regroup();
     },
     anchorAppended(id: string): void {
       const matching = [...rows.values()].filter(row => row.afterItemId === id);
@@ -102,7 +135,8 @@ export function createQuestionTimeline(timeline: HTMLElement) {
       const focused = document.activeElement as HTMLElement | null;
       for (const row of matching) attach(row, true);
       if (focused && document.activeElement !== focused && focused.isConnected) focused.focus();
-      if (matching.length > 0) resyncTimelineToolRuns(timeline);
+      if (matching.length > 0) regroup();
     },
   };
+  return timelineRows;
 }

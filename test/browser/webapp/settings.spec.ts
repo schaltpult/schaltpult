@@ -304,7 +304,8 @@ test("changing a select saves with the top scope, Undo restores or removes, and 
     await row(page, "autoApprovePermissions").locator("[data-role='settings-undo']").click();
     await expect(page.locator("#settings-status")).toHaveAttribute("data-result", "removed");
     await expect.poll(async () => (await readJson<{ version: number; settings: Record<string, unknown> }>(fixture.settingsPath)).settings.autoApprovePermissions).toBeUndefined();
-    await expect(autoApprove).toHaveValue("ask");
+    await expect(autoApprove).toHaveValue("");
+    await expect(autoApprove.locator("option:checked")).toHaveText("Not set, inherits Ask");
 
     // Reset removes the stored value of the selected scope; it is a quiet text
     // button and disappears once the layer is empty.
@@ -796,10 +797,10 @@ test("log level is a global-only four-option select that defaults to info", asyn
     await expect(page.locator("#settings-layers-logLevel")).toContainText("Default: Info (shipped)");
 
     const value = logLevelRow.locator("select[data-role='settings-value']");
-    await expect(value).toHaveValue("info");
+    await expect(value).toHaveValue("");
     expect(await value.locator("option").evaluateAll(options => options.map(option => (option as HTMLOptionElement).value)))
-      .toEqual(["error", "warn", "info", "debug"]);
-    await expect(value.locator("option:checked")).toHaveText("Info");
+      .toEqual(["", "error", "warn", "info", "debug"]);
+    await expect(value.locator("option:checked")).toHaveText("Not set, inherits Info");
 
     // One top scope switch; the per-row scope select and Save button are gone.
     await expect(scopeSwitch(page).getByRole("radio", { name: "This project", exact: true })).toHaveAttribute("aria-checked", "true");
@@ -857,7 +858,7 @@ test("saving a global log level persists and applies, and removing it restores t
     await expect(page.locator("#settings-layers-logLevel")).toContainText("Default: Info (shipped)");
     await expect(page.locator("#settings-layers-logLevel")).toContainText("Global: not set");
     await expect(row(page, "logLevel").locator("[data-role='settings-effective']")).toHaveCount(0);
-    await expect(row(page, "logLevel").locator("select[data-role='settings-value']")).toHaveValue("info");
+    await expect(row(page, "logLevel").locator("select[data-role='settings-value'] option:checked")).toHaveText("Not set, inherits Info");
     await expect.poll(() => second!.stderr().some(line => /\[info\] log level set to info$/.test(line))).toBe(true);
     const afterRemove = await readJson<{ version: number; settings: Record<string, unknown> }>(fixture.settingsPath);
     expect(afterRemove.settings.logLevel).toBeUndefined();

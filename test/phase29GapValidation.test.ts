@@ -6,6 +6,7 @@
 //   3. the visible audio rejection through the real host panel.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import {
   client,
   methods,
@@ -15,9 +16,8 @@ import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatHooks } from "../src/chat/chatTypes.js";
 import { appendClientFile } from "../src/attachments/clientFile.js";
-import type { AttachmentDraft, FileAttachmentDraft } from "../src/attachments/attachmentDraft.js";
+import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { AttachmentSendError } from "../src/attachments/blockBuilder.js";
-import { PromptTooLargeError } from "../src/attachments/promptBudget.js";
 import { createMockAgent } from "./mocks/agent.js";
 import { lastPostedMessage, loadHostPanel, startChat, waitFor } from "./support/panelHostHarness.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
@@ -83,10 +83,7 @@ function fakeSpawned() {
 }
 
 /** A real aggregate over the mock agent with the media capabilities advertised. */
-async function startAggregate(deps: {
-  readAttachmentBytes?: (fsPath: string) => Promise<Uint8Array>;
-  resolveAttachmentPath?: (fsPath: string) => Promise<string>;
-}) {
+async function startAggregate() {
   const spawned = fakeSpawned();
   const mock = createMockAgent({
     initialize: {
@@ -106,7 +103,7 @@ async function startAggregate(deps: {
       spawnAgent: () => spawned,
       createConnection: (_child: ChildProcess, hooks: ChatHooks) => {
         const app = client({ name: "test" }).onNotification(methods.client.session.update, (ctx) =>
-          hooks.onUpdate(ctx.params),
+          deliverV1(hooks, ctx.params),
         );
         const conn: ClientConnection = app.connect(mock.app);
         return testV1Connection(conn);
@@ -117,7 +114,6 @@ async function startAggregate(deps: {
       log: noopLog,
       emit: () => {},
       onStateChange: () => {},
-      ...deps,
     },
   });
   await chat.start();
@@ -125,60 +121,9 @@ async function startAggregate(deps: {
 }
 
 // ============================================================================
-describe("FIX-19 gap: the real 20 MiB images + 8 MiB embedded-text prompt", () => {
-  it("is rejected at send before session/new or session/prompt (ROADMAP criterion 2)", async () => {
-    const { chat, mock } = await startAggregate({
-      // Dialog-picked files embed via the send-time read seam, not the raw total.
-      resolveAttachmentPath: async (p) => p,
-      readAttachmentBytes: async () => new Uint8Array(2 * MIB).fill(0x61),
-    });
-
-    const image = (id: string, bytes: number): AttachmentDraft => ({
-      id,
-      name: `${id}.png`,
-      size: bytes,
-      sniffedMime: "image/png",
-      imageBytes: new Uint8Array(bytes),
-    });
-    const embedded = (i: number): FileAttachmentDraft => ({
-      id: `doc-${i}`,
-      name: `doc-${i}.txt`,
-      uri: `attachment://chat-1/doc-${i}.txt`,
-      fsPath: `/ws/doc-${i}.txt`,
-      size: 2 * MIB,
-      mimeType: "text/plain",
-      embed: true,
-    });
-    // 20 MiB of images (8 + 8 + 4) plus 4 x 2 MiB embedded text = 8 MiB.
-    const drafts: AttachmentDraft[] = [
-      image("img-a", 8 * MIB),
-      image("img-b", 8 * MIB),
-      image("img-c", 4 * MIB),
-      embedded(0),
-      embedded(1),
-      embedded(2),
-      embedded(3),
-    ];
-
-    await assert.rejects(
-      chat.prompt("mixed budget probe", drafts),
-      (error: unknown) => {
-        assert.ok(error instanceof PromptTooLargeError, `expected PromptTooLargeError, got ${String(error)}`);
-        assert.match(
-          error.message,
-          /^this prompt is too large to send \(\d+\.\d MiB; the limit is 32 MiB\)\. Remove or shrink an attachment and try again\.$/,
-        );
-        return true;
-      },
-    );
-
-    assert.equal(mock.received.sessionNew.length, 0, "no session was created");
-    assert.equal(mock.received.prompt.length, 0, "the oversized frame never reached the wire");
-    chat.dispose();
-  });
-
-  it("the same mix carried as client-file bytes is rejected earlier by the 20 MiB raw total", async () => {
-    const { chat, mock } = await startAggregate({});
+describe("FIX-19 gap: 20 MiB of images and 8 MiB of text files", () => {
+  it("is rejected by the 20 MiB raw total", async () => {
+    const { chat, mock } = await startAggregate();
     const bytesDraft = (id: string, kind: "image" | "file", bytes: number): AttachmentDraft => ({
       id,
       name: `${id}.${kind === "image" ? "png" : "txt"}`,

@@ -9,7 +9,7 @@ import { applyDisclosureOpen } from "./disclosure.js";
 import { createDisclosureGlyph, type DisclosureGlyph } from "./disclosureGlyph.js";
 import { cssEscape } from "./cssEscape.js";
 import { icon } from "./icons.js";
-import { diffTotals } from "../presentation/diffView.js";
+import { toolRunFacts } from "../presentation/toolRuns.js";
 import type { ToolRowItem } from "./toolRowTypes.js";
 
 export interface ToolRunGroup {
@@ -50,25 +50,16 @@ export function setToolRunOpen(group: ToolRunGroup, open: boolean): void {
 /** Update the summary in place; the summary button node itself is never
  * replaced, so its identity survives a growing run. */
 export function updateToolRunSummary(group: ToolRunGroup, items: readonly ToolRowItem[]): void {
-  const count = items.length;
-  let added = 0;
-  let removed = 0;
-  let hasDiff = false;
-  for (const item of items) {
-    const totals = diffTotals(item);
-    if (totals.added > 0 || totals.removed > 0) hasDiff = true;
-    added += totals.added;
-    removed += totals.removed;
-  }
-  const showDiff = hasDiff && (added > 0 || removed > 0);
-  const kinds = kindBreakdown(items);
-  const signature = `${count}|${showDiff ? `${added}/${removed}` : ""}|${kinds}`;
+  const { count, lines, kinds: kindList } = toolRunFacts(items);
+  const kinds = kindList.join(" · ");
+  const signature = `${count}|${lines === undefined ? "" : `${lines.added}/${lines.removed}`}|${kinds}`;
   if (group.summarySig === signature) return;
   group.summarySig = signature;
   const countEl = h("span", "tool-run-count");
-  countEl.textContent = `${count} tool call${count === 1 ? "" : "s"}`;
+  countEl.textContent = count;
   const parts: (HTMLElement | string)[] = [countEl];
-  if (showDiff) {
+  if (lines !== undefined) {
+    const { added, removed } = lines;
     const stat = h("span", "tool-diffstat");
     stat.setAttribute("role", "img");
     stat.setAttribute("aria-label", `${added} line${added === 1 ? "" : "s"} added, ${removed} removed`);
@@ -87,27 +78,6 @@ export function updateToolRunSummary(group: ToolRunGroup, items: readonly ToolRo
   }
   group.content.textContent = "";
   group.content.append(...parts);
-}
-
-function kindBreakdown(items: readonly ToolRowItem[]): string {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const raw = typeof item.kind === "string" ? item.kind.trim() : "";
-    if (raw === "") continue;
-    counts.set(raw, (counts.get(raw) ?? 0) + 1);
-  }
-  if (counts.size === 0 || counts.size > 3) return "";
-  const parts: string[] = [];
-  for (const [kind, count] of counts) parts.push(`${count} ${kindWord(kind, count)}`);
-  const text = parts.join(" · ");
-  return text.length <= 40 ? text : "";
-}
-
-function kindWord(kind: string, count: number): string {
-  if (count === 1) return kind;
-  if (/(?:s|x|z|ch|sh)$/i.test(kind)) return `${kind}es`;
-  if (/[^aeiou]y$/i.test(kind)) return `${kind.slice(0, -1)}ies`;
-  return `${kind}s`;
 }
 
 export function isToolRunContainer(node: Element | null | undefined): boolean {

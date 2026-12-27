@@ -284,6 +284,25 @@ describe("slash popup", () => {
     assert.equal(el.getAttribute("aria-activedescendant"), rows(r)[0].id, "active clamped into the new list");
   });
 
+  it("a new list keeps the marked command marked, wherever it moved", () => {
+    const r = renderer(false);
+    const command = (name: string) => ({ name, description: name });
+    chat(r, [command("clear"), command("compact")]);
+    const el = type(r, "/");
+    el.dispatch("keydown", { key: "ArrowDown" });
+    r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent", usage: null, availableCommands: [command("agents"), command("clear"), command("compact")] });
+    el.dispatch("keydown", { key: "Enter" });
+    assert.equal(r.sent.filter(post => post.command === "chat/send").at(-1)?.text, "/compact");
+  });
+
+  it("typing marks the best match again", () => {
+    const r = renderer(false);
+    chat(r, [{ name: "clear", description: "" }, { name: "compact", description: "" }]);
+    type(r, "/").dispatch("keydown", { key: "ArrowDown" });
+    type(r, "/c").dispatch("keydown", { key: "Enter" });
+    assert.equal(r.sent.filter(post => post.command === "chat/send").at(-1)?.text, "/clear");
+  });
+
   it("command names with spaces/markup render as textContent only — never innerHTML", () => {
     const r = renderer(false);
     chat(r, [{ name: "<b>evil</b> x", description: "<img src=x onerror=alert(1)>" }]);

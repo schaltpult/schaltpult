@@ -105,18 +105,18 @@ export function advertisedSessionOptions(view: SessionOptionsView | null | undef
 
 /** Order `[id, value]` picks by the agent's advertised option order; unknown
  * ids keep their relative pending order. */
-export function orderPicksByAdvertised(
+export function orderPicksByAdvertised<T>(
   view: SessionOptionsView | null | undefined,
-  picks: readonly (readonly [string, string])[],
-): Array<[string, string]> {
-  const unchanged = (): Array<[string, string]> => picks.map(([id, value]) => [id, value]);
+  picks: readonly (readonly [string, T])[],
+): Array<[string, T]> {
+  const unchanged = (): Array<[string, T]> => picks.map(([id, value]) => [id, value]);
   if (view?.source !== "configOptions") return unchanged();
   const rank = new Map(view.options.map((option, index) => [option.id, index]));
   if (rank.size === 0) return unchanged();
   return picks
     .map(([id, value], index) => ({ id, value, rank: rank.get(id) ?? Number.MAX_SAFE_INTEGER, index }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map(({ id, value }): [string, string] => [id, value]);
+    .map(({ id, value }): [string, T] => [id, value]);
 }
 
 /** One picker of the options panel (a config option or the model picker). */

@@ -121,7 +121,7 @@ export function createWrapper(ports: WrapperPorts): Wrapper {
           void restartAgain();
           return;
         }
-        ports.exit(code ?? (signal === null ? 1 : 1));
+        ports.exit(code ?? 1);
       });
       if (handoff !== undefined) current.send({ type: HANDOFF_MESSAGE, handoff });
     });

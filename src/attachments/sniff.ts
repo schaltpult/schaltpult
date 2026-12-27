@@ -35,6 +35,13 @@ function id3TagEnd(bytes: Uint8Array, at: number): number | null {
   return end <= bytes.length ? end : null;
 }
 
+/** A declared media type in the spelling `sniffImageMime` answers with: type
+ * names ignore case, and `image/jpg` is a common wrong name for `image/jpeg`. */
+export function canonicalMime(declared: string): string {
+  const type = declared.toLowerCase();
+  return type === "image/jpg" ? "image/jpeg" : type;
+}
+
 /** Magic-byte sniff over the allowlisted bitmap formats; SVG/text → null. */
 export function sniffImageMime(bytes: Uint8Array): string | null {
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return "image/png";

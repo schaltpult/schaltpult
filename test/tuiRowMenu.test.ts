@@ -80,6 +80,48 @@ describe("terminal client: context menus", function () {
     await terminal.waitForText(/> [* ]*Conversation 2/);
   });
 
+  /** Conversation 1 works and has a queued message; its close needs an answer. */
+  async function askedToClose(rows: number, columns: number): Promise<VirtualTerminal> {
+    const terminal = await open();
+    terminal.type("cancel-inserted");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Working |");
+    terminal.type("later");
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("1 queued");
+    terminal.resize(columns, rows);
+    terminal.press(ALT_M);
+    await terminal.waitForText("Stop and close conversation");
+    await terminal.click("Stop and close conversation");
+    await terminal.waitForText("Stop this conversa");
+    return terminal;
+  }
+
+  for (const [name, columns] of [["wide", 130], ["narrow", 70]] as const) {
+    it(`asks in a window with the keyboard before a chat with a queue closes (${name})`, async () => {
+      const terminal = await askedToClose(40, columns);
+      await pastGuard();
+      terminal.press(KEYS.enter); // "Keep it" comes first
+      await terminal.waitForNoText("Stop this conversa");
+      assert.match(await terminal.text(), /1 queued/);
+      terminal.press(ALT_M);
+      await terminal.waitForText("Stop and close conversation");
+      await terminal.click("Stop and close conversation");
+      await terminal.waitForText("Stop this conversa");
+      terminal.press(KEYS.escape);
+      await terminal.waitForNoText("Stop this conversa");
+      assert.match(await terminal.text(), /1 queued/);
+      terminal.press(ALT_M);
+      await terminal.waitForText("Stop and close conversation");
+      await terminal.click("Stop and close conversation");
+      await terminal.waitForText("Stop this conversa");
+      await pastGuard();
+      terminal.press(KEYS.down);
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("This conversation was stopped.");
+    });
+  }
+
   it("closes with Esc and with a click beside it, and Alt+M opens it for the open chat", async () => {
     const terminal = await open();
     await terminal.rightClick("Conversation 1");

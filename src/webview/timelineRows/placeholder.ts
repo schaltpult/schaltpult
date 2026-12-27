@@ -2,10 +2,10 @@
 // createTimelineView; it reads only what its parameters carry.
 
 import { h } from "../dom.js";
-import type { Item } from "../timelineView.js";
+import type { Item, RowHandle } from "../timelineView.js";
 
 /** A labelled placeholder row; a reason-carrying one is an image reject. */
-export function buildPlaceholderRow(item: Item): HTMLElement {
+export function buildPlaceholderRow(item: Item): RowHandle {
   const id = typeof item.id === "string" ? item.id : "";
   // A reason-carrying placeholder is an image reject —
   // consume item.label verbatim; never format strings here.
@@ -19,11 +19,11 @@ export function buildPlaceholderRow(item: Item): HTMLElement {
     clip.textContent = label;
     clip.title = label;
     reject.appendChild(clip);
-    return reject;
+    return { el: reject };
   }
   // Labeled placeholder for non-text blocks
   const row = h("div", "row placeholder");
   row.dataset.id = id;
   row.textContent = String(item.label ?? "[unknown]");
-  return row;
+  return { el: row };
 }

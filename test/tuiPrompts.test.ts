@@ -38,11 +38,11 @@ const FIELDS = [
   { name: "level", label: "Level", control: "select", required: false, options: [{ value: "low", label: "low" }] },
 ];
 
-function showForm(s: ReturnType<typeof setup>, partialForms?: Record<string, Record<string, unknown>>): void {
+function showForm(s: ReturnType<typeof setup>, partialForms?: Record<string, Record<string, unknown>>, fields: readonly unknown[] = FIELDS): void {
   s.feed.apply({ t: "view", view: "show-chat", chatId: "c", cwd: "/", sessionOptions: { source: "none" } } as never);
   s.feed.apply({
     t: "interactions", chatId: "c", settled: [], autoApprove: false,
-    interactions: [{ kind: "elicitation", interactionId: "i1", mode: "form", message: "", fields: FIELDS, required: [] }],
+    interactions: [{ kind: "elicitation", interactionId: "i1", mode: "form", message: "", fields, required: (fields as { name: string; required: boolean }[]).filter(field => field.required).map(field => field.name) }],
     ...(partialForms === undefined ? {} : { partialForms }),
   } as never);
 }
@@ -88,5 +88,27 @@ describe("terminal prompts: elicitation forms", () => {
     const rebuilt = setup();
     showForm(rebuilt, { i1: { note: "smoke", count: "", flag: false } });
     assert.equal(inputRow(rebuilt.prompts.current()!, "count").value, "", "a rebuilt prompt shows the cleared number");
+  });
+
+  it("shows several questions one at a time and goes to the first wrong one", () => {
+    const s = setup();
+    const options = [{ value: "a", label: "A", description: "The first" }];
+    showForm(s, undefined, [
+      { name: "question_0", label: "Colour", help: "Which colour do you want?", control: "select", required: true, options },
+      { name: "question_0_custom", label: "Other", control: "text", required: false },
+      { name: "question_1", label: "Size", help: "Which size do you want?", control: "select", required: false, options },
+    ]);
+    const words = () => s.prompts.current()!.rows.map(row => row.kind === "text" ? row.text : row.kind === "input" ? row.id : row.label).join("\n");
+    assert.match(s.prompts.current()!.title, /question 1 of 2/);
+    assert.match(words(), /\[Colour \*\]/);
+    assert.match(words(), /Which colour do you want\?/);
+    assert.doesNotMatch(words(), /Which size/);
+    choice(s.prompts.current()!, "Next question").run();
+    assert.match(words(), /Which size do you want\?/);
+    assert.doesNotMatch(words(), /Next question/);
+    choice(s.prompts.current()!, "Send").run();
+    assert.match(words(), /\[Colour !\]/, "back at the question without an answer");
+    s.prompts.current()!.pages!.turn(-1);
+    assert.match(words(), /Which colour/, "there is nothing before the first one");
   });
 });

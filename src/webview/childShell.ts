@@ -2,11 +2,13 @@
 // moved bodies are the pre-split text; the mount-scope state they read and
 // write is the shared `ctx.viewState` record (N-2).
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import { findAction, reviewAction } from "./chatActions.js";
 import type { HostMessage } from "../wire/protocol.js";
 import { h } from "./dom.js";
 import { createQuestionTimeline } from "./questionTimeline.js";
-import { createInteractionForms, type InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
+import { createInteractionForms } from "./interactionForms.js";
 import { createTimelineView } from "./timelineView.js";
 import { createJumpToLatest } from "./jumpToLatest.js";
 import { createAnchorReporter } from "./anchorReporter.js";
@@ -29,7 +31,7 @@ export type ChildShellCtx = {
   viewPrefs: ViewPreferences;
   childStrip: ReturnType<typeof createChildStrip>;
   byId(id: string): HTMLElement | null;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   disposeComposer(): void;
   header: ChatHeaderHandle;
   formsUpdate(): void;
@@ -122,9 +124,7 @@ function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>):
       scope: () => m.childId,
       prefs: ctx.viewPrefs,
       hostConfirmedCopy: ctx.capabilities.hostConfirmedCopy,
-      enableDiffViewer: ctx.capabilities.enableDiffViewer,
       hostDiffReview: ctx.capabilities.hostDiffReview,
-      presentation: ctx.capabilities.presentation,
       copyText: ctx.capabilities.copyText, // 3d.7: code-block chrome
       visibility: ctx.chatVisibility, // W-03 — the child scope keys its own modes
       emit: ctx.emit,

@@ -12,12 +12,16 @@ import { chatSidebar, sidebarIsBusy, type ChatSidebar } from "../../client/chatS
 import type { TranscriptChange } from "../../client/transcript.js";
 import { counts, selectLine, TRANSIENT_MS } from "../../presentation/messagePlacement.js";
 import { autoApprovalText, elicitationOutcome, permissionReceipt } from "../../presentation/interactionReceipts.js";
-import { hasScheduled, missingAttachmentsText, scheduledText } from "../../presentation/sendLater.js";
+import { queueActions, queueRowActions } from "../../presentation/queueActions.js";
+import { queuedOnItsWay, queuedStateText, queuedText, queueSummary } from "../../presentation/queueText.js";
+import { missingAttachmentsText } from "../../presentation/sendLater.js";
+import { usageLimitText } from "../../presentation/usageLimit.js";
 import { contextText } from "../../presentation/usageText.js";
 import { messageText } from "../../messages/catalog.js";
 import { otherProjects, type AgentGroupsModel } from "../../agentOverview/agentGroups.js";
 import type { SwitchTarget } from "../../client/switchTarget.js";
 import { headerRow, indented, otherHitRow, otherRows, stateMark, targetOf } from "./groupRows.js";
+import { cardFolderLabel } from "../../agentOverview/projection.js";
 import { searchOtherProjects, searchOverview } from "../../agentOverview/search.js";
 import type { DisplayModeKind, VisibilityMode } from "../../wire/visibilityMode.js";
 import type { ClientTimers } from "../../client/ports.js";
@@ -27,6 +31,7 @@ import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { ListView, type ListRow } from "./listView.js";
 import { SidebarView, type SidebarAction } from "./sidebarView.js";
+import { QueueView, type QueueLine, type QueueLines } from "./queueView.js";
 import { TextBlock } from "./textBlock.js";
 import { TranscriptView, type TranscriptAnchor } from "./transcriptView.js";
 
@@ -87,6 +92,8 @@ export type ChatScreenOptions = {
   scrollbars(): boolean;
   displayMode(kind: DisplayModeKind): VisibilityMode;
   onCopy(text: string): void;
+  /** Go to a subagent of the open chat; undefined: to its root conversation. */
+  onOpenSession(childId: string | undefined): void;
   onOpen(chatId: string, childId?: string): void;
   /** All projects with chats, for the list. */
   groups(): AgentGroupsModel;
@@ -116,6 +123,8 @@ export type ChatScreen = {
   readonly sidebar: SidebarView;
   /** Undefined without a chat. */
   sidebarContent(): ChatSidebar | undefined;
+  /** What waits, above the message box. */
+  readonly queue: QueueView;
   sidebarDocked(): boolean;
   /** Open or close all tool and thought details; answers the new state. */
   toggleDetails(): boolean;
@@ -142,7 +151,7 @@ export const PROJECT_LINE_HEIGHT = 1;
 
 export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   const { theme, client, timers, keys } = options;
-  const transcript = new TranscriptView(client.feed.transcript, { theme, mode: options.displayMode, copy: options.onCopy }, {
+  const transcript = new TranscriptView(client.feed.transcript, { theme, mode: options.displayMode, copy: options.onCopy, openSession: options.onOpenSession }, {
     query: () => options.search.findQuery(),
     lines: () => [scroll.scrollTop, options.search.findFrom ?? scroll.scrollTop],
     shown: () => ({ from: scroll.scrollTop, to: scroll.scrollTop + scroll.viewportHeight }),
@@ -153,7 +162,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   });
   const scroll: ReturningScroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto", scrollbarTrackStyle: () => " ", scrollbarThumbStyle: theme.accent });
   const list = new ListView({
-    theme, title: `Chats (${keys.name("find")}: find)`, empty: "No chats in this project", scrollbars: options.scrollbars,
+    theme, title: () => `Chats (${keys.name("find")}: find)`, empty: "No chats in this project", scrollbars: options.scrollbars,
     height: () => options.listHeight() - (agentsVisible() ? agentsHeight() + 1 : 0), onOpen: open,
     onToggle: id => {
       const row = targetOf(id);
@@ -182,11 +191,14 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   const places = new Map<string, TranscriptAnchor>();
   let expiry: unknown;
 
-  function row(card: CardSummary): ListRow {
+  /** `find`: outside its group a row always names its folder. */
+  function row(card: CardSummary, find = false): ListRow {
+    const folder = cardFolderLabel(card, find ? undefined : client.project.canonicalDir);
+    const facts = [card.pinned === true ? "Pinned" : "", cleanLine(card.agentDisplayName), cleanLine(folder ?? "")];
     return {
       id: card.chatId,
       label: `${card.unread ? "* " : ""}${cleanLine(card.title)}`,
-      detail: `${card.pinned === true ? "Pinned, " : ""}${cleanLine(card.agentDisplayName)}, ${cleanLine(card.directoryLabel)}`,
+      detail: facts.filter(fact => fact !== "").join(", "),
       mark: stateMark(card.primary, theme),
     };
   }
@@ -203,7 +215,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     });
   }
 
-  const ownRows = (): ListRow[] => client.cards().flatMap(card => [row(card), ...childRows(card)]);
+  const ownRows = (find = false): ListRow[] => client.cards().flatMap(card => [row(card, find), ...childRows(card)]);
 
   /** The open project alone needs no header. */
   function listRows(): ListRow[] {
@@ -217,8 +229,8 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
 
   function find(query: string): readonly ListRow[] {
     const others = options.groups().groups.filter(group => !group.open);
-    if (query.trim() === "") return [...ownRows(), ...others.flatMap(group => otherRows(group, theme, true))];
-    const own = searchOverview(client.cards(), query).map(hit => hit.kind === "root" ? row(hit.card) : {
+    if (query.trim() === "") return [...ownRows(true), ...others.flatMap(group => otherRows(group, theme, true))];
+    const own = searchOverview(client.cards(), query).map(hit => hit.kind === "root" ? row(hit.card, true) : {
       id: rowId(hit.card.chatId, hit.row.childId),
       label: cleanLine(hit.row.title),
       detail: `Subagent of ${cleanLine(hit.card.title)}: ${cleanLine(hit.ancestryLabel)}`,
@@ -244,7 +256,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const { chatId, childId } = target;
     if (childId === undefined) return options.onOpen(chatId);
     const group = client.cards().find(card => card.chatId === chatId)?.children?.find(child => child.childId === childId);
-    if (group?.idleGroup !== undefined) { client.projectCommand("overview/toggle-idle-group", { chatId, childId }); return; }
+    if (group?.idleGroup !== undefined) { client.projectCommand({ command: "overview/toggle-idle-group", chatId, childId }); return; }
     options.onOpen(chatId, childId);
   }
 
@@ -284,28 +296,26 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   }
 
   /** What waits to be sent, next to the box it was written in. */
-  function queue(): string[] {
-    const { count, items, paused } = client.feed.model.compose.queuedPrompts;
-    if ((count === 0 && !hasScheduled(items)) || client.feed.surface() !== "chat") return [];
-    const scheduled = items.filter(item => item.state === "scheduled");
-    // A message that is not sent by itself any more must not be cut off.
-    const shown = [...items.filter(item => item.held !== undefined), ...items.filter(item => item.held === undefined)].slice(0, QUEUE_LINES);
-    const total = [
-      ...(count > 0 ? [`${count} queued${paused === true ? ", paused" : ""}`] : []),
-      ...(scheduled.length > 0 ? [`${scheduled.length} scheduled`] : []),
-    ].join(", ");
-    const waiting = items.filter(item => item.state !== "delivering" && item.state !== "sent").length;
-    const shownWaiting = shown.filter(item => item.state !== "delivering" && item.state !== "sent").length;
-    return [
-      theme.dim(`${total} (${keys.name("menu")}: manage)`),
+  function queue(): QueueLines {
+    const { compose: { queuedPrompts }, session } = client.feed.model;
+    const { items, limit } = queuedPrompts;
+    if ((items.length === 0 && limit === undefined) || client.feed.surface() !== "chat") return { lines: [], more: false };
+    // The sidebar lists those that wait; only the ones on their way are left.
+    const beside = sidebarDocked() && sidebarContent?.queue !== undefined;
+    const { total, shown, more } = queueSummary(beside ? { count: 0, items: items.filter(queuedOnItsWay) } : queuedPrompts, QUEUE_LINES);
+    const line = (text: string): QueueLine => ({ text, actions: [] });
+    const lines = [
+      ...(limit === undefined ? [] : [line(theme.warning(`${usageLimitText(limit, Date.now())} (${keys.name("menu")}: continue later)`))]),
+      ...(total === "" ? [] : [{ text: theme.dim(total), actions: queueActions(queuedPrompts) }]),
       ...shown.map(item => {
-        const state = item.state === undefined ? "" : `[${item.state === "scheduled" ? scheduledText(item, Date.now()) : item.state}] `;
+        const state = queuedStateText(item, Date.now());
         const missing = item.missingAttachments === undefined ? "" : ` (${missingAttachmentsText(item.missingAttachments)})`;
-        const line = `  ${state}${cleanLine(item.preview) || `${item.attachments} files`}${missing}`;
-        return item.held === undefined ? theme.dim(line) : theme.warning(line);
+        const text = `  ${state === "" ? "" : `[${state}] `}${cleanLine(queuedText(item))}${missing}`;
+        return { text: item.held === undefined ? theme.dim(text) : theme.warning(text), actions: queueRowActions(item, session) };
       }),
-      ...(waiting > shownWaiting ? [theme.dim(`  and ${waiting - shownWaiting} more`)] : []),
+      ...(more > 0 ? [line(theme.dim(`  and ${more} more`))] : []),
     ];
+    return { lines, more: more > 0 };
   }
 
   /** The answers given so far, below the row each belongs to. */
@@ -401,6 +411,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     return `${facts.join(" | ")} | `;
   }
 
+  const queueView = new QueueView({ theme, content: queue, onAction: run => options.onSidebar({ kind: "queue", run }) });
   const hasTranscript = (): boolean => client.feed.surface() === "chat" || client.feed.surface() === "child";
   const root = new VStack([
     { component: new ProjectLine(projectLine, options.onProjects), shrink: 0 },
@@ -435,7 +446,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
             { component: scroll, basis: 0, grow: 1, minSize: 1, visible: hasTranscript },
             { component: new TextBlock(placeholder), basis: 0, grow: 1, visible: () => !hasTranscript() },
             { component: options.panel, shrink: 0 },
-            { component: new TextBlock(queue), shrink: 0 },
+            { component: queueView, shrink: 0 },
             { component: options.composer, shrink: 0, visible: () => client.feed.surface() === "chat" },
             { component: options.settings, shrink: 0, visible: () => client.feed.surface() === "chat" },
           ]),
@@ -453,11 +464,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       basis: 0, grow: 1, minSize: 1,
     },
     { component: new TextBlock(messageLine), shrink: 0 },
-    { component: new StatusBar(status, keys.statusHints(), theme, options.onHint), shrink: 0 },
+    { component: new StatusBar(status, keys.statusHints, theme, options.onHint), shrink: 0 },
   ]);
 
   return {
-    root, list, agents, scroll, sidebar, sidebarDocked, find, open,
+    root, list, agents, scroll, sidebar, queue: queueView, sidebarDocked, find, open,
     chatMenu: chatId => options.onChatMenu(chatId, rowTarget(chatId)),
     sidebarContent: () => sidebarContent,
     modesChanged: () => transcript.modesChanged(),
@@ -470,9 +481,13 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       return line !== undefined;
     },
     goTo(id) {
-      const line = hasTranscript() ? transcript.lineOf({ id, offset: 0 }) : undefined;
-      if (line !== undefined) scroll.scrollTo(line, { disableFollow: true });
-      return line !== undefined;
+      const lineNow = (): number | undefined => transcript.lineOf({ id, offset: 0 });
+      const line = hasTranscript() ? lineNow() : undefined;
+      if (line === undefined) return false;
+      // An unfolded row has its place only after the next draw.
+      if (transcript.reveal(id)) scroll.returnTo({ ready: () => true, line: lineNow, done: () => { timers.schedule(0, options.requestRender); } });
+      else scroll.scrollTo(line, { disableFollow: true });
+      return true;
     },
     update(change) {
       const { currentChatId } = client.feed.model.session;
@@ -601,7 +616,7 @@ class ProjectLine implements Component {
 
 class StatusBar implements Component {
   private targets: { from: number; to: number; action: KeyAction }[] = [];
-  constructor(private readonly facts: () => string, private readonly hints: ReturnType<Keymap["statusHints"]>, private readonly theme: Theme, private readonly onHint: (action: KeyAction) => void) {}
+  constructor(private readonly facts: () => string, private readonly hints: Keymap["statusHints"], private readonly theme: Theme, private readonly onHint: (action: KeyAction) => void) {}
   invalidate(): void {}
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -617,7 +632,7 @@ class StatusBar implements Component {
     let line = this.facts();
     let at = visibleWidth(line);
     this.targets = [];
-    for (const { action, text } of this.hints) {
+    for (const { action, text } of this.hints()) {
       this.targets.push({ from: at, to: Math.min(at + text.length, width), action });
       line += this.theme.dim(`${text}  `);
       at += text.length + 2;

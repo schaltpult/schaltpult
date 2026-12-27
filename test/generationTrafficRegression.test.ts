@@ -1,4 +1,5 @@
 import { noopLog } from "../src/util/log.js";
+import { deliverV1 } from "./support/v1Updates.js";
 import { testV1Peer } from "./support/testInitialize.js";
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
@@ -67,7 +68,7 @@ describe("T-2-14 generation ownership", () => {
         const before = { state: f.chat.state(), snapshot: f.chat.snapshot(), events: f.events.length, kills: f.owners[1].kills };
         if (callback === "stderr") f.owners[0].stderr("retired");
         if (callback === "crash") f.owners[0].crash({ code: 1, signal: null, stderr: "retired" });
-        if (callback === "update") f.owners[0].hooks.onUpdate(update);
+        if (callback === "update") deliverV1(f.owners[0].hooks, update);
         assert.deepStrictEqual({ state: f.chat.state(), snapshot: f.chat.snapshot(), events: f.events.length, kills: f.owners[1].kills }, before,
           "retired callback must not mutate replacement");
       } finally { await f.cleanup(); }
@@ -101,9 +102,9 @@ describe("T-2-14 generation ownership", () => {
     try {
       await f.start(); await f.replace();
       let currentResponses = 0, oldResponses = 0, oldCallbacks = 0;
-      const current = f.owners[1].hooks.trackAgentRequest("same", { responder: { respond: () => currentResponses++, respondWithError: () => currentResponses++ }, cancelledResult: "cancelled" });
+      const current = f.owners[1].hooks.openRequest("same", { responder: { respond: () => currentResponses++, respondWithError: () => currentResponses++ }, cancelledResult: "cancelled" });
       const before = f.events.length;
-      const retired = f.owners[0].hooks.trackAgentRequest("same", { responder: { respond: (r) => { assert.equal(r, "cancelled"); oldResponses++; }, respondWithError: () => oldResponses++ }, cancelledResult: "cancelled", onSettled: () => oldCallbacks++, onDismiss: () => oldCallbacks++ });
+      const retired = f.owners[0].hooks.openRequest("same", { responder: { respond: (r) => { assert.equal(r, "cancelled"); oldResponses++; }, respondWithError: () => oldResponses++ }, cancelledResult: "cancelled", onSettled: () => oldCallbacks++ });
       assert.equal(oldResponses, 1, "retired responder must settle itself once");
       assert.equal(retired.settled, true); assert.notEqual(retired, current);
       assert.equal(oldCallbacks, 0); assert.equal(f.events.length, before); assert.equal(currentResponses, 0);
@@ -134,7 +135,7 @@ describe("T-2-14 generation ownership", () => {
     const close = f.chat.close();
     const before = { snapshot: f.chat.snapshot(), state: f.chat.state(), events: f.events.length };
     f.owners[0].stderr("late"); f.owners[0].crash({ code: 1, signal: null, stderr: "late" });
-    f.owners[0].hooks.onUpdate(update);
+    deliverV1(f.owners[0].hooks, update);
     f.chat.applyAuthEvent({ type: "authInitiated" });
     result.resolve({ stopReason: "end_turn" }); await prompt;
     assert.deepStrictEqual({ snapshot: f.chat.snapshot(), state: f.chat.state(), events: f.events.length }, before);
@@ -159,14 +160,14 @@ describe("T-2-14 generation ownership", () => {
     const f = fixture(); await f.start();
     try {
       let responses = 0, callbacks = 0;
-      const old = f.owners[0].hooks.trackAgentRequest("same", {
+      const old = f.owners[0].hooks.openRequest("same", {
         responder: { respond: () => responses++, respondWithError: () => responses++ }, cancelledResult: "cancelled",
-        onSettled: () => { callbacks++; f.chat.applyAuthEvent({ type: "authInitiated" }); }, onDismiss: () => callbacks++,
+        onSettled: () => { callbacks++; f.chat.applyAuthEvent({ type: "authInitiated" }); },
       });
       await f.replace();
       assert.equal(responses, 1); assert.equal(callbacks, 0); assert.equal(old.settled, true);
       assert.equal(f.chat.state().lifecycle.phase, "ready");
-      const live = f.owners[1].hooks.trackAgentRequest("same", { responder: { respond: () => responses++, respondWithError: () => responses++ }, cancelledResult: "cancelled" });
+      const live = f.owners[1].hooks.openRequest("same", { responder: { respond: () => responses++, respondWithError: () => responses++ }, cancelledResult: "cancelled" });
       assert.equal(live.settled, false); live.resolveOnce({ kind: "result", result: "yes" });
       assert.equal(responses, 2);
     } finally { await f.cleanup(); }

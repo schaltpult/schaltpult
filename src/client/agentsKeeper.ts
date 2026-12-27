@@ -2,9 +2,8 @@
 // saved sessions per connection, so a new one starts with every agent folded:
 // this expands the same agents again and shows their last rows until then.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { LOADING_MORE_LABEL, type AgentsRowView, type AgentsSnapshot } from "../agentsView/contract.js";
-
-type Extra = Readonly<Record<string, unknown>>;
 
 /** An agent row with the rows below it. */
 type Block = { readonly agent: AgentsRowView; readonly below: readonly AgentsRowView[] };
@@ -20,7 +19,7 @@ type Pending = Block & {
   /** The server had it expanded; folded after that, it stays folded. */
   expanded: boolean;
   /** What the user chose in the kept rows; the server takes it once it lists them. */
-  readonly held: { readonly command: string; readonly extra: Extra }[];
+  readonly held: ClientCommand[];
 };
 
 export type AgentsKeeper = {
@@ -33,7 +32,7 @@ export type AgentsKeeper = {
   ready(): void;
   /** False: the server does not have this row now. The command is done, or is
    * sent once it has. */
-  passes(command: string, extra: Extra): boolean;
+  passes(message: ClientCommand): boolean;
 };
 
 function blocksOf(rows: readonly AgentsRowView[]): Block[] {
@@ -57,7 +56,7 @@ export function createAgentsKeeper(ctx: {
   readonly known?: AgentsSnapshot;
   /** Whether the connection takes commands now. */
   isReady(): boolean;
-  send(command: string, extra: Extra): void;
+  send(message: ClientCommand): void;
 }): AgentsKeeper {
   const pending = new Map<string, Pending>();
   let received: AgentsSnapshot | undefined;
@@ -109,17 +108,17 @@ export function createAgentsKeeper(ctx: {
         const failed = next?.status?.tone === "error" || block.below.some(row => row.commandHint === "schaltpult.refreshSessions");
         if (sessions(kept) <= listed || next === undefined || failed || kept.emptyPages >= MAX_EMPTY_PAGES) {
           pending.delete(agentName);
-          for (const { command, extra } of kept.held) ctx.send(command, extra);
+          for (const message of kept.held) ctx.send(message);
         }
         else if (kept.pagedAt < listed || kept.paging) {
           kept.pagedAt = listed;
           kept.paging = false;
-          ctx.send("agents/load-more", { agentName });
+          ctx.send({ command: "agents/load-more", agentName });
         }
       } else if (kept.expanded) pending.delete(agentName);
       else if (!kept.asked) {
         kept.asked = true;
-        ctx.send("agents/toggle-expand", { agentName });
+        ctx.send({ command: "agents/toggle-expand", agentName });
       }
     }
   }
@@ -137,12 +136,13 @@ export function createAgentsKeeper(ctx: {
       restore();
       show();
     },
-    passes(command, extra) {
-      const { agentName } = extra;
+    passes(message) {
+      const { command } = message;
+      const agentName = "agentName" in message ? message.agentName : undefined;
       const kept = typeof agentName !== "string" || !command.startsWith("agents/") ? undefined : pending.get(agentName);
       if (kept === undefined || typeof agentName !== "string") return true;
       if (command !== "agents/toggle-expand") {
-        kept.held.push({ command, extra });
+        kept.held.push(message);
         return false;
       }
       pending.delete(agentName);

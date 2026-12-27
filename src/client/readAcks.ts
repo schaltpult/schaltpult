@@ -2,12 +2,13 @@
 // and the "only a rendered frame may be acknowledged" rule. The host measures
 // what the user can see and reports interactions.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { createAckGate, type AckInputs } from "./ackGate.js";
 import type { ViewSessionState } from "./viewSessionState.js";
 
 export type ReadAcksCtx = {
   readonly session: Pick<ViewSessionState, "currentChatId" | "currentChildId">;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   /** Fresh facts about what is visible right now. */
   measure(): AckInputs;
   /** Run after the frame being handled has been painted. */

@@ -4,6 +4,7 @@
 // This is the D-11 fixture substrate: every race is a deterministic trace.
 
 import type { ChildProcess } from "node:child_process";
+import { deliverV1 } from "./v1Updates.js";
 import {
   client,
   methods,
@@ -21,7 +22,7 @@ import type { AcpPeer } from "../../src/protocol/peer.js";
 import { registerSessionUpdateListener } from "../../src/protocol/sessionUpdateListener.js";
 import type { CrashInfo, SpawnedAgent } from "../../src/connection/spawnTypes.js";
 import type { CatalogEntry } from "../../src/discovery/catalog.js";
-import { createMockAgent, type MockAgent, type MockAgentOverrides } from "../mocks/agent.js";
+import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgent, type MockAgentOverrides } from "../mocks/agent.js";
 import { createTurnWatchdog } from "../../src/host/turnWatchdog.js";
 import type { DurableAutoApproveSetting } from "../../src/subagents/interactions.js";
 import { fixturePanelService } from "./chatServiceFixture.js";
@@ -208,7 +209,6 @@ export function loadHostPanel(
     /** 06.3-08 (§10.1): folder picker stub for the launcher's Change folder…. */
     pickFolder?: (dir: string | undefined) => Promise<string | undefined>;
     /** ATT-01 (09-01): native multi-file picker stub for chat/attach. */
-    pickAttachments?: () => Promise<{ fsPath: string; size?: number }[] | undefined>;
     /** 10-04 (COMP-02): history recorder port handed to the fixture service —
      * present = the service records session metadata into it during the run. */
     history?: import("../../src/chat/historyStore.js").HistoryRecorder;
@@ -241,6 +241,8 @@ export function loadHostPanel(
     showLog?: () => void;
     /** The host-resolved starting display modes (`PanelDeps.displayDefaults`). */
     displayDefaults?: () => import("../../src/wire/displayModes.js").DisplayDefaults;
+    /** What `chat/edit-message` opens (`PanelDeps.editMessage`). */
+    editMessage?: (chatId: string, name: string, text: string) => Promise<void>;
     /** Recorder seam for the renderer's `ui/display-mode` cycles (`PanelDeps.persistDisplayMode`). */
     persistDisplayMode?: (kind: import("../../src/wire/visibilityMode.js").DisplayModeKind, mode: import("../../src/wire/visibilityMode.js").VisibilityMode) => void;
     /** Removal adapter (agent-removal flows). */
@@ -532,7 +534,7 @@ export function loadHostPanel(
               _child: unknown,
               hooks: { onUpdate(p: unknown): void } & AgentRequestPort,
             ) => {
-              deliver = (p) => hooks.onUpdate(p);
+              deliver = (p) => deliverV1(hooks, p);
               // 21-03: production registration order — the parser sits at the
               // session/update slot (subagent_update parses into association
               // ops only through it), request handlers on top.
@@ -577,7 +579,7 @@ export function loadHostPanel(
   const ports = {
     registry,
     catalog: () => opts?.catalog ?? [ENTRY],
-    consent: opts?.consent ?? { has: () => true, grant: () => {}, flush: () => Promise.resolve() },
+    consent: opts?.consent ?? { has: () => true, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() },
     resolveCwd: async () => ({ dir: "/w" }),
     pickFolder,
     history: opts?.history,
@@ -620,7 +622,6 @@ export function loadHostPanel(
         catalog: () => ports.catalog(),
         consent: ports.consent,
         pickFolder: ports.pickFolder,
-        pickAttachments: opts?.pickAttachments,
         openExternal: typeof opts?.openExternal === "object" ? undefined : opts?.openExternal ?? (async () => true),
         openLocation: opts?.openLocation,
         openDiff: opts?.openDiff,
@@ -648,6 +649,7 @@ export function loadHostPanel(
         ...(opts?.displayDefaults !== undefined ? { displayDefaults: opts.displayDefaults } : {}),
         ...(opts?.persistDisplayMode !== undefined ? { persistDisplayMode: opts.persistDisplayMode } : {}),
         ...(opts?.telemetry !== undefined ? { telemetry: opts.telemetry } : {}),
+        ...(opts?.editMessage !== undefined ? { editMessage: opts.editMessage } : {}),
         ...(opts?.removeAgent !== undefined ? { removeAgent: opts.removeAgent } : {}),
         log,
       },
@@ -739,6 +741,18 @@ export function loadHostPanel(
     log: logs,
     logEntries: recording.entries,
   };
+}
+
+/** An agent that takes text files in a prompt; the default one takes none. */
+export const takesFiles = (): MockAgentOverrides => ({
+  initialize: { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { promptCapabilities: { embeddedContext: true } } },
+});
+
+/** Attach text files the way the composer's file picker does. */
+export async function attachFiles(h: HostHarness, chatId: string, ...names: string[]): Promise<void> {
+  for (const name of names) {
+    await h.receive({ command: "chat/attach-client-file", chatId, name, bytesBase64: Buffer.from(`text of ${name}`).toString("base64") });
+  }
 }
 
 /** 06.3-09: host-side activation — the strip's chat/focus intent is gone;

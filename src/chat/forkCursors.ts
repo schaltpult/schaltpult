@@ -4,7 +4,7 @@
 // RPC, no emission. The aggregate owns when placements are applied to rows.
 
 import type { ForkAction, TimelineItem } from "../timeline/types.js";
-import { isNormalizedUpdate } from "../protocol/normalized.js";
+import type { NormalizedCursor } from "../protocol/normalized.js";
 import { isPlainObject } from "../util/guards.js";
 
 /** The anchor types that name a timeline row, with the wire field holding the id. */
@@ -14,6 +14,7 @@ const ANCHOR_ID_FIELD = {
   agent_thought: "messageId",
   session_message: "messageId",
   tool_call: "toolCallId",
+  compaction: "compactionId",
 } as const;
 
 export type AnchorType = keyof typeof ANCHOR_ID_FIELD;
@@ -35,19 +36,6 @@ export type ForkPoint = { cursorId: string; action: ForkAction };
 
 type Cursor = { anchor?: CursorAnchor; unplaceable: boolean; fork: boolean; rewind: boolean };
 
-/** The raw `cursor_update` payload of a v1 wire frame or a normalized v2 update. */
-export function cursorUpdateOf(update: unknown): Record<string, unknown> | undefined {
-  if (isNormalizedUpdate(update)) {
-    return update.kind === "cursor" && isPlainObject(update.update) ? update.update : undefined;
-  }
-  return isPlainObject(update) && update.sessionUpdate === "cursor_update" ? update : undefined;
-}
-
-/** The cursor a normalized `session_rewound` names; v1 has no rewind. */
-export function rewoundCursorOf(update: unknown): string | undefined {
-  return isNormalizedUpdate(update) && update.kind === "rewound" ? update.cursorId : undefined;
-}
-
 function parseAnchor(raw: Record<string, unknown>): CursorAnchor | undefined {
   const { type, position } = raw;
   if (typeof type !== "string" || !Object.hasOwn(ANCHOR_ID_FIELD, type)) return undefined;
@@ -68,9 +56,8 @@ export function createForkCursors() {
   return {
     /** Upsert by `cursorId`. The first anchor is kept; `capabilities` is replaced
      * as a whole, cleared by null and unchanged when omitted. */
-    apply(update: Record<string, unknown>): void {
+    apply(update: NormalizedCursor): void {
       const { cursorId, capabilities, anchor } = update;
-      if (typeof cursorId !== "string") return;
       const cursor = cursors.get(cursorId) ?? { unplaceable: false, fork: false, rewind: false };
       if (cursor.anchor === undefined && !cursor.unplaceable && isPlainObject(anchor)) {
         const parsed = parseAnchor(anchor);
@@ -186,3 +173,4 @@ export function createForkCursors() {
     },
   };
 }
+export type ForkCursors = ReturnType<typeof createForkCursors>;

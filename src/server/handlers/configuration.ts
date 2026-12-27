@@ -5,9 +5,11 @@
 // `sameAgentRemovalPlan` stays in channel (test/serverRemoval.test.ts imports
 // it from there) and is reached through ctx. No module-scope mutable state.
 
+import type { AgentRemovalPlan, ServerFrame, ServerFrameOf } from "../../wire/standaloneFrames.js";
 import type { AgentDefinitionRemoveRequest, AgentDefinitionSaveRequest, AgentDefinitionStoreStatus } from "../agentDefinitions.js";
 import type { MutationResult } from "../agentDefinitionStoreSupport.js";
-import type { AgentRemovalScope, AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
+import type { ConfigLayer } from "../../wire/browserCommands.js";
 import type { EffectiveAgentDefinition } from "../../discovery/catalog.js";
 import type { ProjectConsentStore } from "../consentStore.js";
 import {
@@ -17,7 +19,6 @@ import {
   confirmableRemoval,
   finishRemoval,
   noRemoval,
-  type AgentRemovalPlan,
   type PendingRemoval,
   type RemovalState,
 } from "../confirmationState.js";
@@ -38,7 +39,7 @@ export const CONFIGURATION_COMMANDS = [
 ] as const;
 
 export type ConfigurationCommand = (typeof CONFIGURATION_COMMANDS)[number];
-type ConfigurationAuthorized = Extract<AuthorizedCommand, { command: ConfigurationCommand }>;
+type ConfigurationAuthorized = AuthorizedOf<ConfigurationCommand>;
 
 /** The connection facts and broadcasts this family reads. The reassigned connection
  * facts are the shared `state` record (N-2), so a read is always the live value. */
@@ -52,7 +53,7 @@ export type ConfigurationHandlersCtx = {
     allProjectIds?(): string[];
     consentFor?(projectId: string): ProjectConsentStore | undefined;
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   publishEffective(projectId: string, changed: string[]): void;
   publishEffectiveEverywhere(changed: string[]): void;
@@ -83,7 +84,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
    */
   async function computeRemovalPlan(
     name: string,
-    scope: AgentRemovalScope,
+    scope: ConfigLayer,
     projectId: string,
   ): Promise<{ ok: true; pending: PendingRemoval } | { ok: false; reason: "not-found" | "config-error" }> {
     const entries = await ctx.deps.snapshotFor(projectId);
@@ -135,7 +136,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
    * tuple grant(s) → broadcast. A failed retirement deletes nothing; a failed
    * write after retirement is reported truthfully, never as a rollback.
    */
-  async function executeRemoval(pending: PendingRemoval): Promise<Record<string, unknown>> {
+  async function executeRemoval(pending: PendingRemoval): Promise<ServerFrameOf<"configuration/removal-partial" | "configuration/removal-complete">> {
     const plan = pending.plan;
     const closed: string[] = [];
     const failed: Array<{ chatId: string; reason: string }> = [];

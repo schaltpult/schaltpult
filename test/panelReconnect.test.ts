@@ -104,6 +104,7 @@ describe("VS Code chat/reconnect restores the same chat", () => {
         granted = true;
         grants.push([...(agentDefinition.args ?? [])]);
       },
+      revoke: () => {},
       flush: async () => undefined,
     };
     const catalog = [entryOf([])];
@@ -159,6 +160,7 @@ describe("VS Code chat/reconnect restores the same chat", () => {
         grantedArgs = [...(agentDefinition.args ?? [])];
         grants.push([...grantedArgs]);
       },
+      revoke: () => {},
       flush: async () => undefined,
     };
     const catalog: CatalogEntry[] = [entryOf([])];

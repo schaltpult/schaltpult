@@ -8,7 +8,8 @@
 // module has no path to prompting or queue-insertion surfaces (asserted by
 // test/subagents/directedMessages.test.ts source scan).
 
-import type { ContentBlockView, Patch, SessionMessageChunkOps, SessionMessageOps } from "../protocol/subagentWire.js";
+import type { ContentBlockView, SessionMessageChunkOps, SessionMessageOps } from "../protocol/subagentWire.js";
+import type { Patch } from "../protocol/normalized.js";
 import type { DirectedMessageItem } from "../timeline/types.js";
 import type { DirectedDiagnosticKind } from "./diagnostic.js";
 
@@ -48,7 +49,7 @@ export type DirectedMessagePorts = {
 };
 
 function patchTo<T>(patch: Patch<T>, current: T | undefined): { value: T | undefined; changed: boolean } {
-  if (patch.kind === "unchanged") return { value: current, changed: false };
+  if (patch.kind === "keep") return { value: current, changed: false };
   if (patch.kind === "clear") return { value: undefined, changed: true };
   return { value: patch.value, changed: true };
 }
@@ -221,7 +222,7 @@ export function createDirectedMessageStore(ports: DirectedMessagePorts) {
         },
       };
       // Content patch: null/[] clears; concrete array replaces accumulated.
-      if (ops.content.kind !== "unchanged") {
+      if (ops.content.kind !== "keep") {
         const blocks = ops.content.kind === "clear" ? [] : ops.content.value;
         // Single-`\n` join for ALL multi-block content, text+text included
         // (UI-SPEC "Multi-block join").
@@ -229,7 +230,7 @@ export function createDirectedMessageStore(ports: DirectedMessagePorts) {
         item.content = content;
         item.html = ports.render(content);
       }
-      if (ops._meta.kind !== "unchanged") {
+      if (ops._meta.kind !== "keep") {
         item.meta = ops._meta.kind === "clear" ? undefined : ops._meta.value;
       }
       if (

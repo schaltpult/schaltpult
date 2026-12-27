@@ -6,6 +6,7 @@
 // facts they read and write are the shared `ConnectionState` (`ctx.conn`), the
 // subscription handles are one `FactsSubscriptionState`. No module-scope mutable state.
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import { cardConfirmationOf } from "../agentOverview/rootsProjection.js";
 import type { ProjectRuntimes } from "./projects.js";
 import type { ProjectRuntime } from "./projectTypes.js";
@@ -144,7 +145,7 @@ export type FactsPresentationPort = {
   handleDisplayedChildBinding(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string, bindingState: string | undefined): void;
   disposeChildDelivery(): void;
   readonly projections: ConnectionProjections;
-} & Pick<ConnectionAccess, "statusSinkFor" | "setSurface" | "clearDeliveryStatus">;
+} & Pick<ConnectionAccess, "statusSinkFor" | "show" | "clearDeliveryStatus">;
 
 export type FactsSubscriptionCtx = {
   readonly conn: ConnectionState;
@@ -167,7 +168,7 @@ export type FactsSubscriptionCtx = {
   /** The displayed-child record (`childDelivery`, `childRestoreInFlight`). */
   readonly childState: ChildPresentationState;
   post(message: HostMessage): void;
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
   readonly port: FactsPresentationPort;
 };
 
@@ -362,8 +363,8 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       ctx.port.publishRoots();
       return;
     },
-    // Every connected view retains its OWN draft against the shared
-    // transcript before the live entry disappears.
+    // Every connected view retains its OWN draft before the
+    // live entry disappears.
     stopping: (event, runtime) => {
       // A stopped chat's partial values are dead in
       // every connection, whether or not this one is focused on it.
@@ -376,7 +377,6 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         tabId: ctx.conn.context!.token,
         chatId: event.chatId,
         draft: text === "" ? { kind: "absent", revision } : { kind: "present", text, revision },
-        transcript: event.transcript,
       });
       if (record !== undefined) ctx.conn.retainedStop.set(event.chatId, record.recordId);
       // The connection that initiated this stop attributes
@@ -422,14 +422,10 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       if ((ctx.conn.view === "show-chat" || ctx.conn.view === "show-child") && ctx.conn.focusedChatId !== "" && !event.chatIds.includes(ctx.conn.focusedChatId) && !isStoppingChat(ctx.conn.stopFlow, ctx.conn.focusedChatId)) {
         const endedChatId = ctx.conn.focusedChatId;
         ctx.port.disposeChildDelivery();
-        ctx.conn.displayedChild = undefined;
         // A chat that failed before establishment was never a conversation:
         // report the launch failure (startGranted does), never a stop.
         if (ctx.conn.launchingChatId === endedChatId) {
-          ctx.conn.view = "welcome";
-          ctx.conn.focusedChatId = "";
-          ctx.conn.viewContext.select({ kind: "launcher" });
-          ctx.port.setSurface({ kind: "launcher" });
+          ctx.port.show({ kind: "launcher" });
           ctx.port.publishRoots();
           return;
         }
@@ -452,12 +448,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
           failedWork: endedHasFailed,
         });
         ctx.conn.viewContext.displayStore.setDraft(endedChatId, "");
-        ctx.conn.viewContext.select({ kind: "stopped" });
-        ctx.conn.view = "welcome";
-        ctx.conn.focusedChatId = "";
-        // This view was present for the removal, so the ended surface
-        // carries `seen` and a later resume does not claim it "ended away".
-        ctx.port.setSurface({ kind: "stopped", chatId: endedChatId, title: endedTitle, seen: true });
+        ctx.port.show({ kind: "stopped", chatId: endedChatId, title: endedTitle });
         // This tab's own unsent text is retained privately and recoverable by
         // this tab only — never the initiator's text.
         ctx.port.postStopped(endedChatId, clearedQueued, clearedNext);

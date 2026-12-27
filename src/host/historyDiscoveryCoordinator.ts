@@ -8,8 +8,10 @@
 // the extension only wires events and commands (thin adapters).
 
 import type { AgentDefinition } from "../connection/spawnTypes.js";
+import { createDeletedSessions } from "../discovery/deletedSessions.js";
 import type { DiscoveryTarget } from "../discovery/discoveryIdentity.js";
 import { launchIdentityOf, sameDiscoveryTarget } from "../discovery/discoveryIdentity.js";
+import { reconcileCompleteSweep } from "../discovery/discoveryReconcile.js";
 import {
   reduceListingEvent,
   type DiscoveryEvent,
@@ -54,7 +56,8 @@ export type HistoryDiscoveryDeps = {
   log: Log;
   /** Membership lookups for action validation (Task 2). */
   hasLocalEntry?(agentName: string, cwd: string, sessionId: string): boolean;
-  isOpenSession?(agentName: string, cwd: string, sessionId: string): boolean;
+  /** The sessions open in a chat: a listing answered before one began lacks it. */
+  openSessionIds(agentName: string, cwd: string): readonly string[];
 };
 
 /** One agent's visible listing bound to its owning target (truth 1). */
@@ -90,6 +93,9 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
   ensureListing(agentName: string): void;
   /** Consumes listing events — only the CURRENT target's events apply. */
   handleEvent(target: DiscoveryTarget, event: DiscoveryEvent): void;
+  /** The agent deleted this session: its row goes without a new listing, and a
+   * page still on its way does not bring it back. */
+  dropSession(agentName: string, sessionId: string): void;
   snapshotListings(): Record<string, ListingSlot>;
   refreshingSnapshot(): Record<string, boolean>;
   /** Task 2 action gate: does (agentName, cwd) identify the current target? */
@@ -105,7 +111,10 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
 } {
   let override: string | undefined;
   let generation = 0;
-  const listings = new Map<string, { target: DiscoveryTarget; state: LiveListingState }>();
+  /** `listing` numbers the listing whose pages arrive in this slot. */
+  const listings = new Map<string, { target: DiscoveryTarget; state: LiveListingState; listing: number }>();
+  let listingSeq = 0;
+  const deleted = createDeletedSessions();
   const refreshing = new Set<string>();
   // The folder the current listings were built under. Host inputs (setting,
   // workspace folders) may ALREADY have changed when a change event arrives —
@@ -151,7 +160,7 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
     // intents against the same target never reset accumulated state.
     const existing = listings.get(agentName);
     if (existing === undefined || !sameDiscoveryTarget(existing.target, current.target)) {
-      listings.set(agentName, { target: current.target, state: { ...EMPTY_STATE } });
+      listings.set(agentName, { target: current.target, state: { ...EMPTY_STATE }, listing: ++listingSeq });
     }
     deps.listing
       .expand(current.target, current.entry.agentDefinition)
@@ -259,15 +268,16 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
       // A stale target (old folder, generation or agent definition) is inert —
       // ownership is NEVER inferred from the current global folder.
       if (slot === undefined || !sameDiscoveryTarget(slot.target, target)) return;
-      slot.state = reduceListingEvent(slot.state, event);
+      if (event.type === "start") slot.listing = ++listingSeq;
+      const state = reduceListingEvent(slot.state, event);
+      slot.state = { ...state, rows: deleted.prune(target.agentName, slot.listing, state.rows) };
       if (event.type === "complete") {
-        deps.reconcile({
+        reconcileCompleteSweep({
+          history: deps,
           agentName: target.agentName,
           cwd: target.cwd,
-          sessions: slot.state.rows.map((r) => ({ sessionId: r.sessionId })),
-          complete: true,
-          cwdFiltered: true,
-          errorFree: true,
+          rows: slot.state.rows,
+          openSessionIds: deps.openSessionIds(target.agentName, target.cwd),
         });
       }
       if (event.type === "start" || event.type === "loadMoreFetching") {
@@ -280,6 +290,13 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
         refreshing.delete(target.agentName);
       }
       deps.refreshTree();
+    },
+
+    dropSession(agentName, sessionId) {
+      deleted.add(agentName, sessionId, listingSeq);
+      const slot = listings.get(agentName);
+      if (slot === undefined) return;
+      slot.state = { ...slot.state, rows: deleted.prune(agentName, slot.listing, slot.state.rows) };
     },
 
     snapshotListings() {
@@ -310,7 +327,7 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
         && slot.state.rows.some((r) => r.sessionId === sessionId);
       return liveMember
         || deps.hasLocalEntry?.(agentName, cwd, sessionId) === true
-        || deps.isOpenSession?.(agentName, cwd, sessionId) === true;
+        || deps.openSessionIds(agentName, cwd).includes(sessionId);
     },
     /** The live slot's full target for (agentName, cwd). */
     targetFor(agentName, cwd) {

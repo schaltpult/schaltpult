@@ -17,12 +17,8 @@ export function capturedOfflineFrame(
   if (command === "captured/copy-result") {
     return { t: "captured/copy-outcome", chatId, ...childId, toolCallId, field, outcome: "failed" };
   }
-  if (command !== "captured/body" && command !== "captured/copy" && command !== "captured/resolve") return null;
-  const diffIndex = message.diffIndex;
-  if (typeof diffIndex === "number" && Number.isInteger(diffIndex)) {
-    return { t: "captured/refused", projectId, chatId, ...childId, toolCallId, kind: "diff", reason: "unavailable", diffIndex };
-  }
-  return { t: "captured/refused", projectId, chatId, ...childId, toolCallId, kind: "raw", reason: "unavailable", field };
+  if (command !== "captured/body" && command !== "captured/copy") return null;
+  return { t: "captured/refused", projectId, chatId, ...childId, toolCallId, reason: "unavailable", field };
 }
 
 /** The enabled captured command controls join the shell's connection gate.
@@ -32,5 +28,4 @@ export function capturedOfflineFrame(
  * `aria-disabled` on a control that has since been enabled. */
 export const CAPTURED_CONTROL_SELECTORS: readonly string[] = [
   ".tool .disclosure .copy-btn:not(:disabled)",
-  ".tool .diff-row .review-diff:not(:disabled)",
 ];

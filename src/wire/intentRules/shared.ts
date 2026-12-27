@@ -1,50 +1,45 @@
-// Shared building blocks for the per-command intent rules: the rule and gate
-// types plus the verdict helpers several families use. Types come from
+// Shared building blocks for the per-command intent rules. Types come from
 // intentValidator.ts type-only, so the module graph stays acyclic at runtime.
 
-import { reject as sharedReject } from "../../protocol/intentVerdict.js";
+import { reject, type Verdict } from "../../protocol/intentVerdict.js";
 import type { ChildTarget } from "../../subagents/restrictedActions.js";
-import type { IntentCommand, IntentVerdict, PanelHostState } from "../intentValidator.js";
+import type { PanelHostState } from "../intentValidator.js";
+import type { ChatOnlyCommand, IntentCommand, OwnedChatId, PanelIntentFields } from "../panelIntents.js";
 
-/** What the validatePanelIntent preamble hands every rule: the command (narrowed to the
- * rule's own commands), the recognised child target, and the frozen-owner predicate. */
-export type IntentGate<C extends IntentCommand = IntentCommand> = {
+export { reject };
+
+/** What every rule gets besides the message and the state: the command
+ * (narrowed to the rule's own), the shown chat it named, the recognised child
+ * target, and whether that target owns a card. */
+type IntentGate<C, ChatId> = {
   readonly command: C;
+  readonly chatId: ChatId;
   readonly childTarget: ChildTarget | undefined;
   readonly ownsAnswerCard: (card: { childId?: string }) => boolean;
 };
 
-/** One command's view and ownership policy, run after the shared preamble. */
-export type IntentRule<C extends IntentCommand = IntentCommand> = (
-  raw: Record<string, unknown>,
-  state: PanelHostState,
-  gate: IntentGate<C>,
-) => IntentVerdict;
-
-export function reject(reason: string): IntentVerdict {
-  return sharedReject(reason);
+/** An interface with separate parameters, so a rule for several commands fits each one of them. */
+interface Rule<in C, in ChatId, out Fields> {
+  (raw: Record<string, unknown>, state: PanelHostState, gate: IntentGate<C, ChatId>): Verdict<Fields>;
 }
 
-/** Connection-wide commands key on the OWNING ROOT chatId —
- * they validate from the child view (show-child) exactly as from show-chat;
- * every send-family gate below stays plain show-chat only. */
-export function inChatSurfaceView(state: PanelHostState): boolean {
-  return state.view === "show-chat" || state.view === "show-child";
+/** What is left to check for one command after its spec's view, chat and keys. */
+export type IntentRule<C extends IntentCommand> = Rule<C, OwnedChatId<C>, PanelIntentFields[C]>;
+
+/** Accept with these fields; the validator adds the command. */
+export function accept<F>(fields: F): { accepted: true; intent: F } {
+  return { accepted: true, intent: fields };
 }
 
-/** Answers validate from both chat-surface
- * views, but the restricted child view accepts ONLY child-targeted answers —
- * a childless (root-shaped) answer from show-child fails closed before the
- * frozen-owner match can ever pair it with a root card. */
-export function answerViewGate(state: PanelHostState, command: string, childTarget: ChildTarget | undefined): string | undefined {
-  if (state.view === "show-chat") return undefined;
-  if (state.view !== "show-child") return `${command} outside the chat view`;
-  if (childTarget === undefined) return `${command} from the child view requires a childId`;
-  return undefined;
-}
+/** Nothing left to check: the command names the shown chat and carries nothing else. */
+export const chatOnly: IntentRule<ChatOnlyCommand> = (_raw, _state, { chatId }) => accept({ chatId });
 
-export function owningChatId(raw: Record<string, unknown>, expected: string): string | IntentVerdict {
-  if (typeof raw.chatId !== "string") return reject("non-string chatId");
-  if (raw.chatId !== expected) return reject("chatId does not match the host-owned chat");
-  return raw.chatId;
+/** Nothing left to check, and no fields. */
+export const noFields: IntentRule<"webview/ready" | "welcome/add-agent" | "agent-form/override-cancel" | "agent-form/back"> =
+  () => accept({});
+
+/** The reason a message does not name the shown chat, or undefined. */
+export function chatRefusal(raw: Record<string, unknown>, expected: string): string | undefined {
+  if (typeof raw.chatId !== "string") return "non-string chatId";
+  return raw.chatId === expected ? undefined : "chatId does not match the host-owned chat";
 }

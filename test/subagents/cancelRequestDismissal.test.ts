@@ -1,7 +1,7 @@
 import { testV1Connection } from "../support/testInitialize.js";
 // FIX-08 (A-7): raw `$/cancel_request` dismisses child-scoped interaction cards
 // through the real connection seam. The wrapper in chatAggregate's
-// trackAgentRequest must translate the tracker's composite key back to the raw
+// openRequest must translate the tracker's composite key back to the raw
 // wire id (D-03); the tracker stays owner-scoped (ATTN-03 composite keys).
 
 import assert from "node:assert/strict";

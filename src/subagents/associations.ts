@@ -2,7 +2,7 @@
 // over explicit tree state (acpProjection.ts style: state in, {state, result}
 // out). Structural validation runs BEFORE any mutation; rejected ops leave
 // the input state untouched (immutability on rejection is asserted by tests).
-// Patch application consumes the adapter's explicit unchanged/clear/set ops —
+// Patch application consumes the adapter's explicit keep/clear/set ops —
 // nullable wire fields are never re-interpreted here (19-RESEARCH §3).
 //
 // All tree traversal is iterative (Map parent walk + visited set, spec §9) —
@@ -11,10 +11,10 @@
 import type {
   DirectoryPatch,
   DirectoriesPatch,
-  Patch,
   StateView,
   SubagentUpdateOps,
 } from "../protocol/subagentWire.js";
+import type { Patch } from "../protocol/normalized.js";
 import { interpretWorkState, UNCONFIRMED, type WorkStateView } from "./workState.js";
 
 export type DiagnosticKind =
@@ -46,7 +46,7 @@ export type ChildRecord = {
   meta?: Record<string, unknown>;
   /** Identity continuation state — provenance set while a
    * load/resume replay is staged (pending), committed by commitRestoration,
-   * and cleared by the first non-`unchanged` state report outside a restore
+   * and cleared by the first non-`keep` state report outside a restore
    * window (fresh current state supersedes replay provenance). */
   restored?: "pending" | "committed";
 };
@@ -140,7 +140,7 @@ export function ancestorChain(state: TreeState, childSessionId: string, rootSess
 }
 
 function applyPatch<T>(current: T | undefined, patch: Patch<T>): T | undefined {
-  if (patch.kind === "unchanged") return current;
+  if (patch.kind === "keep") return current;
   if (patch.kind === "clear") return undefined;
   return patch.value;
 }
@@ -230,7 +230,7 @@ export function applyAssociation(
   applyPatches(record, ops);
   // A state report outside a restore window is fresh current state — replay
    // provenance is stale and must not keep the row in the inactive group.
-  if (ctx.restoring !== true && ops.state.kind !== "unchanged") delete record.restored;
+  if (ctx.restoring !== true && ops.state.kind !== "keep") delete record.restored;
   next.children.set(childSessionId, record);
   return {
     state: next,
@@ -255,20 +255,16 @@ export function rollbackTreeState(input: {
   stagingTree: TreeState;
   stagedTree: TreeState;
   replace: boolean;
-  frames: ReadonlyMap<string, readonly { messageId?: string }[]>;
-  seen: ReadonlyMap<string, ReadonlySet<string>>;
-  childSessionIdOf(childId: string): string | undefined;
+  /** Child sessions with messages the restore did not replay. */
+  continued: readonly string[];
   requestOnlyChains: readonly (readonly string[])[];
 }): { tree: TreeState; historicalChildIds: string[] } {
-  const { stagingTree, stagedTree, replace, frames, seen, childSessionIdOf, requestOnlyChains } = input;
+  const { stagingTree, stagedTree, replace, continued, requestOnlyChains } = input;
   const retained = new Set<string>();
   if (!replace) {
     for (const sid of stagedTree.children.keys()) retained.add(sid);
   }
-  for (const [childId, childFrames] of frames) {
-    const childSessionId = childSessionIdOf(childId);
-    const history = seen.get(childId) ?? new Set<string>();
-    if (childSessionId === undefined || !childFrames.some((frame) => !replace || (frame.messageId !== undefined && !history.has(frame.messageId)))) continue;
+  for (const childSessionId of continued) {
     let sid: string | undefined = childSessionId;
     while (sid !== undefined && stagedTree.children.has(sid) && !retained.has(sid)) {
       retained.add(sid);
@@ -321,7 +317,7 @@ export function applyChildWorkState(
   const record: ChildRecord = { ...existing };
   record.stateView = applyPatch(record.stateView, patch);
   record.workState = interpretWorkState(record.workState, patch);
-  if (clearProvenance && patch.kind !== "unchanged") delete record.restored;
+  if (clearProvenance && patch.kind !== "keep") delete record.restored;
   next.children.set(childSessionId, record);
   return { state: next, child: record };
 }

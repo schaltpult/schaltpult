@@ -78,6 +78,9 @@ export type ChildRowSummary = {
   errorTag: boolean;
   unread: boolean;
   needsInput: boolean;
+  /** A question or permission request of it is open; `needsInput` can also be
+   * the agent's word for its state alone. */
+  asks?: true;
   cancelPermitted: boolean;
   /** 1 for a direct root child; host-supplied (renderer only indents). */
   depth: number;

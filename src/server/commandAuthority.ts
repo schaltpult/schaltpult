@@ -15,7 +15,6 @@ import { childTargetOf, isChildPermittedOperation } from "../subagents/restricte
 import { isPlainObject } from "../util/guards.js";
 import { AUTHORIZERS } from "./authority/registry.js";
 import { refuse, type Authorizer } from "./authority/shared.js";
-import type { AuthorityCommand } from "../protocol/commandTable.js";
 
 // 7C1: command facts and the sets derived from them live in ../commandTable.ts.
 import {
@@ -25,8 +24,9 @@ import {
   CONNECTION_LEVEL_COMMANDS,
   OVERVIEW_AUTHORITY_COMMANDS,
   isProjectOptional,
+  type AuthorityCommand,
 } from "../protocol/commandTable.js";
-import type { AuthorityFacts, AuthorizedCommand, AuthorityVerdict } from "./authority/types.js";
+import type { AuthorityFacts, AuthorityVerdict } from "./authority/types.js";
 
 /** The one classification of a command that may never
  * carry a child target — the shared allowlist plus the two declared surfaces
@@ -43,15 +43,6 @@ export function refusesChildTarget(command: string): boolean {
  * the exhaustive evidence suite can assert this gate — not a payload gate —
  * refused the whole command set. */
 export const CHILD_TARGET_REFUSED_REASON = "child-targeted intent names a restricted operation";
-
-// Compile-time guard (the table's keys define AuthorityCommand): the authorizer
-// union and the command table name exactly the same commands.
-type CommandNameChecks = [
-  Exclude<AuthorizedCommand["command"], AuthorityCommand> extends never ? true : never,
-  Exclude<AuthorityCommand, AuthorizedCommand["command"]> extends never ? true : never,
-];
-const commandNameChecks: CommandNameChecks = [true, true];
-void commandNameChecks;
 
 /**
  * The common authorization chain: the strict envelope and the shared prologue
@@ -76,7 +67,7 @@ export function validateCommandAuthority(envelope: unknown, facts: AuthorityFact
   if (childTargetOf(envelope) !== undefined && refusesChildTarget(command)) {
     return refuse(CHILD_TARGET_REFUSED_REASON);
   }
-  const name = command as AuthorizedCommand["command"];
+  const name = command as AuthorityCommand;
   const lease = facts.lease();
   if (lease !== "active") return refuse(`connection lease is ${lease}`);
   if (envelope.tabId !== undefined && envelope.tabId !== facts.tabId()) return refuse("foreign tab id");
@@ -120,8 +111,8 @@ export function validateCommandAuthority(envelope: unknown, facts: AuthorityFact
     return refuse("connection bound to another project");
   }
 
-  // The table lists exactly the commands the union names (AuthorizedCommand),
-  // so membership above makes the lookup total; the one cast re-widens the
+  // The command table's keys are the authorizers' keys, so membership above
+  // makes the lookup total; the one cast re-widens the
   // per-command context the table types each entry with.
   const authorize = AUTHORIZERS[name] as Authorizer;
   const base = { command: name, facts, state, bound };

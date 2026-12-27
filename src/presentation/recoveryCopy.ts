@@ -69,10 +69,8 @@ export function recoveryChoices(c: Pick<RecoveryCardCopy, "kind" | "confirmNewSe
     ];
   }
   const retry = c.kind === "open-failed" ? "Retry opening this session" : c.kind === "restore-failed" ? "Reconnect and restore" : undefined;
-  return [
-    ...(retry === undefined ? [] : [{ label: retry, command: "recovery/retry" }]),
-    { label: "Start a new session", command: "recovery/new-session" },
-  ];
+  const startNew: PromptChoice = { label: "Start a new session", command: "recovery/new-session" };
+  return retry === undefined ? [startNew] : [{ label: retry, command: "recovery/retry" }, startNew];
 }
 
 export const RESTART_DETAIL = "Transcript and unsent message are kept; the session is restored when the agent supports it.";

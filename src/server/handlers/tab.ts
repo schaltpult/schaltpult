@@ -6,21 +6,18 @@
 // `postReceipts`) stay on the connection and are reached through ctx. No
 // module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { DraftFact, DraftOwner } from "../../application/byteOwnership.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
 import type { RetainedDraft } from "../../application/stoppedWork.js";
 import type { PartialForm, ViewSelection, Viewport } from "../../application/viewContext.js";
 import type { ChatAggregate } from "../../chat/chatTypes.js";
-import type { SlashCommandView, SessionOptionsView } from "../../domain/acpProjection.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
-import type { createChatViewPresenter } from "../../presentation/chatViewPresenter.js";
-import { projectChatCommands, projectChatOptions } from "../../presentation/chatSemantics.js";
-import type { ChatHeaderView, HostMessage } from "../../wire/protocol.js";
+import type { HostMessage } from "../../wire/protocol.js";
 import type { CloneTicketSource, CloneTickets } from "../cloneTickets.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { ProjectRuntime } from "../projectTypes.js";
-import type { StandaloneAuthDescription } from "../standaloneAuth.js";
 import type { ConsentPending } from "./launchConsent.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
@@ -49,7 +46,7 @@ export const TAB_COMMANDS = [
 ] as const;
 
 export type TabCommand = (typeof TAB_COMMANDS)[number];
-type TabAuthorized = Extract<AuthorizedCommand, { command: TabCommand }>;
+type TabAuthorized = AuthorizedOf<TabCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
@@ -59,8 +56,7 @@ export type TabHandlersCtx = {
   };
   readonly cloneTickets: CloneTickets<ClonePayload>;
   readonly tabId: string;
-  readonly presenter: ReturnType<typeof createChatViewPresenter>;
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly post: (message: HostMessage) => void;
   readonly log: Log;
   readonly state: Pick<ConnectionState, "lease" | "view" | "focusedChatId" | "viewContext" | "context" | "boundProjectId" | "pendingResumeToken" | "receivesProjectBroadcasts" | "displayedChild" | "rootsPresentation">;
@@ -86,13 +82,7 @@ export type TabHandlersCtx = {
   restoreChild(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string): void;
   /** End this connection now: what it owned is free before the socket closes. */
   release(): void;
-  headerOf(chatId: string): ChatHeaderView | null;
-  cachedOptionsFor(runtime: ProjectRuntime | undefined, chatId: string): SessionOptionsView | undefined;
-  cachedCommandsFor(runtime: ProjectRuntime | undefined, chatId: string): SlashCommandView[] | undefined;
-  hiddenOptionsOf(runtime: ProjectRuntime | undefined, chatId: string): readonly string[] | undefined;
-  postInteractions(chatId: string, childId?: string): void;
-  postAuthCard(chatId: string, description: StandaloneAuthDescription | undefined): void;
-} & Pick<ConnectionAccess, "setSurface" | "viewportExtras">;
+} & Pick<ConnectionAccess, "show">;
 
 export type TabHandlers = {
   /** `envelope` is read by webview/ready (resume/restore/mounted hints). */
@@ -212,10 +202,7 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
     // token-only reload whose context resolved fresh (evicted, unknown,
     // duplicate) must not auto-present the project's latest live chat.
     if (envelope.reloadRestore === true && restoreChatId === undefined && resolution?.resumed !== true) {
-      ctx.state.view = "welcome";
-      ctx.state.focusedChatId = "";
-      ctx.state.viewContext.select({ kind: "launcher" });
-      ctx.setSurface({ kind: "launcher" });
+      ctx.show({ kind: "launcher" });
       ctx.postWelcome();
       return;
     }
@@ -254,44 +241,8 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
       const focusedProjectId = ctx.state.boundProjectId;
       const runtime = focusedProjectId !== undefined ? ctx.deps.projects.get(focusedProjectId) : undefined;
       const application = runtime?.application();
-      const facts = application?.facts.chat(ctx.state.focusedChatId);
-      if (application && facts) {
-        const retained = ctx.draftOfChat(ctx.state.focusedChatId);
-        const focusedChat = application.registry.get(ctx.state.focusedChatId)?.chat;
-        ctx.send({
-          t: "view",
-          view: "show-chat",
-          chatId: ctx.state.focusedChatId,
-          cwd: facts.cwd,
-          showUnseenMarker: true,
-          // A re-present restores the retained draft
-          // it omitted before.
-          ...(retained.kind === "present" ? { draft: retained.text } : {}),
-          ...ctx.viewportExtras(ctx.state.focusedChatId),
-          sessionOptions: projectChatOptions(
-            focusedChat,
-            ctx.cachedOptionsFor(runtime, ctx.state.focusedChatId),
-            ctx.hiddenOptionsOf(runtime, ctx.state.focusedChatId),
-          ),
-          availableCommands: projectChatCommands(focusedChat, ctx.cachedCommandsFor(runtime, ctx.state.focusedChatId)),
-        });
-        const snapshot = application.facts.snapshot(ctx.state.focusedChatId);
-        ctx.send({
-          t: "snapshot",
-          chatId: ctx.state.focusedChatId,
-          rev: snapshot?.rev ?? 0,
-          items: snapshot?.items ?? [],
-          firstUnseenItemId: ctx.state.rootsPresentation?.firstUnseen(ctx.state.focusedChatId)?.itemId ?? null,
-        });
-        if (facts.state) {
-          const stateWord = ctx.headerOf(ctx.state.focusedChatId)?.stateWord ?? null;
-          ctx.presenter.replayTurn(ctx.state.focusedChatId, facts.state, stateWord, () => {}, m => ctx.send(m));
-        }
-        // The same per-connection partial-form push as every
-        // other interactions seam.
-        ctx.postInteractions(ctx.state.focusedChatId);
-        // Reload/focus re-projects the shared sign-in state.
-        ctx.postAuthCard(ctx.state.focusedChatId, runtime?.auth()?.describe(ctx.state.focusedChatId));
+      if (runtime !== undefined && application?.registry.get(ctx.state.focusedChatId) !== undefined) {
+        ctx.presentLiveChat(runtime, application, ctx.state.focusedChatId);
       }
     }
     return;
@@ -399,9 +350,7 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
         }
         // The chat retired between mint and consume — the clone binds
         // the project and shows the launcher; nothing else is copied.
-        ctx.state.view = "welcome";
-        ctx.state.focusedChatId = "";
-        ctx.state.viewContext.select({ kind: "launcher" });
+        ctx.show({ kind: "launcher" });
         ctx.postWelcome();
         outcome.notify("cloned");
         return;

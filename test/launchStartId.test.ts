@@ -38,6 +38,13 @@ async function startIdServer() {
         two: agent("Agent Two"),
         delayed: agent("Delayed Agent", { SMOKE_DELAY_INITIALIZE_MS: "900" }),
         failing: { command: process.execPath, args: ["-e", "setTimeout(() => process.exit(3), 900)"], displayName: "Failing Agent" },
+        // Answers the first request with an error that repeats its environment.
+        leaking: {
+          command: process.execPath,
+          args: ["-e", `process.stdin.once("data", d => console.log(JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(String(d).split("\\n")[0]).id, error: { code: -32603, message: "bad key " + process.env.API_KEY } })))`],
+          displayName: "Leaking Agent",
+          env: { API_KEY: "ENV-SECRET-VALUE" },
+        },
       }));
     },
   });
@@ -152,6 +159,28 @@ describe("a launch never takes over a view the user chose", () => {
     c.send({ command: "consent/accept", projectId: server.projectId, chatId: consent.chatId });
     return String((await c.waitFor(isShowChat, "show-chat", from, 20_000)).chatId);
   }
+
+  it("a failed launch never repeats the agent's environment values", async function () {
+    this.timeout(60_000);
+    const server = await startIdServer();
+    let c: WsClient | undefined;
+    try {
+      c = await connectClient(server.origin, server.cookie);
+      const from = c.frames.length;
+      c.send({ command: "welcome/click", projectId: server.projectId, name: "leaking" });
+      const consent = await c.waitFor(frame => frame.t === "view" && frame.view === "consent", "consent", from);
+      const accepted = c.frames.length;
+      c.send({ command: "consent/accept", projectId: server.projectId, chatId: consent.chatId });
+      await c.waitFor(frame => JSON.stringify(frame).includes("bad key"), "the failure", accepted, 20_000);
+      await delay(200);
+      const sent = JSON.stringify(c.frames.slice(accepted));
+      assert.ok(sent.includes("bad key [redacted]"));
+      assert.ok(!sent.includes("ENV-SECRET-VALUE"));
+    } finally {
+      c?.ws.terminate();
+      await server.dispose();
+    }
+  });
 
   for (const name of ["delayed", "failing"]) {
     it(`${name} launch: the chat opened meanwhile stays presented and accepts a send`, async function () {

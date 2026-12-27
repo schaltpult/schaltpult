@@ -3,13 +3,13 @@
 // it presents no chat, holds no draft and takes nobody's place.
 
 import type { AgentsBrowseFrame } from "../../agentsView/contract.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ProjectRuntimes } from "../projects.js";
 
 export const AGENTS_BROWSE_COMMANDS = ["agents/browse"] as const;
 
-type AgentsBrowseAuthorized = Extract<AuthorizedCommand, { command: "agents/browse" }>;
+type AgentsBrowseAuthorized = AuthorizedOf<"agents/browse">;
 
 export type AgentsBrowseHandlers = { handle(authorized: AgentsBrowseAuthorized): Promise<void> };
 
@@ -22,7 +22,7 @@ export function createAgentsBrowseHandlers(ctx: {
   postAgents(): void;
 }): AgentsBrowseHandlers {
   return {
-    async handle({ browse }) {
+    async handle({ payload: { browse } }) {
       // Before the first await: nothing else may bind this connection.
       ctx.state.browsing = true;
       const acquired = await ctx.projects.acquire(browse);

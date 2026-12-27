@@ -1,6 +1,8 @@
 // Finding and joining the server that already uses a state directory.
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmod, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { announceLocalServer } from "../src/server/localServerRecord.js";
 import { createServerLink } from "../src/tui/nodePorts.js";
-import { answerLocalSignIn, LOCAL_SERVER_FILE, LOCAL_SIGN_IN_PATH, newLocalKey, readLocalServer, signInLocally, type LocalSignInRequest } from "../src/util/localServer.js";
+import { stopLocalServer } from "../src/tui/ownServer.js";
+import { answerLocalSignIn, LOCAL_SERVER_FILE, LOCAL_SIGN_IN_PATH, newLocalKey, readLocalServer, signInLocally, type LocalServerRecord, type LocalSignInRequest } from "../src/util/localServer.js";
 import { startIsolatedStandalone } from "./support/isolatedServer.js";
 
 async function withStateDir(run: (stateDir: string) => Promise<void>): Promise<void> {
@@ -99,6 +102,21 @@ describe("local server record", () => {
     await withHttp(() => {}, async origin => {
       const { http } = createServerLink(origin);
       assert.equal(await signInLocally({ ...record, origin }, (path, request) => http(path, { ...request, timeoutMs: 50 })), "silent");
+    });
+  });
+
+  it("a server that has ended since it answered counts as stopped", async () => {
+    const child = spawn(process.execPath, ["-e", ""]);
+    await once(child, "exit");
+    const key = newLocalKey();
+    let record: LocalServerRecord | undefined;
+    await withHttp((req, res) => {
+      let body = "";
+      req.on("data", chunk => { body += String(chunk); });
+      req.on("end", () => { res.end(JSON.stringify({ ok: true, proof: answerLocalSignIn(record!, JSON.parse(body)) })); });
+    }, async origin => {
+      record = { origin, key, pid: child.pid! };
+      assert.equal(await stopLocalServer(async () => record, origin), undefined);
     });
   });
 

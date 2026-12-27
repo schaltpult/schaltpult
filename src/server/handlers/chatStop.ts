@@ -4,13 +4,14 @@
 // through it too, so a later command sees the live value. No
 // module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
 import type { RetainedDraft } from "../../application/stoppedWork.js";
 import { hostStatusSink, raiseTabStatus, tabStatusKey } from "../../messages/deliveryMessages.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { ProjectRuntime, StopOutcome } from "../projectTypes.js";
 import { runStopTransaction } from "../stopTransaction.js";
-import type { AuthorizedMemberFor } from "./authorizedMember.js";
+import type { TargetedOf } from "../authority/types.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 
@@ -25,14 +26,7 @@ export const CHAT_STOP_COMMANDS = [
 
 export type ChatStopCommand = (typeof CHAT_STOP_COMMANDS)[number];
 
-/** The family commands with `intent` optional: no body here reads it, but the
- * grouped AuthorizedCommand members require it for the stop verbs and the
- * characterisation tests build only `command` + `target`. */
-type RelaxedIntent<T> = T extends { intent: infer Intent }
-  ? Omit<T, "intent"> & { intent?: Intent }
-  : T;
-
-type ChatStopAuthorized = RelaxedIntent<AuthorizedMemberFor<ChatStopCommand>>;
+type ChatStopAuthorized = TargetedOf<ChatStopCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
@@ -40,7 +34,7 @@ export type ChatStopHandlersCtx = {
   readonly deps: {
     readonly projects: ProjectRuntimes;
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   publishRoots(): void;
   readonly state: Pick<ConnectionState, "stopFlow" | "rootsPresentation" | "context">;

@@ -5,6 +5,7 @@
 // identical texts stay distinct, precision boundaries refuse.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { createHash } from "node:crypto";
 import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
@@ -55,7 +56,7 @@ function serviceFixture(opts?: { agentOverrides?: MockAgentOverrides }): Fixture
           });
           const app = client({ name: "submission-acceptance-test" }).onNotification(
             methods.client.session.update,
-            (ctx) => hooks.onUpdate(ctx.params),
+            (ctx) => deliverV1(hooks, ctx.params),
           );
           const conn: ClientConnection = app.connect(mock.app);
           return testV1Connection(conn);

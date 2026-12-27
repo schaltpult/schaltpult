@@ -26,8 +26,7 @@ export function createV2Peer(
   profile: V2ClientProfile,
   deps: V2PeerDeps,
 ): AcpPeer {
-  /** v2 `session/delete` is optional; nothing calls it this round, so the
-   * port exposes it only when the agent advertised the marker. */
+  /** `session/delete` cannot be undone, so the port checks the marker again. */
   let sessionDelete = false;
   const peer: AcpPeer = {
     protocolVersion: 2,
@@ -136,6 +135,7 @@ export function createV2Peer(
       await conn.agent.request(methods.agent.auth.login, { methodId }, { cancellationSignal: signal });
     },
     authStatus: (signal) => conn.agent.request(methods.agent.auth.status, {}, { cancellationSignal: signal }),
+    quotaStatus: (signal) => conn.agent.request(methods.agent.quota.status, {}, { cancellationSignal: signal }),
     logout: async (signal) => {
       await conn.agent.request(methods.agent.auth.logout, {}, { cancellationSignal: signal });
     },

@@ -65,6 +65,7 @@ function harness(options: { projects?: ProjectRuntimes; project?: FakeProject; s
     noteStatus: (agentName: string, text: string) => { statuses.push({ agentName, text }); },
     copyResult: (intent: Extract<AgentsIntent, { command: "agents/copy-result" }>) => { calls.push(`copy:${intent.agentName}`); },
     forget: async (intent: Extract<AgentsIntent, { command: "agents/forget-session" }>) => { calls.push(`forget:${intent.agentName ?? ""}`); },
+    deleteSession: async (intent: Extract<AgentsIntent, { command: "agents/delete-session" }>) => { calls.push(`delete:${intent.sessionId}`); },
     clearStatus: (agentName: string) => { calls.push(`clear:${agentName}`); },
     clearStatuses: () => {},
     handle: async (intent: AgentsIntent) => { calls.push(`handle:${intent.command}`); },
@@ -120,7 +121,7 @@ function agentsCommand(
   command: AgentsAuthorityCommand,
   intent: AgentsAuthorityIntent,
 ): AgentsAuthorized {
-  return { command, target: { kind: "project", projectId: "p1" }, intent };
+  return { command, target: { kind: "project", projectId: "p1" }, intent } as AgentsAuthorized;
 }
 
 describe("agentsDiscovery handlers (8E3)", () => {
@@ -162,6 +163,18 @@ describe("agentsDiscovery handlers (8E3)", () => {
     }));
     await h.flush();
     assert.deepEqual(h.calls, ["forget:agent"]);
+  });
+
+  it("agents/delete-session runs through runSafely", async () => {
+    const h = harness();
+    h.handle(agentsCommand("agents/delete-session", {
+      command: "agents/delete-session",
+      agentName: "agent",
+      cwd: "/work",
+      sessionId: "session-1",
+    }));
+    await h.flush();
+    assert.deepEqual(h.calls, ["delete:session-1"]);
   });
 
   it("agents/open-session clears the row status before opening", async () => {

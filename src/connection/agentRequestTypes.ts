@@ -3,6 +3,7 @@
 // elicitation handlers do not import connection.ts.
 
 import type { TrackOptions, TrackedRequest } from "../chat/requestTracker.js";
+import type { SessionUpdateParams } from "../protocol/normalized.js";
 import type { ElicitationUnconstructableReason } from "../presentation/elicitationForm.js";
 import type { ElicitationFieldView, UrlWarning } from "../wire/protocol.js";
 import type { PermissionFacts } from "./rawPermissionRequests.js";
@@ -70,21 +71,25 @@ export type AgentRequestScope =
    * an announced child — fails closed with -32602 (no card, no tracking). */
   | { state: "unknown-session" };
 
+/** `card`: what the user sees; without one the request has no visible form. */
+export type OpenRequestOptions<R> = Omit<TrackOptions<R>, "onDismiss" | "turnScoped"> & {
+  card?: RegisterPendingInteraction;
+};
+
 /** The aggregate seams the wire handlers need (subset of ChatHooks). */
 export type AgentRequestPort = {
   /** Receives the request's incoming sessionId (when present) so the
    * aggregate can resolve root-or-announced-child at the single choke point. */
   requestScope(incomingSessionId?: unknown): AgentRequestScope;
-  onUpdate(params: unknown): void;
+  onUpdate(params: SessionUpdateParams): void;
   /** `auth/status_update`: connection-wide, so it names no session. */
   authStatusUpdated?(status: unknown): void;
-  /** The scope keys the tracker entry by the composite owner key so
-   * a same-id request of another owner never collides. */
-  trackAgentRequest<R>(requestId: string | number, options: TrackOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;
-  registerInteraction(card: RegisterPendingInteraction): void;
-  /** Dismiss resolves the ORIGINAL owner (composite key incl. child
-   * scope) — never a same-id request of another owner. */
-  dismissInteraction(requestId: string | number, scope?: RequestOwnerScope): void;
+  /** `quota/status_update`: connection-wide too. */
+  quotaStatusUpdated?(status: unknown): void;
+  /** Opens an agent request: the card the user sees and the answer the agent
+   * waits for are one unit. The scope keys it by its owner, so a request of
+   * another owner with the same id never collides. */
+  openRequest<R>(requestId: string | number, options: OpenRequestOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;
   /** Elicitation/complete notification — opaque id, matched
    * by the aggregate against its tracked cards; unknown ids are ignored. */
   completeElicitation?(elicitationId: string): void;

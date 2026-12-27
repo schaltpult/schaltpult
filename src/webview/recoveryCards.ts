@@ -2,6 +2,7 @@
 // pre-split text; the mount-scope state they read and write is the shared
 // `ctx.viewState` record (N-2), the rest are services of the mount.
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
 import { recoveryChoices, recoveryConsequences, recoveryCopy, RESTART_DETAIL, restartCopy, STALLED_DETAIL, STALLED_RESTART_DETAIL, stalledCopy } from "../presentation/recoveryCopy.js";
@@ -10,7 +11,7 @@ import { recoveryChoices, recoveryConsequences, recoveryCopy, RESTART_DETAIL, re
 export type RecoveryCardsCtx = {
   viewState: ChatViewState;
   byId(id: string): HTMLElement | null;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   composerUpdate(): void;
   focusComposerOrNew(): void;
   focusRestartOpener(): void;
@@ -84,9 +85,12 @@ function renderRecoveryCard(): void {
 // the timeline hosts ONLY the host-armed confirmation lease. It names the
 // agent/cwd; Escape dismisses it without cancelling anything else.
 
+const focusedButtonOf = (card: HTMLElement | null | undefined): number =>
+  card == null ? -1 : [...card.querySelectorAll("button")].findIndex(button => button === document.activeElement);
+
 function renderRestartCard(): void {
   const existing = ctx.byId("restart-card");
-  const focusedButton = existing == null ? -1 : [...existing.querySelectorAll("button")].findIndex(button => button === document.activeElement);
+  const focusedButton = focusedButtonOf(existing);
   // A focused control that this render removes falls to the composer.
   if (existing != null && document.activeElement != null && existing.contains(document.activeElement)) ctx.viewState.recovery.restartFallbackFocus = true;
   existing?.remove();
@@ -150,6 +154,7 @@ function renderRestartCard(): void {
 
 function renderStalledCard(): void {
   const existing = ctx.byId("stalled-card");
+  const focusedButton = focusedButtonOf(existing);
   existing?.remove();
   const recoveryOwns =
     ctx.viewState.recovery.recoveryCard !== null && ctx.viewState.recovery.recoveryCard.chatId === ctx.viewState.session.currentChatId && ctx.viewState.recovery.recoveryCard.kind !== "none";
@@ -202,6 +207,8 @@ function renderStalledCard(): void {
   card.appendChild(dismiss);
   ctx.byId("timeline")?.appendChild(card);
   ctx.viewState.handles.timelineView?.refreshViewport(); // Card growth precedes any scroll
+  // A turn update draws the card again under the user's hands.
+  [cancel, restart, settings, dismiss][focusedButton]?.focus();
   ctx.composerUpdate();
 }
 

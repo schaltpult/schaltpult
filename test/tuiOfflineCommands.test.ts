@@ -109,15 +109,15 @@ describe("terminal client: offline commands and pending picks", () => {
     h.first.finish();
     assert.notEqual(h.client.connection(), "live");
     const before = h.first.sent.length;
-    assert.equal(h.client.command("overview/rename", { chatId: "c", title: "renamed" }), false);
+    assert.equal(h.client.command("overview/rename", { title: "renamed" }), false);
     assert.deepEqual(h.told, ["Not connected to the server. Nothing was changed."]);
     assert.equal(h.first.sent.length, before);
 
     h.told.length = 0;
     assert.equal(h.client.command("chat/draft", { text: "half" }), false);
     assert.equal(h.client.command("chat/partial-form", { interactionId: "i", values: {} }), false);
-    assert.equal(h.client.command("child/viewport", { chatId: "c", childId: "k" }), false);
-    assert.equal(h.client.projectCommand("roots/ack", { chatId: "c", revision: 1 }), false);
+    assert.equal(h.client.command("child/viewport", { childId: "k", pinned: true }), false);
+    assert.equal(h.client.projectCommand({ command: "roots/ack", chatId: "c", revision: 1 }), false);
     assert.deepEqual(h.told, []);
     assert.equal(h.first.sent.length, before);
 
@@ -130,7 +130,7 @@ describe("terminal client: offline commands and pending picks", () => {
   it("tells for an offline project command too", () => {
     const h = setup();
     h.first.finish();
-    assert.equal(h.client.projectCommand("overview/pin", { chatId: "c", pinned: true }), false);
+    assert.equal(h.client.projectCommand({ command: "overview/pin", chatId: "c", pinned: true }), false);
     assert.deepEqual(h.told, ["Not connected to the server. Nothing was changed."]);
   });
 
@@ -144,7 +144,7 @@ describe("terminal client: offline commands and pending picks", () => {
     assert.ok(second);
     h.live(second!);
     h.told.length = 0;
-    assert.equal(h.client.command("overview/rename", { chatId: "c", title: "renamed" }), true);
+    assert.equal(h.client.command("overview/rename", { title: "renamed" }), true);
     assert.deepEqual(h.told, []);
     const frame = JSON.parse(second!.sent.at(-1)!) as Record<string, unknown>;
     assert.equal(frame.command, "overview/rename");

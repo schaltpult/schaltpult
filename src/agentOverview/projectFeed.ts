@@ -13,6 +13,9 @@ export type ProjectChildRow = {
   title: string;
   stateLabel?: string;
   needsInput: boolean;
+  /** A question or permission request of it is open; `needsInput` can also be
+   * the agent's word for its state alone. */
+  asks?: true;
   /** 1 = direct child of the root chat, or of an ancestor that is not listed. */
   depth: number;
 };
@@ -51,7 +54,7 @@ const ACTIVE_WORK: ReadonlySet<string> = new Set(["running", "needs-input", "can
 
 /** Idle and historical subagents are left out, and an ancestor that is left out
  * does not count for the depth. */
-export function activeChildRows(rows: readonly Pick<SubagentTreeRow, "childId" | "title" | "stateLabel" | "workStateTag" | "needsInput" | "historical" | "ancestorIds">[]): ProjectChildRow[] {
+export function activeChildRows(rows: readonly Pick<SubagentTreeRow, "childId" | "title" | "stateLabel" | "workStateTag" | "needsInput" | "asks" | "historical" | "ancestorIds">[]): ProjectChildRow[] {
   const active = rows.filter(row => row.historical !== true && (row.needsInput || ACTIVE_WORK.has(row.workStateTag)));
   const listed = new Set(active.map(row => row.childId));
   return active.map(row => ({
@@ -59,6 +62,7 @@ export function activeChildRows(rows: readonly Pick<SubagentTreeRow, "childId" |
     title: row.title,
     ...(row.stateLabel !== undefined ? { stateLabel: row.stateLabel } : {}),
     needsInput: row.needsInput,
+    ...(row.asks === true ? { asks: true as const } : {}),
     depth: 1 + (row.ancestorIds ?? []).filter(id => listed.has(id)).length,
   }));
 }

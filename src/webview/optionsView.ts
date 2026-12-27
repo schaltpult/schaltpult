@@ -11,16 +11,19 @@
 import { getOwnValue } from "../storage/dictionary.js";
 import { buildPanelLite, type SessionOptionsLite } from "./statusBar.js";
 import { takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
-import { createOptionControl, disposeOptionControl, OPTION_CONTROL_SELECTOR, OPTION_FOCUS_SELECTOR, updateOptionControl } from "./optionControl.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import { createOptionControl, disposeOptionControl, OPTION_CONTROL_SELECTOR, OPTION_FOCUS_SELECTOR, updateOptionControl, returnFocusTo } from "./optionControl.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import { activeElement, h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import type { FieldRef } from "../messages/model.js";
+import { AUTO_CONTINUE } from "../presentation/usageLimit.js";
+import type { AutoContinue } from "../wire/protocol.js";
 
 export interface OptionsViewState {
   sessionOptions: SessionOptionsLite | null;
   pendingPicks: Record<string, string>;
   autoApprove: boolean;
+  autoContinue: "off" | AutoContinue;
   /** Per configId favorite values pushed by the host. */
   favorites: Record<string, readonly string[]>;
 }
@@ -30,6 +33,7 @@ export interface OptionsViewIntents {
   select(configId: string, value: string): boolean | void;
   toggleFavorite(configId: string, value: string, favorite: boolean): void;
   autoApproveToggle(enabled: boolean): void;
+  autoContinue(mode: "off" | AutoContinue): void;
   /** Close requested from inside the panel (Escape / Close button). */
   close(): void;
   /** Focus fallback target outside the panel (the bar's opener). */
@@ -60,7 +64,7 @@ export function createOptionsView(opts: {
   const { chatId, intents, capabilities = {} } = opts;
   let state: OptionsViewState = {
     sessionOptions: null, pendingPicks: {},
-    autoApprove: false, favorites: {},
+    autoApprove: false, autoContinue: "off", favorites: {},
   };
   /** Keyed picker rows (configId → row element). */
   const rows = new Map<string, HTMLElement>();
@@ -112,6 +116,28 @@ export function createOptionsView(opts: {
     box.addEventListener("change", () => intents.autoApproveToggle(box.checked));
     panel.appendChild(toggleLabel);
   }
+
+  const continueGroup = h("fieldset", "auto-continue");
+  const legend = h("legend");
+  legend.textContent = AUTO_CONTINUE.label;
+  continueGroup.append(legend);
+  const continueBoxes = AUTO_CONTINUE.choices.map(({ mode, label, detail }) => {
+    const row = h("label", "auto-continue-choice");
+    const box = h("input") as HTMLInputElement;
+    box.setAttribute("type", "radio");
+    box.setAttribute("name", `auto-continue:${chatId}`);
+    box.value = mode;
+    box.addEventListener("change", () => intents.autoContinue(mode));
+    const text = h("span");
+    text.textContent = `${label}: ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`;
+    row.append(box, text);
+    continueGroup.append(row);
+    return box;
+  });
+  const about = h("div", "options-hint");
+  about.textContent = AUTO_CONTINUE.about;
+  continueGroup.append(about);
+  panel.appendChild(continueGroup);
 
   let builtFor = ""; // signature of the block/picker structure last rendered
 
@@ -188,7 +214,10 @@ export function createOptionsView(opts: {
   }
 
   function focusNextPicker(removedIds: string[]): void {
-    if (removedIds.length === 0) return; // focus elsewhere: never steal it
+    const [focusedId] = removedIds;
+    if (focusedId === undefined) return; // focus elsewhere: never steal it
+    const same = rows.get(focusedId)?.querySelector(OPTION_CONTROL_SELECTOR) as HTMLElement | null | undefined;
+    if (same != null) return returnFocusTo(same);
     const row = rowOrder.map((id) => rows.get(id)).find((r) => r !== undefined);
     const next = row?.querySelector(OPTION_FOCUS_SELECTOR);
     if (next != null) (next as HTMLElement).focus();
@@ -259,6 +288,7 @@ export function createOptionsView(opts: {
     update(next: OptionsViewState): void {
       state = next;
       if (toggleBox !== null) toggleBox.checked = state.autoApprove;
+      for (const box of continueBoxes) box.checked = box.value === state.autoContinue;
       const signature = structureSignature();
       if (signature !== builtFor) {
         builtFor = signature;

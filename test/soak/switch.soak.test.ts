@@ -51,9 +51,9 @@ describe("soak switch (zero-RPC + convergence)", function () {
         await s.sendSoakPrompt(chatId);
         // Heavy injection adds HEAVY_COUNT items on top of the soak trace.
         await s.waitForItems(chatId, 500 + HEAVY_COUNT);
-        // The %5 cycle is NOT narrowed: all four block kinds still on the wire.
+        // The %5 cycle is NOT narrowed: all three block kinds still on the wire.
         const types = blockTypes(s.lastPromptParams(i));
-        for (const kind of ["text", "resource_link", "resource", "image"]) {
+        for (const kind of ["text", "resource", "image"]) {
           assert.ok(types.includes(kind), `chat ${i}: ${kind} block missing (${types.join(",")})`);
         }
       }

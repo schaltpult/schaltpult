@@ -589,6 +589,11 @@ test("a reconnect makes commands inert, keeps focus and editability, and restore
     await input.press("Enter");
     await send.click({ force: true });
     await card.getByRole("button", { name: "Allow", exact: true }).click({ force: true });
+    // The label switches the box too; offline neither may, or it would show a policy the host does not have.
+    const autoApprove = card.locator(".auto-approve");
+    await autoApprove.locator("span").click({ force: true });
+    await autoApprove.locator("input").click({ force: true });
+    expect(await autoApprove.locator("input").evaluate(el => (el as HTMLInputElement).checked)).toBe(false);
     await page.locator("#stop-chat").click({ force: true });
     await page.locator("#new-conversation").click({ force: true });
     await page.locator("#duplicate-tab").click({ force: true });

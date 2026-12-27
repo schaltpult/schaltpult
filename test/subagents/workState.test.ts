@@ -5,16 +5,18 @@
 // WORK-03 as revised by 32-01/32-02).
 
 import assert from "node:assert/strict";
-import { adaptSubagentUpdate, type Patch, type StateView, type SubagentUpdateWire } from "../../src/protocol/subagentWire.js";
+import { subagentOps } from "../support/v1Updates.js";
+import type { Patch } from "../../src/protocol/normalized.js";
+import type { StateView } from "../../src/protocol/subagentWire.js";
 import { interpretWorkState } from "../../src/subagents/workState.js";
 import { applyAssociation, createTreeState } from "../../src/subagents/associations.js";
 
 const SET = (value: StateView) => ({ kind: "set" as const, value });
-const UNCHANGED = { kind: "unchanged" as const };
+const UNCHANGED = { kind: "keep" as const };
 const CLEAR = { kind: "clear" as const };
 
 const wire = (state: unknown): Extract<Patch<StateView>, { kind: "set" }> => {
-  const patch = adaptSubagentUpdate({ sessionUpdate: "subagent_update", sessionId: "x", state } as SubagentUpdateWire).state;
+  const patch = subagentOps({ sessionUpdate: "subagent_update", sessionId: "x", state }).state;
   if (patch.kind !== "set") throw new Error("test wire: expected a set patch");
   return patch as Extract<Patch<StateView>, { kind: "set" }>;
 };
@@ -52,7 +54,7 @@ describe("subagents/workState (19-05)", () => {
     const apply = (fields: Record<string, unknown>) => {
       state = applyAssociation(
         state,
-        adaptSubagentUpdate({ sessionUpdate: "subagent_update", sessionId: "c1", ...fields } as SubagentUpdateWire),
+        subagentOps({ sessionUpdate: "subagent_update", sessionId: "c1", ...fields }),
         { rootChatId: "chat-1", rootSessionId: "root", generation: 1, enclosingSessionId: "root" },
       ).state;
       return state.children.get("c1")!.workState;

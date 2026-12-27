@@ -2,10 +2,10 @@
 // parameters carry.
 
 import { h } from "../dom.js";
-import type { Item } from "../timelineView.js";
+import type { Item, RowHandle } from "../timelineView.js";
 
 /** A notice row with an optional sub-line. */
-export function buildNoticeRow(item: Item): HTMLElement {
+export function buildNoticeRow(item: Item): RowHandle {
   const id = typeof item.id === "string" ? item.id : "";
   const tone = item.tone === "error" || item.tone === "warning" ? ` tone-${item.tone}` : "";
   const row = h("div", `row notice${tone}`);
@@ -17,5 +17,5 @@ export function buildNoticeRow(item: Item): HTMLElement {
     sub.textContent = item.subLine;
     row.appendChild(sub);
   }
-  return row;
+  return { el: row };
 }

@@ -53,12 +53,11 @@ export type InteractionState = InteractionFacts & {
 export type ComposeState = ComposeFacts & {
   /** The mounted composer component (null outside the chat view). */
   handle: Composer | null;
-  owner: "active-chat" | "replacement-selection";
   /** Preferred height in px — host-mirrored, applied to every mount. */
   height: number;
   /** True once the height is the user's own preference (a
    * persisted state, an explicit resize, or a host-mirrored non-default). The
-   * refreshed composer auto-grows until this flips. */
+   * composer auto-grows until this flips. */
   heightSaved: boolean;
 };
 
@@ -123,7 +122,7 @@ export function createChatViewState(): ChatViewState {
   return {
     session: { ...model.session, optionsPanelOpen: false, optionsView: null },
     interactions: { ...model.interactions, questionTimeline: undefined, forms: null },
-    compose: { ...model.compose, handle: null, owner: "active-chat", height: COMPOSER_DEFAULT_PX, heightSaved: false },
+    compose: { ...model.compose, handle: null, height: COMPOSER_DEFAULT_PX, heightSaved: false },
     handles: {
       timelineView: null,
       anchorReporter: null,
@@ -143,8 +142,8 @@ export function createChatViewState(): ChatViewState {
   };
 }
 
-/** A conversation transcript was (re)presented: the shared reset, the composer
- * owner and the one-shot recovery/restart focus flags. `session.optionsView`
+/** A conversation transcript was (re)presented: the shared reset and the
+ * one-shot recovery/restart focus flags. `session.optionsView`
  * and the mounted handles are left to the shell. */
 export function resetForChatShell(
   state: ChatViewState,
@@ -153,15 +152,13 @@ export function resetForChatShell(
 ): void {
   presentChat(state, chatId, seed);
   state.session.optionsPanelOpen = false;
-  state.compose.owner = "active-chat";
   state.recovery.restartFocusPending = false;
   state.recovery.restartFallbackFocus = false;
   state.recovery.recoveryFocusPending = undefined;
 }
 
 /** A restricted child transcript was presented: the shared reset, and the
- * options view is dropped. `compose.owner` and the recovery focus flags are
- * left alone. */
+ * options view is dropped. The recovery focus flags are left alone. */
 export function resetForChildShell(state: ChatViewState, chatId: string, childId: string): void {
   presentChild(state, chatId, childId);
   state.session.optionsPanelOpen = false;

@@ -85,6 +85,7 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
 
   function pickChat(
     placeHolder: string,
+    options: { subagents: boolean },
   ): Thenable<{ chatId: string; childId?: string } | undefined> {
     // The Quick Pick consumes the projection's attention
     // ranking — needs-input/sign-in > crash/recovery > unread > other,
@@ -108,7 +109,7 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
     // title, detail = "{root} › {ancestors}" context, target = the child.
     // The Quick Pick reads the current snapshot synchronously (no async
     // loading); zero children = the unchanged root list.
-    for (const card of cards) {
+    if (options.subagents) for (const card of cards) {
       for (const row of card.children ?? []) {
         // Group rows are disclosure headers, not selectable children. A
         // label-less inactive row stays findable — it just
@@ -141,7 +142,7 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
       openLauncher();
     },
     async switchChat() {
-      const picked = await pickChat("Switch to chat");
+      const picked = await pickChat("Switch to chat", { subagents: true });
       // A child pick opens the child transcript (a stale
       // pick — child retired between listing and pick — fails the host
       // announced-child membership check and is inert).
@@ -158,7 +159,8 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
       await cancel.accepted;
     },
     async stopChat() {
-      const picked = await pickChat("Stop chat");
+      // Only a whole chat can be stopped.
+      const picked = await pickChat("Stop chat", { subagents: false });
       // The palette stop routes through the SAME host-owned
       // guard as the card action (closeChat → coordinator.requestClose) —
       // never a bypass around the §10.4 confirmation.

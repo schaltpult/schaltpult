@@ -3,6 +3,7 @@
 // calls the feature's focusEntry(ref, refresh); the next diagnostics frame marks
 // and scrolls to the entry whose sequence matches. Real feature module on the
 // shared fake DOM.
+import type { DiagnosticEntry } from "../src/wire/standaloneFrames.js";
 import assert from "node:assert/strict";
 import { createDiagnosticsFeature } from "../src/webapp/features/diagnosticsFeature.js";
 import { Element, minimalContext } from "./support/fakeDom.js";
@@ -77,7 +78,9 @@ describe("diagnostics drawer reads again when the connection is ready", () => {
     }
   });
 });
-const frame = (entries: unknown[]) => ({ t: "diagnostics", projectId: "p", entries, truncated: { project: 0, chat: 0 } });
+const frame = (entries: unknown[]) => ({
+  t: "diagnostics" as const, projectId: "p", entries: entries as DiagnosticEntry[], truncated: { project: 0, chat: 0 }, limits: { project: 200, chat: 200 },
+});
 
 function entriesOf(root: Element): Element[] {
   return root.querySelectorAll("[data-role='diagnostic-entry']");

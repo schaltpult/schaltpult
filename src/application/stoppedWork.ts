@@ -1,16 +1,12 @@
 // Private stopped-work ownership. A stopped chat's unsent text
-// and transcript belong to the tab that typed them — never to a surviving
+// belongs to the tab that typed it — never to a surviving
 // chat, never broadcast, never replayed as a prompt. Recovery keeps the source
 // until the destination commit succeeds; discard is the explicit single-winner
 // alternative.
 
-import type { TimelineItem } from "../timeline/types.js";
-
 export type RetainedDraft =
   | { kind: "absent"; revision: number }
   | { kind: "present"; text: string; revision: number };
-
-type RetainedTranscript = { rev: number; items: readonly TimelineItem[] };
 
 export type RetainInput = {
   projectId: string;
@@ -18,7 +14,6 @@ export type RetainInput = {
   tabId: string;
   agentName: string;
   draft: RetainedDraft;
-  transcript: RetainedTranscript;
   stoppedAt: number;
 };
 
@@ -31,7 +26,6 @@ export type StoppedWorkSummary = {
   chatId: string;
   agentName: string;
   draft: "absent" | "present";
-  transcriptItems: number;
   stoppedAt: number;
 };
 
@@ -65,7 +59,6 @@ export function createStoppedWorkStore(options: { mintId?: () => string; now?: (
         tabId: input.tabId,
         agentName: input.agentName,
         draft,
-        transcript: { rev: input.transcript.rev, items: [...input.transcript.items] },
         stoppedAt: input.stoppedAt ?? now(),
         recordId: mintId(),
       });
@@ -81,7 +74,6 @@ export function createStoppedWorkStore(options: { mintId?: () => string; now?: (
           chatId: record.chatId,
           agentName: record.agentName,
           draft: record.draft.kind,
-          transcriptItems: record.transcript.items.length,
           stoppedAt: record.stoppedAt,
         }));
     },

@@ -306,6 +306,7 @@ describe("consent durability through the standalone server", () => {
         assert.match(String(notice.text), /Consent could not be saved/);
         assert.match(String(notice.text), /launch was refused/);
         assert.equal(runtime.server.projects.get(selection.projectId)?.application(), undefined, "no chat was constructed");
+        assert.equal(runtime.server.projects.get(selection.projectId)?.consent.has("demo-agent", demoAgent), false, "the consent is withdrawn");
       } finally {
         ws.terminate();
       }

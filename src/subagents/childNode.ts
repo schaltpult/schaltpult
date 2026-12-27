@@ -6,15 +6,16 @@
 // the `Subagent N` fallback), never the raw wire sessionId (19-CONTEXT).
 
 import { createTimelineReducer } from "../timeline/reducer.js";
-import type { TimelineBudget, TimelineItem, TimelineOp, Envelope, UsageInfo } from "../timeline/types.js";
+import { createPresentationScheduler, eventLoopPresentationPorts, type PresentationPorts } from "../timeline/presentationScheduler.js";
+import type { SessionTarget, TimelineBudget, TimelineItem, TimelineOp, Envelope, UsageInfo } from "../timeline/types.js";
 import { resolveUsage } from "../timeline/usage.js";
 import { renderMarkdown } from "../timeline/markdown.js";
 import { createDirectedMessageStore, type DirectedMessageStore } from "./directedMessages.js";
 import type { SessionMessageChunkOps, SessionMessageOps } from "../protocol/subagentWire.js";
 import { isAbsoluteDirectory, type DirectoryPatch, type DirectoriesPatch } from "../protocol/subagentWire.js";
-import { normalizeV1Update } from "../protocol/v1/normalize.js";
-import { isNormalizedUpdate } from "../protocol/normalized.js";
+import type { NormalizedUpdate } from "../protocol/normalized.js";
 import type { Log } from "../util/log.js";
+import { isConfirmedCancelled } from "./cancellation.js";
 import { diagnosticLogLevel, ignoredModeUpdateLevel, type DirectedDiagnosticKind } from "./diagnostic.js";
 import { withCancelPending, type WorkStateView, type WorkStateWithCancel } from "./workState.js";
 import type {
@@ -35,9 +36,14 @@ export type ChildNodePorts = {
   /** The owning root connection's roster display-name chain —
    * `Root conversation` for the root session, `displayTitle()` for children. */
   displayNameOf?(sessionId: string): string | undefined;
+  /** The session a tool call names, when it is one of this chat's. */
+  sessionTarget?(sessionId: string): SessionTarget | undefined;
   /** Child timeline envelope seam — the reducer's own
    * timeline ops with the child's own rev; meta records stay node-local. */
   onOp?(env: { childId: string; rev: number; op: TimelineOp }): void;
+  /** When streamed text is rendered; default: once per event-loop turn. A port
+   * holds one run, so every node needs its own. */
+  presentationPorts?: PresentationPorts;
 };
 
 /** Independent read-only usage record — missing is an
@@ -102,7 +108,12 @@ export type ChildNode = {
   readonly childSessionId: string;
   readonly lifetime: number;
   /** Ordinary session updates reduce through the same reducer path as root. */
-  apply(update: unknown): boolean;
+  apply(update: NormalizedUpdate): boolean;
+  /** Subagents came or got a new title: name them again in tool calls. */
+  refreshSessionLinks(): void;
+  /** Its owning generation was retired. Cheap, unlike `snapshot()`, which copies every row. */
+  historical(): boolean;
+  /** Renders text still waiting first, so the copy is complete. */
   snapshot(): ChildSnapshot;
   /** Per-child rollback entry — restores the reducer items
    * and the node flags captured by snapshot() (mirrors the root's
@@ -173,6 +184,10 @@ export function createChildNode(args: {
   const reducer = createTimelineReducer(key, {
     log: args.ports.log,
     budget: args.ports.budget,
+    // Like the root: a chunk only adds text, and the whole message is rendered
+    // once for all chunks that arrived together.
+    scheduler: createPresentationScheduler(args.ports.presentationPorts ?? eventLoopPresentationPorts()),
+    sessionTarget: (sessionId) => args.ports.sessionTarget?.(sessionId),
     onPresent: emitEnvelope,
   });
   let rev = 0;
@@ -238,26 +253,17 @@ export function createChildNode(args: {
     childId: args.childId,
     childSessionId: args.childSessionId,
     lifetime: args.lifetime,
+    refreshSessionLinks() {
+      for (const envelope of reducer.refreshSessionLinks()) emitEnvelope(envelope);
+    },
     apply(update) {
       // Capture the effective directory context at receipt — a
       // later directory change can never retarget an earlier location/diff.
       // The context is committed only when the reducer ACCEPTS the
       // frame; a rejected tool-call frame must not poison the id's receipt.
-      let pendingReceiptId: string | undefined;
-      // Only the tool upserts matter here; the plan id the reducer derives is
-      // not part of this inspection.
-      if (isNormalizedUpdate(update)) {
-        // V7: v2 child tool upserts freeze the effective directory context at
-        // receipt exactly like the v1 wire path below.
-        if (update.kind === "tool" && !receipts.has(update.toolCallId)) {
-          pendingReceiptId = update.toolCallId;
-        }
-      } else {
-        for (const op of normalizeV1Update(update, { planId: "" })) {
-          if (op.kind !== "tool") continue;
-          if (op.toolCallId !== "" && !receipts.has(op.toolCallId)) pendingReceiptId = op.toolCallId;
-        }
-      }
+      const pendingReceiptId = update.kind === "tool" && update.toolCallId !== "" && !receipts.has(update.toolCallId)
+        ? update.toolCallId
+        : undefined;
       const envelope = reducer.apply(update);
       const deferred = envelope === null && reducer.lastApplyDeferred();
       if (envelope !== null && pendingReceiptId !== undefined) receipts.set(pendingReceiptId, effectiveDirs());
@@ -299,12 +305,15 @@ export function createChildNode(args: {
       // emitted to the root transcript (phase 21 consumes snapshots).
       return true;
     },
+    historical: () => historical,
     snapshot() {
+      // First: rendering the waiting text raises `rev`.
+      const items = reducer.snapshot();
       return {
         childId: args.childId,
         childSessionId: args.childSessionId,
         rev,
-        items: reducer.snapshot(),
+        items,
         historical,
         cancelPending,
         usage,
@@ -404,8 +413,10 @@ export function createChildNode(args: {
     },
     cancelPending: () => cancelPending,
     setWorkState(next) {
+      const stopped = isConfirmedCancelled(next) && (workState === undefined || !isConfirmedCancelled(workState));
       workState = next;
       if (next.kind === "idle") finalizeOpenRuns();
+      if (stopped) for (const patch of reducer.cancelCompactions()) emitEnvelope(patch);
     },
     lastWorkState: () => workState,
     applySessionMessage(ops) {

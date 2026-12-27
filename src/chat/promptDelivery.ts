@@ -6,14 +6,10 @@
 // mutable state anywhere in this family.
 
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
 import { RequestError, type ContentBlock } from "@agentclientprotocol/sdk/unstable";
 import {
   AttachmentSendError,
   buildBlocks,
-  isPathInCwd,
-  type AttachmentNotice,
-  type BuildAttachment,
 } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import {
@@ -24,18 +20,20 @@ import {
 } from "../attachments/promptBudget.js";
 import type { ChatAggregateDeps, GenerationOwner, PromptSendOptions } from "./chatTypes.js";
 import type { DeliveryCancelHandle } from "./chatDeliveryState.js";
+import type { ChatInteractions } from "./chatInteractions.js";
 import type { SessionOptionsCache } from "./sessionOptionsCache.js";
 import { chatDebug, chatLog, chatNow, describeBlocks, redactDetail } from "./chatDebug.js";
-import { classifyPromptFailure, isUserCancellation, markPostRequest, markPromptFailureLogged } from "../util/errors.js";
+import { classifyPromptFailure, isUserCancellation, markPostRequest, markPromptFailureLogged, quotaExceededOf, type ReachedLimit } from "../util/errors.js";
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import type { QueuedPromptItem } from "./promptQueue.js";
-import { createQueueDelivery, PromptCancelledError, type QueueDelivery } from "./queueDelivery.js";
+import { createQueueDelivery, PromptCancelledError, PromptHeldError, type QueueDelivery } from "./queueDelivery.js";
 import { establishmentError, mayCreateSession, type SessionBinding } from "../connection/sessionBinding.js";
 import { type createTimelineReducer } from "../timeline/reducer.js";
 import type { SessionMetaOp, TimelineItem, TimelineOp } from "../timeline/types.js";
 import { type turnEvent } from "./turnState.js";
 import { errorMessage } from "../util/errorMessage.js";
+import { USAGE_LIMIT_COPY } from "../presentation/usageLimit.js";
 import type { RecordSpec } from "./agentMessages.js";
 import type { TurnState } from "../domain/turn.js";
 
@@ -57,7 +55,7 @@ export type PromptDeliveryCtx = {
   readonly cwd: string;
   readonly deps: ChatAggregateDeps;
   readonly owns: (owner: GenerationOwner) => boolean;
-  readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "echoUser" | "settleEcho" | "dropEcho" | "snapshot">;
+  readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "echoUser" | "settleEcho" | "dropEcho" | "snapshot" | "rows">;
   /** `session/rewind` is under way: nothing may be sent until it ends. */
   rewinding(): boolean;
   isDisposed(): boolean;
@@ -85,9 +83,12 @@ export type PromptDeliveryCtx = {
   nextRowId(prefix: string): string;
   /** A failure as a record: the timeline row plus the bar entry (messages refactor 4A). */
   emitRecord(record: RecordSpec): void;
+  /** The name of a limit the agent reached, when it reported its limits. */
+  limitName(limit: ReachedLimit): string | undefined;
   /** The record for a failed prompt: classified for an agent answer, our own sentence otherwise. */
   promptFailureSpec(error: unknown, localDetail: string, protocol: ProtocolVersion | undefined): RecordSpec;
-  publishInteractions(owner: GenerationOwner): void;
+  /** Rows are gone: the cards after them move to the row before. */
+  reanchor: ChatInteractions["reanchor"];
   settleV2Insertion(
     owner: GenerationOwner,
     echo: NonNullable<GenerationOwner["pendingEcho"]>,
@@ -113,7 +114,12 @@ type PromptDeliveryMember =
   | "queuePaused"
   | "schedulePrompt"
   | "updateScheduled"
-  | "sendScheduled"
+  | "sendWaiting"
+  | "noteUsageLimit"
+  | "continueAfterLimit"
+  | "dismissLimit"
+  | "setAutoContinue"
+  | "noteTurnDone"
   | "restoreUnsent"
   | "unsentRows"
   | "discardForClose"
@@ -130,7 +136,7 @@ export type PromptDelivery = Pick<QueueDelivery, PromptDeliveryMember> & {
     text: string,
     attachments?: readonly AttachmentDraft[],
     options?: PromptSendOptions,
-  ): Promise<AttachmentNotice[] | undefined>;
+  ): Promise<void>;
 };
 
 export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
@@ -141,41 +147,10 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
   type PromptPeer = NonNullable<GenerationOwner["connection"]>["peer"];
 
   /** Prompt phase 1: capability-gated block construction. Throws; never settles the operation slot. */
-  async function buildPromptBlocks(
-    owner: GenerationOwner,
-    text: string,
-    attachments: readonly AttachmentDraft[],
-  ): Promise<{ blocks: ContentBlock[]; notices: AttachmentNotice[] }> {
-    const resolvePath = ctx.deps.resolveAttachmentPath ?? defaultResolveAttachmentPath;
-    const resolvedCwd = await resolvePath(ctx.cwd);
-    const inputs: BuildAttachment[] = [];
-    for (const a of attachments) {
-      // Byte-bearing drafts skip path resolution.
-      if ("bytes" in a) {
-        inputs.push({
-          id: a.id,
-          name: a.name,
-          kind: a.kind,
-          bytes: a.bytes,
-          ...(a.mimeType !== undefined ? { mimeType: a.mimeType } : {}),
-          ...(a.size !== undefined ? { size: a.size } : {}),
-        });
-      } else
-      if ("imageBytes" in a) {
-        inputs.push({
-          id: a.id,
-          name: a.name,
-          imageBytes: a.imageBytes,
-          ...(a.sniffedMime !== undefined ? { sniffedMime: a.sniffedMime } : {}),
-          ...(a.size !== undefined ? { size: a.size } : {}),
-        });
-      } else {
-        inputs.push({ ...a, inCwd: isPathInCwd(await resolvePath(a.fsPath), resolvedCwd) });
-      }
-    }
-    const built = await buildBlocks({
+  function buildPromptBlocks(owner: GenerationOwner, text: string, attachments: readonly AttachmentDraft[]): ContentBlock[] {
+    const built = buildBlocks({
       text,
-      attachments: inputs,
+      attachments,
       // Only THIS connection's initialize record gates embedding
       // and image blocks.
       capabilities: {
@@ -183,7 +158,6 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         promptImage: owner.capabilities?.promptImage === true,
         promptAudio: owner.capabilities?.promptAudio === true,
       },
-      ...(ctx.deps.readAttachmentBytes !== undefined ? { read: ctx.deps.readAttachmentBytes } : {}),
     });
     const failures: { attachmentId: string; name: string; reason: string }[] = [];
     for (const outcome of built.outcomes) {
@@ -192,7 +166,7 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
       failures.push({ attachmentId: outcome.attachmentId, name: draft?.name ?? outcome.attachmentId, reason: outcome.reason });
     }
     if (failures.length > 0) throw new AttachmentSendError(failures);
-    return { blocks: built.blocks, notices: built.notices };
+    return built.blocks;
   }
 
   /** Prompt phase 2: frame budget, lazy session/new and the exact re-measure. Throws; never settles the slot. */
@@ -281,20 +255,12 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     // claims the row instead of duplicating it.
     const echoAttachments = (attachments ?? []).map((a) => ({
       name: a.name,
-      kind: "imageBytes" in a || ("bytes" in a && a.kind === "image")
-        ? "image"
-        : "bytes" in a && a.kind === "audio" ? "audio" : "file",
-      // Image bytes ride the echo envelope so the
-      // reducer can build a host-validated inline preview; non-image
-      // kinds stay label-only.
-      ...("imageBytes" in a
-        ? { image: { data: Buffer.from(a.imageBytes).toString("base64"), mimeType: a.sniffedMime } }
-        : "bytes" in a && a.kind === "image"
-          // OS-declared mime is unvalidated here while
-          // the wire block passes it through — declare nothing and let
-          // the sniffer be authoritative in the echo preview gate.
-          ? { image: { data: Buffer.from(a.bytes).toString("base64"), mimeType: "" } }
-          : {}),
+      kind: a.kind,
+      // Image bytes ride the echo, so the reducer can build a checked inline
+      // preview; other kinds stay label-only.
+      ...(a.kind === "image"
+        ? { image: { data: Buffer.from(a.bytes).toString("base64"), mimeType: a.mimeType ?? "" } }
+        : {}),
     }));
     if (v2) {
       // V9 (D6a): the bubble appears at insertion, never at send. Keep the
@@ -312,139 +278,144 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     }
   }
 
-  /** Prompt phase 4: the wire send and its settlement. The early bare returns
-   * keep their meaning (undefined notices); the post-send return is the notices. */
-  async function sendAndSettle(
-    owner: GenerationOwner,
-    peer: PromptPeer,
-    payload: ContentBlock[],
-    promptSignal: AbortSignal,
-    options: PromptSendOptions | undefined,
-    v2: boolean,
-    startedTurn: boolean,
-    promptNotices: AttachmentNotice[],
-    ownsOperation: () => boolean,
-  ): Promise<AttachmentNotice[] | undefined> {
+  /** Prompt phase 4: one submission on the wire. */
+  type SentPrompt = {
+    readonly owner: GenerationOwner;
+    readonly peer: PromptPeer;
+    readonly payload: ContentBlock[];
+    readonly message: { text: string; attachments?: readonly AttachmentDraft[] };
+    readonly signal: AbortSignal;
+    readonly options: PromptSendOptions | undefined;
+    /** This prompt took the turn from idle; only v2 can send into a running one. */
+    readonly startedTurn: boolean;
+    ownsOperation(): boolean;
+  };
+
+  /** The prompt failed for good: sign-in handling and one log line. False: the
+   * chat was replaced meanwhile, so nobody hears of it. */
+  function reportFailure({ owner, ownsOperation }: SentPrompt, error: unknown, cancelled: boolean): boolean {
+    ctx.routePromptAuthError(owner, error);
+    if (!ownsOperation()) return false;
+    const failureText = redactDetail(ctx.deps.redact, String(error));
+    if (cancelled) {
+      ctx.deps.log.debug(`chatAggregate: prompt cancelled: ${failureText}`);
+    } else {
+      ctx.deps.log.error(`chatAggregate: prompt failed: ${failureText}`);
+      markPromptFailureLogged(error); // the direct-send caller does not log it again
+    }
+    return true;
+  }
+
+  /** The agent never got the prompt: its row goes, and cards after it move up. */
+  function withdrawEcho(owner: GenerationOwner): void {
+    const items = ctx.reducer.snapshot();
+    const drop = ctx.reducer.dropEcho();
+    if (!drop || drop.kind !== "remove") return;
+    const index = items.findIndex(item => item.id === drop.id);
+    ctx.emitOp(drop);
+    ctx.reanchor(owner, new Set([drop.id]), index > 0 ? items[index - 1]!.id : null, "keep");
+  }
+
+  /** v1: the answer to `session/prompt` is the end of the turn. */
+  async function settleV1(sent: SentPrompt): Promise<void> {
+    const { owner, ownsOperation } = sent;
+    const lastRow = (): string | undefined => ctx.reducer.rows().at(-1)?.id;
+    const rowSent = lastRow();
     try {
-      const response = await peer.prompt({
-        sessionId: owner.sessionId!,
-        prompt: payload,
-        signal: promptSignal,
-        // C: one fresh key per v2 submission; a retry passes the stored
-        // one. v1 never sends it.
-        ...(v2
-          ? { idempotencyKey: options?.idempotencyKey ?? randomUUID() }
-          : {}),
-      });
+      const response = await sent.peer.prompt({ sessionId: owner.sessionId!, prompt: sent.payload, signal: sent.signal });
       if (!ownsOperation()) return;
-      if (v2 && !startedTurn) ctx.noteV2Insertion(owner);
-      if (response.completion === "state") {
-        // v2: the response acknowledges insertion. The bubble is
-        // created now and bound to the agent-owned messageId; the turn
-        // keeps running until the idle state_update settles it.
-        const echo = owner.pendingEcho;
-        if (echo !== undefined) ctx.settleV2Insertion(owner, echo, response.accepted.messageId);
-        // V9 Retry: the agent may answer a repeated idempotency key with
-        // the original id and no new work; no idle update follows.
-        if (
-          options?.settleAfterAcceptance === true
-          && startedTurn
-          && !owner.foregroundSeen
-          && ctx.turn().phase !== "idle"
-        ) {
-          ctx.applyTurn(owner, { type: "promptResponse" });
-        }
-      } else {
-        // The turn settled — no later user chunk may claim the echo.
-        ctx.reducer.settleEcho();
-        ctx.applyTurn(owner, { type: "promptResponse", stopReason: response.stopReason });
-      }
+      // The turn settled: no later user chunk may claim the echo.
+      ctx.reducer.settleEcho();
+      ctx.applyTurn(owner, { type: "promptResponse", ...(response.completion === "response" ? { stopReason: response.stopReason } : {}) });
     } catch (error) {
-      if (!ownsOperation()) {
-        // V9 (D6c): on v2 an answer that arrived after retirement is
-        // still the authoritative insertion boundary (`-32800` = never
-        // inserted), and a lost response is uncertain. Rethrow so the
-        // caller settles it; v1 keeps its shipped teardown silence.
-        if (v2) {
-          markPostRequest(error);
-          throw error;
-        }
+      if (!ownsOperation()) return;
+      // Mark the original error before deciding what the echo row means.
+      markPostRequest(error);
+      const quota = quotaExceededOf(error);
+      if (quota !== undefined) {
+        // One answer for the whole turn: the agent took the message and stopped
+        // at the limit. Without any output the work never began, so the same
+        // message goes again; after output only a "continue" is safe.
+        const began = lastRow() !== rowSent;
+        ctx.reducer.settleEcho();
+        ctx.applyTurn(owner, { type: "promptResponse" }, "usage-limit");
+        if (!ownsOperation()) return;
+        ctx.emitRecord(ctx.promptFailureSpec(error, "", 1));
+        queueDelivery.noteUsageLimit(quota, began ? { text: USAGE_LIMIT_COPY.continueText } : sent.message);
         return;
       }
-      // This is the one post-RPC throw site — mark the
-      // ORIGINAL error before deciding what the echo row means. A definite
-      // pre-execution failure withdraws it; any other outcome may have
-      // executed, so the echo stays as the transcript's record of what was
-      // sent (its text is never restored).
-      markPostRequest(error);
-      const classification = classifyPromptFailure(error);
-      const withdrawEcho = (): void => {
-        const items = ctx.reducer.snapshot();
-        const drop = ctx.reducer.dropEcho();
-        if (drop && drop.kind === "remove") {
-          const index = items.findIndex(item => item.id === drop.id);
-          const previous = index > 0 ? items[index - 1].id : null;
-          let changed = false;
-          for (const card of [...owner.interactions, ...owner.answered, ...owner.answeredElicitations]) {
-            if (card.afterItemId === drop.id) { card.afterItemId = previous; changed = true; }
-          }
-          ctx.emitOp(drop);
-          if (changed) ctx.publishInteractions(owner);
-        }
-      };
-      if (v2) {
-        // An ERROR RESPONSE to session/prompt on v2 always means the
-        // message was not inserted (inserted prompts answer with their
-        // messageId). D6a never created the bubble, so there is nothing
-        // to withdraw; early updates wait for the response that never
-        // names them. After an error ANSWER the buffered updates are about
-        // other messages and still apply; with no answer they may be this
-        // submission's own, so they are dropped with it.
-        const buffered = error instanceof RequestError ? owner.pendingEcho?.buffered ?? [] : [];
-        owner.pendingEcho = undefined;
-        for (const entry of buffered) ctx.applyUpdate(owner, entry.update);
-        // The turn settles only on an idle state_update. A turn this
-        // prompt optimistically started reverts only when the agent never
-        // reported foreground work (a rejection requires no transition).
-        if (startedTurn && !owner.foregroundSeen && ctx.turn().phase !== "idle") {
-          ctx.applyTurn(owner, {
-            type: "promptResponse",
-            ...(classification.outcome === "cancelled" ? { stopReason: "cancelled" } : {}),
-          }, classification.outcome === "cancelled" ? "cancelled" : "failed");
-        }
-      } else if (classification.outcome === "failed") {
-        // The prompt definitively never reached the agent —
-        // withdraw the echo.
-        withdrawEcho();
-      } else {
-        // Uncertain or cancelled: the row is already/also the record.
-        ctx.reducer.settleEcho();
+      const { outcome } = classifyPromptFailure(error);
+      // Only a definite failure withdraws the row. Any other prompt may have
+      // run, so the row stays as the record of what was sent.
+      if (outcome === "failed") withdrawEcho(owner);
+      else ctx.reducer.settleEcho();
+      if (outcome === "cancelled") {
+        ctx.applyTurn(owner, { type: "promptResponse", stopReason: "cancelled" });
+        return;
       }
-      if (!v2) {
-        if (classification.outcome === "cancelled") { ctx.applyTurn(owner, { type: "promptResponse", stopReason: "cancelled" }); return; }
-        ctx.applyTurn(owner, { type: "promptResponse" }, "failed");
-      }
-      ctx.routePromptAuthError(owner, error);
+      ctx.applyTurn(owner, { type: "promptResponse" }, "failed");
+      if (reportFailure(sent, error, false)) throw error;
+    } finally {
+      if (ownsOperation()) ctx.reducer.boundary();
+    }
+  }
+
+  /** v2: the answer says that the message was inserted, or that it never was.
+   * The turn runs on until the agent reports that it is idle. */
+  async function settleV2(sent: SentPrompt): Promise<void> {
+    const { owner, options, startedTurn, ownsOperation } = sent;
+    try {
+      const response = await sent.peer.prompt({
+        sessionId: owner.sessionId!,
+        prompt: sent.payload,
+        signal: sent.signal,
+        // One fresh key per submission; a retry passes the stored one.
+        idempotencyKey: options?.idempotencyKey ?? randomUUID(),
+      });
       if (!ownsOperation()) return;
-      // A user cancellation is expected; a real failure is logged here once and
-      // marked so the direct-send caller does not log it a second time.
-      const failureText = redactDetail(ctx.deps.redact, String(error));
-      if (classification.outcome === "cancelled") {
-        ctx.deps.log.debug(`chatAggregate: prompt cancelled: ${failureText}`);
-      } else {
-        ctx.deps.log.error(`chatAggregate: prompt failed: ${failureText}`);
-        markPromptFailureLogged(error);
+      if (!startedTurn) ctx.noteV2Insertion(owner);
+      // The bubble is created now and bound to the agent's message id.
+      if (owner.pendingEcho !== undefined) {
+        ctx.settleV2Insertion(owner, owner.pendingEcho, response.completion === "state" ? response.accepted.messageId : undefined);
       }
-      throw error;
-    } finally { if (ownsOperation()) ctx.reducer.boundary(); }
-    return promptNotices.length > 0 ? promptNotices : undefined;
+      // A repeated idempotency key may be answered with the original id and no
+      // new work; no idle update follows.
+      if (options?.settleAfterAcceptance === true && startedTurn && !owner.foregroundSeen && ctx.turn().phase !== "idle") {
+        ctx.applyTurn(owner, { type: "promptResponse" });
+      }
+    } catch (error) {
+      markPostRequest(error);
+      // An answer after retirement still says whether the message was inserted
+      // (`-32800` = never), and a lost one is uncertain: the caller settles it.
+      if (!ownsOperation()) throw error;
+      const cancelled = classifyPromptFailure(error).outcome === "cancelled";
+      // An error answer means the message was not inserted, and its bubble never
+      // existed. The buffered updates are then about other messages and still
+      // apply; with no answer they may be this one's own and go with it.
+      const buffered = error instanceof RequestError ? owner.pendingEcho?.buffered ?? [] : [];
+      owner.pendingEcho = undefined;
+      for (const entry of buffered) ctx.applyUpdate(owner, entry.update);
+      // A turn this prompt took from idle goes back only if the agent never
+      // reported work of its own.
+      if (startedTurn && !owner.foregroundSeen && ctx.turn().phase !== "idle") {
+        ctx.applyTurn(owner, { type: "promptResponse", ...(cancelled ? { stopReason: "cancelled" } : {}) }, cancelled ? "cancelled" : "failed");
+      }
+      // Not inserted: the same message goes again.
+      const quota = quotaExceededOf(error);
+      if (quota !== undefined && ownsOperation()) queueDelivery.noteUsageLimit(quota, sent.message);
+      if (reportFailure(sent, error, cancelled)) throw error;
+    } finally {
+      // The running turn goes on, and its end closes what is open.
+      if (ownsOperation() && ctx.turn().phase === "idle") ctx.reducer.boundary();
+    }
   }
 
   function prompt(
     text: string,
     attachments?: readonly AttachmentDraft[],
     options?: PromptSendOptions,
-  ): Promise<AttachmentNotice[] | undefined> {
+  ): Promise<void> {
+    if (options?.origin !== "queued") queueDelivery.noteTurnDone(); // the user is here
     const ident = ctx.current()?.identity ?? { chatId: ctx.chatId };
     chatDebug(ctx.deps, ident, `prompt submitted (attachments=${attachments?.length ?? 0}, delivery=${options?.origin === "queued" ? "queued" : "direct"})`);
     const trace: PromptTrace = { sent: false };
@@ -462,15 +433,15 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     attachments: readonly AttachmentDraft[] | undefined,
     options: PromptSendOptions | undefined,
     trace: PromptTrace,
-  ): Promise<AttachmentNotice[] | undefined> {
+  ): Promise<void> {
     const owner = ctx.current();
     if (!ctx.isDisposed() && ctx.lifecycle().phase === "crashed") {
       trace.refusal = "chat-crashed";
-      throw new Error("chat is not ready");
+      throw new PromptHeldError("chat is not ready");
     }
     if (!owner || !ctx.owns(owner) || !owner.connection) {
       trace.refusal = "chat-disposed-or-not-started";
-      throw new Error("chat disposed or not started");
+      throw new PromptHeldError("chat disposed or not started");
     }
     // Only a provisional binding may lazy-create; a
     // failed open or pending restoration blocks with explicit recovery,
@@ -482,11 +453,12 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
       ctx.binding().state === "auth-required"
     ) {
       trace.refusal = `session-${ctx.binding().state}`;
-      throw new Error(establishmentError(ctx.binding()) ?? "chat is not ready");
+      const blocked = establishmentError(ctx.binding());
+      throw blocked === undefined ? new PromptHeldError("chat is not ready") : new Error(blocked);
     }
     if (ctx.lifecycle().phase !== "ready") {
       trace.refusal = `chat-${ctx.lifecycle().phase}`;
-      throw new Error("chat is not ready");
+      throw new PromptHeldError("chat is not ready");
     }
     const peer = owner.connection.peer;
     const v2 = peer.protocolVersion === 2;
@@ -494,11 +466,11 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     // active; the client drops its own mid-turn gate. v1 stays frozen.
     if (!v2 && ctx.turn().phase !== "idle") {
       trace.refusal = "turn-in-progress";
-      throw new Error("a turn is already in progress");
+      throw new PromptHeldError("a turn is already in progress");
     }
     if (owner.operation) {
       trace.refusal = "send-in-progress";
-      throw new Error("a first send is already in progress");
+      throw new PromptHeldError("a first send is already in progress");
     }
     if (ctx.rewinding()) {
       trace.refusal = "rewind-in-progress";
@@ -520,7 +492,6 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     const abandonIfSuperseded = (): void => {
       if (!ownsOperation()) throw new PromptAbandonedError();
     };
-    let promptNotices: AttachmentNotice[] = [];
     let startedTurn = false;
     // Creating the session can take a while: until the hand-over the message
     // still counts as unsent. A queued one is tracked by its delivery.
@@ -531,15 +502,12 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     try {
       // A cancel that arrived before the outer body started never reaches the wire.
       if (promptSignal.aborted) throw new PromptCancelledError();
-      // The ONLY block-construction site — capability-gated
-      // embed/link decision with caps and send-time reads, before any
-      // frame exists. A failed attachment aborts the whole turn (atomic:
-      // no partial frame, no replay); the UI retains the draft.
+      // The ONLY block-construction site, before any frame exists. A failed
+      // attachment aborts the whole turn (atomic: no partial frame, no
+      // replay); the UI retains the draft.
       let blocks: ContentBlock[] | undefined;
       if (attachments !== undefined && attachments.length > 0) {
-        const built = await buildPromptBlocks(owner, text, attachments);
-        blocks = built.blocks;
-        promptNotices = built.notices;
+        blocks = buildPromptBlocks(owner, text, attachments);
       }
       // Exact serialized-frame budget — after block construction,
       // before session/new or session/prompt, so a rejected prompt leaves
@@ -580,7 +548,8 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
       owner.foregroundSeen = false;
       ctx.applyTurn(owner, { type: "promptSent" });
       abandonIfSuperseded(); // a listener of that transition may have replaced this chat
-      ctx.reducer.boundary();
+      // A message into a running turn does not end what the agent is doing.
+      if (startedTurn) ctx.reducer.boundary();
       echoSentPrompt(owner, text, attachments, v2, v2 && !startedTurn);
       if (directHandoff !== undefined) {
         const handoff = directHandoff;
@@ -594,7 +563,11 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         `prompt sent (${describeBlocks(payload)}, delivery=${options?.origin === "queued" ? "queued" : "direct"}, held=${v2 && !startedTurn}, protocol=v${v2 ? 2 : 1})`,
       );
       trace.sent = true;
-      return await sendAndSettle(owner, peer, payload, promptSignal, options, v2, startedTurn, promptNotices, ownsOperation);
+      const sent: SentPrompt = {
+        owner, peer, payload, message: { text, ...(attachments !== undefined ? { attachments } : {}) },
+        signal: promptSignal, options, startedTurn, ownsOperation,
+      };
+      await (v2 ? settleV2(sent) : settleV1(sent));
     } finally {
       // V9: a pending echo never outlives its submission's operation.
       if (owner.pendingEcho !== undefined) owner.pendingEcho = undefined;
@@ -608,7 +581,7 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         owner.operation = undefined;
         // Only an idle v2 chat's offer flips on the operation slot clearing
         // (queue/next rows and turn changes publish through their own frames).
-        if (ctx.protocolVersionOf(owner) === 2 && ctx.turn().phase === "idle" && queueDelivery.waitingLength() === 0) {
+        if (ctx.protocolVersionOf(owner) === 2 && ctx.turn().phase === "idle" && queueDelivery.waitingCount() === 0) {
           ctx.notifyStateChange();
         }
       }
@@ -625,9 +598,4 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
   const queuePublic: Pick<QueueDelivery, PromptDeliveryMember> = queueDelivery;
 
   return { ...queuePublic, prompt };
-}
-
-/** Resolved path for cwd containment — unresolved on failure. */
-async function defaultResolveAttachmentPath(fsPath: string): Promise<string> {
-  try { return await realpath(fsPath); } catch { return fsPath; }
 }

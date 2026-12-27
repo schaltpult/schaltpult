@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { createLoginThrottle, MAX_THROTTLE_CLIENTS, parsePasswordLoginBody, THROTTLE_ENTRY_IDLE_MS } from "../src/server/passwordLogin.js";
+import { createLoginThrottle, MAX_RUNNING_CHECKS, MAX_THROTTLE_CLIENTS, parsePasswordLoginBody, THROTTLE_ENTRY_IDLE_MS, throttleClientOf } from "../src/server/passwordLogin.js";
 
 const VALID = { username: "alice", password: "correct-horse-battery-staple" };
 const validBody = (): Buffer => Buffer.from(JSON.stringify(VALID), "utf8");
@@ -169,6 +169,36 @@ describe("password login throttle", () => {
     throttle.finish(true, "b");
     assert.deepEqual(throttle.begin("b"), { kind: "run" }, "B's success resets only B");
     assert.equal(throttle.begin("a").kind, "limited", "A stays throttled");
+  });
+
+  it("counts an IPv6 /64 as one client and a mapped address as its IPv4 client", () => {
+    const network = throttleClientOf("2001:db8:1:2::1");
+    assert.equal(throttleClientOf("2001:db8:1:2:ffff:ffff:ffff:ffff"), network);
+    assert.equal(throttleClientOf("2001:0DB8:1:2:0:0:0:9%eth0"), network);
+    assert.notEqual(throttleClientOf("2001:db8:1:3::1"), network);
+    assert.notEqual(throttleClientOf("fe80::1"), throttleClientOf("::1"));
+    assert.equal(throttleClientOf("192.0.2.7"), "192.0.2.7");
+    assert.equal(throttleClientOf("::ffff:192.0.2.7"), "192.0.2.7");
+    assert.equal(throttleClientOf("::ffff:c000:207"), "192.0.2.7");
+    assert.equal(throttleClientOf(undefined), "unknown");
+  });
+
+  it("runs only a few checks at the same time, over all clients", () => {
+    const throttle = createLoginThrottle(() => 0);
+    for (let i = 0; i < MAX_RUNNING_CHECKS; i += 1) assert.deepEqual(throttle.begin(`c${i}`), { kind: "run" });
+    assert.deepEqual(throttle.begin("next"), { kind: "limited", retryAfterMs: 1000 });
+    throttle.finish(true, "c0");
+    assert.deepEqual(throttle.begin("next"), { kind: "run" }, "the refusal was not a failure");
+  });
+
+  it("keeps a check free for a client that signed in before", () => {
+    const throttle = createLoginThrottle(() => 0);
+    throttle.begin("owner");
+    throttle.finish(true, "owner");
+    for (let i = 0; i < MAX_RUNNING_CHECKS; i += 1) assert.deepEqual(throttle.begin(`c${i}`), { kind: "run" });
+    assert.equal(throttle.begin("stranger").kind, "limited");
+    assert.deepEqual(throttle.begin("owner"), { kind: "run" });
+    assert.equal(throttle.begin("owner").kind, "limited", "still one check at a time");
   });
 
   it("bounds the client map by pruning idle-expired entries and evicting past the cap", () => {

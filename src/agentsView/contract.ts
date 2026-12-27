@@ -26,7 +26,7 @@ export const LOADING_MORE_LABEL = "Loading more…";
 /** One flat row. Fields are display-opaque; id is the stable model id
  * (`agent:NAME`, `session:NAME:cwd:id`, hint ids like `agent:NAME:load-more`). */
 export type AgentsRowConfirm = {
-  kind: "consent" | "forget";
+  kind: "consent" | "forget" | "delete";
   prompt: string;
   facts: readonly { label: string; value: string; mono?: boolean }[];
   notes: readonly string[];
@@ -35,6 +35,9 @@ export type AgentsRowConfirm = {
   /** Exact-agent definition revision the confirmation was built for. */
   revision?: string;
 };
+
+/** Two questions, asked one after the other: it cannot be undone. */
+export type AgentsRowDeletion = readonly [first: AgentsRowConfirm, second: AgentsRowConfirm];
 
 export type AgentsRowView = {
   id: string;
@@ -71,6 +74,8 @@ export type AgentsRowView = {
   status?: { tone: "info" | "error"; text: string };
   /** Host-computed two-step inline confirmation data. */
   confirm?: AgentsRowConfirm;
+  /** Present only when the agent can delete this session now. */
+  deletion?: AgentsRowDeletion;
   /** Agent-type discovery auth method id (hint rows only). */
   methodId?: string;
 };
@@ -90,6 +95,7 @@ export type AgentsPermittedAction =
   | "remove"
   | "copy-session-id"
   | "forget-session"
+  | "delete-session"
   | "load-more"
   | "open-session"
   | "consent"
@@ -117,6 +123,7 @@ export type AgentsIntentCommand =
   | "agents/remove"
   | "agents/copy-session-id"
   | "agents/forget-session"
+  | "agents/delete-session"
   | "agents/load-more"
   | "agents/open-session"
   | "agents/consent"
@@ -136,6 +143,8 @@ export type AgentsIntent =
   | { command: "agents/remove"; agentName: string }
   | { command: "agents/copy-session-id"; sessionId: string; agentName?: string; cwd?: string }
   | { command: "agents/forget-session"; sessionId: string; agentName?: string; cwd?: string }
+  /** Sent after both questions were answered. */
+  | { command: "agents/delete-session"; agentName: string; cwd: string; sessionId: string }
   | { command: "agents/load-more"; agentName: string }
   | { command: "agents/open-session"; agentName: string; cwd: string; sessionId: string }
   | { command: "agents/consent"; agentName: string; revision?: string }

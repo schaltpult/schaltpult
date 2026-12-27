@@ -11,7 +11,7 @@ import {
   type AgentManagementRepository,
   type AgentManagementView,
   type RemovalHandle,
-} from "../src/webview/agentManagementController.js";
+} from "../src/vscode/agentManagementController.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type {
   AgentLiteralFormValues,
@@ -135,7 +135,7 @@ function makePorts(catalog: CatalogEntry[] = [DEMO_AGENT, MY]): PortTrace {
     teardownAgentChats: async (agentName) => {
       calls.push(`teardown:${agentName}`);
       const closedIds = [...t.teardownIds];
-      return { closedIds, shownChatId: closedIds[0] ?? "" };
+      return { closedIds, failedIds: [], shownChatId: closedIds[0] ?? "" };
     },
     confirm: async (message, label) => {
       calls.push(`confirm:${label}:${message}`);
@@ -198,12 +198,58 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     assert.equal(t.overrideConfirms[0].name, "demo-agent");
 
     // consume-once: the accept settles the pending form…
-    const accepted = await mgmt.overrideAccept();
+    const accepted = await mgmt.overrideAccept(collides);
     assert.equal(accepted.status, "saved");
     // …and a duplicate accept has nothing left to confirm.
-    const duplicate = await mgmt.overrideAccept();
+    const duplicate = await mgmt.overrideAccept(collides);
     assert.equal(duplicate.status, "no-pending");
     assert.equal(t.saves.length, 1);
+  });
+
+  it("override accept saves what the form shows now, not the first Save", async () => {
+    const t = makePorts();
+    const mgmt = controller(t);
+    await mgmt.submit({ ...VALID, name: "demo-agent" }, false);
+    const edited: AgentLiteralFormValues = { ...VALID, name: " demo-agent ", command: "edited", args: ["new"] };
+    assert.equal((await mgmt.overrideAccept(edited)).status, "saved");
+    assert.deepEqual(t.saves.map((s) => s.values), [{ ...edited, name: "demo-agent" }]);
+  });
+
+  it("override accept holds only for the name the question named", async () => {
+    const t = makePorts();
+    const mgmt = controller(t);
+    mgmt.openForm({ name: "old", displayName: "", command: "agent-bin" }, "old");
+    await mgmt.submit({ ...VALID, name: "demo-agent" }, false);
+    const other = await mgmt.overrideAccept({ ...VALID, name: "myagent" });
+    assert.equal(other.status, "override-confirm", "another existing agent is asked about again");
+    assert.deepEqual(t.overrideConfirms.map((v) => v.name), ["demo-agent", "myagent"]);
+    assert.equal(t.saves.length, 0);
+    assert.equal((await mgmt.overrideAccept({ ...VALID, name: "free" })).status, "saved", "a free name is an ordinary save");
+    assert.deepEqual(t.saves.map((s) => [s.values.name, s.opts?.deleteOldKey]), [["free", "old"]]);
+  });
+
+  it("override accept shows validation errors like Save and needs a new question after them", async () => {
+    const t = makePorts();
+    const mgmt = controller(t);
+    await mgmt.submit({ ...VALID, name: "demo-agent" }, false);
+    const invalid = { ...VALID, name: "demo-agent", command: "" };
+    assert.equal((await mgmt.overrideAccept(invalid)).status, "validation-failed");
+    assert.deepEqual(t.formErrors.map((e) => e.values), [invalid]);
+    assert.equal((await mgmt.overrideAccept({ ...VALID, name: "demo-agent" })).status, "no-pending");
+    assert.equal(t.saves.length, 0);
+  });
+
+  it("override cancel saves nothing, drops the confirmation and keeps the edit open", async () => {
+    const t = makePorts();
+    const mgmt = controller(t);
+    mgmt.openForm({ name: "old", displayName: "", command: "agent-bin" }, "old");
+    await mgmt.submit({ ...VALID, name: "demo-agent" }, false);
+    mgmt.overrideCancel();
+    assert.equal(mgmt.pendingFormState(), undefined);
+    assert.equal((await mgmt.overrideAccept({ ...VALID, name: "demo-agent" })).status, "no-pending");
+    assert.equal(t.saves.length, 0);
+    assert.equal(t.welcomeViews, 0, "the form stays");
+    assert.equal(mgmt.editingName(), "old");
   });
 
   it("write failure keeps the edit open (rename key retained) and repushes the entered values", async () => {
@@ -251,7 +297,7 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     const first = await mgmt.submit({ ...VALID, name: "demo-agent" }, false);
     assert.equal(first.status, "override-confirm");
     assert.equal(t.saves.length, 0);
-    const accepted = await mgmt.overrideAccept();
+    const accepted = await mgmt.overrideAccept({ ...VALID, name: "demo-agent" });
     assert.equal(accepted.status, "saved");
     assert.equal(t.saves[0].opts?.deleteOldKey, "myagent", "confirmed rename deletes the old key");
     assert.ok(t.events.includes("agent_edited"), "a confirmed rename is still an edit");
@@ -280,7 +326,23 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     const outcome = await mgmt.submit(VALID, false);
     assert.equal(outcome.status, "stale");
     assert.equal(t.welcomeViews, 0);
-    assert.equal(t.notices.length, 0);
+    assert.deepEqual(t.notices.map(notice => notice.code), ["agents.added"], "the save is still reported");
+    assert.deepEqual(t.events, ["agent_added"]);
+  });
+
+  it("a save that ends after the user opened another agent keeps that form's identity", async () => {
+    const t = makePorts();
+    const mgmt = controller(t);
+    const origSave = t.repo.saveAgentLiteral!;
+    mgmt.openForm(undefined, "old");
+    t.repo.saveAgentLiteral = async (values, opts) => {
+      mgmt.editAgent("myagent");
+      t.bump();
+      return origSave(values, opts);
+    };
+    await mgmt.submit(VALID, false);
+    assert.equal(mgmt.editingName(), "myagent");
+    assert.equal(t.notices[0]!.code, "agents.saved", "it was an edit when it was sent");
   });
 
   it("a second submit while a save is in flight is refused, not queued", async () => {
@@ -326,7 +388,7 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     assert.equal(attempts, 2);
   });
 
-  it("a rejected save that raced a newer flow is stale and leaves the view untouched", async () => {
+  it("a rejected save that raced a newer flow is reported and leaves the view untouched", async () => {
     const t = makePorts();
     const mgmt = controller(t);
     t.repo.saveAgentLiteral = async () => {
@@ -336,7 +398,8 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     const outcome = await mgmt.submit(VALID, false);
     assert.deepEqual(outcome, { status: "stale" });
     assert.equal(t.writeErrors.length, 0);
-    assert.ok(!t.calls.some((c) => c.startsWith("log:")));
+    assert.deepEqual(t.notices, [{ code: "agents.save-failed", params: { agent: "myagent2", reason: "permission denied" } }]);
+    assert.ok(t.calls.some((c) => c.startsWith("log:") && c.includes("permission denied")));
   });
 
   it("back cancels the pending form and edit, returning to welcome", async () => {
@@ -345,7 +408,7 @@ describe("06.2-23 R02/R07 agentManagementController — form save workflow", () 
     mgmt.openForm(undefined, "old");
     await mgmt.submit({ ...VALID, name: "demo-agent" }, false); // override pending
     mgmt.back();
-    assert.equal((await mgmt.overrideAccept()).status, "no-pending");
+    assert.equal((await mgmt.overrideAccept({ ...VALID, name: "demo-agent" })).status, "no-pending");
     assert.equal(t.welcomeViews, 1);
   });
 });
@@ -444,7 +507,7 @@ describe("06.2-23 R02/R07 agentManagementController — removal workflow", () =>
     });
   });
 
-  it("removal completion that raced a newer flow is dropped (stale)", async () => {
+  it("removal completion that raced a newer flow is reported and leaves the view alone", async () => {
     const t = makePorts();
     t.removalHandles.set(
       "myagent",
@@ -458,8 +521,8 @@ describe("06.2-23 R02/R07 agentManagementController — removal workflow", () =>
     const outcome = await mgmt.confirmRemoval("myagent");
     assert.equal(outcome.status, "stale");
     assert.equal(t.afterRemovals.length, 0);
-    assert.equal(t.notices.length, 0);
-    assert.ok(!t.events.includes("agent_removed"));
+    assert.deepEqual(t.notices.map(notice => notice.code), ["agents.removed"]);
+    assert.ok(t.events.includes("agent_removed"));
   });
 
   it("hidden panel uses the notification confirm (plural live-chat copy) and honours a decline", async () => {

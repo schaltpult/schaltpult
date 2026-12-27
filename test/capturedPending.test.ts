@@ -8,7 +8,7 @@ import {
 } from "../src/client/capturedPending.js";
 
 function entry(n: number): PendingCapturedEntry {
-  return { kind: "diff", chatId: "c1", toolCallId: `call_${n}`, diffIndex: 0 };
+  return { chatId: "c1", toolCallId: `call_${n}`, field: "input" };
 }
 
 describe("pending captured bodies store (54-08)", () => {

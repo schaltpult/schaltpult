@@ -8,12 +8,11 @@
 // host named handles, one per handle. Upload notices keep the old strip rules:
 // picker rejections accumulate (the caller supplies `nth`), a paste replaces.
 
-import { MAX_ATTACHMENTS_PER_CHAT } from "../attachments/attachmentDraft.js";
+import { MAX_ATTACHMENTS_PER_CHAT } from "../attachments/limits.js";
 import { boundedKeyPart, MAX_KEY_PART } from "./keyPart.js";
 import { MAX_MESSAGE_KEY_LENGTH } from "./model.js";
 import type { FilesRefusal } from "../files/contract.js";
 import type { FilesRefusalRequest } from "../files/refusalCopy.js";
-import type { CapturedRefusalReason } from "./catalog.js";
 import type { StatusSink } from "./deliveryMessages.js";
 import type { Failure } from "./failure.js";
 import type { MessageScope, UserMessage } from "./model.js";
@@ -65,12 +64,6 @@ export function filesRefusedFailure(
 
 // ---- captured bodies --------------------------------------------------------
 
-export type CapturedSideRef = { kind: "diff"; diffIndex: number } | { kind: "raw"; field: "input" | "output" };
-
-function capturedSideKey(side: CapturedSideRef): string {
-  return side.kind === "diff" ? `diff:${side.diffIndex}` : `raw:${side.field}`;
-}
-
 /** One agent-supplied id bounded so the complete key stays within the client's limit. */
 function capturedKey(prefix: string, chatId: string, toolCallId: string, suffix: string, tabId: string | undefined): string {
   const head = `${prefix}:${chatId}:`;
@@ -80,38 +73,8 @@ function capturedKey(prefix: string, chatId: string, toolCallId: string, suffix:
   return tabScopedKey(`${head}${boundedKeyPart(toolCallId, Math.min(MAX_KEY_PART, budget))}${tail}`, tabId);
 }
 
-export function capturedRefusedKey(chatId: string, toolCallId: string, side: CapturedSideRef, tabId?: string): string {
-  return capturedKey("captured-refused", chatId, toolCallId, capturedSideKey(side), tabId);
-}
-
 export function capturedCopyFailedKey(chatId: string, toolCallId: string, field: "input" | "output", tabId?: string): string {
   return capturedKey("captured-copy-failed", chatId, toolCallId, field, tabId);
-}
-
-export type CapturedRefusal = {
-  chatId: string;
-  childId?: string;
-  toolCallId: string;
-  side: CapturedSideRef;
-  reason: CapturedRefusalReason;
-  targetTabId?: string;
-};
-
-/** One chat-scoped refusal entry; a diff keeps the row state and the bar carries the sentence. */
-export function raiseCapturedRefused(sink: Pick<StatusSink, "raise">, refusal: CapturedRefusal): UserMessage | undefined {
-  const scope = chatScope(refusal.chatId, refusal.childId);
-  const key = capturedRefusedKey(refusal.chatId, refusal.toolCallId, refusal.side, refusal.targetTabId);
-  if (refusal.side.kind === "raw") {
-    // The row only knows the copy outcome, and its old sentence was the same fixed one.
-    return sink.raise("captured.copy-failed", scope, undefined, {
-      key: capturedCopyFailedKey(refusal.chatId, refusal.toolCallId, refusal.side.field, refusal.targetTabId),
-      ...(refusal.targetTabId === undefined ? {} : { targetTabId: refusal.targetTabId }),
-    });
-  }
-  return sink.raise("captured.refused", scope, { reason: refusal.reason }, {
-    key,
-    ...(refusal.targetTabId === undefined ? {} : { targetTabId: refusal.targetTabId }),
-  });
 }
 
 /** A copy outcome that was not `copied` is one fixed sentence in the chat. */
@@ -202,23 +165,8 @@ export function raiseAttachmentNotAdded(
   });
 }
 
-export function attachmentCapKey(chatId: string): string {
-  return `attachment-cap:${chatId}`;
-}
-
 export function attachmentUnknownKey(chatId: string): string {
   return `attachment-unknown:${chatId}`;
-}
-
-/** The native picker's truncation sentence ("… 2 files were not added."). */
-export function raiseAttachmentCap(
-  sink: Pick<StatusSink, "raise">,
-  refusal: { chatId: string; dropped: number },
-): UserMessage | undefined {
-  return sink.raise("attachment.cap", composerScope(refusal.chatId), {
-    dropped: refusal.dropped,
-    max: MAX_ATTACHMENTS_PER_CHAT,
-  }, { key: attachmentCapKey(refusal.chatId) });
 }
 
 /** A send whose id list named handles this draft no longer holds. */

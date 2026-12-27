@@ -21,6 +21,7 @@ type ChatMount = {
   switchRoot(): void;
   retireStopped(): void;
   noteDraft(chatId: string, text: string): void;
+  noteAnswer(message: Record<string, unknown>): void;
   applyRestoredDraft(): void;
   focusComposer(): void;
   consumeFocusAfterSwitch(): void;
@@ -171,5 +172,25 @@ describe("chat mount feature (compiled module via shared fakeDom)", () => {
     const checked = s.chatMountRegion.find((e) =>
       e.dataset.role === "visibility-option" && e.dataset.kind === "reasoning" && e.getAttribute("aria-checked") === "true");
     assert.equal(checked?.dataset.mode, "collapsed");
+  });
+
+  it("the answer to a send reaches a chat that is not shown", () => {
+    const s = setup();
+    const show = (chatId: string, draft: string | null): Element & { readOnly?: boolean } => {
+      s.setCurrentChatId(chatId);
+      s.chatMountFeature.switchRoot();
+      s.chatMountFeature.ensure();
+      s.mountListener({ t: "view", view: "show-chat", chatId, cwd: "/ws", draft });
+      return s.chatMountRegion.querySelector("[data-role='composer-input']")!;
+    };
+    const first = show("c1", null);
+    first.value = "once";
+    first.dispatch("input");
+    first.dispatch("keydown", { key: "Enter" });
+    assert.equal(show("c2", null).readOnly, false);
+    assert.equal(show("c1", "once").readOnly, true, "still waiting for the answer");
+    show("c2", null);
+    s.chatMountFeature.noteAnswer({ t: "submission-state", chatId: "c1", state: "accepted" });
+    assert.equal(show("c1", null).readOnly, false);
   });
 });

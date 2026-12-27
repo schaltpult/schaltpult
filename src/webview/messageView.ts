@@ -673,6 +673,14 @@ export function createMessageBar(options: MessageBarOptions): MessageBar {
   });
   currentTab.addEventListener("click", () => { tab = "current"; render(); });
   recentTab.addEventListener("click", () => { tab = "recent"; render(); });
+  tabs.addEventListener("keydown", (event) => {
+    const other = tab === "current" ? "recent" : "current";
+    const next = event.key === "ArrowLeft" || event.key === "ArrowRight" ? other
+      : event.key === "Home" ? "current" : event.key === "End" ? "recent" : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    openList(next, true);
+  });
   root.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !opened) return;
     event.preventDefault();

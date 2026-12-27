@@ -1,20 +1,18 @@
 // Shared keyed reconcile for the renderer's three list surfaces (agents rows,
 // overview cards, overview child rows). Leaf module: no vscode/node imports.
 //
-// The helper owns only the traversal contract:
-// - keys present in `entries` are patched in item order and keep their nodes;
-// - missing keys are built once, stored, and placed by the caller's exact
-//   placement operations;
-// - stale keys are reported once, before or after the pass, and the caller
+// - Keys present in `entries` are patched in item order and keep their nodes.
+// - Missing keys are built once and stored.
+// - Only elements out of place are moved, and never the one with the focus: a
+//   moved element loses the focus and a click that is under way.
+// - Stale keys are reported once, before or after the pass, and the caller
 //   removes their DOM and map entries (each site already owns that logic).
-// Every DOM write stays in the caller's callbacks so each site keeps its own
-// ordering, build/patch asymmetry, and focus bookkeeping.
+// - Afterwards `entries` is in item order too; keyboard walks read it.
 
-export type ReconcilePlacement = "insert-new-after-previous" | "reposition-every-row";
 export type ReconcileRemoval = "before-pass" | "after-pass";
 
 export interface ReconcileOptions<Els, Item> {
-  /** Container receiving new elements; handed to `placeFirst`. */
+  /** Container of the elements. */
   container: HTMLElement;
   /** Desired order for this pass. */
   items: readonly Item[];
@@ -22,15 +20,12 @@ export interface ReconcileOptions<Els, Item> {
   key(item: Item): string;
   /** Caller-owned element map, updated in place. */
   entries: Map<string, Els>;
+  /** The element of an entry that stands in the container. */
+  element(els: Els): HTMLElement;
   /** Constructs the element wrappers for a new key; must not insert them. */
   build(item: Item): Els;
-  /** Runs for new and existing entries in item order. */
+  /** Runs for new and existing entries in item order, once they are in place. */
   patch(els: Els, item: Item, isNew: boolean): void;
-  placement: ReconcilePlacement;
-  /** Exact first-in-order placement (insert/append) owned by the caller. */
-  placeFirst(els: Els, container: HTMLElement): void;
-  /** Exact placement after the previous item's element. */
-  placeAfter(els: Els, previous: Els): void;
   removeStale: ReconcileRemoval;
   /**
    * Called exactly once per pass, at the configured removal point, with all
@@ -42,44 +37,54 @@ export interface ReconcileOptions<Els, Item> {
 }
 
 export function reconcileKeyed<Els, Item>(options: ReconcileOptions<Els, Item>): void {
-  const {
-    container, items, key, entries, build, patch, placement, placeFirst, placeAfter, removeStale, onRemove,
-  } = options;
+  const { container, items, key, entries, element, build, patch, removeStale, onRemove } = options;
 
-  if (removeStale === "before-pass") {
-    const wanted = new Set<string>();
-    for (const item of items) wanted.add(key(item));
-    const stale: string[] = [];
-    for (const existing of entries.keys()) if (!wanted.has(existing)) stale.push(existing);
-    onRemove(stale);
-  }
+  const wanted = new Set(items.map(key));
+  const stale = [...entries.keys()].filter(existing => !wanted.has(existing));
+  if (removeStale === "before-pass") onRemove(stale);
+  const leaving = new Set<Element>(removeStale === "before-pass" ? [] : stale.map(gone => element(entries.get(gone)!)));
 
-  const seen = new Set<string>();
-  let previous: Els | null = null;
+  /** The first element behind those already in place. */
+  let cursor: Element | null = container.children[0] ?? null;
+  const place = (el: HTMLElement, isNew: boolean): void => {
+    while (cursor !== null && leaving.has(cursor)) cursor = cursor.nextElementSibling;
+    if (el === cursor) {
+      cursor = el.nextElementSibling;
+      return;
+    }
+    if (isNew || !el.contains(document.activeElement)) {
+      container.insertBefore(el, cursor);
+      return;
+    }
+    // The others go behind the element with the focus instead.
+    const behind = el.nextElementSibling;
+    let other = cursor;
+    while (other !== null && other !== el) {
+      const next: Element | null = other.nextElementSibling;
+      container.insertBefore(other, behind);
+      other = next;
+    }
+    cursor = el.nextElementSibling;
+  };
+
   for (const item of items) {
     const k = key(item);
-    seen.add(k);
     let els = entries.get(k);
     const isNew = els === undefined;
     if (els === undefined) {
       els = build(item);
       entries.set(k, els);
-      if (placement === "insert-new-after-previous") {
-        if (previous === null) placeFirst(els, container);
-        else placeAfter(els, previous);
-      }
     }
+    place(element(els), isNew);
     patch(els, item, isNew);
-    if (placement === "reposition-every-row") {
-      if (previous === null) placeFirst(els, container);
-      else placeAfter(els, previous);
-    }
-    previous = els;
   }
 
-  if (removeStale === "after-pass") {
-    const stale: string[] = [];
-    for (const existing of entries.keys()) if (!seen.has(existing)) stale.push(existing);
-    onRemove(stale);
+  if (removeStale === "after-pass") onRemove(stale);
+
+  for (const k of wanted) {
+    const els = entries.get(k);
+    if (els === undefined) continue;
+    entries.delete(k);
+    entries.set(k, els);
   }
 }

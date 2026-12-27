@@ -58,12 +58,17 @@ export function forkFactOf(state: { forkOffered?: boolean } | undefined): { fork
   return state?.forkOffered === undefined ? {} : { forkOffered: state.forkOffered };
 }
 
-/** The agent's account as frames carry it: absent while nothing was ever reported. */
-export function accountFactOf(state: { account?: AuthAccountView | null } | undefined): { account?: AuthAccountView | null } {
-  return state?.account === undefined ? {} : { account: state.account };
+type AccountFacts = { account?: AuthAccountView | null; quota?: QuotaView | null };
+
+/** The agent's account and its usage limits as frames carry them: absent while nothing was ever reported. */
+export function accountFactsOf(state: AccountFacts | undefined): AccountFacts {
+  return {
+    ...(state?.account === undefined ? {} : { account: state.account }),
+    ...(state?.quota === undefined ? {} : { quota: state.quota }),
+  };
 }
 
-export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean; forkOffered?: boolean; account?: AuthAccountView | null }, stateWord: string | null) {
+export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean; forkOffered?: boolean } & AccountFacts, stateWord: string | null) {
   // The captured-cancel identity rides the turn facts —
   // the renderer captures it at action construction, never re-derives it.
   const identity = state.turnIdentity?.status === "active"
@@ -78,7 +83,7 @@ export function projectTurn(chatId: string, state: { turn: { phase: TurnState["p
     identity,
     ...sendNowFactsOf(undefined, state),
     ...forkFactOf(state),
-    ...accountFactOf(state),
+    ...accountFactsOf(state),
   };
 }
 
@@ -95,6 +100,8 @@ export function projectQueuedPrompts(
     items: queue.items,
     ...(queue.lastDelta !== undefined ? { lastDelta: queue.lastDelta } : {}),
     ...(queue.paused === true ? { paused: true as const } : {}),
+    ...(queue.limit !== undefined ? { limit: queue.limit } : {}),
+    ...(queue.autoContinue !== undefined ? { autoContinue: queue.autoContinue } : {}),
     sendNowOffered: facts.sendNowOffered,
     sendNowDefault: facts.sendNowDefault,
     ...(live === true ? { live: true as const } : {}),
@@ -153,7 +160,7 @@ export function projectChatCommands(chat: ChatPresentationSource | undefined, ca
   return chat?.availableCommands() ?? cached ?? null;
 }
 
-import type { AuthAccountView, ChatHeaderView, UsageView } from "../wire/protocol.js";
+import type { AuthAccountView, ChatHeaderView, QuotaView, UsageView } from "../wire/protocol.js";
 
 /** The complete session meta every presentation tail carries.
  * The same values ride `view show-chat`; this frame lets an in-place install

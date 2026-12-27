@@ -773,6 +773,24 @@ const app = agent({ name: 'subagent-smoke' })
       mark('prompt-done');
       return { stopReason: 'end_turn' };
     }
+    if (text.includes('child:reference')) {
+      // A plan kept in a file, and a root tool call that names the
+      // child session and one session this chat does not know.
+      await announce(sessionId, RESEARCHER_SESSION, 'Researcher', running);
+      await text_(RESEARCHER_SESSION, 'child stream one');
+      await notify({
+        sessionUpdate: 'plan_update',
+        plan: { type: 'markdown', planId: 'plan-1', content: '# Ship it\n\n- one\n- two', path: 'docs/plans/ship-it.md' },
+      }, sessionId);
+      await toolCall(sessionId, {
+        toolCallId: 'smoke-reference',
+        title: 'Ask the researcher',
+        kind: 'other',
+        status: 'in_progress',
+        content: [{ type: 'session', sessionId: RESEARCHER_SESSION }, { type: 'session', sessionId: 'elsewhere' }],
+      });
+      return { stopReason: 'end_turn' };
+    }
     if (text.includes('child:announce')) {
       await announce(sessionId, RESEARCHER_SESSION, 'Researcher', running);
       mark('child-announced:Researcher');

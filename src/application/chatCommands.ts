@@ -26,7 +26,7 @@ import type { CancelActivation } from "../subagents/cancellation.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { ChatService, ReconnectConsentOutcome, StartOutcome } from "./chatService.js";
 import type { ChatDisplayStore } from "../wire/panelState.js";
-import type { HostMessage } from "../wire/protocol.js";
+import type { AutoContinue, HostMessage } from "../wire/protocol.js";
 import type { AnsweredPermission } from "../wire/interactionTypes.js";
 import type { PermissionRuleDraft } from "../chat/permissionRules.js";
 import { optionFailure, type FieldFailure } from "../messages/optionFailures.js";
@@ -138,9 +138,23 @@ export function updateScheduledPrompt(
   return chat.updateScheduled(id, change) ? { acted: true } : { acted: false, reason: "unknown-id" };
 }
 
-/** `chat/queue-send`: send a scheduled message now. */
-export function sendScheduledPrompt(chat: Pick<ChatAggregate, "sendScheduled">, id: string): ScheduledEditOutcome {
-  return chat.sendScheduled(id) ? { acted: true } : { acted: false, reason: "unknown-id" };
+/** `chat/queue-send`: send a scheduled or queued message now. */
+export function sendWaitingPrompt(chat: Pick<ChatAggregate, "sendWaiting">, id: string): ScheduledEditOutcome {
+  return chat.sendWaiting(id) ? { acted: true } : { acted: false, reason: "unknown-id" };
+}
+
+/** `chat/limit-continue` and `chat/limit-dismiss`: answer the offer to go on
+ * after a usage limit. */
+export function answerUsageLimit(
+  chat: Pick<ChatAggregate, "continueAfterLimit" | "dismissLimit">,
+  intent: { command: "chat/limit-continue"; sendAt?: number } | { command: "chat/limit-dismiss" },
+): { acted: boolean } {
+  return { acted: intent.command === "chat/limit-dismiss" ? chat.dismissLimit() : chat.continueAfterLimit(intent.sendAt) };
+}
+
+/** `chat/limit-auto`: go on after a usage limit without being asked. */
+export function setChatAutoContinue(chat: Pick<ChatAggregate, "setAutoContinue">, mode: "off" | AutoContinue): void {
+  chat.setAutoContinue(mode === "off" ? undefined : mode);
 }
 
 /** Teardown of a chat (close, stop): queued and next rows die with the chat, visibly.
@@ -776,12 +790,21 @@ export type ConsentFlushOutcome =
   | { ok: false; notice: NoticeFrame; error: unknown };
 
 /** The durable-write gate before a consent launch: a failed flush refuses the
- * launch with the one `consent.not-saved` notice. The host logs and posts. */
-export async function flushConsentDurably(consent: Pick<ConsentStore, "flush">): Promise<ConsentFlushOutcome> {
+ * launch with the one `consent.not-saved` notice and withdraws the consent
+ * that was just given (`granted`). The host logs and posts. */
+export async function flushConsentDurably(
+  consent: Pick<ConsentStore, "flush" | "revoke">,
+  granted?: Pick<CatalogEntry, "name" | "agentDefinition">,
+): Promise<ConsentFlushOutcome> {
   try {
     await consent.flush();
     return { ok: true };
   } catch (error) {
+    if (granted !== undefined) {
+      consent.revoke(granted.name, granted.agentDefinition);
+      // A withdrawal that fails as well must not refuse the next consent.
+      await consent.flush().catch(() => undefined);
+    }
     return { ok: false, notice: consentNotSavedNotice(error), error };
   }
 }

@@ -4,7 +4,7 @@
 // `agentsSession`, overlay maps and facts/auth subscriptions stay on the
 // connection. No module-scope mutable state.
 
-import type { AgentsIntent } from "../../agentsView/contract.js";
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
@@ -16,7 +16,7 @@ import { hostStatusSink } from "../../messages/deliveryMessages.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { ActivationPorts } from "../projectTypes.js";
 import type { ProjectRuntime } from "../projectTypes.js";
-import type { AuthorizedMemberFor } from "./authorizedMember.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 import { openSessionOutcomeEffects, type OpenSessionMessageKey } from "../../sessionTree/openSession.js";
@@ -31,6 +31,7 @@ export const AGENTS_DISCOVERY_COMMANDS = [
   "agents/authenticate",
   "agents/copy-result",
   "agents/forget-session",
+  "agents/delete-session",
   "agents/open-session",
   // Not an Agents row, but the same open flow: overlay, presentation, activation.
   "chat/fork",
@@ -39,7 +40,7 @@ export const AGENTS_DISCOVERY_COMMANDS = [
 
 export type AgentsDiscoveryCommand = (typeof AGENTS_DISCOVERY_COMMANDS)[number];
 
-type AgentsDiscoveryAuthorized = AuthorizedMemberFor<AgentsDiscoveryCommand>;
+type AgentsDiscoveryAuthorized = AuthorizedOf<AgentsDiscoveryCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
@@ -51,7 +52,7 @@ export type AgentsDiscoveryHandlersCtx = {
   readonly log: Log;
   /** The title this tab shows for a chat (a rename outranks the session title). */
   titleOf(chatId: string): string | undefined;
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly post: (message: HostMessage) => void;
   readonly loadOverlays: Map<string, string>;
   readonly seenOpenInFlight: Set<string>;
@@ -287,27 +288,33 @@ export function createAgentsDiscoveryHandlers(ctx: AgentsDiscoveryHandlersCtx): 
         // The per-connection session owns slots, statuses and the
         // snapshot re-projection. The intent's agentName was membership-checked
         // by the authority chain; the operation id never crosses the wire.
-        ctx.runSafely(authorized.command, ctx.agentsSession.handle(authorized.intent as AgentsIntent));
+        ctx.runSafely(authorized.command, ctx.agentsSession.handle(authorized.intent));
         return;
       }
       case "agents/copy-result": {
         // The page reports the clipboard outcome it observed;
         // the host echoes it as that row's one-shot status. Nothing mutates.
-        const intent = authorized.intent as Extract<AgentsIntent, { command: "agents/copy-result" }>;
+        const intent = authorized.intent;
         ctx.agentsSession.copyResult(intent);
         return;
       }
       case "agents/forget-session": {
         // Local metadata only. The host re-checks the
         // row's source and the entry's existence before one history.forget.
-        const intent = authorized.intent as Extract<AgentsIntent, { command: "agents/forget-session" }>;
+        const intent = authorized.intent;
         ctx.runSafely("agents/forget-session", ctx.agentsSession.forget(intent));
+        return;
+      }
+      case "agents/delete-session": {
+        // The host checks again that the row offers it: a chat may have opened meanwhile.
+        const intent = authorized.intent;
+        ctx.runSafely("agents/delete-session", ctx.agentsSession.deleteSession(intent));
         return;
       }
       case "agents/open-session": {
         // The explicit reopen. The validator matched the exact
         // current row; the host derives the method and label.
-        const intent = authorized.intent as Extract<AgentsIntent, { command: "agents/open-session" }>;
+        const intent = authorized.intent;
         // An explicit action supersedes the previous copy/forget status.
         ctx.agentsSession.clearStatus(intent.agentName);
         ctx.runSafely(

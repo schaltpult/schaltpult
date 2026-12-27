@@ -141,7 +141,7 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     const { projectId } = project;
     const snapshots = createEmitter<[AgentsSnapshot]>({ snapshot: false });
     const bridge = createAgentsBridge({
-      post: ({ command, ...extra }) => { ctx.projects.send(projectId, String(command), extra); },
+      post: message => { ctx.projects.send(projectId, message); },
       actions: ctx.actions,
     });
     const mount = mountAgentsView({

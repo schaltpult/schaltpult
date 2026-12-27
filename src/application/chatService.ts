@@ -9,6 +9,7 @@ import type { CatalogEntry } from "../discovery/catalog.js";
 import type { ChatAggregateDepsInput, LaunchAgentDefinitionResolution, OutEnvelope } from "../chat/chatTypes.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
 import type { ChatAuthHandle } from "../connection/authFlow.js";
+import { errorMessage } from "../util/errorMessage.js";
 import type { WorkingDirResult } from "../util/workingDir.js";
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
@@ -403,12 +404,9 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       },
       onUnsentChange: () => unsent?.rowsChanged(chatId),
       beforeHandOver: (text) => unsent?.beforeHandOver(chatId, text),
-      onQueuedItemEdited: (actionId, text) => flow.editQueuedItem(chatId, actionId, text),
       onQueuedDeliveryFailure: (failure) => {
         if (live()) view.onQueuedDeliveryFailure?.(failure);
       },
-      onQueuedDeliverySettled: (settled) => flow.settleQueuedDelivery(chatId, agentName, settled),
-      onQueuedItemDropped: (actionId) => flow.dropQueuedItem(chatId, actionId),
       onSubagentsChange: (change) => {
         if (live()) view.onSubagentsChange?.(change);
       },
@@ -495,7 +493,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
       await registered.chat.start();
       return { status: "started", chatId };
     } catch (error) {
-      deps.log.error(`chatService: chat start failed: ${String(error)}`);
+      deps.log.error(`chatService: chat start failed: ${registered.chat.redactText(errorMessage(error))}`);
       unsent?.failed(chatId); // before the teardown empties the queue
       await registered.chat.dispose();
       await deps.registry.close(chatId);

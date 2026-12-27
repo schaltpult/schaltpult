@@ -2,7 +2,8 @@
 // The moved bodies are the pre-extraction text; only closure access became
 // `ctx.*`. No module-scope mutable state.
 
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { StandalonePorts } from "../standalonePorts.js";
 import type { StandaloneReport } from "../standaloneReport.js";
@@ -20,7 +21,7 @@ export const DIAGNOSTICS_COMMANDS = [
 ] as const;
 
 export type DiagnosticsCommand = (typeof DIAGNOSTICS_COMMANDS)[number];
-type DiagnosticsAuthorized = Extract<AuthorizedCommand, { command: DiagnosticsCommand }>;
+type DiagnosticsAuthorized = AuthorizedOf<DiagnosticsCommand>;
 
 /** The connection facts and ports this family reads. The reassigned connection
  * facts are the shared `state` record (N-2), so a read is always the live value. */
@@ -30,7 +31,7 @@ export type DiagnosticsHandlersCtx = {
     readonly ports: StandalonePorts;
     readonly reportFor?: (projectId: string | undefined) => Promise<StandaloneReport>;
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   readonly state: Pick<ConnectionState, "boundProjectId">;
 } & Pick<ConnectionAccess, "runSafely">;

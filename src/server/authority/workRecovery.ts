@@ -4,7 +4,6 @@
 // connection's own destination.
 import {
   FAILED_ID_SHAPE,
-  FAILED_WORK_KEYS,
   MAX_FAILED_CHAT_ID,
   checkKeys,
 } from "./payloads.js";
@@ -14,7 +13,7 @@ import { projectBound, refuse } from "./shared.js";
  * tab-owned; the envelope carries identity only. */
 const failedWork = projectBound<"failed/recover" | "failed/discard" | "failed/recovery-state" | "failed/retry">((envelope, ctx) => {
   const command = ctx.command;
-  const keys = checkKeys(envelope, FAILED_WORK_KEYS, command);
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return refuse(keys);
   const chatId = envelope.chatId;
   if (typeof chatId !== "string" || chatId.length === 0 || chatId.length > MAX_FAILED_CHAT_ID) {

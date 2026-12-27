@@ -6,7 +6,7 @@ import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { negotiatedProtocolLabel } from "../../presentation/protocolLabel.js";
 import { chatTitleOf } from "../../client/overviewLookup.js";
 import { projectDisplayName, type ProjectNameRecord } from "../projectName.js";
-import { fieldsOf, isObjectLike, recordList } from "../../util/guards.js";
+import type { DiagnosticEntry, DiagnosticsFrame, ReportFrame, StandaloneServerFacts, TrafficFrame } from "../../wire/standaloneFrames.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 
 export type DiagnosticFilter = "all" | "errors" | "stderr" | "lifecycle";
@@ -20,8 +20,8 @@ export type DiagnosticsViewState = {
 
 export type DiagnosticsViewDeps = {
   readonly ctx: {
-    
-    readonly session: Pick<ViewSessionState, "selection">;recentRecords(): readonly ProjectNameRecord[];
+    readonly session: Pick<ViewSessionState, "selection">;
+    recentRecords(): readonly ProjectNameRecord[];
     lastOverviewSnapshot(): OverviewSnapshot | undefined;
   };
   readonly state: DiagnosticsViewState;
@@ -42,10 +42,10 @@ export type DiagnosticsViewDeps = {
 };
 
 export type DiagnosticsView = {
-  renderDiagnostics(message: Record<string, unknown>): void;
-  renderTraffic(message: Record<string, unknown>): void;
+  renderDiagnostics(message: DiagnosticsFrame): void;
+  renderTraffic(message: TrafficFrame): void;
   reportEmptyState(): void;
-  renderReport(message: Record<string, unknown>): void;
+  renderReport(message: ReportFrame): void;
 };
 
 export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsView {
@@ -55,27 +55,20 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     applyDiagnosticFilter, applyPendingFocus, hideTrafficConfirmation,
   } = deps;
 
-  function diagnosticLine(entry: Record<string, unknown>): string {
-    const kind = typeof entry.kind === "string" ? entry.kind : "event";
-    if (kind === "launch") {
-      const executable = typeof entry.executable === "string" ? entry.executable : "";
-      const argCount = typeof entry.argCount === "number" ? entry.argCount : 0;
-      const cwd = typeof entry.cwd === "string" ? entry.cwd : "";
-      return `${executable} — ${argCount} argument(s) in ${cwd}`;
-    }
-    const outcome = typeof entry.outcome === "string" ? entry.outcome : "";
-    const detail = typeof entry.detail === "string" && entry.detail.length > 0 ? ` — ${entry.detail}` : "";
-    const text = typeof entry.text === "string" ? entry.text : "";
-    switch (kind) {
-      case "handshake": return `${outcome}${detail}`;
-      case "lifecycle": return outcome;
-      case "error": return `${outcome}${detail}`;
-      case "crash": return `${outcome} — ${text}`;
+  const withDetail = (text: string, detail: string): string => detail === "" ? text : `${text} — ${detail}`;
+
+  function diagnosticLine(entry: DiagnosticEntry): string {
+    switch (entry.kind) {
+      case "launch": return `${entry.executable} — ${entry.argCount} argument(s) in ${entry.cwd}`;
+      case "handshake":
+      case "error": return withDetail(entry.outcome, entry.detail);
+      case "lifecycle": return entry.outcome;
+      case "crash": return `${entry.outcome} — ${entry.text}`;
       // Discovery kinds render their own label, never stderr.
-      case "discovery-setup": return `discovery setup: ${outcome}`;
-      case "discovery-handshake": return `discovery handshake: ${outcome}${detail}`;
-      case "discovery-listing": return `discovery listing: ${outcome}`;
-      default: return text;
+      case "discovery-setup": return `discovery setup: ${entry.outcome}`;
+      case "discovery-handshake": return withDetail(`discovery handshake: ${entry.outcome}`, entry.detail);
+      case "discovery-listing": return `discovery listing: ${entry.outcome}`;
+      case "stderr": return entry.text;
     }
   }
 
@@ -83,7 +76,7 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
    * Category, tone and label are derived together so the filter and chip
    * cannot disagree. */
   function diagnosticPresentation(
-    kind: string,
+    kind: DiagnosticEntry["kind"],
     outcome: string,
   ): { category: "errors" | "stderr" | "lifecycle"; label: string; tone: string } {
     switch (kind) {
@@ -108,7 +101,6 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
         return outcome === "unknown-agent"
           ? { category: "errors", label: "Discovery", tone: "bad" }
           : { category: "lifecycle", label: "Discovery", tone: "" };
-      default: return { category: "lifecycle", label: "Event", tone: "" };
     }
   }
 
@@ -120,8 +112,8 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
   /** The source chip for a chat or discovery operation. A chat is
    * labelled with its conversation title; the distinguishing id tail (chat ids
    * share a leading time slice) stays in the tooltip. */
-  function diagnosticSource(entry: Record<string, unknown>): { text: string; title: string } | undefined {
-    const chatId = typeof entry.chatId === "string" && entry.chatId !== "" ? entry.chatId : "";
+  function diagnosticSource(entry: DiagnosticEntry): { text: string; title: string } | undefined {
+    const { chatId = "", operationId = "" } = entry;
     if (chatId !== "") {
       const tail = chatId.length > 10 ? chatId.slice(-10) : chatId;
       const title = chatTitleOf(ctx.lastOverviewSnapshot(), chatId);
@@ -131,7 +123,6 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
         ? { text: tail, title: chatId }
         : { text: title, title: `${tail} — ${title}` };
     }
-    const operationId = typeof entry.operationId === "string" ? entry.operationId : "";
     if (operationId === "") return undefined;
     return {
       text: operationId.length > 10 ? operationId.slice(-10) : operationId,
@@ -143,10 +134,8 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
    * discovery/chat precedence mirrors the typed diagnostic scope. Only the
    * discovery line is shown; the chat/project kind lives in `data-attribution`
    * because the source chip already names the conversation. */
-  function diagnosticAttribution(entry: Record<string, unknown>): { kind: "project" | "chat" | "discovery"; text: string } {
-    const operationId = typeof entry.operationId === "string" ? entry.operationId : "";
-    const agentName = typeof entry.agentName === "string" ? entry.agentName : "";
-    const chatId = typeof entry.chatId === "string" ? entry.chatId : "";
+  function diagnosticAttribution(entry: DiagnosticEntry): { kind: "project" | "chat" | "discovery"; text: string } {
+    const { operationId = "", agentName = "", chatId = "" } = entry;
     if (operationId.length > 0) {
       return { kind: "discovery", text: `Discovery ${agentName} (operation ${operationId})` };
     }
@@ -154,9 +143,8 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     return { kind: "project", text: "Project-scoped" };
   }
 
-  function renderDiagnostics(message: Record<string, unknown>): void {
-    const entries = recordList(message.entries);
-    const projectId = typeof message.projectId === "string" ? message.projectId : "";
+  function renderDiagnostics(message: DiagnosticsFrame): void {
+    const { entries } = message;
     const selection = ctx.session.selection;
     const selectedProjectId = selection.kind === "present" ? selection.projectId : undefined;
     const selectedProjectDir = selection.kind === "present" ? selection.canonicalDir : undefined;
@@ -181,8 +169,7 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
       return;
     }
     delete diagnosticsStatus.dataset.result;
-    const truncated = fieldsOf(message.truncated);
-    const dropped = typeof truncated.project === "number" ? truncated.project : 0;
+    const dropped = message.truncated.project;
     diagnosticsStatus.textContent = dropped > 0
       ? `Most recent diagnostics (${dropped} older entr(y/ies) dropped).`
       : "Most recent diagnostics.";
@@ -207,7 +194,7 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     // repeat the project id. Host strings stay inert text.
     const groups = new Map<string, { section: HTMLElement; list: HTMLUListElement }>();
     for (const entry of entries) {
-      const entryProjectId = typeof entry.projectId === "string" ? entry.projectId : projectId;
+      const { projectId: entryProjectId } = entry;
       let group = groups.get(entryProjectId);
       if (group === undefined) {
         const section = document.createElement("section");
@@ -232,19 +219,17 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
       }
       const item = document.createElement("li");
       item.dataset.role = "diagnostic-entry";
-      const kind = typeof entry.kind === "string" ? entry.kind : "event";
-      const outcome = typeof entry.outcome === "string" ? entry.outcome : "";
-      const presentation = diagnosticPresentation(kind, outcome);
-      item.dataset.kind = kind;
+      const presentation = diagnosticPresentation(entry.kind, "outcome" in entry ? entry.outcome : "");
+      item.dataset.kind = entry.kind;
       item.dataset.filter = presentation.category;
       const attribution = diagnosticAttribution(entry);
       item.dataset.attribution = attribution.kind;
-      if (typeof entry.seq === "number") item.dataset.seq = String(entry.seq);
-      if (typeof entry.chatId === "string") item.dataset.chatId = entry.chatId;
+      item.dataset.seq = String(entry.seq);
+      if (entry.chatId !== undefined) item.dataset.chatId = entry.chatId;
 
       const meta = document.createElement("div");
       meta.dataset.role = "diagnostic-meta";
-      const at = typeof entry.at === "string" ? entry.at : "";
+      const { at } = entry;
       if (at !== "") {
         const time = document.createElement("time");
         time.dataset.role = "diagnostic-time";
@@ -286,12 +271,10 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     applyPendingFocus();
   }
 
-  function renderTraffic(message: Record<string, unknown>): void {
-    const lines = Array.isArray(message.lines) ? message.lines.filter((line): line is Record<string, unknown> => typeof line === "object" && line !== null) : [];
+  function renderTraffic(message: TrafficFrame): void {
+    const { lines, bound, dropped } = message;
     const refused = message.refused === true;
-    const bound = message.bound === true;
-    const enabled = bound && !refused && message.enabled === true;
-    const dropped = typeof message.dropped === "number" ? message.dropped : 0;
+    const enabled = bound && !refused && message.enabled;
     state.trafficEnabled = enabled;
     // The toggle reflects host facts only: disabled while the host has no
     // project authority, and never flipped before the host answers.
@@ -327,21 +310,13 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     for (const line of lines) {
       const item = document.createElement("li");
       item.dataset.role = "traffic-entry";
-      if (typeof line.connection === "string") item.dataset.connection = line.connection;
-      if (typeof line.direction === "string") item.dataset.direction = line.direction;
-      if (typeof line.class === "string") item.dataset.class = line.class;
+      item.dataset.connection = line.connection;
+      item.dataset.direction = line.direction;
+      item.dataset.class = line.class;
       // Host-rendered, already-redacted text: inert, never re-formatted.
-      item.textContent = typeof line.text === "string" ? line.text : "";
+      item.textContent = line.text;
       trafficList.append(item);
     }
-  }
-
-  function reportText(value: unknown): string {
-    return typeof value === "string" ? value : "";
-  }
-
-  function reportStrings(value: unknown): string[] {
-    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   }
 
   function reportEmptyState(): void {
@@ -356,14 +331,12 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
   /** Label host-projected facts as inert text only.
    * Server facts render in every state; project facts only through the bound
    * authority. A refusal shows its line with no project data. */
-  function renderReport(message: Record<string, unknown>): void {
-    const hasServer = isObjectLike(message.server);
-    const server = fieldsOf(message.server);
+  function renderReport(message: ReportFrame): void {
+    const { server, project } = message;
     const refused = message.refused === true;
     // A report-source failure is not an authorization refusal; it has its
     // own line and still carries whatever server facts were available.
     const failed = message.failed === true;
-    const project = isObjectLike(message.project) ? message.project : undefined;
     reportBody.replaceChildren();
     reportBody.dataset.state = failed ? "failed" : refused ? "refused" : project === undefined ? "unbound" : "bound";
     if (failed) {
@@ -383,11 +356,10 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     if (failed || refused) {
       // Only render facts that the host actually sent; a last-resort failure
       // frame carries none.
-      if (!hasServer) return;
-      reportBody.append(...reportServerFacts(server));
+      if (server !== undefined) reportBody.append(...reportServerFacts(server));
       return;
     }
-    reportBody.append(...reportServerFacts(server));
+    if (server !== undefined) reportBody.append(...reportServerFacts(server));
     if (project === undefined) {
       const note = document.createElement("p");
       note.dataset.role = "report-unbound";
@@ -395,18 +367,18 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
       reportBody.append(note);
       return;
     }
-    const layers = fieldsOf(project.layers);
+    const { layers, launchShapes, agentInfo } = project;
     const layersHeading = document.createElement("p");
     layersHeading.dataset.role = "report-layers-heading";
     layersHeading.textContent = "Effective layers:";
     const layersList = document.createElement("ul");
     layersList.dataset.role = "report-layers";
-    const layerRows: Array<[string, string]> = [["Global", "global"], ["Project", "project"]];
+    const layerRows = [["Global", "global"], ["Project", "project"]] as const;
     for (const [label, key] of layerRows) {
       const item = document.createElement("li");
       item.dataset.role = "report-layer";
       item.dataset.layer = key;
-      item.textContent = `${label}: ${layers[key] === true ? "present" : "not present"}`;
+      item.textContent = `${label}: ${layers[key] ? "present" : "not present"}`;
       layersList.append(item);
     }
     const shapesHeading = document.createElement("p");
@@ -414,21 +386,16 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     shapesHeading.textContent = "Launch shapes:";
     const shapesList = document.createElement("ul");
     shapesList.dataset.role = "report-launch-shapes";
-    const shapes = Array.isArray(project.launchShapes) ? project.launchShapes : [];
-    for (const shape of shapes) {
-      if (!isObjectLike(shape)) continue;
-      const entry = shape;
-      const count = typeof entry.argCount === "number" ? entry.argCount : 0;
+    for (const shape of launchShapes) {
       const item = document.createElement("li");
       item.dataset.role = "report-launch-shape";
-      item.textContent = `${reportText(entry.name)} — ${reportText(entry.command)} — ${count} argument(s), ${entry.hasEnv === true ? "env present" : "no env"}, ${entry.hasDisplayName === true ? "display name present" : "no display name"}`;
+      item.textContent = `${shape.name} — ${shape.command} — ${shape.argCount} argument(s), ${shape.hasEnv ? "env present" : "no env"}, ${shape.hasDisplayName ? "display name present" : "no display name"}`;
       shapesList.append(item);
     }
     const infoHeading = document.createElement("p");
     infoHeading.dataset.role = "report-agent-info-heading";
     infoHeading.textContent = "Last agentInfo:";
     reportBody.append(layersHeading, layersList, shapesHeading, shapesList, infoHeading);
-    const agentInfo = Array.isArray(project.agentInfo) ? project.agentInfo : [];
     if (agentInfo.length === 0) {
       const empty = document.createElement("p");
       empty.dataset.role = "report-agent-info-empty";
@@ -439,31 +406,25 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     const infoList = document.createElement("ul");
     infoList.dataset.role = "report-agent-info";
     for (const info of agentInfo) {
-      if (!isObjectLike(info)) continue;
-      const entry = info;
       const item = document.createElement("li");
       item.dataset.role = "report-agent-info-row";
-      const protocol = entry.protocolVersion === 1 || entry.protocolVersion === 2
-        ? negotiatedProtocolLabel({
-            version: entry.protocolVersion,
-            fellBackFromV2: entry.fellBackFromV2 === true,
-          })
-        : "";
-      item.textContent = `${reportText(entry.agentName)} — ${reportText(entry.name)} ${reportText(entry.version)}${protocol === "" ? "" : ` — ${protocol}`}`;
+      const protocol = info.protocolVersion === undefined ? ""
+        : negotiatedProtocolLabel({ version: info.protocolVersion, fellBackFromV2: info.fellBackFromV2 === true });
+      item.textContent = `${info.agentName} — ${info.name} ${info.version}${protocol === "" ? "" : ` — ${protocol}`}`;
       infoList.append(item);
     }
     reportBody.append(infoList);
   }
 
   /** The always-present server tier of a report frame, as inert host facts. */
-  function reportServerFacts(server: Record<string, unknown>): HTMLElement[] {
+  function reportServerFacts(server: StandaloneServerFacts): HTMLElement[] {
     const platformLine = document.createElement("p");
     platformLine.dataset.role = "report-platform";
-    platformLine.textContent = `Platform: ${reportText(server.platform)} (${reportText(server.arch)})`;
+    platformLine.textContent = `Platform: ${server.platform} (${server.arch})`;
     const versionLine = document.createElement("p");
     versionLine.dataset.role = "report-client-version";
-    versionLine.textContent = `Client version: ${reportText(server.clientVersion)}`;
-    const pathDirs = reportStrings(server.pathDirs);
+    versionLine.textContent = `Client version: ${server.clientVersion}`;
+    const { pathDirs } = server;
     const pathHeading = document.createElement("p");
     pathHeading.dataset.role = "report-path-heading";
     pathHeading.textContent = `PATH directories (${pathDirs.length}):`;

@@ -24,7 +24,7 @@ function setup() {
     keys: createKeymap(),
     tui,
     feed,
-    command: (command, extra) => { sent.push({ command, ...(extra === undefined ? {} : { extra }) }); },
+    command: (command, ...[extra]) => { sent.push({ command, ...(extra === undefined ? {} : { extra }) }); },
     ownCommands: () => [], listFiles: async () => [],
     focus: () => {},
     tell: () => {},
@@ -106,7 +106,7 @@ describe("terminal composer: settling a send of a chat left behind", () => {
     h.show("a");
     h.type("kept");
     h.show("b");
-    h.frame({ t: "stop/stopped", chatId: "a", recordId: null, draft: { kind: "absent" }, transcriptItems: 0 } as HostMessage);
+    h.frame({ t: "stop/stopped", chatId: "a", recordId: null, draft: { kind: "absent" } } as HostMessage);
     assert.deepEqual(h.composer.unsentTexts(), [{ chatId: "a", text: "kept" }]);
   });
   it("keeps a text the server takes only the beginning of", () => {
@@ -126,5 +126,22 @@ describe("terminal composer: settling a send of a chat left behind", () => {
     assert.equal(h.composer.clear(), true);
     h.composer.handleInput("\x1b[A");
     assert.equal(h.composer.text(), long);
+  });
+
+  it("a send is still pending after a quick look at another chat, so it goes out once", () => {
+    const h = setup();
+    const sends = (): number => h.sent.filter(entry => entry.command === "chat/send").length;
+    h.show("a");
+    h.type("once");
+    h.send();
+    h.show("b");
+    h.type("other");
+    h.show("a", "once");
+    h.send();
+    assert.equal(sends(), 1);
+    h.state("a", "accepted");
+    assert.equal(h.composer.text(), "");
+    h.send();
+    assert.equal(sends(), 1);
   });
 });

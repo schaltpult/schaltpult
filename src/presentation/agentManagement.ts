@@ -7,28 +7,14 @@ import {
 } from "../discovery/agentConfig.js";
 import type { AdvertisedSessionOption } from "../domain/acpProjection.js";
 import type { AgentProtocol } from "../domain/agentProtocol.js";
-import { isObjectLike } from "../util/guards.js";
+import type { AgentDefinition } from "../connection/spawnTypes.js";
+import type { EffectiveAgentDefinition } from "../discovery/catalog.js";
+import type { AgentRemovalPlan, RevokeFailure, ServerFrameOf } from "../wire/standaloneFrames.js";
 
 export type AgentScope = "global" | "project";
 
-export type AgentDefinition = {
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-  displayName?: string;
-  protocol?: AgentProtocol;
-  hiddenOptions?: string[];
-};
-
-export type ConfigurationLayer = { agentDefinition: AgentDefinition; revision: string };
-
-export type ConfigurationEntry = {
-  name: string;
-  scope: AgentScope;
-  entryRevision: string;
-  agentDefinition: AgentDefinition;
-  layers: { global?: ConfigurationLayer; project?: ConfigurationLayer };
-};
+export type { AgentDefinition, AgentRemovalPlan };
+export type ConfigurationEntry = EffectiveAgentDefinition;
 
 export type ConfigurationFacts = {
   revision: string;
@@ -37,17 +23,6 @@ export type ConfigurationFacts = {
   diagnostics?: string[];
   /** Each agent's last advertised session options for the hidden-options checkboxes. */
   advertisedOptions?: Record<string, AdvertisedSessionOption[]>;
-};
-
-/** The plan the user is confirming — scope, affected set, revealed layer. */
-export type AgentRemovalPlan = {
-  name: string;
-  scope: AgentScope;
-  projectId?: string;
-  entryRevision: string;
-  revision: string;
-  affected: Array<{ projectId: string; chatIds: string[] }>;
-  reveals: "global" | "none";
 };
 
 /** The revision a save replaces, per layer; null creates the entry there. */
@@ -120,17 +95,9 @@ export function savePreview(values: ManagementFormValues, scope: AgentScope, exi
 
 // --- What the server said --------------------------------------------------
 
-const textOf = (value: unknown): string => typeof value === "string" ? value : "";
-const linesOf = (value: unknown): string[] => Array.isArray(value) ? value.filter((line): line is string => typeof line === "string") : [];
-
 /** The answer to `configuration/read`. */
-export function managementFacts(message: Record<string, unknown>): ConfigurationFacts {
-  return {
-    revision: textOf(message.revision),
-    entries: Array.isArray(message.entries) ? message.entries as ConfigurationEntry[] : [],
-    storeState: isObjectLike(message.store) && message.store.state === "error" ? "error" : "ready",
-    diagnostics: linesOf(message.diagnostics),
-  };
+export function managementFacts(message: ServerFrameOf<"configuration/management">): ConfigurationFacts {
+  return { revision: message.revision, entries: message.entries, storeState: message.store?.state ?? "ready", diagnostics: message.diagnostics ?? [] };
 }
 
 /** An unreadable store or skipped raw records are never silent. */
@@ -153,11 +120,10 @@ export type Rejection = {
   readonly detail: string;
 };
 
-export function rejectionOf(message: Record<string, unknown>, other: OtherClient, canAdopt: boolean): Rejection {
-  const scope = message.scope === "project" ? "project" : "global";
-  const revision = typeof message.entryRevision === "string" ? message.entryRevision : null;
-  const current = (message.current ?? null) as AgentDefinition | null;
-  const operation = message.operation === "remove" ? "remove" : "save";
+export type RejectedFrame = ServerFrameOf<"configuration/rejected">;
+
+export function rejectionOf(message: RejectedFrame, other: OtherClient, canAdopt: boolean): Rejection {
+  const { operation, name, scope, entryRevision: revision, current } = message;
   const shown = revision ?? "(no revision)";
   const projection = current === null ? undefined : agentDefinitionToManagementForm(current);
   const detail = projection?.ok
@@ -165,7 +131,7 @@ export function rejectionOf(message: Record<string, unknown>, other: OtherClient
     : current === null ? `Current: this entry no longer exists (revision ${shown}).`
       : `Current: the stored entry cannot be shown in the structured form (revision ${shown}).${canAdopt ? " Use current to adopt it." : ""}`;
   return {
-    operation, scope, revision, current, detail, name: textOf(message.name) || "This entry",
+    operation, name, scope, revision, current, detail,
     heading: `This entry changed in ${other}. Nothing was ${operation === "remove" ? "removed" : canAdopt ? "written" : "saved"}.`,
   };
 }
@@ -190,20 +156,15 @@ export function removalPlanText(plan: AgentRemovalPlan, nameOf: (projectId: stri
 }
 
 /** A partial outcome names what actually happened — never a rollback claim. */
-export function removalPartialText(message: Record<string, unknown>): string {
-  const survivors = linesOf(message.survivors);
-  const reason = textOf(message.reason);
-  const name = textOf(message.name);
-  return message.stage === "retirement"
+export function removalPartialText({ stage, survivors, reason, name }: ServerFrameOf<"configuration/removal-partial">): string {
+  return stage === "retirement"
     ? `Removal stopped: ${survivors.length} chat(s) could not be retired (${survivors.join(", ")}; ${reason}). ${name} was not removed and consent was kept.`
     : `Processes were stopped but ${name} was not removed (${reason}). The entry is still stored — nothing was rolled back.`;
 }
 
 export type OutcomeText = { readonly text: string; readonly result: string };
 
-export function savedText(message: Record<string, unknown>, existing: ConfigurationEntry | undefined): OutcomeText {
-  const name = textOf(message.name);
-  const scope = message.scope === "global" ? "global" : "project";
+export function savedText({ name, scope }: ServerFrameOf<"configuration/saved">, existing: ConfigurationEntry | undefined): OutcomeText {
   return {
     text: `Saved ${name} ${scope === "global" ? "for all projects" : "for this project only"}.${keepsOverride(scope, existing) ? ` This project keeps its own ${name}.` : ""}`,
     result: "saved",
@@ -211,31 +172,27 @@ export function savedText(message: Record<string, unknown>, existing: Configurat
 }
 
 /** A refusal that is no conflict; undefined for one the user has to resolve. */
-export function refusedText(message: Record<string, unknown>): OutcomeText | undefined {
-  const reason = textOf(message.reason) || "rejected";
+export function refusedText({ reason, diagnostic }: RejectedFrame): OutcomeText | undefined {
   if (reason === "stale" || reason === "not-found") return undefined;
-  return { text: `Refused: ${reason}${typeof message.diagnostic === "string" ? ` (${message.diagnostic})` : ""}.`, result: "refused" };
+  return { text: `Refused: ${reason}${diagnostic === undefined ? "" : ` (${diagnostic})`}.`, result: "refused" };
 }
 
-/** The projects whose durable grant write failed, if any. */
-function revokeFailures(message: Record<string, unknown>, nameOf: (projectId: string) => string): string[] {
-  if (!Array.isArray(message.revokeFailures)) return [];
-  return message.revokeFailures.flatMap(entry => isObjectLike(entry) && typeof entry.projectId === "string" ? [nameOf(entry.projectId)] : []);
-}
+const namesOf = (failures: readonly RevokeFailure[] | undefined, nameOf: (projectId: string) => string): string[] =>
+  (failures ?? []).map(failure => nameOf(failure.projectId));
 
 const REAPPEARS = "it may reappear after restart; retry.";
 
-export function removalCompleteText(message: Record<string, unknown>, nameOf: (projectId: string) => string = id => id): OutcomeText {
-  const failures = revokeFailures(message, nameOf);
-  const done = `Removed ${textOf(message.name)}. ${Array.isArray(message.closed) ? message.closed.length : 0} chat(s) stopped`;
+export function removalCompleteText(message: ServerFrameOf<"configuration/removal-complete">, nameOf: (projectId: string) => string = id => id): OutcomeText {
+  const failures = namesOf(message.revokeFailures, nameOf);
+  const done = `Removed ${message.name}. ${message.closed.length} chat(s) stopped`;
   return failures.length === 0 ? { text: `${done}.`, result: "removed" }
     : { text: `${done}, but consent could not be saved for ${failures.join(", ")} — ${REAPPEARS}`, result: "partial" };
 }
 
-export function overrideRemovedText(message: Record<string, unknown>, nameOf: (projectId: string) => string = id => id): OutcomeText {
-  const failures = revokeFailures(message, nameOf);
-  const done = `Removed the ${textOf(message.name)} override`;
-  if (failures.length > 0 || message.grantsRevoked === false) {
+export function overrideRemovedText(message: ServerFrameOf<"configuration/removed">, nameOf: (projectId: string) => string = id => id): OutcomeText {
+  const failures = namesOf(message.revokeFailures, nameOf);
+  const done = `Removed the ${message.name} override`;
+  if (failures.length > 0 || !message.grantsRevoked) {
     return { text: `${done}, but consent could not be saved for ${failures.length > 0 ? failures.join(", ") : "this project"} — ${REAPPEARS}`, result: "partial" };
   }
   return { text: message.revealed === "global" ? `${done} — Global is effective again.` : `${done}.`, result: "removed" };
@@ -249,6 +206,9 @@ export const AGENT_MANAGEMENT_COPY = {
   empty: "No agents.",
   loading: "Loading agents…",
   saving: "Saving…",
+  laterEdits: "Your later edits are not saved yet.",
+  rawRefused: "Not saved — the raw JSON was refused.",
+  rawAndForm: "Not saved — both the form and the raw JSON were edited. Apply the raw JSON to use it, or empty it to keep the form.",
   removing: "Removing…",
   preparing: "Preparing removal…",
   gone: "This agent definition no longer exists — the draft was discarded.",

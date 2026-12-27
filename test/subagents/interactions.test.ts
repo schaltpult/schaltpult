@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
 import {
   childRequestKey,
-  policyApplicationProbe,
   snapshotEffectivePolicy,
   trackerKeyFor,
   type DurableAutoApproveSetting,
@@ -80,7 +79,6 @@ describe("subagents/interactions aggregate behavior (ATTN-01/02/03)", () => {
       await f.chat.prompt("root turn"); // settles idle
       f.mock.announceSubagent("s1", "child-1", { title: "Researcher" });
       await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      policyApplicationProbe.count = 0;
       const pending = f.mock.requestPermission(permissionParams("child-1"));
       const card = await waitForCard(f, "child-1");
       assert.equal(card.kind, "permission");
@@ -114,7 +112,6 @@ describe("subagents/interactions aggregate behavior (ATTN-01/02/03)", () => {
       await f.chat.prompt("root turn");
       f.mock.announceSubagent("s1", "child-1", { title: "Builder" });
       await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      policyApplicationProbe.count = 0;
       const answered = f.mock.requestPermission(permissionParams("child-1"));
       assert.deepEqual(await answered, { outcome: { outcome: "selected", optionId: "allow" } });
       assert.equal(f.chat.pendingInteractions().length, 0, "auto-picked card is not pending");
@@ -123,7 +120,6 @@ describe("subagents/interactions aggregate behavior (ATTN-01/02/03)", () => {
       assert.equal(record.autoApprovalSource, "setting-global", "child settle carries the root chat's receipt-time source (36-03)");
       assert.ok(record.child, "audit record identifies the child even for automatic approvals");
       assert.equal(record.child!.label, "Builder");
-      assert.equal(policyApplicationProbe.count, 1, "policy applied exactly once, at registration");
     } finally {
       await f.dispose();
     }
@@ -164,14 +160,13 @@ describe("subagents/interactions aggregate behavior (ATTN-01/02/03)", () => {
       await f.chat.prompt("root turn");
       f.mock.announceSubagent("s1", "child-1", { title: "Ask" });
       await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      policyApplicationProbe.count = 0;
       const pending = f.mock.elicitationCreate({ sessionId: "child-1", mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {} } } as never);
       const card = await waitForCard(f, "child-1", "elicitation");
       assert.equal(card.kind, "elicitation");
       assert.ok(card.child, "elicitation card carries child identity");
+      assert.equal("policy" in card, false, "an elicitation carries no approval policy");
       await new Promise((r) => setTimeout(r, 50));
       assert.equal(f.chat.pendingInteractions().length, 1, "no auto-submit, no auto-accept under allow-all");
-      assert.equal(policyApplicationProbe.count, 0, "elicitation path structurally never reaches the policy function");
       assert.equal(f.chat.resolveInteraction(card.interactionId, { action: "cancel" }), true);
       assert.deepEqual(await pending, { action: "cancel" });
     } finally {

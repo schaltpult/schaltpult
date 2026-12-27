@@ -3,7 +3,7 @@
 // only closure access became `ctx.*`. `chat/send` lives in chatSend.ts (Q-6) and keeps
 // its original acceptance ordering. No module-scope mutable state.
 
-import { clearQueuedPrompts, earlierPromptsFrame, readQueuedPromptText, removeQueuedPrompt, resumeQueuedPrompts, sendScheduledPrompt, updateScheduledPrompt, selectSessionOption } from "../../application/chatCommands.js";
+import { answerUsageLimit, setChatAutoContinue, clearQueuedPrompts, earlierPromptsFrame, readQueuedPromptText, removeQueuedPrompt, resumeQueuedPrompts, sendWaitingPrompt, updateScheduledPrompt, selectSessionOption } from "../../application/chatCommands.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 import {
   hostStatusSink,
@@ -18,8 +18,7 @@ import {
   clearOptionFailure,
   favoriteFailure,
 } from "../../messages/optionFailures.js";
-import type { PanelIntent } from "../../wire/intentValidator.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import { createChatSendHandler } from "./chatSend.js";
 import { chatFilesFrame } from "../../files/chatFiles.js";
 import { savedPromptsAnswer } from "../../chat/savedPrompts.js";
@@ -37,6 +36,9 @@ export const CHAT_COMPOSER_COMMANDS = [
   "chat/queue-resume",
   "chat/queue-update",
   "chat/queue-send",
+  "chat/limit-continue",
+  "chat/limit-dismiss",
+  "chat/limit-auto",
   "chat/queue-show",
   "chat/prompts",
   "chat/list-files",
@@ -51,7 +53,7 @@ export const CHAT_COMPOSER_COMMANDS = [
 ] as const;
 
 export type ChatComposerCommand = (typeof CHAT_COMPOSER_COMMANDS)[number];
-type ChatComposerAuthorized = Extract<AuthorizedCommand, { command: ChatComposerCommand }>;
+type ChatComposerAuthorized = AuthorizedOf<ChatComposerCommand>;
 
 
 export type ChatComposerHandlers = {
@@ -190,7 +192,7 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         // aggregate's onQueuedChange fact.
         const chat = liveChat(ctx.deps.projects, authorized.target.projectId, authorized.target.chatId);
         if (!chat) { ctx.log.warn("channel: chat/queue-remove for an unknown chat"); return; }
-        const id = (authorized.intent as Extract<PanelIntent, { command: "chat/queue-remove" }>).id;
+        const id = authorized.intent.id;
         if (!removeQueuedPrompt(chat, id).acted) ctx.log.warn("channel: chat/queue-remove for an unknown queued id");
         return;
       }
@@ -199,7 +201,7 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         // delivering/sent row left the queue at shift(), so an empty clear is silent.
         const chat = liveChat(ctx.deps.projects, authorized.target.projectId, authorized.target.chatId);
         if (!chat) { ctx.log.warn("channel: chat/queue-clear for an unknown chat"); return; }
-        const intent = authorized.intent as Extract<PanelIntent, { command: "chat/queue-clear" }>;
+        const intent = authorized.intent;
         clearQueuedPrompts(chat, intent.includeNext === true);
         return;
       }
@@ -215,16 +217,30 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         // The row's own id decides; an unknown or already sent one is a logged no-op.
         const chat = liveChat(ctx.deps.projects, authorized.target.projectId, authorized.target.chatId);
         if (!chat) { ctx.log.warn(`channel: ${authorized.command} for an unknown chat`); return; }
-        const intent = authorized.intent as Extract<PanelIntent, { command: "chat/queue-update" | "chat/queue-send" }>;
-        const outcome = intent.command === "chat/queue-update" ? updateScheduledPrompt(chat, intent) : sendScheduledPrompt(chat, intent.id);
-        if (!outcome.acted) ctx.log.warn(`channel: ${authorized.command} for an unknown scheduled message`);
+        const intent = authorized.intent;
+        const outcome = intent.command === "chat/queue-update" ? updateScheduledPrompt(chat, intent) : sendWaitingPrompt(chat, intent.id);
+        if (!outcome.acted) ctx.log.warn(`channel: ${authorized.command} for a message that is not waiting`);
+        return;
+      }
+      case "chat/limit-continue":
+      case "chat/limit-dismiss": {
+        const chat = liveChat(ctx.deps.projects, authorized.target.projectId, authorized.target.chatId);
+        if (!chat) { ctx.log.warn(`channel: ${authorized.command} for an unknown chat`); return; }
+        const intent = authorized.intent;
+        if (!answerUsageLimit(chat, intent).acted) ctx.log.warn(`channel: ${authorized.command} without an offer`);
+        return;
+      }
+      case "chat/limit-auto": {
+        const chat = liveChat(ctx.deps.projects, authorized.target.projectId, authorized.target.chatId);
+        if (!chat) { ctx.log.warn("channel: chat/limit-auto for an unknown chat"); return; }
+        setChatAutoContinue(chat, authorized.intent.mode);
         return;
       }
       case "chat/queue-show": {
         // Connection-scoped answer only: full text never broadcasts and
         // never pushes queued-prompts. Unknown/forged ids answer absent.
         const chatId = authorized.target.chatId;
-        const id = (authorized.intent as Extract<PanelIntent, { command: "chat/queue-show" }>).id;
+        const id = authorized.intent.id;
         const chat = liveChat(ctx.deps.projects, authorized.target.projectId, chatId);
         const outcome = chat === undefined ? { present: false as const } : readQueuedPromptText(chat, id);
         ctx.post(queuedPromptTextFrame(chatId, id, outcome));

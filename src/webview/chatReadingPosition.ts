@@ -4,7 +4,8 @@
 // same-chat show-chat rebuild captures them before resetForChatShell and
 // consumes them after it.
 
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { EmitCommand } from "../wire/clientCommands.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { frameInScope } from "../client/chatModel.js";
 import { resolveAnchorRow } from "./toolRun.js";
@@ -15,7 +16,7 @@ export type ReadingPosition = { chatId: string; anchorItemId: string; offset: nu
 export type ChatReadingPositionPort = {
   readonly viewState: ChatViewState;
   readonly capabilities: InteractionCapabilities;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   pruneRecords(chatId: string, childId?: string): void;
   renderSettledCards(): void;
   formsUpdate(): void;
@@ -46,8 +47,9 @@ export function createChatReadingPosition(port: ChatReadingPositionPort): ChatRe
   const { viewState, capabilities, emit, pruneRecords, renderSettledCards, formsUpdate, recoveryCards } = port;
 
 /** Scroll extras carried by the last show-chat view — consumed when the
- * snapshot arrives (the snapshot's firstUnseenItemId takes precedence). */
-let scrollExtras: { anchorItemId: string | null; pinned: boolean } = { anchorItemId: null, pinned: false };
+ * snapshot arrives (the snapshot's firstUnseenItemId takes precedence). Null:
+ * consumed, so a later snapshot leaves the reader where they are now. */
+let scrollExtras: { anchorItemId: string | null; pinned: boolean } | null = { anchorItemId: null, pinned: false };
 type ReadingPosition = { chatId: string; anchorItemId: string; offset: number };
 /** The browser reader's exact position across a renderer
  * rebuild (reconnect, same-chat replay, composer rebuild). The wire carries row
@@ -67,7 +69,7 @@ function renderSnapshot(m: { chatId: string; childId?: string; rev: number; item
   if (viewState.handles.timelineView === null) return;
   // A host re-present is a changed fact — Reconnect is live again.
   viewState.handles.timelineView.resetReconnect();
-  // Stage 4 (refreshed only): the replay rebuilds every row, so the reader's
+  // Stage 4: the replay rebuilds every row, so the reader's
   // exact pixel position is captured first. A pre-shell capture (same-chat
   // show-chat rebuild) wins when the fresh timeline is still empty.
   const liveReading = captureReadingPosition();
@@ -89,10 +91,15 @@ function renderSnapshot(m: { chatId: string; childId?: string; rev: number; item
   // same chat; the replay's unseen marker must not pull that reader away from
   // the bottom. A view-level pinned state keeps the documented marker priority.
   const snapshotPinned = carriesViewport && m.pinned === true;
+  const inherited = carriesViewport ? { anchorItemId: m.anchorItemId ?? null, pinned: m.pinned === true }
+    : scrollExtras ?? {
+      anchorItemId: viewState.handles.timelineView.anchorFromViewport() ?? null,
+      pinned: viewState.handles.timelineView.nearBottom(),
+    };
+  scrollExtras = null;
   const target = {
     firstUnseenItemId: snapshotPinned ? null : m.firstUnseenItemId,
-    anchorItemId: carriesViewport ? m.anchorItemId ?? null : scrollExtras.anchorItemId,
-    pinned: carriesViewport ? m.pinned === true : scrollExtras.pinned,
+    ...inherited,
   };
   viewState.handles.timelineView.replaceSnapshot(m.items, target);
   pruneRecords(m.chatId, m.childId); // a replay drops rows the bar pointed at
@@ -119,6 +126,8 @@ function renderSnapshot(m: { chatId: string; childId?: string; rev: number; item
  * next switch-back (or reload replay) can restore the reading position. */
 function reportAnchor(outgoingChatId: string): void {
   if (outgoingChatId === "" || viewState.handles.timelineView === null) return;
+  // A displayed subagent has no place in the root's transcript.
+  if (viewState.session.childSelection !== null) return;
   // The browser reporter owns the report (and its dedupe);
   // without the capability the native path is unchanged.
   if (viewState.handles.anchorReporter !== null) {
@@ -140,7 +149,7 @@ function reportAnchor(outgoingChatId: string): void {
 /** What the reader is looking at, pixel-exact. Null for a
  * pinned reader (who follows new content) and for a surface with no layout. */
 function captureReadingPosition(): ReadingPosition | null {
-  if (capabilities.presentation !== "refreshed" || viewState.handles.timelineView === null || viewState.session.childSelection !== null) return null;
+  if (viewState.handles.timelineView === null || viewState.session.childSelection !== null) return null;
   const view = viewState.handles.timelineView;
   if (view.el.clientHeight === 0) return null; // a hidden surface has no position
   if (view.nearBottom()) return null; // a pinned reader follows new content

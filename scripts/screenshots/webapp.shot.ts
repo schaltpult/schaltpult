@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { openProject, startAgent } from "../../test/browser/webapp/support/openChat";
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, saveShot, scrubText, writeManifest, type Scheme, type Shot } from "./shared";
+import { FIRST_PROMPT, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, VIEWPORT, saveShot, scrubText, writeManifest, type Scheme, type Shot } from "./shared";
 import { openWebappGallery, startOtherProject } from "./webappSession";
 
 const SHOTS: readonly Shot[] = [
@@ -19,7 +19,8 @@ const SHOTS: readonly Shot[] = [
   { id: "08-palette", title: "Command palette", caption: "Ctrl+K reaches every command, theme and project.", focus: ["#palette-input", "#palette-listbox"] },
   { id: "09-settings", title: "Settings", caption: "Settings with their scope and effective value, plus the theme picker.", focus: ["#settings-panel"] },
   { id: "10-all-projects", title: "Several projects", caption: "Running agents of every project, and which of them waits for you.", focus: ["#running-region"] },
-  { id: "11-this-chat", title: "This chat", caption: "Context use, the plan and running work stay in view beside the conversation.", focus: ["#chat-sidebar"] },
+  { id: "11-this-chat", title: "This chat", caption: "Context use, the account's usage limits and the plan stay in view beside the conversation.", focus: ["#chat-sidebar"] },
+  { id: "12-this-chat-busy", title: "This chat: queued and running", caption: "Usage limits, queued messages, the plan and running work stay in view in the sidebar.", focus: ["#chat-sidebar"] },
 ];
 
 test.beforeAll(async () => { await writeManifest("webapp", SHOTS); });
@@ -123,6 +124,23 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(page.getByText("Updating the test now.", { exact: false })).toBeVisible({ timeout: 20_000 });
       await startOtherProject(browser, session, { scheme, viewport: VIEWPORT });
       await capture(page, scheme, "10-all-projects", root);
+
+      // Everything the sidebar can show: usage limits, a waiting queue, the plan and a running subagent.
+      await composer.fill(SIDEBAR_PROMPT);
+      await composer.press("Enter");
+      await expect(page.locator(".row.tool", { hasText: "Run the release build" })).toBeVisible({ timeout: 30_000 });
+      for (const queued of SIDEBAR_QUEUED) {
+        await composer.fill(queued);
+        await composer.press("Enter");
+        await expect(page.locator("[data-role='queue-preview']")).toContainText(queued);
+      }
+      await page.locator("#chat-sidebar-toggle").click();
+      const busySidebar = page.locator("#chat-sidebar");
+      await expect(busySidebar).toBeVisible();
+      await expect(busySidebar.locator("[data-section='quota']")).toContainText("Plan usage");
+      await expect(busySidebar.locator("[data-section='queue']")).toContainText(SIDEBAR_QUEUED[0]);
+      await expect(busySidebar.locator("[data-section='running']")).toContainText("Reviewer");
+      await capture(page, scheme, "12-this-chat-busy", root);
     } finally {
       await session.dispose();
     }

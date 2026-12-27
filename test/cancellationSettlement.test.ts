@@ -1,11 +1,13 @@
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
+import { deliverV1, createV1TimelineReducer } from "./support/v1Updates.js";
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { client, methods, RequestError, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import { createRequestTracker } from "../src/chat/requestTracker.js";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { chatMarkdown } from "../src/presentation/chatMarkdown.js";
+import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 import { TOOL_TEXT_CAP } from "../src/timeline/toolContent.js";
 import { renderMarkdown } from "../src/timeline/markdown.js";
 import { createMockAgent } from "./mocks/agent.js";
@@ -22,7 +24,6 @@ function fixture() {
   const permissionEntered = deferred<void>();
   const ops: OutEnvelope[] = [];
   const logs: string[] = [];
-  const dismissals: unknown[] = [];
   let hooks!: ChatHooks;
   const mock = createMockAgent({ prompt: () => { entered.resolve(); return response.promise; } });
   const chat = createChatAggregate({ chatId: "c", agentDefinition: { command: "mock" }, cwd: "/ws", deps: {
@@ -30,10 +31,10 @@ function fixture() {
     createConnection: (_child, h) => {
       hooks = h;
       const conn = client({ name: "settlement" })
-        .onNotification(methods.client.session.update, ctx => h.onUpdate(ctx.params))
+        .onNotification(methods.client.session.update, ctx => deliverV1(h, ctx.params))
         .onRequest(methods.client.session.requestPermission, ctx => new Promise(resolve => {
-          h.trackAgentRequest(ctx.requestId!, { responder: { respond: resolve, respondWithError: () => resolve({ outcome: { outcome: "cancelled" } }) },
-            signal: ctx.signal, cancelledResult: { outcome: { outcome: "cancelled" } }, onDismiss: id => dismissals.push(id) });
+          h.openRequest(ctx.requestId!, { responder: { respond: resolve, respondWithError: () => resolve({ outcome: { outcome: "cancelled" } }) },
+            signal: ctx.signal, cancelledResult: { outcome: { outcome: "cancelled" } } });
           permissionEntered.resolve();
         })).connect(mock.app);
       return testV1Connection(conn);
@@ -42,7 +43,7 @@ function fixture() {
       isAuthRequired: () => false,
     log: collectLog(line => logs.push(line)), emit: op => ops.push(structuredClone(op)), onStateChange() {},
   } });
-  return { chat, mock, response, entered, permissionEntered, ops, logs, dismissals, hooks: () => hooks };
+  return { chat, mock, response, entered, permissionEntered, ops, logs, hooks: () => hooks };
 }
 const notices = (ops: OutEnvelope[]) => ops.filter(e => e.op.kind === "append" && e.op.item.type === "notice" && e.op.item.text === "turn cancelled");
 
@@ -51,28 +52,60 @@ describe("cancellation settlement", () => {
     const f = fixture(); await f.chat.start();
     await cancelCapturedTurn(f.chat); assert.equal(f.mock.received.cancel.length, 0);
     const prompt = f.chat.prompt("hello"); await f.entered.promise;
-    const answers: string[] = []; const dismissals: unknown[] = [];
+    const answers: string[] = [];
     const preAborted = new AbortController(); preAborted.abort();
-    f.hooks().trackAgentRequest("pre", { responder: { respond() {}, respondWithError() {} }, signal: preAborted.signal, cancelledResult: "cancelled" });
+    f.hooks().openRequest("pre", { responder: { respond() {}, respondWithError() {} }, signal: preAborted.signal, cancelledResult: "cancelled" });
     assert.equal(f.chat.state().turn.phase, "running");
     const ac = new AbortController();
     const options = { responder: { respond: (r: string) => answers.push(r), respondWithError() {} },
-      signal: ac.signal, cancelledResult: "cancelled", onDismiss: (id: unknown) => dismissals.push(id) };
-    const first = f.hooks().trackAgentRequest("same", options);
-    const duplicate = f.hooks().trackAgentRequest("same", options);
+      signal: ac.signal, cancelledResult: "cancelled" };
+    const first = f.hooks().openRequest("same", options);
+    const duplicate = f.hooks().openRequest("same", options);
     assert.deepEqual(f.chat.state().turn, { phase: "waiting", pending: 1 });
     assert.equal(first.resolveOnce({ kind: "result", result: "written" }), true);
     assert.equal(duplicate.resolveOnce({ kind: "cancelled" }), false);
     ac.abort(); await cancelCapturedTurn(f.chat);
-    assert.deepEqual(answers, ["written"]); assert.deepEqual(dismissals, []);
+    assert.deepEqual(answers, ["written"]);
     assert.deepEqual(f.chat.state().turn, { phase: "cancelRequested", pending: 0 });
     f.response.resolve({ stopReason: "end_turn" }); await prompt;
     await f.chat.dispose(); await cancelCapturedTurn(f.chat);
     assert.equal(f.mock.received.cancel.length, 1);
   });
 
+  it("a compaction without an end is over after a Stop, may go on after a normal end, and takes a late end", async () => {
+    for (const [stopReason, expected] of [["cancelled", "cancelled"], ["end_turn", "in_progress"]] as const) {
+      const f = fixture(); await f.chat.start();
+      const prompt = f.chat.prompt("hello"); await f.entered.promise;
+      const update = (status: string) => deliverV1(f.hooks(), { sessionId: "s1", update: { sessionUpdate: "compaction_update", compactionId: "k", status } });
+      const row = () => f.chat.snapshot().items.flatMap(i => i.type === "compaction" ? [i.status] : []);
+      update("in_progress");
+      if (stopReason === "cancelled") await cancelCapturedTurn(f.chat);
+      assert.deepEqual(row(), ["in_progress"]);
+      f.response.resolve({ stopReason }); await prompt;
+      assert.deepEqual(row(), [expected]);
+      update("completed");
+      assert.deepEqual(row(), ["completed"]);
+      await f.chat.dispose();
+    }
+  });
+
+  it("a tool call the agent reports as cancelled is finished, not waiting for the agent", () => {
+    const reducer = createV1TimelineReducer("c");
+    const status = () => reducer.snapshot().map(i => i.type === "tool" && i.status);
+    const [call] = normalizeV2Update({ sessionUpdate: "tool_call_update", toolCallId: "t", title: "T", status: "in_progress" });
+    reducer.apply(call);
+    reducer.markToolsCancelRequested();
+    assert.deepEqual(status(), ["cancel-requested"]);
+    const [end] = normalizeV2Update({ sessionUpdate: "tool_call_update", toolCallId: "t", status: "cancelled" });
+    reducer.apply(end);
+    assert.deepEqual(status(), ["cancelled"]);
+    assert.equal(reducer.markToolsCancelRequested().length, 0);
+    assert.deepEqual(reducer.setBackgroundTools(["t"]), []);
+    assert.match(chatMarkdown(reducer.snapshot(), { title: "T", agent: "A" }), /`T` \(cancelled\)/);
+  });
+
   it("reducer cancellation snapshots persist without changing terminal tools", () => {
-    const reducer = createTimelineReducer("c");
+    const reducer = createV1TimelineReducer("c");
     for (const [toolCallId, status] of [["r", "pending"], ["d", "completed"], ["f", "failed"]]) {
       reducer.apply({ sessionUpdate: "tool_call", toolCallId, status, title: "T", kind: "execute",
         content: [{ type: "content", content: { type: "text", text: "**safe**" } }] });
@@ -113,18 +146,16 @@ describe("cancellation settlement", () => {
     const prompt = f.chat.prompt("hello"); await f.entered.promise;
     const permission = f.mock.requestPermission({ sessionId: "s1", toolCall: { toolCallId: "t" }, options: [] });
     await f.permissionEntered.promise;
-    const answers: string[] = []; const dismissed: unknown[] = [];
-    const track = (id: string, signal?: AbortSignal) => f.hooks().trackAgentRequest(id, {
+    const answers: string[] = [];
+    const track = (id: string, signal?: AbortSignal) => f.hooks().openRequest(id, {
       responder: { respond: (r: string) => answers.push(r), respondWithError() {} }, cancelledResult: "cancelled", signal,
-      onDismiss: id => dismissed.push(id),
     });
     const elicitation = track("elicitation");
     assert.deepEqual(f.chat.state().turn, { phase: "waiting", pending: 2 });
     await cancelCapturedTurn(f.chat);
     assert.deepEqual(await permission, { outcome: { outcome: "cancelled" } });
     assert.equal(elicitation.resolveOnce({ kind: "result", result: "late" }), false);
-    assert.deepEqual(answers, ["cancelled"]); assert.deepEqual(dismissed, ["elicitation"]);
-    assert.equal(f.dismissals.length, 1);
+    assert.deepEqual(answers, ["cancelled"]);
     const late = track("late"); assert.equal(late.settled, true);
     const aborted = new AbortController(); aborted.abort();
     assert.equal(track("pre-aborted", aborted.signal).settled, true);
@@ -148,25 +179,25 @@ describe("cancellation settlement", () => {
     assert.equal(request.resolveOnce({ kind: "cancelled" }), false);
   });
 
-  it("Stop holds a completed side effect for its accurate result and dismisses only once", async () => {
+  it("Stop holds a completed side effect for its accurate result", async () => {
     const f = fixture(); await f.chat.start(); const prompt = f.chat.prompt("hello"); await f.entered.promise;
-    const answers: string[] = []; const dismissed: unknown[] = [];
+    const answers: string[] = [];
     const ac = new AbortController();
-    const request = f.hooks().trackAgentRequest("effect", { responder: { respond: (r: string) => answers.push(r), respondWithError() {} },
-      signal: ac.signal, onAbort: "none", cancelledResult: "cancelled", onDismiss: id => dismissed.push(id) });
+    const request = f.hooks().openRequest("effect", { responder: { respond: (r: string) => answers.push(r), respondWithError() {} },
+      signal: ac.signal, onAbort: "none", cancelledResult: "cancelled" });
     await cancelCapturedTurn(f.chat); ac.abort();
-    assert.deepEqual(answers, []); assert.deepEqual(dismissed, ["effect"]);
+    assert.deepEqual(answers, []);
     assert.deepEqual(f.chat.state().turn, { phase: "cancelRequested", pending: 1 });
     request.resolveOnce({ kind: "result", result: "written" });
     assert.deepEqual(answers, ["written"]);
     assert.deepEqual(f.chat.state().turn, { phase: "cancelRequested", pending: 0 });
     f.response.resolve({ stopReason: "end_turn" }); await prompt; await f.chat.dispose();
-    assert.deepEqual(answers, ["written"]); assert.deepEqual(dismissed, ["effect"]);
+    assert.deepEqual(answers, ["written"]);
   });
 
   it("tool cancellation patches preserve capped Markdown and terminal rows, accepting late replacements", async () => {
     const f = fixture(); await f.chat.start(); const prompt = f.chat.prompt("hello"); await f.entered.promise;
-    const update = (update: unknown) => f.hooks().onUpdate({ sessionId: "s1", update });
+    const update = (update: unknown) => deliverV1(f.hooks(), { sessionId: "s1", update });
     const text = "**safe** " + "x".repeat(TOOL_TEXT_CAP);
     for (const [id, status] of [["run", "in_progress"], ["done", "completed"], ["fail", "failed"]]) update({
       sessionUpdate: "tool_call", toolCallId: id, title: "T", kind: "execute", status,
@@ -192,20 +223,21 @@ describe("cancellation settlement", () => {
     const hooks = f.hooks();
     const card = { kind: "permission" as const, requestId: "dup-1", title: "Run tool", toolKind: "execute", rawInput: "", locations: [],
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }] };
-    hooks.registerInteraction({ ...card });
-    hooks.registerInteraction({ ...card }); // duplicate requestId
+    const options = { responder: { respond() {}, respondWithError() {} }, cancelledResult: { outcome: { outcome: "cancelled" } } };
+    const open = (requestId: string) => hooks.openRequest<unknown>(requestId, { ...options, card: { ...card, requestId } });
+    open("dup-1");
+    open("dup-1");
     assert.equal(f.chat.pendingInteractions().length, 1, "duplicate card dropped");
     assert.ok(f.logs.some((l) => l.includes("duplicate agent requestId dup-1")), "drop is logged");
 
-    // unresolvable: the tracker entry settles BEFORE the card is answered —
-    // the card must freeze as a cancelled audit record, not disappear.
-    hooks.registerInteraction({ ...card, requestId: "ghost-1" });
+    // The request ends before the card is answered: the card must stay as a
+    // cancelled audit record, not disappear.
+    const request = open("ghost-1");
     const ghost = f.chat.pendingInteractions().find((c) => c.requestId === "ghost-1")!;
     assert.ok(ghost, "ghost card registered");
-    hooks.trackAgentRequest("ghost-1", { responder: { respond() {}, respondWithError() {} }, cancelledResult: "cancelled" })
-      .resolveOnce({ kind: "cancelled" });
+    request.resolveOnce({ kind: "cancelled" });
     assert.equal(f.chat.resolveInteraction(ghost.interactionId, { outcome: { outcome: "selected", optionId: "allow" } }), false,
-      "tracker already settled — resolve is a no-op");
+      "the request already ended — resolve is a no-op");
     assert.equal(f.chat.pendingInteractions().length, 1, "ghost card removed from pending");
     const audit = f.chat.answeredPermissions().at(-1)!;
     assert.equal(audit.interactionId, ghost.interactionId);

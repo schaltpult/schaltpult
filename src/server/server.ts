@@ -5,17 +5,18 @@ import { RUNTIME_TAG_HEADER } from "../wire/resetPhrase.js";
 import { createRuntimeAuthorization, LINK_TOKEN_MS, type AuthHandoff } from "./auth.js";
 import { SESSION_LINK_PATH, type SessionLinkBody } from "../wire/sessionLink.js";
 import { verifyCredential, type AuthCredential } from "./authFile.js";
-import { createLoginThrottle, parsePasswordLoginBody } from "./passwordLogin.js";
+import { createLoginThrottle, throttleClientOf, parsePasswordLoginBody } from "./passwordLogin.js";
 import { authorize, type Access } from "./authorize.js";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createViewChannel } from "./channel.js";
 import { createProjectRuntimes, createShutdownCoordinator } from "./projects.js";
-import { openSessionRefsOf } from "../sessionTree/model.js";
+import { openSessionIdsOf } from "../sessionTree/model.js";
 import { createProjectCatalog } from "./projectCatalog.js";
 import { resolveStateDir } from "../util/stateDir.js";
 import { answerLocalSignIn, LOCAL_SIGN_IN_PATH, newLocalKey, type LocalServerRecord } from "../util/localServer.js";
 import { announceLocalServer } from "./localServerRecord.js";
+import { lockStateDir } from "./stateDirLock.js";
 import { drainStartedWrites, latchWritesUnder, type StateDirInput } from "./agentDefinitionStoreSupport.js";
 import { createServerReset, resetLatchDirs, resetTargets } from "./resetAll.js";
 import { defaultConfigPath } from "./config.js";
@@ -29,7 +30,7 @@ import { createSavedPromptsStore } from "./savedPromptsStore.js";
 import { createMessageDismissalsStore } from "./messageDismissalsStore.js";
 import { createProjectMessageCenters } from "./messageCenters.js";
 import { createHistoryDocuments } from "./historyDocuments.js";
-import { resolveEffectiveSettings, type EffectiveSettings } from "./settings.js";
+import { isSettingsKey, resolveEffectiveSettings, type EffectiveSettings } from "./settings.js";
 import { createConsentFile } from "./consentFile.js";
 import { createAgentDefinitionResolver } from "./agentDefinitions.js";
 import { createProjectEvents, toManagementSnapshot } from "./projectEvents.js";
@@ -38,12 +39,16 @@ import { readGitHead } from "./gitBranch.js";
 import { toCatalogEntry } from "../discovery/catalog.js";
 import { createStandalonePorts, type BrowserElicitationSupport } from "./standalonePorts.js";
 import { createDiscoveryOperations } from "./discoveryOperations.js";
-import { reconcileCompleteSweep } from "./discoveryReconcile.js";
+import { reconcileCompleteSweep } from "../discovery/discoveryReconcile.js";
 import { createStandaloneAuthFlow } from "./standaloneAuth.js";
 import { syncAuthMessage } from "../messages/cardMessages.js";
+import { createConfigurationBroadcast } from "./configurationBroadcast.js";
+import { watchConfigFile, type ConfigFileChange } from "./configFileWatch.js";
+import type { SettingsChannelDeps } from "./channelDeps.js";
 import { hostStatusSink } from "../messages/deliveryMessages.js";
 import { createAgentInfoStore } from "../discovery/agentInfoStore.js";
 import { warmShellEnv } from "../connection/spawn.js";
+import { errorMessage } from "../util/errorMessage.js";
 import { isAuthIntent } from "../util/errors.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { WEBAPP_CSP_IMG_SRC } from "../webview/csp.js";
@@ -251,20 +256,11 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
         agentName: input.agentName,
         cwd: input.cwd,
         rows: input.rows,
-        openSessionIds: openSessionIdsFor(projectId, input.agentName, input.cwd),
+        openSessionIds: openSessionIdsOf(projects.get(projectId)?.application()?.registry, input.agentName, input.cwd),
       }),
       log,
     }),
   });
-  /** The ids of live chats in the same (agent, cwd) — segments of the
-   * reconcile union so a sweep never prunes a session that opened during it. */
-  function openSessionIdsFor(projectId: string, agentName: string, cwd: string): string[] {
-    const registry = projects.get(projectId)?.application()?.registry;
-    if (registry === undefined) return [];
-    return openSessionRefsOf(registry)
-      .filter(ref => ref.agentName === agentName && ref.cwd === cwd)
-      .map(ref => ref.sessionId);
-  }
   /** Server facts always; project facts only when named. */
   const reportFor = createStandaloneReportFor({ log, clientVersion, agentDefinitions, historyDocuments, configuration, agentInfo });
     // Fonts are emitted next to the browser bundle, so they resolve from the
@@ -365,7 +361,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       if (!parsed.ok) { send(400, '{"error":"invalid request"}'); return; }
       // Per-client throttle keyed by the TCP peer address; X-Forwarded-For is
       // never trusted.
-      const client = req.socket.remoteAddress ?? "unknown";
+      const client = throttleClientOf(req.socket.remoteAddress);
       const attempt = loginThrottle.begin(client);
       if (attempt.kind === "limited") {
         send(429, JSON.stringify({ error: "rate-limited", retryAfterMs: attempt.retryAfterMs }));
@@ -404,6 +400,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts);
     if (verdict !== 200) { send(verdict, verdict === 401 ? '{"error":"unauthorized"}' : '{"error":"forbidden"}'); return; }
     if (entry !== undefined) { await entry.handler({ req, res, send }); return; }
+    // The three project reads below.
+    if (req.method !== "GET") { res.setHeader("Allow", "GET"); send(405, '{"error":"method not allowed"}'); return; }
     if (configurationMatch) {
       // Validate the id against the catalog, never create a
       // runtime. A read is a read: nothing here activates or spawns.
@@ -499,6 +497,40 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     stop: reason => options.resetHooks?.stop(reason),
     log,
   });
+  const settingsDeps: SettingsChannelDeps = {
+    resolve: projectId => resolveSettings(projectId),
+    save: request => {
+      if (request.scope === "global") {
+        return settings.save({ key: request.key, value: request.value, expectedRevision: request.expectedRevision }).then((result) => {
+          settingsWiring.completeGlobalMutation();
+          return result;
+        });
+      }
+      return configuration.saveSetting({
+        projectId: request.projectId,
+        key: request.key,
+        value: request.value,
+        expectedRevision: request.expectedRevision,
+      });
+    },
+    remove: request => {
+      if (request.scope === "global") {
+        return settings.remove({ key: request.key, expectedRevision: request.expectedRevision }).then((result) => {
+          settingsWiring.completeGlobalMutation();
+          return result;
+        });
+      }
+      return configuration.removeSetting({
+        projectId: request.projectId,
+        key: request.key,
+        expectedRevision: request.expectedRevision,
+      });
+    },
+    refreshInactivity: projectId => {
+      ports.refreshInactivity(projectId);
+      historyDocuments.applyPromptSetting();
+    },
+  };
   const channel = createViewChannel(server, auth, {
     reset,
     projects,
@@ -518,40 +550,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     modelFavorites,
     savedPrompts,
     permissionRules,
-    settings: {
-      resolve: projectId => resolveSettings(projectId),
-      save: request => {
-        if (request.scope === "global") {
-          return settings.save({ key: request.key, value: request.value, expectedRevision: request.expectedRevision }).then((result) => {
-            settingsWiring.completeGlobalMutation();
-            return result;
-          });
-        }
-        return configuration.saveSetting({
-          projectId: request.projectId,
-          key: request.key,
-          value: request.value,
-          expectedRevision: request.expectedRevision,
-        });
-      },
-      remove: request => {
-        if (request.scope === "global") {
-          return settings.remove({ key: request.key, expectedRevision: request.expectedRevision }).then((result) => {
-            settingsWiring.completeGlobalMutation();
-            return result;
-          });
-        }
-        return configuration.removeSetting({
-          projectId: request.projectId,
-          key: request.key,
-          expectedRevision: request.expectedRevision,
-        });
-      },
-      refreshInactivity: projectId => {
-        ports.refreshInactivity(projectId);
-        historyDocuments.applyPromptSetting();
-      },
-    },
+    settings: settingsDeps,
     reportFor,
     ...(options.cloneTicketTtlMs === undefined ? {} : { cloneTicketTtlMs: options.cloneTicketTtlMs }),
     ...(options.maxPromptFrameBytes === undefined ? {} : { maxPromptFrameBytes: options.maxPromptFrameBytes }),
@@ -559,6 +558,61 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     log,
   });
   server.on("close", () => channel.dispose());
+  // An edit by hand counts at once, like a save from a client: for the next
+  // chat, and in every open view. Open chats keep their connection.
+  const broadcast = createConfigurationBroadcast({
+    deps: {
+      projects,
+      projectEvents,
+      snapshotFor: projectId => agentDefinitions.snapshot(projectId),
+      settings: settingsDeps,
+      allProjectIds: () => consent.projectIds(),
+    },
+    conn: { boundProjectId: undefined },
+    postAgents: () => {},
+    runSafely: (label, work) => void work.catch(error => log.error(`server: ${label} failed (${errorMessage(error)})`)),
+  });
+  function announceFileChange(path: string, change: ConfigFileChange): void {
+    const file = basename(path);
+    if (change.changed.length > 0) log.info(`config: ${file} changed (${change.changed.join(", ")})`);
+    if (change.problems === undefined) return;
+    // The detail may quote the file, so it goes to clients only.
+    if (change.problems.length > 0) log.warn(`config: ${file} has an error`);
+    const key = `config-file:${file}`;
+    for (const projectId of new Set([...projectEvents.projectIds(), ...projects.all().map(project => project.projectId)])) {
+      const center = messageCenters.forProject(projectId);
+      center.clear(key);
+      if (change.problems.length === 0) continue;
+      center.raise("configuration.file-problem", { kind: "project", projectId }, { file }, {
+        key,
+        // A dismissed problem says nothing about the next one.
+        episode: Date.now(),
+        detail: change.problems.join("\n"),
+      });
+    }
+  }
+  async function rereadAgentDefinitions(): Promise<void> {
+    const change = await agentDefinitions.agentDefinitionFile.reread();
+    announceFileChange(configPath, change);
+    if (change.changed.length === 0) return;
+    broadcast.publishEffectiveEverywhere(change.changed);
+    for (const projectId of projectEvents.projectIds()) projectEvents.publish(projectId, { t: "agents/changed", projectId });
+  }
+  async function rereadSettings(): Promise<void> {
+    const change = await settings.reread();
+    settingsWiring.completeGlobalMutation();
+    announceFileChange(settingsPath, change);
+    const changed = change.changed.filter(isSettingsKey);
+    if (changed.length > 0) broadcast.publishSettingsEverywhere(changed);
+  }
+  const watchConfigFiles = (): void => {
+    const rereads: [string, () => Promise<void>][] = [[configPath, rereadAgentDefinitions], [settingsPath, rereadSettings]];
+    for (const [path, reread] of rereads) {
+      server.once("close", watchConfigFile(path, () => {
+        void reread().catch(error => log.error(`config: reading ${path} again failed (${errorMessage(error)})`));
+      }));
+    }
+  };
   const coordinator = createShutdownCoordinator({ ownership: ports.ownership, units: () => projects.all(), log });
   // One published shutdown: channels drop first (no new commands), then every
   // acquired owner across every project is drained to a truthful result.
@@ -573,9 +627,9 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       // flush: write what that left pending (a clean store writes nothing).
       await Promise.all(projects.all().map(project => project.stores().flush()));
       await historyDocuments.flush();
-      await messageDismissals.flush();
-      await savedPrompts.flush();
-      await permissionRules.flush();
+      for (const flushed of await Promise.allSettled([messageDismissals.flush(), savedPrompts.flush(), permissionRules.flush()])) {
+        if (flushed.status === "rejected") log.error(`server: a flush at shutdown failed: ${errorMessage(flushed.reason)}`);
+      }
       return result;
     });
   };
@@ -584,6 +638,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     log,
     bootstrapToken: auth.bootstrapToken,
     disposeChannels: channel.dispose,
+    /** Notice edits of agents.json and settings.json until the server closes. */
+    watchConfigFiles,
     shutdown,
     // Composition seams for integration tests; not an HTTP surface.
     projects,
@@ -616,12 +672,23 @@ export async function startStandalone(input: ServerOptions) {
   // `--host [::1]` and `::1` are the same bind address; listen() takes the bare form.
   const options = input.host === undefined ? input : { ...input, host: input.host.replace(/^\[(.*)\]$/, "$1") };
   const server = createStandaloneServer(options);
+  // Before any store reads: what it reads must stay true until it writes.
+  const unlock = await lockStateDir(options.stateDir ?? resolveStateDir(process.env), server.log);
+  try {
+    return await startLocked(options, server, unlock);
+  } catch (error) {
+    unlock();
+    throw error;
+  }
+}
+
+async function startLocked(options: ServerOptions, server: ReturnType<typeof createStandaloneServer>, unlock: () => void) {
   // Warm the login-shell env before listen so the
   // first report never pays the synchronous 5 s PATH probe.
   await Promise.all([server.agentDefinitions.load(), server.settings.load(), server.consent.load(), server.modelFavorites.load(), server.messageDismissals.load(), server.historyDocuments.load(), warmShellEnv(server.log)]);
   // A restarted process rebinds the previous port: retry on EADDRINUSE while the old
   // listener is still being torn down.
-  const retryDeadline = Date.now() + (input.listenRetryMs ?? 0);
+  const retryDeadline = Date.now() + (options.listenRetryMs ?? 0);
   for (;;) {
     try {
       await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(options.port, options.host ?? "127.0.0.1", () => { server.off("error", reject); resolve(); }); });
@@ -632,6 +699,7 @@ export async function startStandalone(input: ServerOptions) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+  server.watchConfigFiles();
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("listener unavailable");
   const urlHost = options.host === undefined || isWildcardHost(options.host) ? "127.0.0.1" : options.host;
@@ -648,8 +716,12 @@ export async function startStandalone(input: ServerOptions) {
     server,
     url: `${origin}/#${server.bootstrapToken}`,
     dispose: async () => {
-      await withdraw();
-      await new Promise<void>((resolve, reject) => { server.disposeChannels(); server.closeAllConnections(); server.close(err => err ? reject(err) : resolve()); });
+      try {
+        await withdraw();
+        await new Promise<void>((resolve, reject) => { server.disposeChannels(); server.closeAllConnections(); server.close(err => err ? reject(err) : resolve()); });
+      } finally {
+        unlock();
+      }
     },
   };
 }

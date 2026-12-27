@@ -12,11 +12,15 @@ import type {
   PendingInteractionCard,
   QueuedPromptDelta,
   QueuedPromptView,
+  AutoContinue,
+  UsageLimitView,
   RecoveryKind,
   SettledElicitationCard,
   SettledPermissionCard,
   UsageView,
 } from "../wire/protocol.js";
+
+export type UrlOpenFailure = { readonly reason: string; readonly times: number };
 
 export type HostFrame<K extends HostMessage["t"]> = Extract<HostMessage, { t: K }>;
 type ShowChatFrame = Extract<HostMessage, { t: "view"; view: "show-chat" }>;
@@ -44,7 +48,6 @@ export type RestartCardFacts = {
 export type StalledHealthFacts = { chatId: string; thresholdSeconds: number; secondsSinceProgress: number; dismissed: boolean };
 
 export type AttachmentFacts = HostFrame<"chat-attachments">["attachments"][number];
-export type AttachmentNoticeFacts = { id: string; name: string; text: string };
 
 /** The host's full queue push, minus the frame envelope. */
 export type QueuedPromptsView = {
@@ -52,6 +55,8 @@ export type QueuedPromptsView = {
   items: QueuedPromptView[];
   lastDelta?: QueuedPromptDelta;
   paused?: true;
+  limit?: UsageLimitView;
+  autoContinue?: AutoContinue;
   live?: true;
 };
 
@@ -106,7 +111,8 @@ export type InteractionFacts = {
   pendingElicitations: PendingElicitationCard[];
   settledElicitations: SettledElicitationCard[];
   /** Opener failure lines keyed by interactionId (host-pushed, cleared on ok). */
-  urlOpenFailures: Record<string, string>;
+  /** `times`: the same reason twice is still a new failure. */
+  urlOpenFailures: Record<string, UrlOpenFailure>;
   /** Retained values of forms the user has not submitted, by interactionId. */
   partialForms: NonNullable<HostFrame<"interactions">["partialForms"]>;
 };
@@ -114,7 +120,6 @@ export type InteractionFacts = {
 /** What surrounds the composer; every field mirrors a host push. */
 export type ComposeFacts = {
   attachments: AttachmentFacts[];
-  attachmentNotices: AttachmentNoticeFacts[];
   /** null = the connection has not said yet. */
   attachSupported: boolean | null;
   /** The focused chat has an image draft on a promptImage=false connection. */
@@ -173,7 +178,6 @@ export function createChatModel(): ChatModel {
     },
     compose: {
       attachments: [],
-      attachmentNotices: [],
       attachSupported: null,
       imageUnsupported: false,
       queuedPrompts: { count: 0, items: [] },
@@ -251,7 +255,6 @@ function resetPerChat({ session, interactions, compose }: ChatModel, chatId: str
   interactions.settledElicitations = [];
   interactions.urlOpenFailures = {};
   compose.attachments = []; // the host repushes this chat's list with the view tail
-  compose.attachmentNotices = [];
   compose.attachSupported = null;
   compose.imageUnsupported = false;
   compose.queuedPrompts = { count: 0, items: [] }; // Re-pushed on the view tail
@@ -415,8 +418,12 @@ export function applyInteractions(model: ChatModel, frame: HostFrame<"interactio
 
 export function applyUrlOpenResult(model: ChatModel, frame: HostFrame<"url-open-result">): boolean {
   if (!showsChat(model, frame.chatId)) return false;
-  if (frame.ok) delete model.interactions.urlOpenFailures[frame.interactionId];
-  else model.interactions.urlOpenFailures[frame.interactionId] = frame.reason ?? "opener failed";
+  const { urlOpenFailures } = model.interactions;
+  if (frame.ok) delete urlOpenFailures[frame.interactionId];
+  else urlOpenFailures[frame.interactionId] = {
+    reason: frame.reason ?? "opener failed",
+    times: (urlOpenFailures[frame.interactionId]?.times ?? 0) + 1,
+  };
   return true;
 }
 
@@ -425,7 +432,6 @@ export function applyUrlOpenResult(model: ChatModel, frame: HostFrame<"url-open-
 export function applyAttachments(model: ChatModel, frame: HostFrame<"chat-attachments">): boolean {
   if (!showsChat(model, frame.chatId)) return false;
   model.compose.attachments = frame.attachments;
-  model.compose.attachmentNotices = frame.notices ?? [];
   model.compose.attachSupported = frame.supported;
   model.compose.imageUnsupported = frame.imageUnsupported === true;
   return true;
@@ -454,6 +460,8 @@ export function applyQueuedPrompts(model: ChatModel, frame: HostFrame<"queued-pr
     items: frame.items,
     ...(frame.lastDelta !== undefined ? { lastDelta: frame.lastDelta } : {}),
     ...(frame.paused === true ? { paused: true as const } : {}),
+    ...(frame.limit !== undefined ? { limit: frame.limit } : {}),
+    ...(frame.autoContinue !== undefined ? { autoContinue: frame.autoContinue } : {}),
     ...(frame.live === true ? { live: true as const } : {}),
   };
   return true;

@@ -2,17 +2,12 @@
 // file:// URI flavors become paste intents. Moved out of composer.ts unchanged; the
 // size caps, sniffable-image sets and base64 helper stay shared with the attach path.
 
+import { MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES } from "../attachments/limits.js";
 import { basename } from "../util/format.js";
 import type { ComposerIntents } from "./composer.js";
 
-/** Per-kind client-side pre-read gate —
- * 8 MiB image/ (declared type is UX-only here; the host stays authoritative
- * post-sniff) and 2 MiB other (the original value, unchanged). Exists
- * to avoid the base64 memory spike of reading a huge buffer into the webview. */
-export const MAX_FILE_BYTES = 2 * 1024 * 1024;
-export const MAX_IMAGE_FILE_BYTES = 8 * 1024 * 1024;
 /** Mirrors the host's image-kind resolution (clientFile.ts) so the
- * renderer pre-gate applies the 8 MiB image cap to exactly the files the
+ * check before reading applies the 8 MiB image cap to exactly the files the
  * host would accept as images — notably empty-File.type PNGs/JPEGs. */
 const SNIFFABLE_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 const SNIFFABLE_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -29,7 +24,7 @@ export function isImageFile(file: { name: string; type?: string }): boolean {
 
 /** The per-kind client-side pre-read size cap. */
 export function fileSizeCap(file: { name: string; type?: string }): number {
-  return isImageFile(file) ? MAX_IMAGE_FILE_BYTES : MAX_FILE_BYTES;
+  return isImageFile(file) ? MAX_CLIENT_IMAGE_BYTES : MAX_CLIENT_FILE_BYTES;
 }
 
 const B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -80,14 +75,17 @@ export interface PasteHandlerCtx {
   inputEligible(): boolean;
   /** The load overlay owns the composer. */
   loadOverlayUp(): boolean;
+  /** The box stopped taking input while the image was read. */
+  readRefused(): void;
+  /** The handler changed the text. */
+  changed(): void;
 }
 
 export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
   const { input, pasteNote, intents, inputEligible } = ctx;
   const onPaste = (e: Event): void => {
-    // Same gate as Attach/Send — no divergent input channel while a
-    // replacement overlay owns the composer, the chat crashed, or the session
-    // is not ready. The busy-turn disjunct is GONE — paste
+    // Same gate as Attach/Send — no divergent input channel while the
+    // chat crashed or the session is not ready. The busy-turn disjunct is GONE — paste
     // stays usable while a turn runs (a queued item carries attachments).
     // Recovery is part of that same current-state admission.
     if (!inputEligible()) return;
@@ -103,7 +101,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
       // Reject on file.size BEFORE reading/encoding — the host cap
       // (8 MiB) stays authoritative; this only avoids the ~4/3 base64
       // memory spike of a huge clipboard buffer in the webview.
-      if (typeof file.size === "number" && file.size > MAX_IMAGE_FILE_BYTES) {
+      if (typeof file.size === "number" && file.size > MAX_CLIENT_IMAGE_BYTES) {
         pasteNote.textContent = "Image not attached: larger than 8 MB.";
         return;
       }
@@ -113,7 +111,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         // re-check before emitting, same conditions as the event-time gate
         // (busy-turn excluded).
         // Recovery is re-checked here too.
-        if (!inputEligible() || ctx.loadOverlayUp()) return;
+        if (!inputEligible() || ctx.loadOverlayUp()) return ctx.readRefused();
         intents.pasteImage({
           bytesBase64: toBase64(new Uint8Array(buffer)),
           mime: mimeHint,
@@ -124,7 +122,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         // visible note, swallowed rejection (no unhandled promise).
         // Names the Attach-button alternative — a path-backed File
         // the sandboxed webview cannot read is the user-visible case.
-        if (!inputEligible() || ctx.loadOverlayUp()) return; // stale read: no note
+        if (!inputEligible() || ctx.loadOverlayUp()) return ctx.readRefused();
         pasteNote.textContent =
           "Image not attached: couldn't read the image from the clipboard. If you copied a file, its path may not be readable — try the Attach button.";
       });
@@ -169,7 +167,10 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         // trimmed lines exactly equal to the entry so the raw file:// text
         // never rides the next send. Never rewrites unrelated user text.
         const stripped = input.value.split("\n").filter((l) => l.trim() !== entry).join("\n");
-        if (stripped !== input.value) input.value = stripped;
+        if (stripped !== input.value) {
+          input.value = stripped;
+          ctx.changed(); // the host has the line in its draft already
+        }
       });
       return true;
     };
@@ -218,7 +219,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         const [, mime, body] = m as unknown as [string, string, string];
         // Reject before emitting when the decoded size would
         // exceed the cap (same pre-read guard as the file.size check).
-        if ((body.length * 3) / 4 > MAX_IMAGE_FILE_BYTES) {
+        if ((body.length * 3) / 4 > MAX_CLIENT_IMAGE_BYTES) {
           pasteNote.textContent = "Image not attached: larger than 8 MB.";
           return;
         }

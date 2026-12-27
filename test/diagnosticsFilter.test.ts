@@ -1,5 +1,6 @@
 // The diagnostics drawer derives filter category, level chip label and tone
 // from one kind+outcome predicate. Real feature module on the shared fake DOM.
+import type { DiagnosticEntry } from "../src/wire/standaloneFrames.js";
 import assert from "node:assert/strict";
 import { createDiagnosticsFeature } from "../src/webapp/features/diagnosticsFeature.js";
 import { Element, minimalContext } from "./support/fakeDom.js";
@@ -39,7 +40,9 @@ const entry = (seq: number, kind: string, outcome: string | undefined, extra: Re
   text: "t",
   ...extra,
 });
-const frame = (entries: unknown[]) => ({ t: "diagnostics", projectId: "p", entries, truncated: { project: 0, chat: 0 } });
+const frame = (entries: unknown[]) => ({
+  t: "diagnostics" as const, projectId: "p", entries: entries as DiagnosticEntry[], truncated: { project: 0, chat: 0 }, limits: { project: 200, chat: 200 },
+});
 
 type Row = {
   kind: string;
@@ -70,7 +73,6 @@ const ROWS: Row[] = [
   { kind: "stderr", outcome: "line", category: "stderr", label: "stderr", tone: "warn" },
   { kind: "launch", outcome: "launched", category: "lifecycle", label: "Launch", tone: "info" },
   { kind: "lifecycle", outcome: "initialized", category: "lifecycle", label: "Lifecycle", tone: "info" },
-  { kind: "event", outcome: "plain", category: "lifecycle", label: "Event", tone: undefined },
 ];
 
 describe("diagnostics presentation predicate", () => {

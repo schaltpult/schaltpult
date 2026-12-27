@@ -3,7 +3,9 @@
 // mutable state: `pendingRestoreDraft`, `focusAfterSwitch` and the composer
 // height helpers are private to the factory.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import { DRAFT_RECOVERED, mountChatView } from "../../webview/chatMount.js";
+import type { SubmissionState } from "../../client/composerSubmission.js";
 import { createChatMemory } from "../../presentation/chatMemory.js";
 import type { Emitter } from "../../util/emitter.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
@@ -28,13 +30,13 @@ export type ChatMountFeatureCtx = {
   readonly escapeStack: EscapeStack;
   readonly bridge: Emitter<[unknown]>;
   readonly browserActions: BrowserActions;
-  
-  readonly session: Pick<ViewSessionState, "currentChatId">;chatView(): ChatView | undefined;
+  readonly session: Pick<ViewSessionState, "currentChatId">;
+  chatView(): ChatView | undefined;
   setChatView(next: ChatView | undefined): void;
   readonly revisions: RevisionTracker;
   setDisplay(state: ChatDisplay): void;
   openLauncher(sourceChatId: string): void;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   /** The window's local message sink. */
   readonly localStatus: StatusSink;
   /** Passes every host frame to the mounted view; absent, frames arrive as is. */
@@ -46,6 +48,8 @@ export type ChatMountFeature = {
   switchRoot(): void;
   retireStopped(): void;
   noteDraft(chatId: string, text: string): void;
+  /** The answer to a send of a chat that no view shows; the shown one took it already. */
+  noteAnswer(message: Record<string, unknown>): void;
   applyRestoredDraft(): void;
   focusComposer(): void;
   consumeFocusAfterSwitch(): void;
@@ -172,6 +176,11 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
     pendingRestoreDraft = { chatId, text };
   }
 
+  function noteAnswer(message: Record<string, unknown>): void {
+    if (message.t !== "submission-state" || typeof message.chatId !== "string") return;
+    memory.submissions.of(message.chatId).answer(message.state as SubmissionState);
+  }
+
   function focusChatComposer(): void {
     shell.regions.chatMount.querySelector<HTMLElement>("[data-role='composer-input']")?.focus();
   }
@@ -191,6 +200,7 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
     switchRoot: switchChatMount,
     retireStopped: retireStoppedChat,
     noteDraft,
+    noteAnswer,
     applyRestoredDraft,
     focusComposer: focusChatComposer,
     consumeFocusAfterSwitch,

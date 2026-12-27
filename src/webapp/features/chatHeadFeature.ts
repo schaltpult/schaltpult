@@ -8,8 +8,8 @@ import { isObjectLike } from "../../util/guards.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 export type ChatHeadFeatureCtx = {
   readonly shell: ShellController;
-  
-readonly session: Pick<ViewSessionState, "currentChatId">;};
+  readonly session: Pick<ViewSessionState, "currentChatId">;
+};
 
 export type ChatHeadFeature = {
   noteFrame(data: Record<string, unknown>): void;

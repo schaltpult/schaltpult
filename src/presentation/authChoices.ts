@@ -69,7 +69,7 @@ export function authChoices(m: AuthCardMessage): { picks: readonly PromptChoice[
       return { picks: [], actions: [...retries(m.methods), CANCEL] };
     case "manual-waiting": {
       const manual = (m.manualMethods ?? []).length;
-      const again = manual === 0
+      const again: readonly PromptChoice[] = manual === 0
         ? [{ label: "Reconnect", command: "chat/reconnect", primary: true }]
         : m.retainedEstablishment === true ? [RETRY_ESTABLISHMENT] : [];
       return { picks: [], actions: [...again, DISMISS] };

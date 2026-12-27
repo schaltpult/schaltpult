@@ -4,7 +4,7 @@
 // control; the browser payload reveals, sends exactly once, dismisses safely,
 // and defers to the pending fact.
 import assert from "node:assert/strict";
-import { renderer } from "./support/fakeDom.js";
+import { renderer, type Element } from "./support/fakeDom.js";
 
 const CHAT = "root-1";
 const CHILD = "c1";
@@ -111,7 +111,13 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     openConfirmation(r);
     const keep = byClass(r, "child-cancel-confirm-keep");
     assert.ok(keep);
-    keep.click();
+    // A browser gives no focus to an element outside the document.
+    let focusedInStrip: boolean | undefined;
+    const Base = Object.getPrototypeOf(keep) as { focus(this: Element): void };
+    const focus = Base.focus;
+    Base.focus = function () { focusedInStrip = this.parentElement != null; focus.call(this); };
+    try { keep.click(); } finally { Base.focus = focus; }
+    assert.equal(focusedInStrip, true);
 
     assert.equal(byClass(r, "child-cancel-confirm"), undefined);
     const cancel = byRole(r, "child-cancel");

@@ -94,7 +94,6 @@ export interface CatalogParams {
   "stop.conversation-stopped": { cleared: number; hasFailed: boolean; clearedNext?: number };
   "stop.successor": { title: string; successor: string };
   "stop.successor-launcher": { title: string };
-  "stop.unconfirmed": { reason: string };
   "item.not-stoppable": undefined;
   "item.stop-not-accepted": undefined;
   "prompt.failed": { detail: string };
@@ -108,6 +107,8 @@ export interface CatalogParams {
   "agent.session-gone": { agent: string };
   "agent.cancelled": undefined;
   "agent.rejected-request": { agent: string };
+  "agent.quota-exceeded": { agent: string };
+  "agent.quota-warning": { agent: string; limit: string; reached: boolean; percent?: number };
   "agent.unsupported": { agent: string; operation: string };
   "agent.protocol-mismatch": { agent: string };
   "agent.error": { agent: string };
@@ -142,6 +143,8 @@ export interface CatalogParams {
   "history.forget-needs-row": undefined;
   "history.forget-stale": undefined;
   "history.copy-needs-row": undefined;
+  "history.delete-refused": { reason: string };
+  "history.delete-failed": { reason: string };
   "history.copy-failed": undefined;
   "history.load-more-needs-row": undefined;
   "history.load-more-stale": undefined;
@@ -151,6 +154,7 @@ export interface CatalogParams {
   "agents.added": { name: string; scope: string };
   "agents.saved": { name: string; scope: string };
   "agents.remove-not-found": { agent: string };
+  "agents.save-failed": { agent: string; reason: string };
   "agents.remove-failed": { agent: string; reason: string };
   "agents.removed": { agent: string; scope: string; revealed?: string };
   "option.rejected": { optionName: string; reason: string };
@@ -159,11 +163,9 @@ export interface CatalogParams {
   "chats.none-open": undefined;
   "chat.message-full": undefined;
   "files.refused": { reason: FilesRefusal; request: FilesRefusalRequest; path?: string };
-  "captured.refused": { reason: CapturedRefusalReason };
   "captured.copy-failed": undefined;
   "attachment.not-added": { kind: "file" | "image"; reason: string };
   "attachment.upload-cap": { kind: "file" | "image"; via: "file" | "pasted-image"; max: number };
-  "attachment.cap": { dropped: number; max: number };
   "attachment.unknown": { count: number };
   "launch.failed": { reason: string };
   "launch.already-starting": { agent: string };
@@ -177,6 +179,7 @@ export interface CatalogParams {
   "agents.open-unknown-agent": undefined;
   "agents.open-gone": undefined;
   "configuration.missing-agent-definition": { agent: string };
+  "configuration.file-problem": { file: string };
   "boundary.failure": { text: string };
   "restore.previous-unavailable": undefined;
   "project.refused": { reason: string };
@@ -208,18 +211,6 @@ export type CatalogEntry<P = undefined> = {
 };
 
 type Catalog = { readonly [C in MessageCode]: CatalogEntry<CatalogParams[C]> };
-
-/** The closed reasons a captured body is refused. */
-export type CapturedRefusalReason = "missing" | "truncated" | "unavailable" | "stale" | "child-scope-unavailable";
-
-/** The exact refusal sentences the tool row used to show (`DIFF_STATUS`). */
-const CAPTURED_REFUSAL_TEXT: Record<CapturedRefusalReason, string> = {
-  missing: "Captured diff unavailable. The stored diff content is missing.",
-  truncated: "Captured diff unavailable. The stored diff content was truncated when it was captured.",
-  stale: "Captured diff unavailable. Try Review diff again.",
-  unavailable: "Captured diff unavailable. Try Review diff again.",
-  "child-scope-unavailable": "Captured diff unavailable for this item.",
-};
 
 /** Arguments of `messageText`: none for fixed sentences, one params object otherwise. */
 export type MessageArgs<C extends MessageCode> = [CatalogParams[C]] extends [undefined]
@@ -569,10 +560,6 @@ export const CATALOG: Catalog = {
     severity: "info", lifetime: "transient", dismissible: true,
     text: ({ title }) => `Stopped ${title}. No other conversation is open; showing the new-conversation launcher.`,
   },
-  "stop.unconfirmed": {
-    severity: "warning", lifetime: "sticky", dismissible: false, needsAction: true,
-    text: ({ reason }) => `Stop was not confirmed — the agent process may still be running (${reason}).`,
-  },
   "item.not-stoppable": {
     severity: "warning", lifetime: "record", dismissible: false,
     text: () => "This item can no longer be stopped.",
@@ -636,6 +623,15 @@ export const CATALOG: Catalog = {
   "agent.rejected-request": {
     severity: "error", lifetime: "record", dismissible: false,
     text: ({ agent }) => `${agent} rejected the request.`,
+  },
+  "agent.quota-exceeded": {
+    severity: "warning", lifetime: "record", dismissible: false,
+    text: ({ agent }) => `${agent} has reached a usage limit.`,
+  },
+  "agent.quota-warning": {
+    severity: "warning", lifetime: "record", dismissible: false,
+    text: ({ agent, limit, reached, percent }) =>
+      `${agent} ${reached ? "has reached" : "is close to"} a usage limit: ${limit}${reached || percent === undefined ? "" : `, ${percent}% used`}.`,
   },
   "agent.unsupported": {
     severity: "warning", lifetime: "record", dismissible: false,
@@ -798,6 +794,14 @@ export const CATALOG: Catalog = {
     severity: "info", lifetime: "transient", dismissible: true,
     text: () => "That session is no longer in local history for the selected folder.",
   },
+  "history.delete-refused": {
+    severity: "info", lifetime: "transient", dismissible: true,
+    text: ({ reason }) => reason,
+  },
+  "history.delete-failed": {
+    severity: "error", lifetime: "transient", dismissible: true,
+    text: ({ reason }) => reason,
+  },
   "history.copy-needs-row": {
     severity: "info", lifetime: "transient", dismissible: true,
     text: () => "Copy Session ID needs a session row in the Agents view.",
@@ -842,6 +846,10 @@ export const CATALOG: Catalog = {
     severity: "info", lifetime: "transient", dismissible: true,
     text: ({ agent }) => `Agent "${agent}" was not found in your settings.`,
   },
+  "agents.save-failed": {
+    severity: "error", lifetime: "transient", dismissible: true,
+    text: ({ agent, reason }) => `Saving "${agent}" failed: ${reason}`,
+  },
   "agents.remove-failed": {
     severity: "error", lifetime: "transient", dismissible: true,
     text: ({ agent, reason }) => `Removing "${agent}" failed: ${reason}`,
@@ -857,10 +865,6 @@ export const CATALOG: Catalog = {
     severity: "warning", lifetime: "transient", dismissible: true,
     text: ({ reason, request, path }) => refusalSentence(reason, request, path),
   },
-  "captured.refused": {
-    severity: "warning", lifetime: "sticky", dismissible: true,
-    text: ({ reason }) => CAPTURED_REFUSAL_TEXT[reason],
-  },
   "captured.copy-failed": {
     severity: "warning", lifetime: "sticky", dismissible: true,
     text: () => "Copy failed.",
@@ -874,11 +878,6 @@ export const CATALOG: Catalog = {
     // The rejected file/paste notice; the wrapper says which ingress it was.
     text: ({ kind, via, max }) =>
       `${kind === "file" ? "File" : "Image"} not attached: Only ${max} attachments per chat — the ${via === "pasted-image" ? "pasted image" : "file"} was not added.`,
-  },
-  "attachment.cap": {
-    severity: "warning", lifetime: "sticky", dismissible: true,
-    text: ({ dropped, max }) =>
-      `Only ${max} attachments per chat — ${dropped} ${dropped === 1 ? "file was" : "files were"} not added.`,
   },
   "attachment.unknown": {
     severity: "warning", lifetime: "sticky", dismissible: true,
@@ -943,6 +942,11 @@ export const CATALOG: Catalog = {
   "configuration.missing-agent-definition": {
     severity: "info", lifetime: "transient", dismissible: true,
     text: ({ agent }) => missingAgentDefinitionSentence(agent),
+  },
+  // Someone edited agents.json or settings.json by hand; `detail` says what is wrong.
+  "configuration.file-problem": {
+    severity: "error", lifetime: "sticky", dismissible: true,
+    text: ({ file }) => `${file} has an error. What cannot be read is not used until it is repaired.`,
   },
   // A channel built without a message center answers a failure with one notice.
   "boundary.failure": {

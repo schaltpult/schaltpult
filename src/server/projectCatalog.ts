@@ -1,6 +1,7 @@
 // The only reader/writer of `projects.json` under the application state
 // root. Versioned document, one FIFO mutation tail, same-directory temp file
-// plus atomic rename. A corrupt or future-version file is an explicit error
+// plus atomic rename. Every change starts from the file, not from memory: a
+// second server or an editor may have written it. A corrupt or future-version file is an explicit error
 // state: no write path is reachable from it.
 
 import { randomBytes } from "node:crypto";
@@ -50,10 +51,11 @@ export type ForgetResult =
   | { ok: false; reason: "catalog-error" | "catalog-write-failed"; diagnostic: string };
 
 export type ProjectCatalog = {
-  /** The committed snapshot; loads once. Never creates a file or directory. */
+  /** The snapshot of the last good read or write; reads the file only once itself. Never creates a file or directory. */
   load(): Promise<CatalogSnapshot>;
-  /** Reuse the record for a canonical directory, otherwise mint one durably. */
-  ensureProject(input: { chosenPath: string; canonicalDir: string }): Promise<EnsureResult>;
+  /** Reuse the record for a canonical directory, otherwise mint one durably.
+   * `id` is for a project that is in use here and lost its record. */
+  ensureProject(input: { chosenPath: string; canonicalDir: string; id?: string }): Promise<EnsureResult>;
   touchOpenedAt(id: string): Promise<TouchResult>;
   forget(id: string): Promise<ForgetResult>;
 };
@@ -170,16 +172,18 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
   }
 
   /**
-   * The mutation precondition: a ready snapshot plus a usable state directory.
-   * An error snapshot never reaches a write.
+   * The mutation precondition: the file as it is now, readable and valid, plus
+   * a usable state directory. An error never reaches a write, and keeps the last
+   * good snapshot for `load`: the open projects still work.
    */
   async function mutable(): Promise<
     | { ok: true; state: ReadyState; stateDir: string }
     | { ok: false; reason: "catalog-error"; diagnostic: string }
   > {
-    const state = await loaded();
+    const state = await readState();
     if (state.state === "error") return { ok: false, reason: "catalog-error", diagnostic: state.error.detail };
     if (resolved.kind === "error") return { ok: false, reason: "catalog-error", diagnostic: resolved.detail };
+    loading = Promise.resolve(state);
     return { ok: true, state, stateDir: resolved.stateDir };
   }
 
@@ -197,7 +201,7 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
         if (existing !== undefined && existing.kind === "record") return { ok: true, record: existing.record, created: false };
         const now = new Date().toISOString();
         const record: ProjectRecord = {
-          id: mintId(state.entries),
+          id: input.id ?? mintId(state.entries),
           displayName: basename(input.canonicalDir) || input.canonicalDir,
           chosenPath: input.chosenPath,
           canonicalDir: input.canonicalDir,

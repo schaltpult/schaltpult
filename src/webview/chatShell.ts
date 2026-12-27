@@ -2,6 +2,7 @@
 // body is the pre-split text; the mount-scope state it reads and writes is the
 // shared `ctx.viewState` record (N-2).
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import { chatMenuActions, openReview } from "./chatActions.js";
 import { createPromptSearchPanel } from "./promptSearchPanel.js";
 import { createOwnPromptsPanel } from "./ownPromptsPanel.js";
@@ -14,7 +15,8 @@ import type { ChatHeaderView, UsageView } from "../wire/protocol.js";
 import type { SessionOptionsLite } from "./statusBar.js";
 import { createTimelineView } from "./timelineView.js";
 import { createQuestionTimeline } from "./questionTimeline.js";
-import { createInteractionForms, type InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
+import { createInteractionForms } from "./interactionForms.js";
 import { createJumpToLatest } from "./jumpToLatest.js";
 import { createAnchorReporter } from "./anchorReporter.js";
 import { resetForChatShell, timelineAnchorRead, type ChatViewState } from "./chatViewState.js";
@@ -29,6 +31,7 @@ import { syncScrollbarWidth } from "./scrollbarWidth.js";
 import { chatSeedOf, noteCrashRow } from "../client/chatModel.js";
 import { h } from "./dom.js";
 import { basename } from "../util/format.js";
+import { messageText } from "../messages/catalog.js";
 import type { FieldRef } from "../messages/model.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
 import { disposeJumpToLatest, mountFindBar, mountReviewPanel, tearDownChatView } from "./chatSurface.js";
@@ -45,7 +48,7 @@ export type ChatShellCtx = {
   viewPrefs: ViewPreferences;
   childStrip: ReturnType<typeof createChildStrip>;
   byId(id: string): HTMLElement | null;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   disposeComposer(): void;
   header: ChatHeaderHandle;
   formsUpdate(): void;
@@ -200,9 +203,7 @@ function chatShell(
     scope: () => "root",
     prefs: ctx.viewPrefs,
     hostConfirmedCopy: ctx.capabilities.hostConfirmedCopy,
-    enableDiffViewer: ctx.capabilities.enableDiffViewer,
     hostDiffReview: ctx.capabilities.hostDiffReview,
-    presentation: ctx.capabilities.presentation,
     // A consent view (cwd null) has no session guidance.
     ...(cwd !== null ? { sessionState: () => ({ agentName: ctx.viewState.session.sessionAgentName, ready: ctx.viewState.session.sessionReady }) } : {}),
     copyText: ctx.capabilities.copyText, // 3d.7: code-block chrome
@@ -252,7 +253,10 @@ function chatShell(
     });
     ctx.viewState.handles.quoteButton = createQuoteButton({
       container: middle, transcript: timeline,
-      quote: text => { ctx.viewState.compose.handle?.append(quoted(text)); },
+      quote: text => {
+        const composer = ctx.viewState.compose.handle;
+        if (composer !== null && !composer.append(quoted(text)) && !composer.fits(quoted(text))) composer.showPasteRefusal(messageText("chat.message-full"));
+      },
     });
     mountFindBar(ctx, { middle, timeline, restoreFocus: () => ctx.viewState.compose.handle?.focus() });
     mountReviewPanel(ctx, {
@@ -292,13 +296,12 @@ function chatShell(
   const c = createComposer({
     chatId,
     initialHeight: ctx.viewState.compose.height,
-    // The browser card, icon actions and auto-grow. The
-    // native mount omits the capability and keeps the shipped composer.
-    presentation: ctx.capabilities.presentation,
     heightSaved: ctx.viewState.compose.heightSaved,
     // Gate + live connection, browser shell only.
     sharedQueue: ctx.capabilities.sharedQueue === true,
     connectionLive: ctx.chatConnectionLive,
+    longTexts: ctx.memory.longTexts,
+    submission: ctx.memory.submissions.of(chatId),
     intents: {
       send: (text, attachmentIds, mode, sendAt) =>
         ctx.emit("chat/send", {
@@ -354,6 +357,8 @@ function chatShell(
       queueResume: () => ctx.emit("chat/queue-resume", { chatId }),
       queueUpdate: (id, change) => ctx.emit("chat/queue-update", { chatId, id, ...change }),
       queueSend: (id) => ctx.emit("chat/queue-send", { chatId, id }),
+      limitContinue: (sendAt) => ctx.emit("chat/limit-continue", { chatId, ...(sendAt !== undefined ? { sendAt } : {}) }),
+      limitDismiss: () => ctx.emit("chat/limit-dismiss", { chatId }),
       queueShow: (id) => ctx.emit("chat/queue-show", { chatId, id }),
       listFiles: (path) => {
         if (!ctx.chatConnectionLive()) return false;
@@ -408,6 +413,7 @@ function chatShell(
         toggleFavorite: (configId, value, favorite) =>
           ctx.emitFavoriteIntent(configId, value, favorite),
         autoApproveToggle: (enabled) => ctx.emit("chat/auto-approve-toggle", { chatId, enabled }),
+        autoContinue: (mode) => ctx.emit("chat/limit-auto", { chatId, mode }),
         close: () => ctx.closeOptionsPanel(),
         focusOpener: () => ctx.findIdOr("options-opener")?.focus(),
         markerFor: (field) => ctx.markerFor(field),
@@ -418,8 +424,7 @@ function chatShell(
   bottom.dataset.role = "bottom";
   // 06.1 layout rule 5: interactions area → resize handle → composer → context footer.
   // 06.1 step 2: the status bar (session controls + context stats) is always
-  // visible: the native mount keeps it as the last [data-role='bottom'] row,
-  // the refreshed browser card carries it inside the composer toolbar.
+  // visible, inside the composer toolbar.
   const statusBar = ctx.renderStatusBarDom();
   const notice = createContextNoticeBar({
     newChat: () => { if (ctx.capabilities.newChat !== undefined) ctx.capabilities.newChat(chatId); else ctx.emit("chat/new-chat", { chatId }); },
@@ -429,8 +434,7 @@ function chatShell(
   ctx.viewState.handles.contextNotice = notice;
   bottom.append(slot, notice.root, c.handle, c.root);
   // Stage 4: insert before Send so tab order matches the visual toolbar row.
-  if (ctx.capabilities.presentation === "refreshed") c.toolbar.insertBefore(statusBar, c.button);
-  else bottom.append(statusBar);
+  c.toolbar.insertBefore(statusBar, c.button);
   if (c.keyHint !== null) bottom.append(c.keyHint);
   app.appendChild(bottom);
   syncScrollbarWidth(app, timeline);

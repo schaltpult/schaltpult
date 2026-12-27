@@ -8,9 +8,8 @@
 //   KEEP and never CLEAR.
 // - `tool_call` is the only v1 creator; a stray `tool_call_update` must not
 //   create a row (v2 differs: first-seen id creates).
-// - v2-only variants that the v1 mirror already accepts (`notice`,
-//   `plan_update`, `compaction_*`, ...) stay `unknown` so the reducer keeps
-//   today's diagnostic behaviour.
+// - Variants the client did not opt in to (`prompt_suggestions_update`, ...)
+//   stay `unknown`, so the reducer shows them as unsupported.
 // - The v1 prompt response becomes foreground `idle` in the aggregate, not
 //   here: it is not a session/update payload.
 
@@ -25,14 +24,21 @@ import {
   type NormalizedToolContent,
   type NormalizedToolFields,
   type NormalizedUpdate,
+  type Patch,
 } from "../normalized.js";
+import { parseAvailableCommands, parseConfigOptions } from "../../domain/acpProjection.js";
 import { isPlainObject } from "../../util/guards.js";
+import { normalizeCompaction } from "../compaction.js";
+import {
+  normalizeCursor,
+  normalizeNotice,
+  normalizePlanRemoved,
+  normalizePlanUpdate,
+  normalizeSessionMessage,
+  normalizeSessionMessageChunk,
+  normalizeSubagent,
+} from "../sharedUpdates.js";
 import { PLAN_PRIORITIES, V1_PLAN_STATUSES } from "../planVocabulary.js";
-
-export type V1NormalizeContext = {
-  /** `v1:<turn>` — the reducer's per-user-turn plan identity. */
-  planId: string;
-};
 
 type V1Update = Record<string, unknown> & { sessionUpdate: string };
 
@@ -43,6 +49,11 @@ function isUsageCost(value: unknown): value is { amount: number; currency: strin
 /** v1 nullable optional-update semantics: omitted/null means unchanged. */
 function concrete(value: unknown): boolean {
   return value !== undefined && value !== null;
+}
+
+/** A reported list; malformed means unchanged. */
+function listOf<T>(parsed: T[] | undefined): Patch<T[]> {
+  return parsed === undefined ? KEEP : set(parsed);
 }
 
 function messageChunk(role: NormalizedRole, update: V1Update): NormalizedUpdate[] {
@@ -103,7 +114,7 @@ function planEntries(raw: readonly unknown[]): (NormalizedPlanEntry | null)[] {
   });
 }
 
-export function normalizeV1Update(raw: unknown, context: V1NormalizeContext): NormalizedUpdate[] {
+export function normalizeV1Update(raw: unknown): NormalizedUpdate[] {
   if (!isPlainObject(raw) || typeof raw.sessionUpdate !== "string") return [];
   const update = raw as V1Update;
   switch (update.sessionUpdate) {
@@ -125,15 +136,22 @@ export function normalizeV1Update(raw: unknown, context: V1NormalizeContext): No
       return [{
         kind: "plan",
         plan: {
-          planId: context.planId,
           type: "items",
           entries: Array.isArray(update.entries) ? set(planEntries(update.entries)) : KEEP,
           markdown: KEEP,
         },
       }];
 
+    case "plan_update":
+      return normalizePlanUpdate(update, planEntries);
+    case "plan_removed":
+      return normalizePlanRemoved(update);
+
+    case "notice":
+      return normalizeNotice(update);
+
     case "available_commands_update":
-      return [{ kind: "commands", commands: set(update.availableCommands) }];
+      return [{ kind: "commands", commands: listOf(parseAvailableCommands(update.availableCommands)) }];
 
     case "current_mode_update":
       return [{
@@ -142,7 +160,7 @@ export function normalizeV1Update(raw: unknown, context: V1NormalizeContext): No
         currentModeId: typeof update.currentModeId === "string" ? set(update.currentModeId) : KEEP,
       }];
     case "config_option_update":
-      return [{ kind: "options", configOptions: set(update.configOptions), currentModeId: KEEP }];
+      return [{ kind: "options", configOptions: listOf(parseConfigOptions(update.configOptions)), currentModeId: KEEP }];
 
     case "usage_update":
       // v1 replaces the whole usage record; an absent cost means "no cost",
@@ -164,7 +182,18 @@ export function normalizeV1Update(raw: unknown, context: V1NormalizeContext): No
       }];
 
     case "cursor_update":
-      return typeof update.cursorId === "string" ? [{ kind: "cursor", update }] : [];
+      return normalizeCursor(update);
+
+    case "subagent_update":
+      return normalizeSubagent(update);
+    case "session_message":
+      return normalizeSessionMessage(update);
+    case "session_message_chunk":
+      return normalizeSessionMessageChunk(update);
+
+    case "compaction_update":
+    case "compaction_summary_chunk":
+      return normalizeCompaction(update);
 
     case "token_usage":
       // Token counts of one model call; no surface shows them.

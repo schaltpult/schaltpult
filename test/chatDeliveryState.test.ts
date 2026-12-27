@@ -7,9 +7,7 @@ import {
   beginDelivery,
   clearCancelFor,
   clearDeliveryCancel,
-  clearDeferredRestore,
   clearHandoff,
-  deferredRestoreOf,
   deliveryCancelOf,
   deliveryRowOf,
   idleDelivery,
@@ -17,15 +15,14 @@ import {
   markDeliverySent,
   promptSent,
   resetDeliveryRestore,
-  restoredFlagOf,
   type ChatDeliveryState,
   type DeliveryCancelHandle,
-  type DeliveryRestore,
 } from "../src/chat/chatDeliveryState.js";
+import { silentOwner } from "./support/submissionOwner.js";
 import type { QueuedPromptItem } from "../src/chat/promptQueue.js";
 
-function item(id: string, actionId?: string): QueuedPromptItem {
-  return { id, ...(actionId !== undefined ? { actionId } : {}), text: `text-${id}`, attachments: [] };
+function item(id: string, owned = false): QueuedPromptItem {
+  return { id, ...(owned ? { owner: silentOwner } : {}), text: `text-${id}`, attachments: [] };
 }
 
 function cancelHandle(id: string): DeliveryCancelHandle & { calls: number } {
@@ -49,7 +46,7 @@ describe("chatDeliveryState (8A)", () => {
 
   it("beginDelivery projects v2 every delivery and v1 only owner-carrying items", () => {
     const ownerless = item("q1");
-    const owned = item("q2", "action-2");
+    const owned = item("q2", true);
     const fresh = idleDelivery();
 
     const v2 = beginDelivery(fresh, ownerless, "v2");
@@ -72,7 +69,7 @@ describe("chatDeliveryState (8A)", () => {
     const restored = markCancelledRestored(idleDelivery());
     const state = beginDelivery(restored, item("q1"), "v2", handle);
     assert.equal(deliveryCancelOf(state), handle);
-    assert.equal(restoredFlagOf(state), true);
+    assert.equal(state.restored, true);
     assert.equal(deliveryRowOf(state)?.state, "delivering");
   });
 
@@ -86,7 +83,7 @@ describe("chatDeliveryState (8A)", () => {
     assert.equal(deliveryRowOf(sent)?.state, "sent");
     assert.equal(markDeliverySent(sent, target), sent, "already sent is a no-op");
     assert.equal(markDeliverySent(delivering, other), delivering, "another item is a no-op");
-    const v1Owned = beginDelivery(idleDelivery(), item("q3", "action-3"), "v1");
+    const v1Owned = beginDelivery(idleDelivery(), item("q3", true), "v1");
     assert.equal(markDeliverySent(v1Owned, deliveryRowOf(v1Owned)!.item), v1Owned, "v1 never marks sent");
   });
 
@@ -110,7 +107,7 @@ describe("chatDeliveryState (8A)", () => {
     assert.equal(clearHandoff(state, other), state);
     const cleared = clearHandoff(state, target);
     assertIdle(cleared);
-    assert.equal(restoredFlagOf(cleared), true);
+    assert.equal(cleared.restored, true);
     const idle = idleDelivery();
     assert.equal(clearHandoff(idle, target), idle);
   });
@@ -130,33 +127,14 @@ describe("chatDeliveryState (8A)", () => {
     assertIdle(clearCancelFor(idleDelivery(), "q1"));
   });
 
-  it("models the restore ledger as one exclusive value", () => {
-    const pending = item("q-deferred", "action-d");
+  it("gives one draft back per batch, until a new submission resets it", () => {
     const fresh = idleDelivery();
-    assert.equal(deferredRestoreOf(fresh), undefined);
-    assert.equal(restoredFlagOf(fresh), false);
-
-    const deferred: ChatDeliveryState = {
-      ...beginDelivery(fresh, item("in-flight"), "v2"),
-      restore: { kind: "deferred", item: pending },
-    };
-    assert.equal(deferredRestoreOf(deferred), pending);
-    assert.equal(restoredFlagOf(deferred), false);
-
-    const restored = markCancelledRestored(deferred);
-    assert.equal(restoredFlagOf(restored), true);
-    assert.equal(deferredRestoreOf(restored), undefined, "restored drops the deferred item");
-
-    const cleared = clearDeferredRestore(deferred);
-    assert.equal(deferredRestoreOf(cleared), undefined);
-    assert.equal(restoredFlagOf(cleared), false);
-    assert.equal(clearDeferredRestore(restored), restored, "only a deferred ledger changes");
-
-    const reset = resetDeliveryRestore(restored);
-    assert.equal(restoredFlagOf(reset), false);
-    assert.equal(deferredRestoreOf(reset), undefined);
+    assert.equal(fresh.restored, false);
+    const restored = markCancelledRestored(fresh);
+    assert.equal(restored.restored, true);
+    assert.equal(resetDeliveryRestore(restored).restored, false);
     const withHandoff = beginDelivery(restored, item("q1"), "v2");
-    assert.equal(restoredFlagOf(resetDeliveryRestore(withHandoff)), false);
+    assert.equal(resetDeliveryRestore(withHandoff).restored, false);
     assert.equal(deliveryRowOf(resetDeliveryRestore(withHandoff))?.item.id, "q1", "the handoff survives the reset");
   });
 });
@@ -166,25 +144,19 @@ describe("chatDeliveryState (8A)", () => {
 function illegalCombinations(): void {
   const target = item("q1");
   // @ts-expect-error — "sent" is a wire variant, never a standalone phase.
-  const sentWithoutDelivery: ChatDeliveryState = { phase: "sent", item: target, restore: { kind: "fresh" } };
+  const sentWithoutDelivery: ChatDeliveryState = { phase: "sent", item: target, restored: false };
   // @ts-expect-error — a cancel handle cannot exist without a handoff item.
-  const cancelWithoutDelivery: ChatDeliveryState = { phase: "idle", restore: { kind: "fresh" }, cancel: cancelHandle("q1") };
+  const cancelWithoutDelivery: ChatDeliveryState = { phase: "idle", restored: false, cancel: cancelHandle("q1") };
   // @ts-expect-error — a handoff must carry its item.
-  const handoffWithoutItem: ChatDeliveryState = { phase: "handoff", wire: "v2-delivering", restore: { kind: "fresh" } };
+  const handoffWithoutItem: ChatDeliveryState = { phase: "handoff", wire: "v2-delivering", restored: false };
   // @ts-expect-error — an idle state cannot carry a handoff item.
-  const idleWithItem: ChatDeliveryState = { phase: "idle", restore: { kind: "fresh" }, item: target };
-  // @ts-expect-error — "restored" and "deferred" are exclusive ledger variants.
-  const bothLedgers: DeliveryRestore = { kind: "restored", item: target };
-  // @ts-expect-error — a deferred restore must name its item.
-  const deferredWithoutItem: DeliveryRestore = { kind: "deferred" };
+  const idleWithItem: ChatDeliveryState = { phase: "idle", restored: false, item: target };
   // @ts-expect-error — only a v2 handoff may project "sent".
-  const heldWire: ChatDeliveryState = { phase: "handoff", item: target, wire: "sent", restore: { kind: "fresh" } };
+  const heldWire: ChatDeliveryState = { phase: "handoff", item: target, wire: "sent", restored: false };
   void sentWithoutDelivery;
   void cancelWithoutDelivery;
   void handoffWithoutItem;
   void idleWithItem;
-  void bothLedgers;
-  void deferredWithoutItem;
   void heldWire;
 }
 void illegalCombinations;

@@ -47,6 +47,13 @@ export function openSessionRefsOf(registry: {
   return out;
 }
 
+/** The sessions open in a chat for one agent and folder. */
+export function openSessionIdsOf(registry: Parameters<typeof openSessionRefsOf>[0] | undefined, agentName: string, cwd: string): string[] {
+  return (registry === undefined ? [] : openSessionRefsOf(registry))
+    .filter(ref => ref.agentName === agentName && ref.cwd === cwd)
+    .map(ref => ref.sessionId);
+}
+
 export type SessionTreeState = {
   /** Catalog order (stable membership). */
   agents: SessionTreeAgent[];
@@ -65,6 +72,8 @@ export type SessionTreeState = {
   listings: Record<string, ListingSlot>;
   /** Background discovery refresh in flight (agent-row spinner). */
   refreshing: Record<string, boolean>;
+  /** Sessions whose agent is deleting them right now. */
+  deleting?: readonly OpenSessionRef[];
   /** Injected clock — keeps the model pure/deterministic under test. */
   now: number;
   /** Additive browser switch: enables the browser-only row facts.

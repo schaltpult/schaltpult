@@ -257,15 +257,21 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
 
   const currentState = (): ReadyState | undefined => {
     // `loaded()` is async; the sync view only exists after it resolved.
-    const cached = resolvedState;
-    return cached !== undefined && cached.state === "ready" ? cached : undefined;
+    return inUse;
   };
   let resolvedState: LoadedState | undefined;
+  /** The records in use: those of the last readable file. A file damaged later
+   * takes no project's agents or settings away, or "ask" could become "allowAll". */
+  let inUse: ReadyState | undefined;
+  function adopt(state: LoadedState): void {
+    resolvedState = state;
+    if (state.state === "ready") inUse = state;
+  }
   const trackedLoad = (): Promise<LoadedState> => {
     const pending = loaded();
     return pending.then(state => {
       // A mutation may already have replaced the startup snapshot.
-      if (resolvedState === undefined) resolvedState = state;
+      if (resolvedState === undefined) adopt(state);
       return state;
     });
   };
@@ -273,7 +279,7 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
   /** Re-read inside the FIFO so a hand edit is never overwritten. */
   async function refreshState(): Promise<LoadedState> {
     const state = await readState();
-    resolvedState = state;
+    adopt(state);
     return state;
   }
 

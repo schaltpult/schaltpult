@@ -101,7 +101,8 @@ describe("message bar in the chat mount (2C)", () => {
       assert.deepEqual(barEntries(r.root), ["Mode picker · Couldn't set Mode: rejected by agent. Reverted."]);
       const marker = barMarkers(r.root)[0]!;
       const mode = pickerOf(r, "mode");
-      assert.equal(marker.parent!.children.indexOf(marker), mode.parent!.children.indexOf(mode) + 1);
+      const group = mode.parent!; // the picker and its caption
+      assert.equal(marker.parent!.children.indexOf(marker), group.parent!.children.indexOf(group) + 1);
       assert.equal(r.root.find((e) => e.classList.contains("opt-error")), undefined, "no text in the status bar");
       assert.equal(mode.querySelector(".model-picker-input")!.value, "Ask", "the rollback is unchanged");
 

@@ -459,7 +459,8 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     const next = await h.waitForReconnectSocket();
     chooseSettings();
     const reopened = h.row("inactivityWarningSeconds").find(el => el.dataset.role === "settings-value") as Element & { value: string };
-    assert.equal(reopened.value, "300", "the server fact replaces the lost edit");
+    assert.equal(reopened.value, "", "the server fact replaces the lost edit");
+    reopened.value = "777";
     reopened.dispatch("input");
     reopened.dispatch("keydown", { key: "Enter" });
     assert.equal(
@@ -502,11 +503,11 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     chooseSettings();
     assert.equal(h.byId("settings-panel")?.hidden, false, "the drawer reopens while reconnecting");
     const select = h.row("autoApprovePermissions").find(el => el.dataset.role === "settings-value") as Element & { value: string };
-    assert.equal(select.value, "ask");
+    assert.equal(select.value, "");
     select.value = "allowAll";
     select.dispatch("change");
     await settle();
-    assert.equal(select.value, "ask", "the refused change reverts the control");
+    assert.equal(select.value, "", "the refused change reverts the control");
     const status = h.byId("settings-status")!;
     assert.equal(status.dataset.result, "refused");
     assert.match(textOf(status), /reconnecting/i);

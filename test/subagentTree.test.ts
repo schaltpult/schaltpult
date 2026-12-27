@@ -3,13 +3,12 @@
 // own characterisation suites remain the behavioural safety net.
 
 import assert from "node:assert/strict";
+import { subagentOps } from "./support/v1Updates.js";
 import type { GenerationOwner } from "../src/chat/chatTypes.js";
-import { adaptSubagentUpdate, type SubagentUpdateWire } from "../src/protocol/subagentWire.js";
 import type { NormalizedForegroundState } from "../src/protocol/normalized.js";
 import type { ProtocolVersion } from "../src/domain/agentProtocol.js";
 import { createRequestTracker } from "../src/chat/requestTracker.js";
 import { createSessionRouter } from "../src/subagents/router.js";
-import { rootRequestKey } from "../src/subagents/interactions.js";
 import { createTreeState } from "../src/subagents/associations.js";
 import { createSubagentTree, type SubagentTreeCtx } from "../src/subagents/subagentTree.js";
 import type { PendingInteraction } from "../src/wire/interactionTypes.js";
@@ -29,7 +28,6 @@ function makeOwner(chatId = "chat-1", generation = 1): GenerationOwner {
     interactions: [],
     answered: [],
     answeredElicitations: [],
-    cancelRequested: new Set<string>(),
     router: createSessionRouter(() => sessionId),
     sessionId,
   };
@@ -42,9 +40,7 @@ type Harness = {
   changes: Change[];
   logEntries: RecordedLogLine[];
   clearedReplayWindows: number;
-  settleClears: string[];
-  freezes: string[];
-  publishes: number;
+  cancelledCards: string[];
   setCurrent(next: GenerationOwner | undefined): void;
   setDisposed(next: boolean): void;
   setProtocol(next: ProtocolVersion | undefined): void;
@@ -59,9 +55,7 @@ function makeHarness(withChange = true): Harness {
   let disposed = false;
   let protocol: ProtocolVersion | undefined = 1;
   let restoreInFlight = false;
-  const settleClears: string[] = [];
-  const freezes: string[] = [];
-  let publishes = 0;
+  const cancelledCards: string[] = [];
   let clearedReplayWindows = 0;
   const deps = {
     log: recorded.log,
@@ -85,13 +79,9 @@ function makeHarness(withChange = true): Harness {
     noteReplaying: () => {},
     isReplayCompleted: () => false,
     clearReplayWindows: () => { clearedReplayWindows += 1; },
-    startRootStaging: () => {},
     announcementValue: () => "signature",
     diagnostic: () => {},
-    keyOfCard: (card) => card.trackerId ?? rootRequestKey(card.requestId),
-    clearSettledRequestContext: (_owner, card) => { settleClears.push(card.interactionId); },
-    freezeCancelled: (_owner, card) => { freezes.push(card.interactionId); },
-    publishInteractions: () => { publishes += 1; },
+    cancelCard: (_owner, card) => { cancelledCards.push(card.interactionId); },
     reducer: { applyDirectedMessage: () => null },
     emitOp: () => {},
   };
@@ -102,9 +92,7 @@ function makeHarness(withChange = true): Harness {
     changes,
     logEntries: recorded.entries,
     get clearedReplayWindows() { return clearedReplayWindows; },
-    settleClears,
-    freezes,
-    get publishes() { return publishes; },
+    cancelledCards,
     setCurrent: (next) => { current = next; },
     setDisposed: (next) => { disposed = next; },
     setProtocol: (next) => { protocol = next; },
@@ -113,8 +101,8 @@ function makeHarness(withChange = true): Harness {
 }
 
 function announce(h: Harness, childSessionId: string, fields: Record<string, unknown> = {}): void {
-  const wire = { sessionUpdate: "subagent_update", sessionId: childSessionId, ...fields } as SubagentUpdateWire;
-  h.tree.handleSubagentAnnouncement(h.owner, "root-s", adaptSubagentUpdate(wire));
+  const wire = { sessionUpdate: "subagent_update", sessionId: childSessionId, ...fields };
+  h.tree.handleSubagentAnnouncement(h.owner, "root-s", subagentOps(wire));
 }
 
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
@@ -255,15 +243,11 @@ describe("subagentTree (8D1)", () => {
     assert.equal(h.tree.applyChildForegroundState(h.owner, node, idle), true);
     assert.equal(node.lastWorkState()?.kind, "idle");
     assert.equal(node.cancelPending(), false);
-    assert.equal(h.owner.interactions.length, 0);
-    assert.deepEqual(h.settleClears, ["i1"]);
-    assert.deepEqual(h.freezes, ["i1"]);
-    assert.equal(h.publishes, 1);
+    assert.deepEqual(h.cancelledCards, ["i1"]);
     assert.ok(
       h.logEntries.some((entry) => entry.level === "debug" && entry.line.includes("settle child card i1")),
       "child-card settlement is a debug trace",
     );
-    assert.deepEqual([...h.owner.cancelRequested], [rootRequestKey("1")], "an untracked card is parked for registration");
   });
 
   it("does not apply child foreground state on v1 or while the child replay is open", () => {
@@ -283,9 +267,9 @@ describe("subagentTree (8D1)", () => {
     h.setCurrent(h.owner);
     announce(h, "child-1", { state: { state: "running" } });
     const node = h.tree.childNodes()[0]!;
-    h.tree.beginChildStaging(false);
+    h.tree.beginStaging(false);
     h.tree.trackChildFrame(node, "m1", () => {});
-    h.tree.rollbackChildStaging();
+    h.tree.rollbackStaging(false);
     assert.equal(node.snapshot().historical, true);
     assert.equal(h.tree.tree().children.get("child-1")?.restored, "pending");
     await flush();

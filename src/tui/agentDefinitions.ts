@@ -1,9 +1,10 @@
 // "Agent definitions" in the menu: list, add, edit and remove agents. The
 // drafts live here and not in the window, so Esc never loses what was typed.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { agentDefinitionToManagementForm, type ManagementFormValues } from "../discovery/agentConfig.js";
 import type { AgentProtocol } from "../domain/agentProtocol.js";
-import { framesOf } from "../client/frameHandler.js";
+import { frameTable } from "../client/frameHandler.js";
 import {
   adoptedRevisions, AGENT_MANAGEMENT_COPY as COPY, agentProtocolLabel, definitionSummary, formProblem, managementFacts, overrideRemovedText, PROTOCOL_HINT,
   readEnvironment, refusedText, rejectionOf, removalCompleteText, removalPartialText, removalPlanText, removeOverrideCommand, revisionsOf, saveCommand,
@@ -21,7 +22,7 @@ import { OFFLINE_COMMAND_NOTICE as OFFLINE } from "./offlineNotice.js";
 const OTHER = "another client";
 
 export type AgentDefinitionsPort = {
-  post(message: Record<string, unknown>): void;
+  post(message: ClientCommand): void;
   live(): boolean;
   projectId(): string;
   /** The name of a project, for the chats that a removal stops. */
@@ -168,13 +169,13 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
     read();
   }
 
-  const handlers: Readonly<Record<string, (message: Record<string, unknown>) => void>> = {
+  const frames = frameTable("early", {
     "configuration/management": message => { if (message.projectId === port.projectId()) noteFacts(managementFacts(message)); },
     // It carries no environment values, so it only says that something changed.
     "configuration/effective": message => { if (asked && message.projectId === port.projectId()) read(); },
     "configuration/saved": message => {
       const draft = saving();
-      const { text } = savedText(message, entryOf(String(message.name)));
+      const { text } = savedText(message, entryOf(message.name));
       if (draft !== undefined) { draft.saving = false; draft.saved = text; }
       port.tell(cleanLine(text));
       read();
@@ -191,19 +192,18 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
       }
       read();
     },
-    "configuration/removal-plan": message => showPlan(message, false),
-    "configuration/removal-renewed": message => showPlan(message, true),
-    "configuration/removal-refused": message => finish(COPY.notRemovable(String(message.name))),
+    "configuration/removal-plan": message => showPlan(message.plan, false),
+    "configuration/removal-renewed": message => showPlan(message.plan, true),
+    "configuration/removal-refused": message => finish(COPY.notRemovable(message.name)),
     "configuration/removal-inert": () => finish(COPY.inert),
     "configuration/removal-complete": message => finish(removalCompleteText(message, port.nameOf).text),
     "configuration/removal-partial": message => finish(removalPartialText(message)),
     "configuration/removed": message => finish(overrideRemovedText(message, port.nameOf).text),
-  };
+  }, port.changed);
 
-  function showPlan(message: Record<string, unknown>, renewed: boolean): void {
-    const plan = message.plan as AgentRemovalPlan | undefined;
+  function showPlan(plan: AgentRemovalPlan, renewed: boolean): void {
     // The user may have gone on to another agent meanwhile.
-    if (plan !== undefined && plan.name === removal?.name) removal.state = { at: "plan", plan, renewed };
+    if (plan.name === removal?.name) removal.state = { at: "plan", plan, renewed };
   }
 
   function askRemoval(name: string, scope: AgentScope): Removal {
@@ -221,7 +221,7 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
     return next;
   }
 
-  function sendRemoval(target: Removal, message: Record<string, unknown>): void {
+  function sendRemoval(target: Removal, message: ClientCommand): void {
     if (!port.live()) { target.state = { at: "done", text: OFFLINE }; return; }
     removal = target;
     target.state = { at: "waiting", text: COPY.removing };
@@ -229,7 +229,7 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
   }
 
   return {
-    frames: framesOf<{ t: string } & Record<string, unknown>>("early", message => { handlers[message.t]?.(message); port.changed(); }, Object.keys(handlers)),
+    frames,
     /** Reads them when nobody did yet. */
     facts(): ConfigurationFacts | undefined {
       if (!asked) read();

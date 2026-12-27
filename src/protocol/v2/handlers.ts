@@ -16,7 +16,7 @@ import type { AgentRequestEvents, AgentRequestPort } from "../../connection/agen
 import { factsOfV2Request } from "../../connection/rawPermissionRequests.js";
 import { completeElicitationNotification, requestChildOf, requestOwnerScopeOf } from "../../connection/requestScope.js";
 import { createElicitationRequest } from "../elicitationRequest.js";
-import { trackPermissionRequest } from "../permissionRequest.js";
+import { openPermissionRequest } from "../permissionRequest.js";
 import { normalizeV2Update } from "./normalize.js";
 import { v2SessionUpdateParser, type V2SessionUpdateParams } from "./sessionUpdateParser.js";
 import { isPlainObject } from "../../util/guards.js";
@@ -39,7 +39,8 @@ function applyToolCallSubject(hooks: AgentRequestPort, params: Record<string, un
   const subject = isPlainObject(params.subject) ? params.subject : undefined;
   if (subject === undefined) return { toolKind: "other", rawInput: "", locations: [] };
   if (subject.type === "tool_call" && isPlainObject(subject.toolCall)) {
-    const toolCall = subject.toolCall;
+    const { toolCall } = subject;
+    const { sessionId } = params;
     let updates: ReturnType<typeof normalizeV2Update> = [];
     try {
       updates = normalizeV2Update({ ...toolCall, sessionUpdate: "tool_call_update" });
@@ -47,8 +48,9 @@ function applyToolCallSubject(hooks: AgentRequestPort, params: Record<string, un
       deps.log.warn(`v2 handler: malformed permission tool_call subject dropped: ${String(error)}`);
     }
     for (const update of updates) {
+      if (typeof sessionId !== "string") break;
       try {
-        hooks.onUpdate({ sessionId: params.sessionId, update });
+        hooks.onUpdate({ sessionId, update });
       } catch (error) {
         // Our own hook failed on a valid update: an internal defect.
         deps.log.error(`v2 handler: permission tool_call subject not applied: ${String(error)}`);
@@ -129,11 +131,8 @@ export function registerV2ClientHandlers<T extends ClientApp>(
         const child = requestChildOf(scope, params.sessionId);
         const subjectFacts = applyToolCallSubject(hooks, params, deps);
         const facts = factsOfV2Request(rawRequest?.(ctx.requestId));
-        try {
-          hooks.registerInteraction({
-            kind: "permission",
-            requestId: String(ctx.requestId),
-            wireRequestId: ctx.requestId ?? String(ctx.requestId),
+        openPermissionRequest<RequestPermissionResponse>(hooks, events, {
+          card: () => ({
             ...(child !== undefined ? { child } : {}),
             title: permissionTitle(params),
             toolKind: subjectFacts.toolKind,
@@ -141,15 +140,7 @@ export function registerV2ClientHandlers<T extends ClientApp>(
             locations: subjectFacts.locations,
             options: parsePermissionOptions(params.options),
             ...(facts !== undefined ? { facts } : {}),
-          });
-        } catch (error) {
-          // One failing card settles exactly this request cancelled.
-          void error;
-          events.permissionResponded?.("error");
-          resolve({ outcome: { outcome: "cancelled" } });
-          return;
-        }
-        trackPermissionRequest<RequestPermissionResponse>(hooks, events, {
+          }),
           requestId: ctx.requestId,
           signal: ctx.signal,
           scope,
@@ -187,5 +178,8 @@ export function registerV2ClientHandlers<T extends ClientApp>(
     })
     .onNotification(methods.client.auth.statusUpdate, (ctx) => {
       hooks.authStatusUpdated?.(ctx.params);
+    })
+    .onNotification(methods.client.quota.statusUpdate, (ctx) => {
+      hooks.quotaStatusUpdated?.(ctx.params);
     }));
 }

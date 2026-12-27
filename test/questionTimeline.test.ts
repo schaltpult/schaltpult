@@ -171,4 +171,20 @@ describe("question snapshot reconstruction", () => {
       assert.equal(r.root.find(e => e.dataset.interactionId === "q1"), undefined, "other chats ignore stale question pushes");
     });
   }
+
+  it("keeps the card of an answered question while its content stays", () => {
+    const r = renderer(false);
+    r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", sessionOptions: { source: "none" } });
+    r.receive({ t: "snapshot", chatId: "c", rev: 1, items: [{ type: "agent", id: "a", html: "A" }] });
+    const question = { kind: "elicitation", interactionId: "q", mode: "url", message: "Go", url: "https://example.com", elicitationId: "e", afterItemId: "a", outcome: "accept" };
+    const push = (extra: object) => r.receive({ t: "interactions", chatId: "c", interactions: [], settled: [], settledElicitations: [{ ...question, ...extra }] });
+    const card = () => r.root.find(e => e.dataset.interactionId === "q")!;
+    push({});
+    const first = card();
+    push({});
+    assert.equal(card(), first);
+    push({ finished: true });
+    assert.notEqual(card(), first);
+    assert.match(textOf(card()), /Interaction finished/);
+  });
 });

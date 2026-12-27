@@ -148,4 +148,19 @@ describe("P-1 panel host-state rules", function () {
       }
     });
   });
+
+  it("the palette offers a subagent for switching, never for stopping", async () => {
+    const h = loadHostPanel();
+    try {
+      const { chatId, childId } = await chatWithChild(h);
+      const offered = async (command: () => unknown) => {
+        await command();
+        return (h.quickPicks.at(-1) as { chatId: string; childId?: string }[]).map(item => item.childId ?? item.chatId);
+      };
+      assert.deepEqual(await offered(() => h.panel.commands.switchChat()), [chatId, childId]);
+      assert.deepEqual(await offered(() => h.panel.commands.stopChat()), [chatId]);
+    } finally {
+      h.dispose();
+    }
+  });
 });

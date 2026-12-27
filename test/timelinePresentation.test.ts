@@ -1,7 +1,5 @@
-// UI refresh stage 3d: the refreshed transcript — stderr runs, the plan card
-// and the code-block chrome. Browser-only DOM additions are gated on
-// `presentation: "refreshed"`; the native mounts keep their shipped structure
-// apart from the shared disclosure chevron. The shared fake DOM is the only DOM
+// UI refresh stage 3d: the transcript — stderr runs, the plan card and the
+// code-block chrome. The shared fake DOM is the only DOM
 // (AGENTS.md).
 
 import assert from "node:assert/strict";
@@ -25,7 +23,6 @@ interface EnvShape {
   scope(): string;
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
-  presentation?: "refreshed";
   copyText?(text: string): Promise<"copied" | "copy-failed">;
   onCrashSeen(): void;
 }
@@ -95,36 +92,15 @@ function shapeD(name: keyof typeof ICON_SHAPES): string | null {
 }
 
 describe("stderr runs (UI refresh stage 3d)", () => {
-  it("native rows stay independent: one toggle each, no run marker, own text", () => {
-    const ctx = minimalContext();
-    const { el, view } = mount(ctx);
-    view.append(stderr("s1", "first"));
-    view.append(stderr("s2", "second"));
-    const first = row(el, "s1")!;
-    const second = row(el, "s2")!;
-    assert.equal(first.dataset.presentation, undefined, "no refreshed marker on a native stderr row");
-    assert.equal(first.dataset.stderrMember, undefined);
-    assert.equal(first.dataset.stderrCount, undefined);
-    const toggle = first.querySelector(".toggle")!;
-    assert.equal(textOf(toggle), "stderr", "native label unchanged");
-    assert.equal(findAll(first, "toggle-glyph")[0]!.children[0]!.tag, "svg", "native glyph is a chevron");
-    first.querySelector(".toggle")!.click();
-    assert.equal(first.querySelector(".text")!.hasAttribute("hidden"), false, "own text opens");
-    assert.equal(second.querySelector(".text")!.hasAttribute("hidden"), true, "the sibling stays closed");
-    assert.equal(second.dataset.stderrMember, undefined, "no member role natively");
-    view.dispose();
-  });
-
   it("three consecutive rows form one run: the head counts them, members stay hidden", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     // R2-5: a run after the first user message keeps the plain count label.
     view.append(user("u0", "earlier"));
     view.append(stderr("s1", "first"));
     view.append(stderr("s2", "second"));
     view.append(stderr("s3", "third"));
     const head = row(el, "s1")!;
-    assert.equal(head.dataset.presentation, "refreshed");
     assert.equal(head.dataset.stderrCount, "3");
     assert.equal(textOf(head.querySelector(".toggle")!), "3 stderr messages");
     assert.equal(head.querySelector(".toggle")!.getAttribute("aria-expanded"), "false");
@@ -142,7 +118,7 @@ describe("stderr runs (UI refresh stage 3d)", () => {
 
   it("expanding the head shows every member's text; collapsing hides them again", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(stderr("s1", "first"));
     view.append(stderr("s2", "second"));
     const head = row(el, "s1")!;
@@ -165,7 +141,7 @@ describe("stderr runs (UI refresh stage 3d)", () => {
 
   it("a fourth chunk updates the head count in place, never re-creating a row", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(user("u0", "earlier"));
     view.append(stderr("s1", "first"));
     view.append(stderr("s2", "second"));
@@ -183,7 +159,7 @@ describe("stderr runs (UI refresh stage 3d)", () => {
 
   it("a non-stderr row between chunks splits the run and promotes the second head", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.replaceSnapshot([user("u0", "earlier"), stderr("s1", "a"), stderr("s2", "b"), notice("n1"), stderr("s3", "c")], {});
     assert.equal(row(el, "s1")!.dataset.stderrCount, "2", "the first run keeps two rows");
     assert.equal(row(el, "s2")!.dataset.stderrMember, "1");
@@ -199,7 +175,7 @@ describe("stderr runs (UI refresh stage 3d)", () => {
 
   it("a marker between chunks splits the run and its removal merges them again", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(stderr("s1", "a"));
     view.append(stderr("s2", "b"));
     view.setUnseenMarker("s2");
@@ -213,7 +189,7 @@ describe("stderr runs (UI refresh stage 3d)", () => {
 
   it("removing the head promotes the next chunk and keeps the merged run", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(user("u0", "earlier"));
     view.append(stderr("s1", "a"));
     view.append(stderr("s2", "b"));
@@ -230,27 +206,11 @@ describe("stderr runs (UI refresh stage 3d)", () => {
 });
 
 describe("plan card (UI refresh stage 3d)", () => {
-  it("native keeps the host glyph and no header", () => {
+  it("renders the count header, a progress fraction and status icons", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx);
+    const { el, view } = mount(ctx, {});
     view.append(planItem());
     const plan = row(el, "plan-1")!;
-    assert.equal(plan.dataset.presentation, undefined);
-    assert.equal(plan.className, "row plan", "the native row keeps its class list");
-    assert.equal(findAll(plan, "plan-head").length, 0);
-    assert.equal(findAll(plan, "plan-progress").length, 0);
-    const status = findAll(plan, "plan-status")[0]!;
-    assert.equal(status.children.length, 1, "glyph only");
-    assert.equal(status.children[0]!.textContent, "✓", "the host glyph text is unchanged");
-    view.dispose();
-  });
-
-  it("refreshed renders the count header, a progress fraction and status icons", () => {
-    const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
-    view.append(planItem());
-    const plan = row(el, "plan-1")!;
-    assert.equal(plan.dataset.presentation, "refreshed");
     assert.equal(plan.classList.contains("acp-card"), true, "the card look comes from the component");
     assert.equal(textOf(findAll(plan, "plan-head")[0]!), "Plan · 1 / 3");
     const progress = findAll(plan, "plan-progress")[0]!;
@@ -273,7 +233,7 @@ describe("plan card (UI refresh stage 3d)", () => {
 
   it("a plan patch re-renders the header count in place", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(planItem());
     const plan = row(el, "plan-1")!;
     view.patch("plan-1", planItem({
@@ -288,9 +248,35 @@ describe("plan card (UI refresh stage 3d)", () => {
     view.dispose();
   });
 
+  it("the file of a Markdown plan stands above the text and goes with it", () => {
+    const ctx = minimalContext();
+    const { el, view } = mount(ctx, {});
+    const markdown = { entries: [], markdownHtml: "<p>text</p>" };
+    view.append(planItem(markdown));
+    const plan = row(el, "plan-1")!;
+    const shown = (): string[] => plan.children.filter(child => !child.hidden).map(child => child.className);
+    assert.equal(findAll(plan, "plan-path").length, 0);
+    view.patch("plan-1", planItem({ ...markdown, path: "/w/<b>.md" }));
+    assert.deepEqual(shown(), ["plan-path", "md plan-markdown"]);
+    assert.equal(findAll(plan, "plan-path")[0]!.textContent, "/w/<b>.md");
+    view.patch("plan-1", planItem());
+    assert.equal(findAll(plan, "plan-path").length, 0);
+    view.dispose();
+  });
+
+  it("a named session leads to its conversation", () => {
+    const ctx = minimalContext();
+    const sent: unknown[] = [];
+    const { el, view } = mount(ctx, { emit: ((command: string, payload: object) => { sent.push([command, { ...payload }]); }) as unknown as EnvShape["emit"] });
+    view.append({ type: "tool", id: "t1", toolCallId: "t1", title: "Ask", kind: "other", status: "running", html: "", blocks: [{ kind: "session", sessionId: "s", label: "Reader", open: { childId: "c7" } }] });
+    findAll(el, "session-link")[0]!.click();
+    assert.deepEqual(sent, [["child/select", { chatId: "c1", childId: "c7" }]]);
+    view.dispose();
+  });
+
   it("an empty plan hides the header and keeps the host empty label", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(planItem({ entries: [] }));
     const plan = row(el, "plan-1")!;
     assert.equal(findAll(plan, "plan-head")[0]!.hidden, true);
@@ -358,7 +344,7 @@ describe("code-block chrome (UI refresh stage 3d)", () => {
     pre.appendChild(new Element("code"));
     plain.appendChild(pre);
     decorate(plain);
-    assert.equal(plain.children[0], pre, "an unnamed block with no actions stays native");
+    assert.equal(plain.children[0], pre, "an unnamed block with no actions stays plain");
     assert.equal(findAll(plain, "code-block").length, 0);
   });
 });

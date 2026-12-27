@@ -47,10 +47,10 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Capability (client) | `elicitation.form` and `elicitation.url` (explicit per-mode markers) | ✓ | ✓ | ✓ | ✓ | ✅ | Native advertises both; standalone advertises configured modes and omits the group when none. |
 | Capability (client) | `fs.readTextFile` / `fs.writeTextFile` | ✓ | — | removed | ✓ | ❌ | Deliberately not implemented for security reasons: exposing client-side file read/write would let an agent access host files outside the user-visible tool/permission path, so no fs handlers or capability are advertised. |
 | Capability (client) | `terminal` (client `terminal/*` execution) | ✓ | — | removed | ✓ | ❌ | No client terminal handlers or capability advertisement. |
-| Capability (client) | `plan` (opt-in for `plan_update`/`plan_removed`) | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1. v1 mirror accepts the variants but the normalizer maps them to unknown/diagnostic; v2 plan ops work without a capability. |
+| Capability (client) | `plan` (opt-in for `plan_update`/`plan_removed`) | ✓ | ✓ | removed | ✓ | ✅ | Advertised on v1; v2 needs no capability. |
 | Capability (client) | `session.configOptions.boolean` | ✓ | ✓ | removed | ✓ | ✅ | Advertised on v1 by every host; v2 needs no capability. |
-| Capability (client) | `session.notices` | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1; v1 `notice` becomes an unsupported-update diagnostic row. v2 notices work (see notices row). |
-| Capability (client) | `session.compaction` | ✓ | ✓ | removed | ✓ | ❌ | Not advertised on v1; v2 compaction updates are parsed but never rendered. |
+| Capability (client) | `session.notices` | ✓ | ✓ | removed | ✓ | ✅ | Advertised on v1; v2 needs no capability. |
+| Capability (client) | `session.compaction` | ✓ | ✓ | removed | ✓ | ✅ | Advertised on v1; v2 has no capability for it. |
 | Capability (client) | `subagents` | ✓ | ✓ | removed (baseline) | ✓ | ✅ | Advertised on v1 by both hosts; v2 subagent updates handled without a capability. |
 | Capability (client) | `session.promptSuggestions` | — | draft | — | draft | ❌ | RFD only; not advertised, no UI. |
 | Capability (client) | `session.cursors` | — | draft | — | draft | ✅ | Advertised on v1 (`session: { cursors: {} }`), where agents send cursors only on request; see `cursor_update`. |
@@ -61,7 +61,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Capability (agent) | Prompt capabilities (`image`, `audio`, `embeddedContext`; v2 `session.prompt.*`) | ✓ | — | ✓ | — | ✅ | All three gate prompt content-block construction. |
 | Capability (agent) | MCP capabilities (v1 `http`/`sse`; v2 `session.mcp.stdio`/`http`) | ✓ | — | ✓ | — | 🟡 | Flags are mapped (v1: implicit stdio + `http`; SSE not mapped; v2: stdio/http) but have no consumer. Client-provided MCP server configuration is deliberately not implemented for security reasons (it would let an agent launch arbitrary MCP processes/tools through the client); agents use their own MCP setup instead. |
 | Capability (agent) | `sessionCapabilities.list` / `resume` / `close` (v2 baseline `session` group) | ✓ | — | ✓ | ✓ | ✅ | List/resume/close are capability-gated and used. |
-| Capability (agent) | `sessionCapabilities.delete` / v2 `session.delete` | ✓ | ✓ | ✓ | ✓ | ❌ | Flag mapped; v2 peer method defined capability-gated but no caller; v1 peer has no delete; product "forget" is local-store only. |
+| Capability (agent) | `sessionCapabilities.delete` / v2 `session.delete` | ✓ | ✓ | ✓ | ✓ | ✅ | Mapped on v1 and v2 and remembered per agent; gates the row action. |
 | Capability (agent) | `sessionCapabilities.title` / v2 `session.title` | ✓ | ✓ | ✓ | ✓ | ✅ | Gates `session/set_title` on rename; server-normalized title stored. |
 | Capability (agent) | `sessionCapabilities.additionalDirectories` / v2 `session.additionalDirectories` | ✓ | ✓ | ✓ | ✓ | ❌ | Flag parsed; never sent on setup/list; only agent-reported child directories are displayed. |
 | Capability (agent) | `sessionCapabilities.systemPrompt` including `mode.override` | ✓ | ✓ | ✓ | ✓ | ❌ | Not mapped in capability records and no `systemPrompt` is ever sent. |
@@ -69,7 +69,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Capability (agent) | `auth.logout` (v1) / non-empty `authMethods` implying `auth/login` + `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authLogout`; gates "Sign out…" in the View menu. |
 | Capability (agent) | `auth.status` | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authStatus`; gates every `auth/status` call and update. |
 | Capability (agent) | `providers` (configurable LLM providers) | — | draft | — | draft | ❌ | Capability flag parsed only; RFD draft. |
-| Capability (agent) | `quota` | — | draft | — | draft | ❌ | RFD draft; only error-data schema mirrored. |
+| Capability (agent) | `quota` | — | draft | — | draft | ✅ | RFD draft. |
 | Capability (agent) | `session.fork` | — | draft | — | draft | ✅ | Gates every fork action. |
 | Capability (agent) | `session.archive` / `session.status` | — | draft | — | draft | ❌ | RFD drafts; not mapped. |
 | Auth | `authMethods` descriptors (v1 `id`, default type `agent`, `terminal` args/env map; v2 `methodId`, required `type`, env array) | ✓ | ✓ | ✓ | ✓ | ✅ | Validated; malformed entries dropped (incl. duplicate v2 env names, bad args/env). |
@@ -85,7 +85,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Session | `session/resume` | ✓ | ✓ | ✓ | ✓ | ✅ | Reconnect/recovery paths; capability-gated on v1. |
 | Session | `replayFrom` cursor and `replay_complete` marker | — | — | ✓ | ✓ | ✅ | `{type:"start"}` replay; `replay_complete` drives per-session/child restore windows. |
 | Session | `session/close` | ✓ | ✓ | ✓ | ✓ | ✅ | Capability-gated on v1; v2 baseline; 5s timeout; `-32002` tolerated. |
-| Session | `session/delete` | ✓ | ✓ | ✓ | ✓ | ❌ | See capability row; local forget only. |
+| Session | `session/delete` | ✓ | ✓ | ✓ | ✓ | ✅ | From a session row after two questions, on a short-lived connection of its own (`src/discovery/sessionDeletion.ts`); `-32002` counts as deleted, a missing answer is reported as not confirmed. "Forget" stays local only. |
 | Session | `session/list` with `cwd` filter and opaque cursor pagination | ✓ | ✓ | ✓ | ✓ | ✅ | Live history branch when advertised; `nextCursor` exhaustion; load-more reuses parked connection. |
 | Session | `session/set_title` (agent-normalized title returned) | ✓ | ✓ | ✓ | ✓ | ✅ | Rename flows through `chat/sessionTitle.ts`; gated on capability; retries on next established session if connection died. |
 | Session | `session_info_update` (title/updatedAt metadata) | ✓ | ✓ | ✓ | ✓ | ✅ | Applies title/updatedAt; v2 `null` clear is ignored because no meta-clear operation exists. |
@@ -113,11 +113,11 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Prompt | Held/queued prompts during active work and ordering | — | — | ✓ | ✓ | ✅ | FIFO prompt queue + send-now queue; on v2 a direct send during active work gets a handoff row whose cancel control is gated by `capabilities.session.prompt._meta["dev.schaltpult/heldPromptCancel"]`; aborting its signal makes the SDK send `$/cancel_request` for that prompt. |
 | Prompt | `state_update` foreground states (`running`, `idle`, `requires_action`, `unknown`) | — | — | ✓ | ✓ | ✅ | v2 turn settles on idle; requires_action → waiting; unknown/custom retains payload without transition. |
 | Prompt | `background` work list on `state_update` | — | — | ✓ | ✓ | ✅ | The indicator opens a list with name and status per item; Stop where the item advertises `cancel`, rows lead to the timeline row or subagent. Overview cards show the count and closing a chat asks first. A subagent is stopped from its own view, not from the list. |
-| Prompt | Tool status `paused` | — | — | ✓ | ✓ | 🟡 | Accepted as a status but mapped into the running bucket; no distinct paused presentation. |
+| Prompt | Tool status `paused` | — | — | ✓ | ✓ | ✅ | Its own state in all clients, without the running sign; still live, so it can be stopped. |
 | Prompt | Stop reasons `end_turn`, `max_tokens`, `max_turn_requests`, `refusal`, `cancelled` | ✓ | — | ✓ | ✓ | ✅ | Distinct end notices for non-end_turn; cancelled notice. |
 | Prompt | Stop reason `error` with JSON-RPC error object (v2 idle state) | — | — | ✓ | ✓ | ✅ | Routed to agent failure records. |
-| Prompt | `notice` session updates | ✓ | ✓ | ✓ (baseline) | ✓ | 🟡 | v2 handled via message center (not a timeline row; replayed notices suppressed); v1 not advertised → unsupported-update diagnostic. |
-| Prompt | Session compaction (`compaction_update`, `compaction_summary_chunk`) | ✓ | ✓ | ✓ (baseline) | ✓ | ❌ | v2 normalized but reducer drops silently; no rendering or capability on v1. |
+| Prompt | `notice` session updates | ✓ | ✓ | ✓ (baseline) | ✓ | ✅ | A message in the message bar, on v1 and v2, for the chat or a subagent; never a timeline row. Replayed notices are not raised again. |
+| Prompt | Session compaction (`compaction_update`, `compaction_summary_chunk`) | ✓ | ✓ | ✓ (baseline) | ✓ | ✅ | One transcript row per `compactionId` on both versions, with the summary folded below. A compaction still open after a replay, a crash or a confirmed Stop is shown as cancelled. `claude-agent-acp` 0.119.0 sends them; nobs does not. |
 | Prompt | `usage_update` (`used`, `size`, `cost`; v2 patch semantics) | ✓ | ✓ | ✓ | ✓ | ✅ | Both versions; v2 tri-state; cost shown where reported; root v2 idle `usage` field is dropped. |
 | Prompt | Token usage (`token_usage`, `cumulativeUsage`) | — | draft | — | draft | ❌ | RFD draft only. `token_usage` updates are ignored. |
 | Prompt | Slash commands (`available_commands_update`; v2 setup `availableCommands`) | ✓ | — | ✓ | — | ✅ | v1 updates (`parseAvailableCommands`); v2 setup responses (`parseAvailableCommandsV2`: `type:"command"` and `input.type:"text"` only) and v2 updates (shared parser). |
@@ -129,7 +129,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Content | `audio` block | ✓ | — | ✓ | — | ✅ | Prompt side gated on promptAudio with host MIME sniff; inbound shown as placeholder. |
 | Content | Embedded resource (text) | ✓ | — | ✓ | — | ✅ | Prompt side gated on embeddedContext; UTF-8 only. |
 | Content | Embedded resource (blob) | ✓ | — | ✓ | — | ❌ | Binary resources are refused on send; inbound shown as placeholder. |
-| Content | `resource_link` | ✓ | — | ✓ | — | ✅ | Default file attachment representation; inbound placeholder row. |
+| Content | `resource_link` | ✓ | — | ✓ | — | 🟡 | Never sent: attachments go as embedded bytes; inbound placeholder row. |
 | Content | Content annotations | ✓ | — | ✓ | — | ❌ | Mirror-accepted but not rendered or used. |
 | Content | v2 `resource_link.icons` | — | — | ✓ | ✓ | ❌ | Not rendered. |
 | Content | Markdown rendering rules | ✓ | — | ✓ | — | ✅ | `marked` GFM; raw HTML shown as escaped literal text; only absolute http(s) links; remote images rendered as links. |
@@ -138,7 +138,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Tool | `tool_call` (v1 create) | ✓ | — | removed | ✓ | ✅ | v1 creation notifications handled. |
 | Tool | `tool_call_update` (v1 patch; v2 upsert, first update creates) | ✓ | — | ✓ | ✓ | ✅ | v2 tri-state patch semantics; v1 update never creates. |
 | Tool | Tool kinds (read/edit/delete/move/search/execute/think/fetch/switch_mode/other; v2 open enum) | ✓ | — | ✓ | ✓ | ✅ | Rendered with generic fallback. |
-| Tool | Tool statuses (`pending`, `in_progress`, `completed`, `failed`; v2 adds `cancelled`, `paused`) | ✓ | — | ✓ | ✓ | ✅ | Mapped for display; `paused` falls into running bucket. |
+| Tool | Tool statuses (`pending`, `in_progress`, `completed`, `failed`; v2 adds `cancelled`, `paused`) | ✓ | — | ✓ | ✓ | ✅ | Mapped for display. |
 | Tool | Tool `name` metadata | ✓ | ✓ | ✓ | ✓ | 🟡 | v2 parsed/normalized but not stored or displayed; v1 adapter drops it. |
 | Tool | Tool content `content` (nested ContentBlock) | ✓ | — | ✓ | — | ✅ | Recursive block rendering with same image/markdown rules. |
 | Tool | Tool content `diff` (v1 `path`/`oldText`/`newText`) | ✓ | — | removed | ✓ | ✅ | Rendered; null oldText = new file. |
@@ -146,7 +146,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Tool | `tool_call_content_chunk` | — | — | ✓ | ✓ | ✅ | Appends one content item; later upsert content replaces all. |
 | Tool | Tool content `terminal` (v1 client-owned terminal id) | ✓ | — | removed | ✓ | ❌ | v1 label only; no client terminal stream or methods. |
 | Tool | Tool content `terminal` (v2 agent-owned display terminal) | — | — | ✓ | ✓ | ✅ | Live terminal view attached to the tool row. |
-| Tool | Tool content `session` reference | ✓ | ✓ | ✓ | ✓ | 🟡 | Accepted/preserved on v2 but rendered as a generic "session content" label, not linkified. |
+| Tool | Tool content `session` reference | ✓ | ✓ | ✓ | ✓ | ✅ | A subagent or the root conversation becomes a link under its name, also when it is announced later. Any other session shows its id as text. |
 | Tool | Tool locations (`path`, optional `line`) | ✓ | — | ✓ | — | ✅ | Capped at 100; location open resolved host-side. |
 | Tool | Tool `rawInput` / `rawOutput` | ✓ | — | ✓ | — | ✅ | Escaped text, 100 KB cap; permission rawInput wire-capped at 2000 chars. |
 | Tool | `capabilities.cancel` + `tool_call/cancel` | — | — | ✓ | ✓ | ✅ | Cancel only while marker present and running, re-read at send; child per-item cancel absent. |
@@ -158,9 +158,9 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Permission | Auto-approve / remembered-choice policy | ✓ | — | ✓ | — | ✅ | Durable setting or chat toggle; policy snapshotted at receipt; permission cards only (never elicitation); picks allow option. |
 | Permission | Permission subject/security presentation and locations | ✓ | — | ✓ | ✓ | ✅ | Shows kind/raw input/locations; host resolves path; rawInput capped. |
 | Plans | Legacy `plan` checklist | ✓ | — | removed | ✓ | ✅ | Per-turn synthetic plan id; closed status/priority vocabulary; 100-entry cap. |
-| Plans | `plan_update` (items, agent-owned `planId`) | ✓ | ✓ | ✓ (baseline) | ✓ | 🟡 | v2 supported; v1 variant parsed by mirror but normalized unknown because the v1 `plan` capability is not advertised. |
-| Plans | `plan_update` markdown and `path` | ✓ | ✓ | ✓ | ✓ | 🟡 | Markdown rendered; `path` parsed but not surfaced; v1 diagnostic. |
-| Plans | `plan_removed` | ✓ | ✓ | ✓ | ✓ | 🟡 | v2 removes rows; v1 diagnostic. |
+| Plans | `plan_update` (items, agent-owned `planId`) | ✓ | ✓ | ✓ (baseline) | ✓ | ✅ | Both versions. A v1 `items` plan keeps v1's closed status words. |
+| Plans | `plan_update` markdown and `path` | ✓ | ✓ | ✓ | ✓ | ✅ | Markdown rendered with the file's path above it. The path is text, not a link. |
+| Plans | `plan_removed` | ✓ | ✓ | ✓ | ✓ | ✅ | Removes the plan's row on both versions. |
 | Plans | Plan entry priorities/statuses incl. v2 `cancelled` and open enums | ✓ | — | ✓ | ✓ | ✅ | v1 closed vocabulary; v2 preserves known flags and renders raw fallback label. |
 | Plans | Custom/future plan content types | — | — | ✓ | ✓ | 🟡 | Raw payload preserved; row shows an empty label. |
 | Elicitation | `elicitation/create` form mode (schema, defaults, validation) | ✓ | ✓ | ✓ | ✓ | ✅ | String (min/max/pattern/default; no `format`), number/integer bounds, boolean, enum/oneOf/anyOf single-select, multi-select arrays; caps 64 fields/100 options; dangerous keys denied; host re-validates; two-step review for larger forms. |
@@ -180,7 +180,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Subagents | Child session updates and per-child IDs | ✓ | ✓ | ✓ | ✓ | ✅ | Child timelines with reducer parity; per-child restore windows/replay. |
 | Subagents | Child work state incl. `unknown` and error stop reasons | ✓ | ✓ | ✓ | ✓ | ✅ | Idle only confirmed by report; unknown keeps last context; error labels. |
 | Subagents | Session-directed messages (`session_message`, `session_message_chunk`) | ✓ | ✓ | ✓ | ✓ | ✅ | Keyed per transcript; participant labels; link states; no forwarding/prompting path. |
-| Subagents | `session` tool-call content reference | ✓ | ✓ | ✓ | ✓ | 🟡 | Generic label only. |
+| Subagents | `session` tool-call content reference | ✓ | ✓ | ✓ | ✓ | ✅ | A link to that conversation; see the tool content row. |
 | Subagents | Restricted methods allowlist for children | ✓ | ✓ | ✓ | ✓ | ✅ | Child intents allowlist; fresh capabilities required; prompt not sent to child. |
 | Subagents | Child cancellation (`capabilities.cancel`) | ✓ | ✓ | ✓ | ✓ | ✅ | `session/cancel` on child; requires current capability grant. |
 | Subagents | Child config/options/commands capture (read-only) | ✓ | ✓ | ✓ | ✓ | ✅ | Captured and displayed read-only in child view. |
@@ -207,7 +207,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Errors | `-32000` Authentication required | ✓ | — | ✓ | ✓ | ✅ | Auth routing; v2 idle error stop reason. |
 | Errors | `-32002` Resource not found (v2 requires `data.sessionId`) | ✓ | — | ✓ | ✓ | ✅ | Session-gone classification; close/delete tolerate it. |
 | Errors | `-32022` Unsupported protocol version (`data: {requested,supported}`) | — | — | ✓ | — | ✅ | Mapped to an explicit "agent does not support ACP v2 (supports …)" error and classified as `agent.protocol-mismatch`. It does not trigger auto fallback — only a v1 reply mismatch (`ProtocolVersionMismatchError{received:1}`) does. |
-| Errors | `-32003` Quota exceeded | — | draft | — | draft | ❌ | RFD draft only; schema type mirrored. |
+| Errors | `-32003` Quota exceeded | — | draft | — | draft | ✅ | RFD draft. A prompt's error offers to continue after `resetsAt`. |
 | Errors | `-32004` Overloaded | — | draft | — | draft | ❌ | `mcp-over-acp` RFD only. |
 | Errors | Unrecognized error codes treated as generic failure | ✓ | — | ✓ | — | ✅ | Failure classification fallback. |
 | Errors | v2 prompt failure classification before/after insertion | — | — | ✓ | ✓ | ✅ | Pre-delivery vs uncertain classification; failed-work recovery persists outcome/idempotencyKey. |
@@ -221,12 +221,12 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Security | Intermediary/proxy guidance | ✓ | — | ✓ | — | — | Guidance only; no proxy support (see proxy-chains RFD). |
 | RFD / draft | Agent skills (`type:"skill"` commands, `skill` content block, `session.prompt.skill`) | — | — | — | draft | ❌ | v2-only draft. No skill content block. Skill commands are filtered by the setup-response parser (`parseAvailableCommandsV2`) but not by the `available_commands_update` path (see slash-command types row). |
 | RFD / draft | Prompt suggestions (`prompt_suggestions_update`, `session.promptSuggestions`) | — | draft | — | draft | ❌ | Not implemented; variant becomes unknown diagnostic on v2. |
-| RFD / draft | Quotas and limits (`quota/status`, `quota/status_update`, `quota` capability) | — | draft | — | draft | ❌ | Not implemented. |
+| RFD / draft | Quotas and limits (`quota/status`, `quota/status_update`, `quota` capability) | — | draft | — | draft | ✅ | Sidebar section and one warning per limit and window; a pool's `url` is not offered as a link. |
 | RFD / draft | Token usage (`token_usage`, `cumulativeUsage`) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Session fork (`session/fork`) | — | draft | — | draft | ✅ | "Fork chat", "Fork from here" and "Edit in new chat"; needs a replay (v1 `loadSession`). The copy opens as a chat with its own process. "Edit in new chat" does not carry attachments over. |
 | RFD / draft | Session archive/unarchive (`session/archive`, `session/unarchive`, `archived` list filter) | — | draft | — | draft | ❌ | Not implemented. |
 | RFD / draft | Session status (`session/status`) | — | draft | — | draft | ❌ | Not implemented. |
-| RFD / draft | Session cursors (`cursor_update`) | — | draft | — | draft | ✅ | Positions for `session/fork` only (`src/chat/forkCursors.ts`): placed on user/agent rows; tool-call anchors serve the end of the chat; compaction anchors are not placed. Row actions exist only where the agent announces a position. On v1 a prompt sent here gets "Edit in new chat" from the position after the entity before it, so the first prompt has none unless the agent anchors a position directly before it. |
+| RFD / draft | Session cursors (`cursor_update`) | — | draft | — | draft | ✅ | Positions for `session/fork` only (`src/chat/forkCursors.ts`): placed on user/agent rows; tool-call and compaction anchors serve the end of the chat and, on v1, the prompt after them. Row actions exist only where the agent announces a position. On v1 a prompt sent here gets "Edit in new chat" from the position after the entity before it, so the first prompt has none unless the agent anchors a position directly before it. |
 | RFD / draft | Session rewind (`session/rewind`, `session_rewound`) | — | — | — | draft | ✅ | v2 only. "Edit here" on prompts whose cursor offers `rewind`: asks first, stops running work, removes the prompt and everything after it, and puts the prompt back into the composer. Queued prompts stay paused. A rewind the agent makes itself is applied too. Attachments are not carried over, files are not restored, and subagents started by the removed history stay listed. |
 | RFD / draft | Custom LLM providers (`providers/list`, `providers/set`, `providers/disable`) | — | draft | — | draft | ❌ | Capability flag parsed only. |
 | RFD / draft | MCP over ACP (`mcp/message`, `type:"acp"` MCP server, `-32004`) | — | draft | — | draft | ❌ | Not implemented. |
@@ -235,9 +235,8 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 
 ## Headline gaps and oddities
 
-- **Gaps by feature**: no client filesystem/terminal methods (correctly not advertised), no session deletion, no MCP server configuration, no `additionalDirectories` or `systemPrompt`, no compaction rendering, no plan operations on v1.
-- **v1 capability mismatch**: v1 advertises `subagents` but not `plan`, `session.notices`, or `session.compaction`; the v1 mirror still accepts the associated update variants, so they land as `Unsupported update` diagnostic rows.
-- **v2 partial surfaces**: `tool_call_update.name` and `terminal_update.size` are parsed but not rendered, `session` tool-content references show as a generic label, and root idle-state `usage` is dropped.
+- **Gaps by feature**: no client filesystem/terminal methods (correctly not advertised), no MCP server configuration, no `additionalDirectories` or `systemPrompt`.
+- **v2 partial surfaces**: `tool_call_update.name` and `terminal_update.size` are parsed but not rendered and root idle-state `usage` is dropped.
 - **v2 slash commands**: `available_commands_update` entries go through the shared v1 parser without filtering `type`, so `skill`/custom commands are shown as slash commands; setup responses do filter to `type:"command"`, and `otherTypes` is computed but never read.
 - **Held-prompt cancel**: gated by the private `dev.schaltpult/heldPromptCancel` marker on `session.prompt._meta` (v2 only); the cancel itself is the standard `$/cancel_request` the SDK emits when the prompt request's abort signal fires.
 - **Host difference**: standalone omits `auth.terminal` on v1 and v2; standalone URL/form elicitation support is configurable and unsupported modes are auto-cancelled (native keeps unknown modes tracked).

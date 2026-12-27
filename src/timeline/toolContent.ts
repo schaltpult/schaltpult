@@ -30,11 +30,17 @@ export function toolStatus(status: string | undefined): ToolRowStatus {
   switch (status) {
     case "completed": return "done";
     case "failed": return "failed";
-    case "cancelled": return "cancel-requested";
+    case "cancelled": return "cancelled";
+    case "paused": return "paused";
     case "in_progress":
     case "pending":
     default: return "running";
   }
+}
+
+/** The call is not over: neither ended by the agent nor asked to stop here. */
+export function isLiveToolStatus(status: ToolRowStatus): boolean {
+  return status === "running" || status === "paused";
 }
 
 function safeJsonStringify(value: unknown): string {
@@ -222,6 +228,13 @@ export function accumulateToolContent(out: ToolContentAccumulator, block: Normal
     } else {
       out.blocks.push({ kind: "label", label: "Terminal content" });
     }
+    return;
+  }
+  if (block.type === "session") {
+    const { sessionId } = block;
+    out.blocks.push(typeof sessionId === "string" && sessionId.length > 0
+      ? { kind: "session", sessionId, label: `Session ${sessionId}` }
+      : { kind: "label", label: "Session content" });
     return;
   }
   const inner = block.type === "content" ? block.content : (block as NormalizedContentBlock);

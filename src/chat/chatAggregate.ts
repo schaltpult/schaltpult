@@ -3,46 +3,36 @@ import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
 import { backgroundToolIds, projectBackgroundWork } from "./backgroundWork.js";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import {
-  isNormalizedUpdate,
   type NormalizedForegroundState,
+  type NormalizedNotice,
   type NormalizedUpdate,
+  type SessionUpdateParams,
 } from "../protocol/normalized.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import { createTimelineReducer } from "../timeline/reducer.js";
 import { resolveUsage } from "../timeline/usage.js";
-import type { SessionMetaOp, TimelineBudget, TimelineItem, TimelineOp, UsageInfo, UserItem } from "../timeline/types.js";
+import type { SessionMetaOp, TimelineBudget, TimelineItem, TimelineOp, UsageInfo } from "../timeline/types.js";
 import { createPresentationScheduler, eventLoopPresentationPorts } from "../timeline/presentationScheduler.js";
-import { createRequestTracker, type TrackOptions, type TrackedRequest } from "./requestTracker.js";
 import { turnEvent } from "./turnState.js";
 import { lifecycleEvent } from "../connection/lifecycle.js";
 import type { RetirementReason } from "../host/ownedRetirement.js";
 import type { ProgressSignal } from "../host/turnWatchdog.js";
-import type { SubagentUpdateOps } from "../protocol/subagentWire.js";
-import {
-  adaptV2SessionMessage,
-  adaptV2SessionMessageChunk,
-  adaptV2SubagentUpdate,
-} from "../protocol/v2/subagentWire.js";
 import { createSubagentTree } from "../subagents/subagentTree.js";
 import { createSessionOptionsState } from "./sessionOptionsCache.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { createPromptDelivery } from "./promptDelivery.js";
 import { createSessionTitleSync } from "./sessionTitle.js";
 import { createAgentAccount } from "./agentAccount.js";
-import { createForkCursors, cursorUpdateOf, rewoundCursorOf, type CursorTimeline } from "./forkCursors.js";
-import { canReplay } from "../protocol/peer.js";
+import { createAgentQuota } from "./agentQuota.js";
+import { createForkRewind } from "./forkRewind.js";
+import { USAGE_LIMIT_COPY } from "../presentation/usageLimit.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { createChatHealth } from "./chatHealth.js";
 import { createChatInteractions } from "./chatInteractions.js";
 import { createChatLifecycle } from "./chatLifecycle.js";
 import type { ChildNode } from "../subagents/childNode.js";
 import { type ChildRecord } from "../subagents/associations.js";
-import {
-  trackerKeyFor,
-  type RequestOwnerScope,
-} from "../subagents/interactions.js";
-import type { SessionMessageChunkOps, SessionMessageOps } from "../protocol/subagentWire.js";
-import { fieldsOf, isPlainObject } from "../util/guards.js";
+import { isPlainObject } from "../util/guards.js";
 import { CATALOG, messageText } from "../messages/catalog.js";
 import {
   agentFailureRecord,
@@ -57,11 +47,11 @@ import {
   type RecordSpec,
 } from "./agentMessages.js";
 
-import type { UpdateParams, ChatHooks, ChatAggregateArgs, ChatAggregate, ChatAggregateDeps, GenerationOwner, PendingV2Echo } from "./chatTypes.js";
-import type { PendingInteraction } from "../wire/interactionTypes.js";
+import type { ChatHooks, ChatAggregateArgs, ChatAggregate, ChatAggregateDeps, GenerationOwner, PendingV2Echo } from "./chatTypes.js";
+import { createReplayLog } from "../timeline/replayLog.js";
 import { chatDebug, chatLog, chatNow, createTurnLog } from "./chatDebug.js";
 import { diagnosticLogLevel, type ChatDiagnosticKind } from "../subagents/diagnostic.js";
-import { isAuthIntent as defaultIsAuthIntent, isAuthRequired as defaultIsAuthRequired } from "../util/errors.js";
+import { isAuthIntent as defaultIsAuthIntent, isAuthRequired as defaultIsAuthRequired, quotaExceededOf } from "../util/errors.js";
 
 
 /** V9: the early-update buffer is bounded by distinct message ids. */
@@ -69,78 +59,50 @@ const MAX_BUFFERED_ECHO_IDS = 32;
 /** Shorter turns get no time: nobody waited. */
 const MIN_TURN_MS = 1000;
 
-/** The user-message id a normalized update reports, if it is a user message
- * upsert or chunk. v2 always carries one; v1 never reaches this path. */
-function userMessageIdOf(update: unknown): string | undefined {
-  if (!isNormalizedUpdate(update)) return undefined;
-  if (update.kind !== "message" && update.kind !== "messageChunk") return undefined;
-  return update.role === "user" ? update.messageId : undefined;
+/** The user-message id an update reports, if it is a user message upsert or chunk. */
+function userMessageIdOf(update: NormalizedUpdate): string | undefined {
+  return (update.kind === "message" || update.kind === "messageChunk") && update.role === "user" ? update.messageId : undefined;
 }
 
-/** Narrow an already-parsed session/update payload to the adapter's
- * subagent ops (structural check on the typed ops shape — never a cast). */
-function isSubagentUpdateOps(v: unknown): v is SubagentUpdateOps {
-  return isPlainObject(v) && typeof v.childSessionId === "string" && isPlainObject(v.dirs);
-}
-/** Narrow parsed payloads to the two directed-message ops shapes. */
-function isSessionMessageOps(v: unknown): v is SessionMessageOps {
-  return isPlainObject(v) && typeof v.messageId === "string" && isPlainObject(v.senderSessionId);
-}
-function isSessionMessageChunkOps(v: unknown): v is SessionMessageChunkOps {
-  return isPlainObject(v) && typeof v.messageId === "string" && isPlainObject(v.contentBlock);
-}
+type DirectedUpdate = Extract<NormalizedUpdate, { kind: "sessionMessage" | "sessionMessageChunk" }>;
 
 /** Is this ACCEPTED wire frame meaningful owning-turn progress?
  * Agent message/thought chunks, tool calls/updates, tool output, plan entries and usage
  * changes count; duplicate no-op status/usage is suppressed by the watchdog's
  * (key,value) memory. Titles, options/commands, user chunks, stderr, traffic
  * and typing never reach here as progress. */
-function classifyProgress(update: unknown): ProgressSignal | undefined {
-  if (isNormalizedUpdate(update)) {
-    switch (update.kind) {
-      case "messageChunk":
-        // User chunks are not progress on v1; keep that exclusion on v2.
-        if (update.role === "user") return undefined;
-        return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.append) };
-      case "message":
-        if (update.role === "user") return undefined;
-        return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.content) };
-      case "tool":
-        return {
-          kind: "tool",
-          key: update.toolCallId,
-          value: canonicalValue([update.fields.status, update.fields.content, update.fields.rawOutput]),
-        };
-      // Streamed output is always new work, even when a chunk repeats.
-      case "toolContentChunk":
-        return { kind: "output", key: update.toolCallId };
-      case "terminalChunk":
-        return { kind: "output", key: update.terminalId };
-      case "plan":
-        return { kind: "plan", key: update.plan.planId, value: canonicalValue(update.plan.entries) };
-      case "usage":
-        return { kind: "usage", key: "usage", value: canonicalValue({ used: update.used, size: update.size, cost: update.cost }) };
-      default:
-        return undefined;
-    }
-  }
-  if (!isPlainObject(update)) return undefined;
-  const kind = typeof update.sessionUpdate === "string" ? update.sessionUpdate : "";
-  switch (kind) {
-    case "agent_message_chunk":
-    case "agent_thought_chunk":
-      return { kind: "message", key: String(update.messageId ?? ""), value: JSON.stringify(update.content ?? null) };
-    case "tool_call":
-    case "tool_call_update":
+function classifyProgress(update: NormalizedUpdate): ProgressSignal | undefined {
+  switch (update.kind) {
+    case "messageChunk":
+      // The user's own message is not progress.
+      if (update.role === "user") return undefined;
+      return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.append) };
+    case "message":
+      if (update.role === "user") return undefined;
+      return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.content) };
+    case "tool":
       return {
         kind: "tool",
-        key: String(update.toolCallId ?? ""),
-        value: canonicalValue([update.status ?? null, update.content ?? null, update.rawOutput ?? null]),
+        key: update.toolCallId,
+        value: canonicalValue([update.fields.status, update.fields.content, update.fields.rawOutput]),
       };
+    // Streamed output is always new work, even when a chunk repeats.
+    case "toolContentChunk":
+      return { kind: "output", key: update.toolCallId };
+    case "terminalChunk":
+      return { kind: "output", key: update.terminalId };
     case "plan":
-      return { kind: "plan", key: "plan", value: JSON.stringify(update.entries ?? null) };
-    case "usage_update":
-      return { kind: "usage", key: "usage", value: JSON.stringify({ used: update.used, size: update.size, cost: update.cost ?? null }) };
+      return { kind: "plan", key: update.plan.planId ?? "plan", value: canonicalValue([update.plan.entries, update.plan.markdown]) };
+    case "compaction":
+      return {
+        kind: "message",
+        key: `compaction:${update.compactionId}`,
+        value: canonicalValue([update.status, update.summary, update.error]),
+      };
+    case "compactionChunk":
+      return { kind: "output", key: `compaction:${update.compactionId}` };
+    case "usage":
+      return { kind: "usage", key: "usage", value: canonicalValue({ used: update.used, size: update.size, cost: update.cost }) };
     default:
       return undefined;
   }
@@ -177,9 +139,6 @@ function announcementValue(record: ChildRecord): string {
   });
 }
 
-/** JSON-RPC "Invalid params": how an agent rejects a cursor it no longer accepts. */
-const INVALID_PARAMS = -32602;
-
 export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputDeps }: ChatAggregateArgs): ChatAggregate {
   // Fill the defaults on the caller's deps object: callers mutate it after
   // construction to install late seams.
@@ -204,32 +163,38 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     budget: sharedBudget,
     scheduler: presentation,
     onPresent: (env) => emitOp(env.op),
+    sessionTarget: (sessionId) => subagents.sessionTarget(sessionId),
   });
-  const forkCursors = createForkCursors();
-  const cursorTimeline = (): CursorTimeline => ({
-    rows: reducer.rows(),
-    rowOf: reducer.rowOfEntity,
-    firstRowOf: reducer.firstRowOfEntity,
-    lastRowOf: reducer.lastRowOfEntity,
+  // Fork and rewind: the cursors the agent offers and the two requests.
+  const forkRewind = createForkRewind({
+    chatId,
+    cwd,
+    deps,
+    reducer,
+    owns: (owner) => owns(owner),
+    current: () => lc.current(),
+    lifecycle: () => lc.lifecycle(),
+    turn: () => lc.turn(),
+    binding: () => lc.binding(),
+    restoreInFlight: () => lc.restoreInFlight(),
+    protocolVersionOf: (owner) => protocolVersionOf(owner),
+    emitOp: (op) => emitOp(op),
+    redactAgentText,
+    publishState: () => lc.publishState(),
+    stopTurn: (owner) => { applyTurn(owner, { type: "stopRequested" }); },
+    pauseQueue: (owner) => promptDelivery.pauseQueueOnStop(owner),
+    drainQueue: (owner) => promptDelivery.scheduleQueueDrain(owner),
+    unplaced: () => emitRecord({ code: "session.rewound-unplaced", params: undefined }),
+    historyCut: (owner, removed, previous) => {
+      // Settled cards of the removed history go with it; an open one still needs its answer.
+      interactions.reanchor(owner, removed, previous, "drop");
+      clearRecordMessages();
+    },
+    afterRewind: () => syncBackground(),
   });
-  /** The text of a user message row; v1 can stream one message as several rows. */
-  function promptTextOf(row: UserItem): string {
-    if (row.messageId === undefined) return row.text;
-    return reducer.rows()
-      .filter((item): item is UserItem => item.type === "user" && item.messageId === row.messageId)
-      .map((item) => item.text)
-      .join("");
-  }
-  /** Some connection of this chat supported fork: the offer is a fact from then on. */
-  let forkSeen = false;
-  let forkInFlight: GenerationOwner | undefined;
+  const { rewinding, forkOffered, syncForkActions } = forkRewind;
   /** This chat created its session, and no prompt has gone out in it yet. */
   let createdUnsent = false;
-  /** The rewind request under way. Sends queue and the queue holds until it ends. */
-  let rewindInFlight: { owner: GenerationOwner; rowId: string } | undefined;
-  const rewinding = (): boolean => rewindInFlight !== undefined && owns(rewindInFlight.owner);
-  /** The cursor of the last applied rewind: the update may follow the response. */
-  let lastRewound: string | undefined;
   let latestUsage: UsageInfo | undefined;
   let sessionTitle: string | undefined;
   /** The agent's own session `updatedAt` (epoch ms) — session_info_update. */
@@ -272,7 +237,11 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     sharedBudget,
     watchdog,
     isDisposed: () => lc.isDisposed(),
-    childrenChanged: () => syncBackground(),
+    childrenChanged: () => {
+      syncBackground();
+      for (const { op } of reducer.refreshSessionLinks()) emitOp(op);
+      for (const node of subagents.childNodes()) node.refreshSessionLinks();
+    },
     current: () => lc.current(),
     isOwned: (owner) => owns(owner),
     turnToken: () => turnToken,
@@ -282,13 +251,9 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     noteReplaying: (sessionId) => { replayingSessions.add(sessionId); },
     isReplayCompleted: (sessionId) => replayCompletedSessions.has(sessionId),
     clearReplayWindows: () => { replayingSessions.clear(); replayCompletedSessions.clear(); },
-    startRootStaging: (replace) => { rootStaging = { replace, seen: new Set(rootMessageIds), frames: [] }; },
     announcementValue,
     diagnostic: (owner, kind, text) => diagnostic(owner, kind, text),
-    keyOfCard: (card) => interactions.keyOfCard(card),
-    clearSettledRequestContext: (owner, card) => interactions.clearSettledRequestContext(owner, card),
-    freezeCancelled: (owner, card) => interactions.freezeCancelled(owner, card),
-    publishInteractions: (owner) => interactions.publishInteractions(owner),
+    cancelCard: (owner, card) => { interactions.cancelCard(owner, card); },
     reducer,
     emitOp: (op) => emitOp(op),
   });
@@ -310,18 +275,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     owns,
     current: () => lc.current(),
     nextSeq: () => ++seq,
+    turn: () => lc.turn(),
+    turnToken: () => turnToken,
+    applyTurn: (owner, event) => applyTurn(owner, event),
   });
-  const {
-    keyOfCard,
-    publishInteractions,
-    clearSettledRequestContext,
-    freezeCancelled,
-    registerPending,
-    dismissPending,
-    completeElicitationOn,
-    autoApprovePick,
-    maybeAutoApprove,
-  } = interactions;
   // 8D3: the session-option and slash-command caches live in
   // src/chat/sessionOptionsCache.ts. Reads are accessors so the setup/restore paths
   // and promptDelivery always see the live view.
@@ -364,8 +321,9 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     emitHostRow,
     nextRowId,
     emitRecord: (record) => emitRecord(record),
+    limitName: (limit) => quota.nameOf(limit),
     promptFailureSpec,
-    publishInteractions,
+    reanchor: (owner, removed, previous, settled) => interactions.reanchor(owner, removed, previous, settled),
     settleV2Insertion,
     applyUpdate,
     routeAuthError,
@@ -405,80 +363,6 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   function syncBackground(): void {
     if (lc.background().length === 0) return;
     if (JSON.stringify(backgroundItems()) !== publishedBackground) lc.publishState();
-  }
-  function forkSupported(owner: GenerationOwner | undefined): owner is GenerationOwner {
-    // Without a replay the new chat could not show the copied history.
-    return owner !== undefined && owns(owner) && owner.capabilities?.sessionFork === true && canReplay(owner.capabilities);
-  }
-  function forkOffered(): boolean | undefined {
-    const supported = forkSupported(lc.current());
-    if (supported) forkSeen = true;
-    if (!forkSeen) return undefined;
-    return supported && lc.lifecycle().phase === "ready" && lc.binding().state === "established" && lc.turn().phase === "idle";
-  }
-  function forkPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
-    return forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: protocolVersionOf(owner) === 1 });
-  }
-  /** The prompts the conversation can go back to (v2 only). Needs no replay: the chat stays open. */
-  function rewindPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
-    if (owner.connection?.peer.rewindSession === undefined) return new Map();
-    const points = forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: false, capability: "rewind" });
-    for (const [rowId, point] of points) if (point.action !== "edit") points.delete(rowId);
-    return points;
-  }
-  /** `session_rewound`: the history after the cursor is gone from the session. */
-  function applyRewound(owner: GenerationOwner, cursorId: string): void {
-    if (cursorId === lastRewound) return;
-    lastRewound = cursorId;
-    const timeline = cursorTimeline();
-    const index = forkCursors.rewindIndex(timeline, cursorId);
-    if (index === undefined) {
-      forkCursors.rewound(timeline, cursorId, new Set());
-      deps.log.warn(`[chat=${chatId}] chatAggregate: session_rewound names a position this chat does not hold`);
-      emitRecord({ code: "session.rewound-unplaced", params: undefined });
-      return;
-    }
-    const previous = index > 0 ? timeline.rows[index - 1]!.id : null;
-    forkCursors.rewound(timeline, cursorId, new Set(timeline.rows.slice(index).map((row) => row.id)));
-    const ops = reducer.rewindTo(index);
-    const removed = new Set(ops.flatMap((op) => op.kind === "remove" ? [op.id] : []));
-    for (const op of ops) emitOp(op);
-    // Settled cards of the removed history go with it; an open one still needs its answer.
-    const stays = (card: { afterItemId?: string | null }): boolean =>
-      typeof card.afterItemId !== "string" || !removed.has(card.afterItemId);
-    const cards = owner.interactions.length + owner.answered.length + owner.answeredElicitations.length;
-    owner.answered = owner.answered.filter(stays);
-    owner.answeredElicitations = owner.answeredElicitations.filter(stays);
-    for (const card of owner.interactions) if (!stays(card)) card.afterItemId = previous;
-    if (cards > 0) publishInteractions(owner);
-    clearRecordMessages();
-    syncForkActions();
-    syncBackground();
-  }
-  /** Bring every message row's fork and rewind actions in line with the cursors. A replay is
-   * placed once, when its session is established. */
-  function syncForkActions(replayDone = false): void {
-    const owner = lc.current();
-    const liveOwner = owner !== undefined
-      && owns(owner)
-      && owner.connection !== undefined
-      && owner.sessionId !== undefined
-      && lc.binding().state === "established"
-      ? owner
-      : undefined;
-    if (liveOwner !== undefined && !replayDone && lc.restoreInFlight()) return;
-    const points = liveOwner !== undefined && forkSupported(liveOwner) ? forkPoints(liveOwner) : undefined;
-    const rewinds = liveOwner !== undefined ? rewindPoints(liveOwner) : undefined;
-    for (const row of reducer.rows()) {
-      if (row.type !== "user" && row.type !== "agent") continue;
-      const op = reducer.setRowActions(row.id, {
-        forkAction: points?.get(row.id)?.action,
-        rewind: liveOwner !== undefined && rewinding() && rewindInFlight?.rowId === row.id
-          ? "running"
-          : rewinds?.has(row.id) ? "offered" : undefined,
-      });
-      if (op !== null) emitOp(op);
-    }
   }
   /** Agent-authored text only: stderr lines, crash output, error detail. */
   function redactAgentText(text: string): string {
@@ -547,12 +431,12 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   }
   /** A live `notice` update from the agent: an event for the bar only (no timeline row). It
    * is attributed, redacted, merged by its title, and never asks the user to act. */
-  function raiseAgentNotice(notice: unknown, childId?: string): void {
+  function raiseAgentNotice(notice: NormalizedNotice, childId?: string): void {
     const port = deps.messages;
-    if (port === undefined || !isPlainObject(notice) || typeof notice.title !== "string") return;
+    if (port === undefined) return;
     const title = redactAgentText(notice.title.trim());
     if (title === "") return;
-    const description = typeof notice.description === "string" && notice.description.trim() !== ""
+    const description = notice.description !== undefined && notice.description.trim() !== ""
       ? redactAgentText(notice.description.trim())
       : undefined;
     const scope = chatScope(chatId, childId);
@@ -631,6 +515,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       // A new turn is a new stall episode.
       health.endStallEpisode();
       promptDelivery.notePromptSent(owner);
+      quota.warnIfClose();
     }
     lc.setState(lc.lifecycle(), state);
     watchdog?.turnState(
@@ -648,14 +533,21 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       owner.tracker.cancelPending();
     }
     if (!owns(owner)) return false;
-    if (effects.turnCancelled) emitHostRow({ type: "notice", id: nextRowId("notice"), text: messageText("turn.cancelled") });
+    if (effects.turnCancelled) {
+      // The agent sends the last updates of the stopped work first, so a
+      // compaction still open got none. After any other end it may go on by itself.
+      for (const patch of reducer.cancelCompactions()) emitOp(patch.op);
+      emitHostRow({ type: "notice", id: nextRowId("notice"), text: messageText("turn.cancelled") });
+    }
     // Distinct end-of-turn notices for non-end_turn stop
     // reasons; cancelled keeps its existing notice above, end_turn none.
     if (settles) {
+      if (stopReason === "end_turn") promptDelivery.noteTurnDone();
       const stopRecord = stopReasonRecord(stopReason);
       if (stopRecord !== undefined) emitRecord(stopRecord);
     }
     if (state.phase === "idle") {
+      if (!wasIdle && owns(owner)) reducer.boundary(); // nothing is open after a turn
       const ended = timedTurn;
       timedTurn = undefined;
       // A turn cut off by the end of the process has no end of its own.
@@ -686,81 +578,6 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       void sent.catch(reportFailure);
     } catch (error) { reportFailure(error); }
   }
-  function trackAgentRequest<R>(owner: GenerationOwner, requestId: string | number, options: TrackOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R> {
-    const key = trackerKeyFor(requestId, scope);
-    const childScoped = scope?.childId !== undefined;
-    if (!owns(owner)) {
-      // A separate registration cannot collide with even a duplicate retired ID.
-      const retired = createRequestTracker<R>(deps.log);
-      const request = retired.track(key, { responder: options.responder, cancelledResult: options.cancelledResult });
-      retired.teardown();
-      return request;
-    }
-    const existing = owner.tracker.get(key);
-    if (existing) return existing as TrackedRequest<R>;
-    // A permission this receipt is about to auto-approve never needs
-    // an answer, so hold the waiting state until the auto-approval attempt has
-    // run (below); otherwise the renderer briefly claims a question that was
-    // already answered.
-    const pendingCard = childScoped
-      ? undefined
-      : (owner.interactions.find(
-          (c) => c.kind === "permission" && keyOfCard(c) === key,
-        ) as Extract<PendingInteraction, { kind: "permission" }> | undefined);
-    const autoPick = pendingCard !== undefined ? autoApprovePick(pendingCard) : undefined;
-    // Child work is independent of the root prompt turn —
-    // a child-scoped request never transitions the root turn state.
-    let pendingPublished = false;
-    let pendingTurnToken: number | undefined;
-    if (!childScoped && autoPick === undefined) {
-      pendingPublished = applyTurn(owner, { type: "requestPending" });
-      if (pendingPublished) pendingTurnToken = turnToken;
-    }
-    if (!owns(owner)) return trackAgentRequest(owner, requestId, options, scope);
-    const request = owner.tracker.track(key, {
-      ...options,
-      // A child-scoped request opts out of the root
-      // turn's cancelPending sweep — an ancestor cancel never settles or
-      // dismisses a descendant's requests.
-      turnScoped: !childScoped,
-      onDismiss: () => { if (owns(owner)) options.onDismiss?.(requestId); },
-      onSettled: () => {
-        if (!owns(owner)) return;
-        if (pendingPublished && pendingTurnToken === turnToken) applyTurn(owner, { type: "requestResolved" });
-        if (owns(owner)) options.onSettled?.();
-      },
-    }) as TrackedRequest<R>;
-    // A reachability cancellation that arrived between card
-     // registration and tracker registration settles the request now.
-    if (owns(owner) && owner.cancelRequested.delete(key)) {
-      const card = owner.interactions.find((c) => keyOfCard(c) === key);
-      if (owner.tracker.resolve(key, { kind: "cancelled" })) {
-        if (card) {
-          owner.interactions = owner.interactions.filter((c) => c.interactionId !== card.interactionId);
-          clearSettledRequestContext(owner, card);
-          freezeCancelled(owner, card);
-        }
-        if (owns(owner)) publishInteractions(owner);
-      }
-      return request;
-    }
-    if (!owns(owner)) owner.tracker.teardown();
-    else if (!childScoped && lc.turn().phase === "cancelRequested") owner.tracker.cancelPending();
-    else {
-      const card = owner.interactions.find(
-        (c) => c.kind === "permission" && keyOfCard(c) === key,
-      ) as Extract<PendingInteraction, { kind: "permission" }> | undefined;
-      if (card) maybeAutoApprove(owner, card);
-      // Publication is deferred only when an allow-all pick was
-      // expected; if the card survived the attempt, publish it now.
-      if (autoPick !== undefined && owns(owner) &&
-          (card === undefined || owner.interactions.includes(card))) {
-        pendingPublished = applyTurn(owner, { type: "requestPending" });
-        if (pendingPublished) pendingTurnToken = turnToken;
-      }
-    }
-    return request;
-  }
   /** v2 idle+error is a failed outcome; the details live on the state update,
    * not on the prompt response (which already acknowledged insertion). */
   function applyForegroundState(owner: GenerationOwner, update: NormalizedForegroundState): void {
@@ -790,7 +607,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         protocol: protocolVersionOf(owner),
       });
       applyTurn(owner, { type: "foregroundState", state: "idle", stopReason: "error" });
-      if (owns(owner)) emitRecord(failure);
+      if (!owns(owner)) return;
+      emitRecord(failure);
+      const reached = quotaExceededOf(update.error);
+      if (reached !== undefined) promptDelivery.noteUsageLimit(reached, { text: USAGE_LIMIT_COPY.continueText });
       return;
     }
     const accepted = applyTurn(owner, {
@@ -832,44 +652,37 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     for (const buffered of echo.buffered) applyUpdate(owner, buffered.update);
     syncForkActions(); // the prompt row has its message id now
   }
-  function applyUpdate(owner: GenerationOwner, update: unknown): boolean {
+  function applyUpdate(owner: GenerationOwner, update: NormalizedUpdate): boolean {
     if (!owns(owner) || lc.lifecycle().phase === "crashed") return false;
-    const cursor = cursorUpdateOf(update);
-    if (cursor !== undefined) {
-      // A position in the history, never a row of its own.
-      if (cursor.cursorId === lastRewound) lastRewound = undefined;
-      forkCursors.apply(cursor);
-      syncForkActions();
-      return false;
-    }
-    const rewound = rewoundCursorOf(update);
-    if (rewound !== undefined) {
-      applyRewound(owner, rewound);
-      return false;
-    }
-    if (isNormalizedUpdate(update)) {
-      // V9 (D6a): a v2 user-message update may arrive before the response
-      // names the inserted id. Buffer it; the response then decides which
-      // entry is the submitted message's echo and replays it onto that row.
-      if (owner.pendingEcho !== undefined) {
-        const bufferedId = userMessageIdOf(update);
-        if (bufferedId !== undefined) {
-          bufferV2Echo(owner.pendingEcho, bufferedId, update);
-          if (owner.pendingEcho.held === true) noteV2Insertion(owner);
-          return true;
-        }
+    // V9 (D6a): a v2 user-message update may arrive before the response
+    // names the inserted id. Buffer it; the response then decides which
+    // entry is the submitted message's echo and replays it onto that row.
+    if (owner.pendingEcho !== undefined) {
+      const bufferedId = userMessageIdOf(update);
+      if (bufferedId !== undefined) {
+        bufferV2Echo(owner.pendingEcho, bufferedId, update);
+        if (owner.pendingEcho.held === true) noteV2Insertion(owner);
+        return true;
       }
+    }
+    switch (update.kind) {
+      case "cursor":
+        // A position in the history, never a row of its own.
+        forkRewind.applyCursor(update.cursor);
+        return false;
+      case "rewound":
+        forkRewind.applyRewound(owner, update.cursorId);
+        return false;
       // Foreground state and replay boundaries are protocol signals, not
       // timeline rows; they are applied before (and independent of) the
       // reducer's envelope.
-      if (update.kind === "foregroundState") {
+      case "foregroundState":
         applyForegroundState(owner, update);
         return true;
-      }
-      if (update.kind === "replayComplete") {
+      case "replayComplete":
         // V7: replay boundaries are per session (SDK header: "a parent's
         // replay_complete says nothing about its children"); close only the
-        // root's window. Children close theirs in routeUpdate.
+        // root's window. Children close theirs in applyChildUpdate.
         if (owner.sessionId !== undefined && replayingSessions.delete(owner.sessionId)) {
           replayCompletedSessions.add(owner.sessionId);
         }
@@ -879,23 +692,12 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
           deps.log.debug(`[chat=${chatId}] chatAggregate: replay_complete ended the restore window`);
         }
         return true;
-      }
-      if (update.kind === "options") return sessionOptionsCache.applyV2OptionsUpdate(update);
-      if (update.kind === "notice") {
-        // A live event, not history: replayed notices are not raised again. Never a row.
-        const replayed = lc.restoreInFlight() || (owner.sessionId !== undefined && replayingSessions.has(owner.sessionId));
-        if (!replayed) raiseAgentNotice(update.notice);
-        return false;
-      }
     }
     const envelope = reducer.apply(update);
     if (envelope === null && !reducer.lastApplyDeferred()) return false;
     // Accepted progress observation — before any presentation
     // coalescing, guarded by the owning generation and turn token.
-    const signal = classifyProgress(update);
-    if (signal !== undefined) {
-      watchdog?.progress({ generation: owner.identity.generation, turnToken }, signal);
-    }
+    reportProgress(owner, undefined, classifyProgress(update));
     if (envelope !== null) {
       // Meta/usage envelopes are per-chat aggregate fields — they
       // consume the reducer's rev space but never emit a timeline op.
@@ -930,14 +732,13 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     observeActivity();
     if (envelope !== null) emitOp(envelope.op);
     // Output never changes what the background list shows.
-    if (!isNormalizedUpdate(update) || update.kind !== "terminalChunk") syncBackground();
+    if (update.kind !== "terminalChunk") syncBackground();
     return true;
   }
-  function handleUpdate(owner: GenerationOwner, params: unknown): void {
+  function handleUpdate(owner: GenerationOwner, params: SessionUpdateParams): void {
     if (!owns(owner) || lc.lifecycle().phase === "crashed") return;
-    const p = isPlainObject(params) ? params as UpdateParams : { update: params };
-    if (owner.sessionId === undefined) { owner.pendingUpdates.push(p); return; }
-    routeUpdate(owner, p);
+    if (owner.sessionId === undefined) { owner.pendingUpdates.push(params); return; }
+    routeUpdate(owner, params);
   }
   function drainPending(owner: GenerationOwner): void {
     const buffered = owner.pendingUpdates; owner.pendingUpdates = [];
@@ -946,162 +747,111 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       routeUpdate(owner, p);
     }
   }
-  /** Root match first (unchanged root behavior), then the
-   * generation router; a subagent_update is an association event on the
-   * enclosing session, not ordinary content. Root spawn/auth/prompt/queue
-   * ownership is untouched — children are restricted session nodes. */
-  function routeUpdate(owner: GenerationOwner, p: UpdateParams): void {
-    if (isSubagentUpdateOps(p.update)) {
-      subagents.handleSubagentAnnouncement(owner, p.sessionId, p.update);
-      return;
-    }
-    if (isSessionMessageOps(p.update) || isSessionMessageChunkOps(p.update)) {
-      handleDirectedMessage(owner, p.sessionId, p.update);
-      return;
-    }
-    // V7: the v2 mirror/normalizer keeps these two draft members raw; adapt
-    // them into the same internal ops the v1 parser produces before routing.
-    if (isNormalizedUpdate(p.update)) {
-      if (p.update.kind === "subagent") {
-        const ops = adaptV2SubagentUpdate(p.update.update);
-        if (ops === undefined) {
-          diagnostic(owner, "malformed-association", "malformed v2 subagent_update was dropped");
-          subagents.bumpDiagnostic("malformed-association", "malformed v2 subagent_update was dropped");
-          return;
-        }
-        subagents.handleSubagentAnnouncement(owner, p.sessionId, ops);
-        return;
-      }
-      if (p.update.kind === "sessionMessage") {
-        const upsert = adaptV2SessionMessage(p.update.update);
-        const chunk = upsert === undefined ? adaptV2SessionMessageChunk(p.update.update) : undefined;
-        if (upsert === undefined && chunk === undefined) {
-          subagents.bumpDiagnostic("protocol-error", "malformed v2 session message was dropped");
-          return;
-        }
-        handleDirectedMessage(owner, p.sessionId, upsert ?? chunk!);
-        return;
-      }
-    }
-    if (p.sessionId === owner.sessionId) {
-      turnLog.observe(owner.identity, owner.sessionId!, false, p.update);
-      if (applyUpdate(owner, p.update)) trackRootFrame(p.update, () => { applyUpdate(owner, p.update); });
-      return;
-    }
-    if (typeof p.sessionId !== "string") return;
-    const target = owner.router.resolve(p.sessionId);
-    if (target.kind === "child") {
-      const update = p.update;
-      turnLog.observe(owner.identity, p.sessionId, true, update);
-      if (isNormalizedUpdate(update)) {
-        // V7: a child's work state comes from its own v2 `state_update`; the
-        // replay boundary is per session, so the parent's says nothing here.
-        if (update.kind === "foregroundState") {
-          const before = target.node.lastWorkState();
-          if (subagents.applyChildForegroundState(owner, target.node, update)) {
-            // A child's failed turn is a record in that child's transcript and a bar entry
-            // labelled with the subagent; it never fails the parent (proposal 4a rule 6).
-            const repeated = before?.kind === "idle" && before.stopReason === "error";
-            if (update.state === "idle" && update.stopReason === "error" && !repeated) {
-              emitRecord(agentFailureRecord(update.error, {
-                channel: "stop-reason",
-                operation: "prompt",
-                agentName: agentLabel(),
-                protocol: protocolVersionOf(owner),
-              }), target.node);
-            }
-            subagents.scheduleChildChange(target.node.childId);
-          }
-          return;
-        }
-        if (update.kind === "notice") {
-          if (!replayingSessions.has(target.node.childSessionId) && !lc.restoreInFlight()) {
-            raiseAgentNotice(update.notice, target.node.childId);
-          }
-          return;
-        }
-        if (update.kind === "replayComplete") {
-          if (replayingSessions.delete(target.node.childSessionId)) {
-            replayCompletedSessions.add(target.node.childSessionId);
-            deps.log.debug(`[chat=${chatId}] chatAggregate: child replay_complete ended its restore window`);
-          }
-          return;
-        }
-      }
-      const accepted = target.node.apply(update);
-      if (accepted) {
-        // Only an ACCEPTED child frame is progress for the
-        // shared root-turn budget — duplicates and rejected frames reset nothing.
-        // Accepted, classified child frames count as root progress; unclassified
-        // traffic, diagnostics and unannounced sessions are excluded.
-        const signal = classifyProgress(update);
-        if (signal !== undefined) {
-          watchdog?.progress(
-            { generation: owner.identity.generation, turnToken },
-            scoped(target.node.childId, signal),
-          );
-        }
-        subagents.trackChildFrame(target.node, messageIdOf(update), (n) => { n.apply(update); });
-      }
-      subagents.scheduleChildChange(target.node.childId);
-      return;
-    }
-    // Unannounced child traffic is a structured diagnostic — never
-    // attached to the root timeline and never silently misrouted.
-    diagnostic(owner, "unannounced-session-update", "session/update for a session that is neither the root nor an announced child");
-    subagents.bumpDiagnostic("unannounced-traffic", "session/update for a session that is neither the root nor an announced child");
+  /** Work in any session of this chat feeds the one root-turn budget. `node`
+   * undefined = the root session. */
+  function reportProgress(owner: GenerationOwner, node: ChildNode | undefined, signal: ProgressSignal | undefined): void {
+    if (signal === undefined) return;
+    watchdog?.progress(
+      { generation: owner.identity.generation, turnToken },
+      node === undefined ? signal : scoped(node.childId, signal),
+    );
   }
-  /** A directed message belongs to its enclosing session's transcript
-   * — root store or the child node's own; unannounced enclosings are
-   * diagnosed (a diagnostics record), never attached to the root timeline. */
-  function handleDirectedMessage(
-    owner: GenerationOwner,
-    enclosing: unknown,
-    update: SessionMessageOps | SessionMessageChunkOps,
-  ): void {
-    if (!owns(owner) || typeof enclosing !== "string") {
-      subagents.bumpDiagnostic("unannounced-traffic", "directed message without a resolvable enclosing session");
+  /** Finds the session an update belongs to: the root, or an announced child.
+   * A subagent_update is an association event on the enclosing session, not
+   * content of it. Root spawn/auth/prompt/queue ownership is untouched —
+   * children are restricted session nodes. */
+  function routeUpdate(owner: GenerationOwner, { sessionId, update }: SessionUpdateParams): void {
+    if (update.kind === "subagent") {
+      subagents.handleSubagentAnnouncement(owner, sessionId, update.ops);
       return;
     }
-    if (enclosing === owner.sessionId) {
-      const applyRoot = (): boolean =>
-        isSessionMessageChunkOps(update)
-          ? subagents.rootDirected.applyChunk(update, owner.sessionId!)
-          : subagents.rootDirected.applyUpsert(update, owner.sessionId!);
-      trackRootFrame(update, applyRoot);
-      if (applyRoot()) {
-        // An ACCEPTED root directed message is progress for the
-        // owning turn; an identical upsert changes no field and buys nothing.
-        // The `dm:` namespace keeps its wire id independent of the root
-        // transcript's agent chunk ids.
-        watchdog?.progress(
-          { generation: owner.identity.generation, turnToken },
-          { kind: "message", key: "dm:" + update.messageId },
-        );
+    const directed = update.kind === "sessionMessage" || update.kind === "sessionMessageChunk";
+    let node: ChildNode | undefined;
+    if (sessionId !== owner.sessionId) {
+      const target = owner.router.resolve(sessionId);
+      if (target.kind !== "child") {
+        // Unannounced traffic is a structured diagnostic — never attached to
+        // the root timeline and never silently misrouted.
+        const text = `${directed ? "directed message" : "session/update"} for a session that is neither the root nor an announced child`;
+        diagnostic(owner, directed ? "unannounced-directed-message" : "unannounced-session-update", text);
+        subagents.bumpDiagnostic("unannounced-traffic", text);
+        return;
+      }
+      node = target.node;
+    }
+    if (directed) {
+      applyDirectedMessage(owner, sessionId, node, update);
+      return;
+    }
+    turnLog.observe(owner.identity, sessionId, node !== undefined, update);
+    if (update.kind === "notice") {
+      // A live event, not history: replayed notices are not raised again. Never a row.
+      if (!lc.restoreInFlight() && !replayingSessions.has(sessionId)) raiseAgentNotice(update.notice, node?.childId);
+      return;
+    }
+    if (node === undefined) {
+      if (applyUpdate(owner, update)) rootReplay.track(messageIdOf(update), () => { applyUpdate(owner, update); });
+    } else applyChildUpdate(owner, node, update);
+  }
+  function applyChildUpdate(owner: GenerationOwner, node: ChildNode, update: NormalizedUpdate): void {
+    // V7: a child's work state comes from its own v2 `state_update`; the
+    // replay boundary is per session, so the parent's says nothing here.
+    if (update.kind === "foregroundState") {
+      const before = node.lastWorkState();
+      if (!subagents.applyChildForegroundState(owner, node, update)) return;
+      // A child's failed turn is a record in that child's transcript and a bar entry
+      // labelled with the subagent; it never fails the parent (proposal 4a rule 6).
+      const repeated = before?.kind === "idle" && before.stopReason === "error";
+      if (update.state === "idle" && update.stopReason === "error" && !repeated) {
+        emitRecord(agentFailureRecord(update.error, {
+          channel: "stop-reason",
+          operation: "prompt",
+          agentName: agentLabel(),
+          protocol: protocolVersionOf(owner),
+        }), node);
+      }
+      subagents.scheduleChildChange(node.childId);
+      return;
+    }
+    if (update.kind === "replayComplete") {
+      if (replayingSessions.delete(node.childSessionId)) {
+        replayCompletedSessions.add(node.childSessionId);
+        deps.log.debug(`[chat=${chatId}] chatAggregate: child replay_complete ended its restore window`);
       }
       return;
     }
-    const target = owner.router.resolve(enclosing);
-    if (target.kind !== "child") {
-      diagnostic(owner, "unannounced-directed-message", "directed message for a session that is neither the root nor an announced child");
-      subagents.bumpDiagnostic("unannounced-traffic", "directed message for a session that is neither the root nor an announced child");
-      return;
+    if (node.apply(update)) {
+      // Only an ACCEPTED, classified child frame counts as progress: duplicates,
+      // rejected frames, diagnostics and unannounced sessions reset nothing.
+      reportProgress(owner, node, classifyProgress(update));
+      subagents.trackChildFrame(node, messageIdOf(update), (n) => { n.apply(update); });
     }
-    // Buffer child-directed messages for the staging
-    // window's live/replay distinction, mirroring session/update frames.
-    const chunk = isSessionMessageChunkOps(update);
+    subagents.scheduleChildChange(node.childId);
+  }
+  /** A directed message belongs to its enclosing session's transcript: the
+   * root store or the child node's own. */
+  function applyDirectedMessage(
+    owner: GenerationOwner,
+    enclosing: string,
+    node: ChildNode | undefined,
+    update: DirectedUpdate,
+  ): void {
+    const { messageId } = update.ops;
+    const applyRoot = (): boolean =>
+      update.kind === "sessionMessageChunk"
+        ? subagents.rootDirected.applyChunk(update.ops, enclosing)
+        : subagents.rootDirected.applyUpsert(update.ops, enclosing);
     const applyChild = (n: ChildNode): boolean =>
-      chunk ? n.applySessionMessageChunk(update) : n.applySessionMessage(update);
-    subagents.trackChildFrame(target.node, messageIdOf(update), applyChild);
-    if (applyChild(target.node)) {
-      // An accepted child directed message is progress for the SAME
-      // root-turn budget; the host childId prefix keeps wire ids per transcript.
-      watchdog?.progress(
-        { generation: owner.identity.generation, turnToken },
-        scoped(target.node.childId, { kind: "message", key: "dm:" + update.messageId }),
-      );
+      update.kind === "sessionMessageChunk" ? n.applySessionMessageChunk(update.ops) : n.applySessionMessage(update.ops);
+    // Buffered for the staging window's live/replay distinction, like session/update frames.
+    if (node === undefined) rootReplay.track(messageId, applyRoot);
+    else subagents.trackChildFrame(node, messageId, applyChild);
+    // An identical upsert changes no field and is no progress. The `dm:`
+    // namespace keeps the wire id apart from the transcript's agent chunk ids.
+    if (node === undefined ? applyRoot() : applyChild(node)) {
+      reportProgress(owner, node, { kind: "message", key: `dm:${messageId}` });
     }
-    subagents.scheduleChildChange(target.node.childId);
+    if (node !== undefined) subagents.scheduleChildChange(node.childId);
   }
   /** V7: replay boundaries are per session (SDK header: "a parent's
    * replay_complete says nothing about its children"). A session in this set
@@ -1110,46 +860,19 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
    * later parent-stream announcement from reopening a closed window. */
   const replayingSessions = new Set<string>();
   const replayCompletedSessions = new Set<string>();
-  // Failed loads cannot distinguish replay from continuations of retained IDs;
-  // the approved waiver permits discarding those frames and ID-less frames.
-  const rootMessageIds = new Set<string>();
-  let rootStaging: { replace: boolean; seen: Set<string>; frames: { id?: string; replay(): void }[] } | undefined;
-  const messageIdOf = (update: unknown): string | undefined => {
-    if (typeof update !== "object" || update === null) return undefined;
-    if (isNormalizedUpdate(update)) {
-      return update.kind === "message" || update.kind === "messageChunk"
-        ? update.messageId
-        : undefined;
+  const rootReplay = createReplayLog();
+  const messageIdOf = (update: NormalizedUpdate): string | undefined => {
+    switch (update.kind) {
+      case "message":
+      case "messageChunk":
+        return update.messageId;
+      case "sessionMessage":
+      case "sessionMessageChunk":
+        return update.ops.messageId;
+      default:
+        return undefined;
     }
-    if (!isSessionMessageOps(update) && !isSessionMessageChunkOps(update)) {
-      const kind = fieldsOf(update).sessionUpdate;
-      if (kind !== "agent_message_chunk" && kind !== "agent_thought_chunk" && kind !== "user_message_chunk") return undefined;
-    }
-    const id = fieldsOf(update).messageId;
-    return typeof id === "string" ? id : undefined;
   };
-  function trackRootFrame(update: unknown, replay: () => void): void {
-    const id = messageIdOf(update);
-    if (rootStaging !== undefined) rootStaging.frames.push({ id, replay });
-    if (id !== undefined) rootMessageIds.add(id);
-  }
-  function rollbackRootStaging(pre: TimelineItem[], replayFresh = true): void {
-    const staging = rootStaging;
-    rootStaging = undefined;
-    forkCursors.rollbackReplay();
-    if (staging !== undefined && !staging.replace) return;
-    reducer.restore(pre);
-    subagents.rootDirected.restore(pre);
-    if (staging === undefined) return;
-    rootMessageIds.clear();
-    for (const id of staging.seen) rootMessageIds.add(id);
-    if (!replayFresh) return;
-    for (const frame of staging.frames) {
-      if (staging.replace && (frame.id === undefined || staging.seen.has(frame.id))) continue;
-      if (frame.id !== undefined) rootMessageIds.add(frame.id);
-      frame.replay();
-    }
-  }
   // N-6: the connection lifecycle (generation owner, lifecycle/turn/binding state
   // and its publication, establishment, restoration, retirement, teardown) lives
   // in src/chat/chatLifecycle.ts. Everything else it needs from the aggregate is
@@ -1185,7 +908,8 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     sessionOptionsCache,
     replayingSessions,
     replayCompletedSessions,
-    rootMessageIds,
+    rootReplay,
+    cursors: forkRewind.cursors,
     turnToken: () => turnToken,
     protocolVersionOf,
     nextRowId,
@@ -1199,9 +923,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     hooksFor,
     clearRecordMessages,
     sendCancel,
-    rollbackRootStaging,
     routeAuthError,
-    endRootStaging: () => { rootStaging = undefined; },
     sessionMeta: () => ({ title: sessionTitle, usage: latestUsage, updatedAt: sessionUpdatedAt }),
     restoreSessionMeta: (meta) => {
       sessionTitle = meta.title;
@@ -1209,15 +931,17 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       sessionUpdatedAt = meta.updatedAt;
     },
     onSessionEstablished: () => {
-      forkCursors.commitReplay();
+      forkRewind.cursors.commitReplay();
       syncForkActions(true);
       titleSync.flush();
+      quota.refresh(lc.current());
+      quota.warnIfClose();
     },
-    syncForkActions: () => syncForkActions(),
-    beginCursorReplay: () => forkCursors.beginReplay(),
+    syncForkActions,
     forkOffered,
     account: () => account.view(),
-    onConnected: (owner) => account.connected(owner),
+    quota: () => quota.view(),
+    onConnected: (owner) => { account.connected(owner); quota.refresh(owner); },
     backgroundItems: () => {
       const items = backgroundItems();
       publishedBackground = JSON.stringify(items);
@@ -1273,11 +997,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         return { state: "unknown-session" };
       },
       onUpdate: (params) => handleUpdate(owner, params),
-      trackAgentRequest: (id, options, scope) => trackAgentRequest(owner, id, options, scope),
-      registerInteraction: (input) => registerPending(owner, input),
-      dismissInteraction: (id, scope) => dismissPending(owner, id, scope),
-      completeElicitation: (id) => completeElicitationOn(owner, id),
+      openRequest: (id, options, scope) => interactions.openRequest(owner, id, options, scope),
+      completeElicitation: (id) => interactions.completeElicitationOn(owner, id),
       authStatusUpdated: (status) => account.updated(owner, status),
+      quotaStatusUpdated: (status) => quota.updated(owner, status),
     };
   }
 
@@ -1289,6 +1012,19 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     owns,
     authMethods: () => lc.authMethods(),
     publishState: () => lc.publishState(),
+    redact: redactAgentText,
+  });
+  const quota = createAgentQuota({
+    chatId,
+    deps,
+    current: () => lc.current(),
+    owns,
+    open: () => lc.lifecycle().phase === "ready" && lc.current()?.sessionId !== undefined,
+    publishState: () => lc.publishState(),
+    warn: ({ label, usedPercent }, reached) => emitRecord({
+      code: "agent.quota-warning",
+      params: { agent: agentLabel(), limit: label, reached, ...(usedPercent === undefined ? {} : { percent: Math.round(usedPercent) }) },
+    }),
     redact: redactAgentText,
   });
   const api: ChatAggregate = {
@@ -1340,106 +1076,14 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         if (owns(owner)) {
           emitHostRow({ type: "notice", id: nextRowId("notice"), text: messageText("item.stop-not-accepted"), tone: "warning" });
         }
-        deps.log.error(`chatAggregate: item cancel failed: ${String(error)}`);
+        deps.log.error(`chatAggregate: item cancel failed: ${redactAgentText(errorMessage(error))}`);
         return { ok: false, reason: "the agent did not accept the stop request" };
       }
       return { ok: true };
     },
     forkOffered,
-    async forkSession(rowId) {
-      const owner = lc.current();
-      if (!forkSupported(owner) || owner.connection === undefined || owner.sessionId === undefined || lc.binding().state !== "established") {
-        return { ok: false, reason: "this chat has no live session that can be forked" };
-      }
-      if (forkInFlight !== undefined && owns(forkInFlight)) return { ok: false, reason: "a fork of this chat is already being created" };
-      // The offer is re-read here; the click is never the authority.
-      const point = rowId === undefined ? undefined : forkPoints(owner).get(rowId);
-      if (rowId !== undefined && point === undefined) {
-        return { ok: false, reason: "the agent no longer offers a fork at this message" };
-      }
-      if (rowId === undefined && forkOffered() !== true) return { ok: false, reason: "the agent is still working" };
-      const cursorId = point?.cursorId ?? (rowId === undefined ? forkCursors.endCursor(cursorTimeline()) : undefined);
-      const row = point?.action === "edit" ? reducer.rows().find((item) => item.id === rowId) : undefined;
-      const promptText = row?.type === "user" ? promptTextOf(row) : undefined;
-      const { peer } = owner.connection;
-      forkInFlight = owner;
-      try {
-        const sessionId = await peer.forkSession({
-          sessionId: owner.sessionId,
-          cwd,
-          ...(cursorId !== undefined ? { cursorId } : {}),
-          signal: owner.cancellation.signal,
-        });
-        // The fork is active on this connection, but its chat gets a process of its own.
-        if (owner.capabilities?.sessionClose === true && owns(owner)) {
-          try {
-            await peer.closeSession(sessionId);
-          } catch (error) {
-            deps.log.warn(`[chat=${chatId}] chatAggregate: closing the forked session on its source connection failed: ${redactAgentText(errorMessage(error))}`);
-          }
-        }
-        return { ok: true, sessionId, ...(promptText !== undefined ? { promptText } : {}) };
-      } catch (error) {
-        const reason = redactAgentText(errorMessage(error));
-        deps.log.warn(`[chat=${chatId}] chatAggregate: session/fork failed: ${reason}`);
-        if (cursorId !== undefined && owns(owner) && (error as { code?: unknown } | null)?.code === INVALID_PARAMS) {
-          forkCursors.drop(cursorId);
-          syncForkActions();
-        }
-        return { ok: false, reason };
-      } finally {
-        if (forkInFlight === owner) forkInFlight = undefined;
-      }
-    },
-    async rewindSession(rowId) {
-      const owner = lc.current();
-      if (owner === undefined || !owns(owner) || owner.connection === undefined || owner.sessionId === undefined || lc.binding().state !== "established") {
-        return { ok: false, reason: "this chat has no live session" };
-      }
-      if (rewinding()) return { ok: false, reason: "this chat is already going back to an earlier message" };
-      if (forkInFlight !== undefined && owns(forkInFlight)) {
-        return { ok: false, reason: "a fork of this chat is already being created" };
-      }
-      if (lc.restoreInFlight()) return { ok: false, reason: "the conversation is still loading" };
-      if (owner.operation !== undefined && lc.turn().phase === "idle") {
-        return { ok: false, reason: "another operation is in progress" };
-      }
-      // The offer is re-read here; the click is never the authority.
-      const { peer } = owner.connection;
-      const cursorId = rewindPoints(owner).get(rowId)?.cursorId;
-      const row = reducer.rows().find((item) => item.id === rowId);
-      if (cursorId === undefined || row?.type !== "user" || peer.rewindSession === undefined) {
-        return { ok: false, reason: "the agent no longer offers this" };
-      }
-      const promptText = promptTextOf(row);
-      const inFlight = { owner, rowId };
-      rewindInFlight = inFlight;
-      try {
-        // The agent cancels running work itself; stopping it here as well answers open
-        // questions and pauses the queue, so no waiting prompt runs on the shorter chat.
-        const { phase } = lc.turn();
-        if (phase === "running" || phase === "waiting") applyTurn(owner, { type: "stopRequested" });
-        else promptDelivery.pauseQueueOnStop(owner);
-        syncForkActions();
-        lc.publishState();
-        await peer.rewindSession({ sessionId: owner.sessionId, cursorId, signal: owner.cancellation.signal });
-        // An agent that answered without the update still removed the history.
-        if (owns(owner) && forkCursors.has(cursorId)) applyRewound(owner, cursorId);
-        return { ok: true, promptText };
-      } catch (error) {
-        const reason = redactAgentText(errorMessage(error));
-        deps.log.warn(`[chat=${chatId}] chatAggregate: session/rewind failed: ${reason}`);
-        if ((error as { code?: unknown } | null)?.code === INVALID_PARAMS) forkCursors.drop(cursorId, "rewind");
-        return { ok: false, reason };
-      } finally {
-        if (rewindInFlight === inFlight) rewindInFlight = undefined;
-        if (owns(owner)) {
-          syncForkActions();
-          lc.publishState();
-          promptDelivery.scheduleQueueDrain(owner);
-        }
-      }
-    },
+    forkSession: forkRewind.forkSession,
+    rewindSession: forkRewind.rewindSession,
     async authenticate(methodId) {
       const owner = lc.current();
       if (!owner || !owns(owner) || !owner.connection) throw new Error("chat disposed or not started");
@@ -1491,7 +1135,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     completeElicitation: (elicitationId) => {
       const owner = lc.current();
       if (!owner || !owns(owner)) return false;
-      return completeElicitationOn(owner, elicitationId);
+      return interactions.completeElicitationOn(owner, elicitationId);
     },
     resolveInteraction(interactionId, result) {
       return interactions.resolveInteraction(interactionId, result);
@@ -1516,6 +1160,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       const sessionId = lc.current()?.sessionId;
       const offered = forkOffered();
       const accountView = account.view();
+      const limits = quota.view();
       return {
         lifecycle: lc.lifecycle(),
         turn: lc.turn(),
@@ -1526,27 +1171,26 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         sendNowDefault: liveSendNowDefault(),
         ...(offered !== undefined ? { forkOffered: offered } : {}),
         ...(accountView !== undefined ? { account: accountView } : {}),
+        ...(limits !== undefined ? { quota: limits } : {}),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(activity !== undefined ? { lastActivityAt: activity } : {}),
       };
     },
     firstPromptPending: () => createdUnsent || api.state().sessionId === undefined,
-    enqueuePrompt(text, attachments, actionId, idempotencyKey) {
-      return promptDelivery.enqueuePrompt(text, attachments, actionId, idempotencyKey);
-    },
-    enqueueNextPrompt(text, attachments, options) {
-      return promptDelivery.enqueueNextPrompt(text, attachments, options);
-    },
+    enqueuePrompt: (submission) => promptDelivery.enqueuePrompt(submission),
+    enqueueNextPrompt: (submission) => promptDelivery.enqueueNextPrompt(submission),
     removeQueued(id) {
       return promptDelivery.removeQueued(id);
     },
     clearQueued(includeNext) {
       promptDelivery.clearQueued(includeNext === true);
     },
-    schedulePrompt: (text, attachments, sendAt, actionId, idempotencyKey) =>
-      promptDelivery.schedulePrompt(text, attachments, sendAt, actionId, idempotencyKey),
+    schedulePrompt: (submission, sendAt) => promptDelivery.schedulePrompt(submission, sendAt),
     updateScheduled: (id, change) => promptDelivery.updateScheduled(id, change),
-    sendScheduled: (id) => promptDelivery.sendScheduled(id),
+    sendWaiting: (id) => promptDelivery.sendWaiting(id),
+    continueAfterLimit: (sendAt) => promptDelivery.continueAfterLimit(sendAt),
+    dismissLimit: () => promptDelivery.dismissLimit(),
+    setAutoContinue: (mode) => promptDelivery.setAutoContinue(mode),
     restoreUnsent: (rows) => promptDelivery.restoreUnsent(rows),
     unsentRows: () => lc.isDisposed() ? undefined : promptDelivery.unsentRows(),
     resumeQueue() {

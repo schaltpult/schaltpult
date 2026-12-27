@@ -3,24 +3,16 @@
 // until insertion); otherwise the direct v2 resend path is unchanged.
 
 import assert from "node:assert/strict";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createFailedWorkStore } from "../src/application/failedWork.js";
-import type { FailedWorkChange } from "../src/server/projectTypes.js";
+import type { FailedRetryResult, FailedWorkChange } from "../src/server/projectTypes.js";
 import { createStoppedWorkStore } from "../src/application/stoppedWork.js";
 import { createByteOwnership } from "../src/application/byteOwnership.js";
 import { createFailedWorkRecovery } from "../src/server/failedWorkRecovery.js";
+import type { Submission } from "../src/chat/submission.js";
 import { createEmitter } from "../src/util/emitter.js";
 
-type NextCall = {
-  text: string;
-  attachments: readonly unknown[] | undefined;
-  options: {
-    idempotencyKey?: string;
-    settleAfterAcceptance?: true;
-    onSettled?: (outcome: "sent" | "failed" | "uncertain" | "dropped", detail?: { reason?: string; failureKind?: string }) => void;
-  } | undefined;
-};
-
-function makeFixture(options: { requestInFlight: boolean; protocolVersion?: 1 | 2 }) {
+function makeFixture(options: { requestInFlight: boolean; protocolVersion?: 1 | 2; promptError?: Error }) {
   const failedWork = createFailedWorkStore();
   const bytes = createByteOwnership({ runtimeTag: "5eed0002" });
   const listeners: FailedWorkChange[] = [];
@@ -41,25 +33,24 @@ function makeFixture(options: { requestInFlight: boolean; protocolVersion?: 1 | 
   assert.equal(added.kind, "added");
   if (added.kind !== "added") throw new Error("expected failed item");
   const itemId = added.item.itemId;
-  const nextCalls: NextCall[] = [];
+  const nextCalls: Submission[] = [];
   const promptCalls: Array<{ text: string; attachments: readonly unknown[] | undefined; options: unknown }> = [];
   const chat = {
     state: () => ({ binding: { state: "established" }, lifecycle: { phase: "ready" } }),
     protocolVersion: () => options.protocolVersion ?? 2,
+    redactText: (text: string) => text.replace("ENV-SECRET", "[redacted]"),
     busyForSend: () => true,
     requestInFlight: () => options.requestInFlight,
-    enqueueNextPrompt: (
-      text: string,
-      attachments: readonly unknown[] | undefined,
-      callOptions: NextCall["options"],
-    ) => {
-      nextCalls.push({ text, attachments, options: callOptions });
+    enqueueNextPrompt: (submission: Submission) => {
+      nextCalls.push(submission);
       return { count: 0, items: [] };
     },
     prompt: async (text: string, attachments: readonly unknown[] | undefined, promptOptions: unknown) => {
       promptCalls.push({ text, attachments, options: promptOptions });
+      if (options.promptError !== undefined) throw options.promptError;
     },
   };
+  const results: FailedRetryResult[] = [];
   const recovery = createFailedWorkRecovery({
     projectId: "p1",
     app: () => ({ registry: { get: (chatId: string) => (chatId === "c1" ? { chat } : undefined) } }) as never,
@@ -77,7 +68,8 @@ function makeFixture(options: { requestInFlight: boolean; protocolVersion?: 1 | 
     nextCalls,
     promptCalls,
     listeners,
-    retry: (recoveryId = "r1") => recovery.retryFailed({ tabId: "tab-1", chatId: "c1", itemId, recoveryId }),
+    results,
+    retry: (recoveryId = "r1") => recovery.retryFailed({ tabId: "tab-1", chatId: "c1", itemId, recoveryId }, result => { results.push(result); }),
   };
 }
 
@@ -90,9 +82,9 @@ describe("failed-work Retry routes through send-now (queue-steer §6.3)", () => 
     assert.equal(f.nextCalls.length, 1);
     const call = f.nextCalls[0]!;
     assert.equal(call.text, "hello");
-    assert.equal(call.options?.idempotencyKey, "key-1", "same stored idempotency key");
-    assert.equal(call.options?.settleAfterAcceptance, true);
-    assert.equal(typeof call.options?.onSettled, "function");
+    assert.equal(call.idempotencyKey, "key-1", "same stored idempotency key");
+    assert.equal(call.settleAfterAcceptance, true);
+    assert.equal(typeof call.owner?.settled, "function");
     assert.equal(f.failedWork.rows("c1").length, 1, "not released before insertion");
     assert.deepEqual(f.listeners, [], "no removal reported yet");
 
@@ -100,7 +92,7 @@ describe("failed-work Retry routes through send-now (queue-steer §6.3)", () => 
     const duplicate = await f.retry("r2");
     assert.equal(duplicate.kind, "refused");
 
-    call.options!.onSettled!("sent");
+    call.owner!.settled("sent");
     assert.equal(f.failedWork.rows("c1").length, 0, "released only after insertion settles sent");
     assert.deepEqual(f.listeners, [{ kind: "removed", chatId: "c1", itemId: f.itemId }]);
   });
@@ -110,7 +102,7 @@ describe("failed-work Retry routes through send-now (queue-steer §6.3)", () => 
     const outcome = await f.retry();
     assert.equal(outcome.kind, "pending");
     const call = f.nextCalls[0]!;
-    call.options!.onSettled!("uncertain", { reason: "May already have run" });
+    call.owner!.settled("uncertain", { reason: "May already have run" });
     const rows = f.failedWork.rows("c1");
     assert.equal(rows.length, 1, "the row stays");
     assert.equal(rows[0]!.reason, "May already have run");
@@ -121,10 +113,20 @@ describe("failed-work Retry routes through send-now (queue-steer §6.3)", () => 
     const f = makeFixture({ requestInFlight: true });
     await f.retry();
     assert.equal(f.failedWork.rows("c1").length, 1);
-    f.nextCalls[0]!.options!.onSettled!("dropped");
+    f.nextCalls[0]!.owner!.settled("dropped");
     assert.equal(f.failedWork.rows("c1").length, 1);
     const second = await f.retry("r2");
     assert.equal(second.kind, "pending", "the single-winner latch released on drop");
+  });
+
+  it("a pending retry gets its final result, under its own id", async () => {
+    for (const [settled, kind] of [["sent", "retried"], ["uncertain", "failed"], ["dropped", "refused"]] as const) {
+      const f = makeFixture({ requestInFlight: true });
+      await f.retry("mine");
+      assert.equal(f.results.length, 0);
+      f.nextCalls[0]!.owner!.settled(settled);
+      assert.deepEqual(f.results.map(result => [result.kind, result.recoveryId]), [[kind, "mine"]]);
+    }
   });
 
   it("uses the direct prompt path when no request is in flight", async () => {
@@ -136,6 +138,13 @@ describe("failed-work Retry routes through send-now (queue-steer §6.3)", () => 
     assert.equal(f.promptCalls[0]!.text, "hello");
     assert.deepEqual(f.promptCalls[0]!.options, { idempotencyKey: "key-1", settleAfterAcceptance: true });
     assert.equal(f.failedWork.rows("c1").length, 0);
+  });
+
+  it("keeps the agent's launch values out of the reason of a refused resend", async () => {
+    const f = makeFixture({ requestInFlight: false, promptError: new RequestError(-32602, "bad key ENV-SECRET") });
+    const outcome = await f.retry();
+    assert.deepEqual(outcome, { kind: "failed", recoveryId: "r1", itemId: f.itemId, reason: "bad key [redacted]" });
+    assert.equal(f.failedWork.rows("c1")[0]!.reason, "bad key [redacted]");
   });
 
   it("remains v2-only", async () => {

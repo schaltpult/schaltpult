@@ -53,7 +53,7 @@ function capabilitiesFor(sessionOptions: boolean): PeerCapabilities {
     sessionFork: false,
     sessionOptions,
     authStatus: false,
-    authLogout: false,
+    authLogout: false, quota: false,
     additionalDirectories: true,
     mcpStdio: true,
     mcpHttp: true,
@@ -191,6 +191,7 @@ function make(options: FixtureOptions = {}): Fixture {
     },
     authenticate: async () => {},
     authStatus: async () => ({ state: "unknown" }),
+    quotaStatus: async () => ({ pools: [] }),
     logout: async () => {},
     close: () => {},
   };
@@ -291,7 +292,7 @@ describe("session options background request", () => {
 
   it("a queued prompt suppresses the background options request", async () => {
     const f = make({ version: 1 });
-    f.chat.enqueuePrompt("queued first");
+    f.chat.enqueuePrompt({ text: "queued first" });
     await f.chat.start();
     await until(() => f.newSessionCalls.length === 1, "the queued prompt to create the session");
     assert.equal(f.sessionOptionsCalls.length, 0);

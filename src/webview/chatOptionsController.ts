@@ -2,9 +2,10 @@
 // session-options surface, optimistic picks, favorite intents and field
 // failures. Reads the live favorites/background lets through port getters.
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import { buildPanelLite, buildStatusBar, updateStatusBarControls, updateStatusBarStats, type StatusBarState } from "./statusBar.js";
 import type { FieldRef } from "../messages/model.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import type { createChatViewState } from "./chatViewState.js";
 import type { MessageBarHandle } from "./messageView.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
@@ -14,7 +15,7 @@ export type ChatOptionsControllerPort = {
   readonly capabilities: InteractionCapabilities;
   readonly messages: MessageBarHandle;
   readonly ownBar: boolean;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   composerUpdate(): void;
   findIdOr(id: string): HTMLElement | undefined;
   /** Live closure lets, read through getters (never copied at construction). */
@@ -37,9 +38,8 @@ function statusBarState(): StatusBarState {
     pendingPicks: viewState.session.pendingPicks,
     favorites: getFavorites(),
     sessionControls: capabilities.sessionOptions !== false,
-    presentation: capabilities.presentation,
     // A ready session with no advertised options is a final
-    // state, not a pending one — the refreshed bar renders nothing for it.
+    // state, not a pending one — the bar renders nothing for it.
     sessionReady: viewState.session.sessionReady,
     backgroundText: header.backgroundText(),
   };
@@ -167,7 +167,8 @@ function refreshFieldMarkers(): void {
 
 function updateOptionsView(): void {
   viewState.session.optionsView?.update({
-    sessionOptions: viewState.session.sessionOptions, pendingPicks: viewState.session.pendingPicks, autoApprove: viewState.interactions.autoApprove, favorites: getFavorites(),
+    sessionOptions: viewState.session.sessionOptions, pendingPicks: viewState.session.pendingPicks, autoApprove: viewState.interactions.autoApprove,
+    autoContinue: viewState.compose.queuedPrompts.autoContinue ?? "off", favorites: getFavorites(),
   });
 }
 

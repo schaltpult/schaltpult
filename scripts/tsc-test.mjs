@@ -19,5 +19,12 @@ if (existsSync(INFO)) {
     rmSync(INFO);
   }
 }
+// tsc never deletes output: the compiled copy of a deleted test would keep running.
+for (const f of globSync("dist-test/test/**/*.test.js", { cwd: ROOT })) {
+  const source = f.replace(/^dist-test[\\/]/, "").replace(/\.js$/, ".ts");
+  if (existsSync(path.join(ROOT, source))) continue;
+  console.error(`tsc-test: ${f} has no source; deleting it`);
+  rmSync(path.join(ROOT, f));
+}
 const res = spawnSync(process.execPath, [path.join(ROOT, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.test.json", ...process.argv.slice(2)], { cwd: ROOT, stdio: "inherit" });
 process.exit(res.status ?? 1);

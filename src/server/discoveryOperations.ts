@@ -35,11 +35,13 @@ import {
   type LiveListingState,
   type RemoteSessionInfo,
 } from "../discovery/discoveryListing.js";
+import { createSessionDeletion, type SessionDeletion, type SessionDeletionOutcome } from "../discovery/sessionDeletion.js";
+import { createDeletedSessions, type DeletedSessions } from "../discovery/deletedSessions.js";
 import { launchIdentityOf, type DiscoveryTarget } from "../discovery/discoveryIdentity.js";
 import { isAuthIntent } from "../util/errors.js";
 import type { AgentInfoStore } from "../discovery/agentInfoStore.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
-import type { ProcessOwnership } from "../host/processOwnership.js";
+import { spawnOwned, type ProcessOwnership } from "../host/processOwnership.js";
 import { BROWSER_CLIENT_NAME, browserClientProfile, browserV2ClientProfile } from "./standalonePorts.js";
 import type { Diagnostics } from "./diagnostics.js";
 import type { TrafficStore } from "./traffic.js";
@@ -139,6 +141,10 @@ export type DiscoveryOperations = {
   retryAfterAuth(operationId: string): Promise<DiscoveryActionOutcome>;
   /** Answers an agent-type method this operation's initialize advertised. */
   authenticate(operationId: string, methodId: string): Promise<DiscoveryAuthOutcome>;
+  /** Deletes a session at its agent, on a connection of its own. */
+  deleteSession(agentName: string, sessionId: string): Promise<SessionDeletionOutcome>;
+  /** A listing generation's rows without the sessions deleted since it began. */
+  withoutDeleted: DeletedSessions["prune"];
   /** Retires every operation and awaits each confirmed termination. */
   shutdown(): Promise<void>;
   operations(): DiscoveryOperationView[];
@@ -161,6 +167,8 @@ type Operation = {
 
 export function createDiscoveryOperations(deps: DiscoveryOperationDeps): DiscoveryOperations {
   const operations = new Map<string, Operation>();
+  const deletions = new Map<string, { deletion: SessionDeletion; outcome: Promise<SessionDeletionOutcome> }>();
+  const deleted = createDeletedSessions();
   let generationSeq = 0;
   let closed = false;
 
@@ -222,7 +230,7 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
     return deps.catalog().find(candidate => candidate.name === operation.agentName)?.agentDefinition;
   }
 
-  /** Retires when the effective agent definition no longer has the command/args this
+  /** Retires when the effective agent definition no longer has the launch (command, args, env) this
    * operation started with — no RPC may run against a stale generation. */
   async function staleGuard(operation: Operation): Promise<{ status: "stale-agent-definition" } | undefined> {
     const agentDefinition = currentAgentDefinitionFor(operation);
@@ -241,16 +249,11 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
         record({ kind: "launch", executable: candidateAgentDefinition.command, argCount: (candidateAgentDefinition.args ?? []).length, cwd, operationId: operation.operationId, agentName: operation.agentName });
         let spawned;
         try {
-          spawned = spawnAgent(candidateAgentDefinition, cwd);
+          spawned = spawnOwned(deps.ownership, onRetired => spawnAgent(candidateAgentDefinition, cwd, { onRetired }));
         } catch (error) {
           record({ kind: "error", outcome: "spawn-failed", detail: redact(errorMessage(error)), operationId: operation.operationId, agentName: operation.agentName });
           throw error;
         }
-        // Acquire before any await; release only on confirmed exit so a failed
-        // connect/initialize keeps the process owned until retirement.
-        const owner = { kill: () => spawned.kill(), forceKill: () => spawned.forceKill() };
-        deps.ownership.acquire(owner);
-        void spawned.exited.then(() => deps.ownership.release(owner), () => deps.ownership.release(owner));
         spawned.onStderrLine(line => record({ kind: "stderr", text: redact(line), operationId: operation.operationId, agentName: operation.agentName }));
         spawned.onCrash(info => {
           record({
@@ -353,6 +356,24 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
     };
   }
 
+  const nextIdentity = () => ({ operationId: randomBytes(8).toString("base64url"), generation: ++generationSeq });
+
+  function newOperation(identity: { operationId: string; generation: number }, agentName: string, agentDefinition: AgentDefinition, onChange: DiscoveryStartOptions["onChange"]): Operation {
+    return {
+      ...identity,
+      agentName,
+      cwd: deps.canonicalDir,
+      owners: 1,
+      listing: undefined as never,
+      launchIdentity: launchIdentityOf(agentDefinition),
+      authMethods: [],
+      state: undefined,
+      retired: false,
+      outcome: undefined,
+      onChange,
+    };
+  }
+
   /** A settled start/load/retry outcome ends the operation only when terminal. */
   function shouldRetire(outcome: DiscoveryOutcome): boolean {
     if (outcome.status === "ok") return outcome.nextCursor === null;
@@ -382,8 +403,8 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
     async start(agentName, options) {
       const entry = deps.catalog().find(candidate => candidate.name === agentName);
       // Allocated BEFORE the consent gate so a refusal is still attributable.
-      const operationId = randomBytes(8).toString("base64url");
-      const generation = ++generationSeq;
+      const identity = nextIdentity();
+      const { operationId, generation } = identity;
       if (closed) {
         recordSetup(operationId, agentName, "cancelled");
         return { operationId, generation, outcome: { status: "cancelled" } };
@@ -398,20 +419,7 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
         return { operationId, generation, outcome: { status: "consent-required" } };
       }
       // One listing instance per operation — never coalesced.
-      const operation: Operation = {
-        operationId,
-        generation,
-        agentName,
-        cwd: deps.canonicalDir,
-        owners: 1,
-        listing: undefined as never,
-        launchIdentity: launchIdentityOf(agentDefinition),
-        authMethods: [],
-        state: undefined,
-        retired: false,
-        outcome: undefined,
-        onChange: options?.onChange,
-      };
+      const operation: Operation = newOperation(identity, agentName, agentDefinition, options?.onChange);
       operation.listing = createDiscoveryListing(depsFor(operation, agentDefinition));
       operations.set(operationId, operation);
       // The first view notification carries the minted identity before spawn.
@@ -478,9 +486,37 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
       }
     },
 
+    async deleteSession(agentName, sessionId) {
+      const key = `${agentName}\0${sessionId}`;
+      const running = deletions.get(key);
+      if (running !== undefined) return running.outcome;
+      const agentDefinition = deps.catalog().find(candidate => candidate.name === agentName)?.agentDefinition;
+      if (closed || agentDefinition === undefined) return { status: "not-allowed" };
+      // Only its identity is used: it names the process in diagnostics and traffic.
+      const operation = newOperation(nextIdentity(), agentName, agentDefinition, undefined);
+      const deletion = createSessionDeletion(depsFor(operation, agentDefinition));
+      const { cwd } = operation;
+      recordSetup(operation.operationId, agentName, "deletion-started");
+      const outcome = deletion.run({ agentName, cwd, sessionId }, agentDefinition);
+      deletions.set(key, { deletion, outcome });
+      try {
+        const settled = await outcome;
+        recordSetup(operation.operationId, agentName, `deletion-${settled.status}`, "detail" in settled ? settled.detail : "");
+        if (settled.status === "deleted") deleted.add(agentName, sessionId, generationSeq);
+        return settled;
+      } finally {
+        deletions.delete(key);
+      }
+    },
+
+    withoutDeleted: deleted.prune,
+
     async shutdown() {
       closed = true;
-      await Promise.allSettled([...operations.values()].map(operation => retire(operation)));
+      await Promise.allSettled([
+        ...[...operations.values()].map(operation => retire(operation)),
+        ...[...deletions.values()].map(({ deletion }) => deletion.dispose()),
+      ]);
     },
 
     operations() {

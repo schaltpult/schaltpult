@@ -144,4 +144,19 @@ describe("first-unseen transcript marker (48-14)", () => {
     // i1 + i2 = 40px, the marker adds one harness row before i3.
     assert.equal(timeline(dom).scrollTop, 3 * ROW);
   });
+
+  it("a hidden first-unseen row puts the marker and the scroll at the next shown row", () => {
+    const dom = renderer(false);
+    const mixed = [
+      items[0], { type: "tool", id: "t1", toolCallId: "t1", title: "Read", kind: "read", status: "completed", html: "" }, items[1], items[2],
+    ];
+    browserView(dom, { displayDefaults: { reasoningMode: "auto", toolMode: "hide" } });
+    dom.receive({ t: "snapshot", chatId: "c", rev: 1, items: mixed, firstUnseenItemId: "t1" });
+    assert.equal(rowAfterMarker(dom), "i2");
+    assert.notEqual(timeline(dom).scrollTop, timeline(dom).scrollHeight, "not at the bottom");
+    dom.receive({ t: "display-defaults", displayDefaults: { reasoningMode: "auto", toolMode: "show" } });
+    assert.equal(rowAfterMarker(dom), "t1", "shown again, the row has its marker");
+    dom.receive({ t: "display-defaults", displayDefaults: { reasoningMode: "auto", toolMode: "hide" } });
+    assert.equal(rowAfterMarker(dom), "i2", "hidden while displayed");
+  });
 });

@@ -15,7 +15,7 @@ import { noopLog } from "../../src/util/log.js";
 import { createMockAgent } from "../mocks/agent.js";
 import { connectMockAgent } from "./agentFixtures.js";
 
-export type AgentRows = { stderr: string[]; crash: string[]; notices: string[]; redacted: string };
+export type AgentRows = { stderr: string[]; crash: string[]; notices: string[]; redacted: string; settled: string[] };
 
 function settle(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -51,6 +51,7 @@ export async function agentRowsUnder(options: {
     },
   });
   const envelopes: OutEnvelope[] = [];
+  const settled: string[] = [];
   const chat = createChatAggregate({
     agentDefinition,
     cwd: process.cwd(),
@@ -76,9 +77,12 @@ export async function agentRowsUnder(options: {
     for (const cb of stderrCbs) cb(`stderr: ${leak}`);
     const turn = chat.prompt("first");
     await settle();
-    chat.enqueuePrompt("will-fail");
+    chat.enqueuePrompt({ text: "will-fail" });
     responses[0]!({ stopReason: "end_turn" });
     await turn;
+    for (let i = 0; i < 5; i += 1) await settle();
+    // The same refusal of a message that a submission owns: one failed row, no notice.
+    chat.enqueuePrompt({ text: "owned", owner: { settled: (_outcome, detail) => { if (detail?.reason !== undefined) settled.push(detail.reason); } } });
     for (let i = 0; i < 5; i += 1) await settle();
     for (const cb of crashCbs) cb({ code: 1, signal: null, stderr: `crashed: ${leak}` });
     await settle();
@@ -92,6 +96,7 @@ export async function agentRowsUnder(options: {
       crash: textsOf("crash"),
       notices: textsOf("notice"),
       redacted: chat.redactText(leak),
+      settled,
     };
   } finally {
     await chat.close().catch(() => undefined);

@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
 import {
   activateChat,
-  loadHostPanel,
+  attachFiles, loadHostPanel,
   startChat,
   waitFor,
   type HostHarness,
@@ -27,7 +27,6 @@ type AttachmentsPost = {
   t: "chat-attachments";
   chatId: string;
   attachments: { id: string; name: string }[];
-  notices?: { id: string }[];
 };
 type PromptErrorPost = { t: "prompt-error"; chatId: string };
 type RecoveryPost = {
@@ -102,7 +101,6 @@ type Fixture = {
 function createFixture(overrides: () => MockAgentOverrides = () => ({})): Fixture {
   const telemetry: string[] = [];
   const h = loadHostPanel(overrides, undefined, {
-    pickAttachments: async () => [{ fsPath: "/w/kept.txt" }],
     telemetry: {
       event: (name) => telemetry.push(name),
       error: () => telemetry.push("error"),
@@ -115,7 +113,7 @@ function createFixture(overrides: () => MockAgentOverrides = () => ({})): Fixtur
  * the forced intent's text (so a consumed draft is observable) plus one chip. */
 async function seedDrafts(f: Fixture, draft: string): Promise<string> {
   await f.h.receive({ command: "chat/draft", chatId: f.chatId, text: draft });
-  await f.h.receive({ command: "chat/attach", chatId: f.chatId });
+  await attachFiles(f.h, f.chatId, "kept.txt");
   const att = [...f.h.posts]
     .reverse()
     .find((p): p is AttachmentsPost => p.t === "chat-attachments" && (p as AttachmentsPost).chatId === f.chatId)!;
@@ -246,9 +244,8 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
       const chipId = await seedDrafts(f, "kept draft");
       const before = effects(f.h, f.chatId, f.telemetry);
 
-      // Resolving a forged id would set an "unknown attachment" notice; a
-      // vanished id with empty text would take the draft-restore prompt-error
-      // corner. Neither may run.
+      // A vanished id with empty text would take the draft-restore
+      // prompt-error corner, which may not run.
       await f.h.receive({
         command: "chat/send",
         chatId: f.chatId,
@@ -256,12 +253,11 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
         attachmentIds: ["att-forged"],
       });
       assert.deepEqual(effects(f.h, f.chatId, f.telemetry), before,
-        "no attachment notice, push, prompt-error or telemetry");
+        "no attachment push, prompt-error or telemetry");
       const att = [...f.h.posts]
         .reverse()
         .find((p): p is AttachmentsPost => p.t === "chat-attachments" && (p as AttachmentsPost).chatId === f.chatId)!;
       assert.equal(att.attachments[0]!.id, chipId, "the real chip is untouched");
-      assert.equal(att.notices, undefined, "no resolution notice was produced");
     } finally {
       await disposeFixture(f.h, [f.chatId]);
     }
@@ -302,7 +298,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
     let resolveTurn: (() => void) | undefined;
     let promptCalls = 0;
     const f = createFixture(() => ({
-      initialize: LOAD_CAPS,
+      initialize: { ...LOAD_CAPS, agentCapabilities: { ...LOAD_CAPS.agentCapabilities, promptCapabilities: { embeddedContext: true } } },
       loadSession: () => {
         loadAttempts += 1;
         if (loadAttempts === 1) throw new Error("first restore attempt failed");
@@ -348,7 +344,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
       await waitFor(() => f.h.toolsFor(f.chatId).mock.received.prompt[1]);
       assert.deepEqual(f.h.toolsFor(f.chatId).mock.received.prompt[1]!.prompt, [
         { type: "text", text: "kept draft" },
-        { type: "resource_link", uri: "file:///w/kept.txt", name: "kept.txt" },
+        { type: "resource", resource: { uri: `attachment://${chipId}/kept.txt`, text: "text of kept.txt" } },
       ]);
 
       // Busy-turn queueing is unchanged: a second send enqueues, mints no

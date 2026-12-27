@@ -4,6 +4,7 @@
 
 
 import assert from "node:assert";
+import { deliverV1 } from "./support/v1Updates.js";
 import { type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -58,7 +59,7 @@ function chatFixture(chatId: string, sessionId: string) {
   const deps: ChatAggregateDeps = {
     spawnAgent: () => mockSpawnedAgent(),
     createConnection: (child: ChildProcess, hooks: ChatHooks): ChatConnection => {
-      deliver = hooks.onUpdate;
+      deliver = (params) => deliverV1(hooks, params);
       return connectMockAgent(mock, "registry-test", "raw")(child, hooks);
     },
     initialize: (peer: AcpPeer) => peer.initialize(),

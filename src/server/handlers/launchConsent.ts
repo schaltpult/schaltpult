@@ -1,15 +1,15 @@
 // 8E1: launch and consent handlers out of attachView. The moved bodies
 // are the pre-extraction text; only closure access became `ctx.*`. The launch
 // helpers (`showConsentCard`, `startGranted`, `consentIsDurable`,
-// `consentPending`, `setSurface`, `postWelcome`) are read by other paths and
+// `consentPending`, `show`, `postWelcome`) are read by other paths and
 // stay in attachView, reached through ctx. No module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import { consentIdentityChangedNotice, decideLaunch, grantShownConsent, missingAgentDefinitionNotice } from "../../application/chatCommands.js";
 import type { CatalogEntry } from "../../discovery/catalog.js";
 import type { ProjectRuntime } from "../projectTypes.js";
 import type { ConsentPurpose } from "../tabContext.js";
-import type { AuthorizedCommand } from "../authority/types.js";
-import type { ConnectionState } from "../connectionState.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 import type { ConsentLaunchTuple } from "../../storage/consentIdentity.js";
 
@@ -21,7 +21,7 @@ export const LAUNCH_CONSENT_COMMANDS = [
 ] as const;
 
 export type LaunchConsentCommand = (typeof LAUNCH_CONSENT_COMMANDS)[number];
-type LaunchConsentAuthorized = Extract<AuthorizedCommand, { command: LaunchConsentCommand }>;
+type LaunchConsentAuthorized = AuthorizedOf<LaunchConsentCommand>;
 
 export type ConsentPending = {
   chatId: string;
@@ -37,14 +37,13 @@ export type LaunchConsentHandlersCtx = {
   readonly deps: {
     readonly catalogFor: (projectId: string | undefined) => CatalogEntry[];
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   consentPending(): ConsentPending | undefined;
-  readonly state: Pick<ConnectionState, "view">;
   postWelcome(): void;
   showConsentCard(runtime: ProjectRuntime, entry: CatalogEntry, purpose: ConsentPurpose): void;
   startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void>;
-  consentIsDurable(runtime: ProjectRuntime): Promise<boolean>;
+  consentIsDurable(runtime: ProjectRuntime, granted?: CatalogEntry): Promise<boolean>;
   /** Resolve the live reconnect consent continuation, if one awaits it. */
   answerConsent(consentChatId: string, granted: boolean): boolean;
   /** Restore the covered chat's view, or welcome when it is gone. */
@@ -52,7 +51,7 @@ export type LaunchConsentHandlersCtx = {
   /** Reconnect a resumed tab's reconnect-purpose consent when no live
    * continuation awaits the answer. */
   reconnectChatAfterConsent(runtime: ProjectRuntime, chatId: string): void;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime" | "setSurface">;
+} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime" | "show" | "consumeConsent">;
 
 export type LaunchConsentHandlers = {
   handle(authorized: LaunchConsentAuthorized): void;
@@ -86,7 +85,7 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
           if (decision.kind === "granted") {
             if (await ctx.consentIsDurable(runtime)) await ctx.startGranted(runtime, decision.entry, authorized.intent.startId);
             else {
-              ctx.state.view = "welcome";
+              ctx.show({ kind: "launcher" });
               ctx.postWelcome();
             }
           } else {
@@ -99,10 +98,10 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
       case "consent/accept": {
         const runtime = ctx.authorizedRuntime(authorized.target.projectId);
         const pending = ctx.consentPending();
-        ctx.setSurface({ kind: "launcher" });
+        ctx.consumeConsent();
         if (!pending || pending.chatId !== authorized.target.chatId || pending.projectId !== authorized.target.projectId) {
           ctx.log.warn("channel: consent/accept without a matching pending consent");
-          ctx.state.view = "welcome";
+          ctx.show({ kind: "launcher" });
           ctx.postWelcome();
           return;
         }
@@ -118,20 +117,20 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
               ctx.restoreChatView(runtime, pending.purpose.chatId);
               return;
             }
-            ctx.state.view = "welcome";
+            ctx.show({ kind: "launcher" });
             ctx.postWelcome();
             return;
           }
           const current = granted.entry;
           // Never report a grant as durable before its write
-          // settled. A failed flush refuses the launch explicitly; the
-          // in-memory grant may survive but is never claimed durable.
-          if (!await ctx.consentIsDurable(runtime)) {
+          // settled. A failed flush refuses the launch explicitly and
+          // withdraws the grant.
+          if (!await ctx.consentIsDurable(runtime, current)) {
             if (pending.purpose.kind === "reconnect") {
               ctx.answerConsent(pending.chatId, false);
               ctx.restoreChatView(runtime, pending.purpose.chatId);
             } else {
-              ctx.state.view = "welcome";
+              ctx.show({ kind: "launcher" });
               ctx.postWelcome();
             }
             return;
@@ -151,14 +150,14 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
         const matches = pending !== undefined
           && pending.chatId === authorized.target.chatId
           && pending.projectId === authorized.target.projectId;
-        ctx.setSurface({ kind: "launcher" });
+        ctx.consumeConsent();
         if (matches && pending.purpose.kind === "reconnect") {
           const runtime = ctx.authorizedRuntime(authorized.target.projectId);
           ctx.answerConsent(pending.chatId, false);
           ctx.restoreChatView(runtime, pending.purpose.chatId);
           return;
         }
-        ctx.state.view = "welcome";
+        ctx.show({ kind: "launcher" });
         ctx.postWelcome();
         return;
       }

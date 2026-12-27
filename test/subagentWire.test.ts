@@ -3,9 +3,8 @@
 // absolute paths (childNode-level), E7/E8 state semantics, E12 diagnostics.
 
 import assert from "node:assert/strict";
+import { subagentOps, messageOps } from "./support/v1Updates.js";
 import {
-  adaptSessionMessage,
-  adaptSubagentUpdate,
   isAbsoluteDirectory,
   subagentUpdateSchema,
   type DirectoryPatch,
@@ -55,29 +54,29 @@ describe("subagentWire (18-02, PROT-03)", () => {
 
   describe("adaptSubagentUpdate patch table (E3/E8)", () => {
     const cases: Array<{ name: string; update: Record<string, unknown>; cwd: DirectoryPatch }> = [
-      { name: "cwd omitted → unchanged", update: {}, cwd: { kind: "unchanged" } },
+      { name: "cwd omitted → unchanged", update: {}, cwd: { kind: "keep" } },
       { name: "cwd null → clear", update: { cwd: null }, cwd: { kind: "clear" } },
       { name: "cwd /x → set", update: { cwd: "/x" }, cwd: { kind: "set", value: "/x" } },
     ];
     for (const c of cases) {
       it(c.name, () => {
-        const ops = adaptSubagentUpdate(subagentUpdateSchema.parse(wire(c.update)));
+        const ops = subagentOps(subagentUpdateSchema.parse(wire(c.update)));
         assert.deepEqual(ops.dirs.cwd, c.cwd);
         assert.equal(ops.childSessionId, "child-1");
       });
     }
 
     it("additionalDirectories: omitted → unchanged, null → clear, [] → set([])", () => {
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({}))).dirs.additionalDirectories, {
-        kind: "unchanged",
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({}))).dirs.additionalDirectories, {
+        kind: "keep",
       });
       assert.deepEqual(
-        adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ additionalDirectories: null }))).dirs
+        subagentOps(subagentUpdateSchema.parse(wire({ additionalDirectories: null }))).dirs
           .additionalDirectories,
         { kind: "clear" },
       );
       assert.deepEqual(
-        adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ additionalDirectories: [] }))).dirs
+        subagentOps(subagentUpdateSchema.parse(wire({ additionalDirectories: [] }))).dirs
           .additionalDirectories,
         { kind: "set", value: [] },
       );
@@ -91,52 +90,52 @@ describe("subagentWire (18-02, PROT-03)", () => {
     ];
     for (const c of fieldCases) {
       it(c.name, () => {
-        const ops = adaptSubagentUpdate(subagentUpdateSchema.parse(wire(c.update)));
+        const ops = subagentOps(subagentUpdateSchema.parse(wire(c.update)));
         const expected =
           "title" in c.update || "description" in c.update
             ? c.update[c.field] === null
               ? { kind: "clear" }
               : { kind: "set", value: c.update[c.field] }
-            : { kind: "unchanged" };
+            : { kind: "keep" };
         assert.deepEqual(ops[c.field], expected);
       });
     }
 
     it("_meta: omitted → unchanged, null → clear, value → set", () => {
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({})))._meta, { kind: "unchanged" });
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ _meta: null })))._meta, {
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({})))._meta, { kind: "keep" });
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({ _meta: null })))._meta, {
         kind: "clear",
       });
       assert.deepEqual(
-        adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ _meta: { k: 1 } })))._meta,
+        subagentOps(subagentUpdateSchema.parse(wire({ _meta: { k: 1 } })))._meta,
         { kind: "set", value: { k: 1 } },
       );
     });
 
     it("capabilities: null → clear, {} → set", () => {
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({}))).capabilities, {
-        kind: "unchanged",
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({}))).capabilities, {
+        kind: "keep",
       });
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ capabilities: null }))).capabilities, {
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({ capabilities: null }))).capabilities, {
         kind: "clear",
       });
       assert.deepEqual(
-        adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ capabilities: {} }))).capabilities,
+        subagentOps(subagentUpdateSchema.parse(wire({ capabilities: {} }))).capabilities,
         { kind: "set", value: {} },
       );
     });
 
     it("state: null → clear, omitted → unchanged, running → set (E8)", () => {
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({}))).state, { kind: "unchanged" });
-      assert.deepEqual(adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ state: null }))).state, {
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({}))).state, { kind: "keep" });
+      assert.deepEqual(subagentOps(subagentUpdateSchema.parse(wire({ state: null }))).state, {
         kind: "clear",
       });
-      const running = adaptSubagentUpdate(subagentUpdateSchema.parse(wire({ state: { state: "running" } }))).state;
+      const running = subagentOps(subagentUpdateSchema.parse(wire({ state: { state: "running" } }))).state;
       assert.deepEqual(running, { kind: "set", value: { kind: "running" } });
     });
 
     it("state: unknown discriminator passes through opaquely (E7)", () => {
-      const ops = adaptSubagentUpdate(
+      const ops = subagentOps(
         subagentUpdateSchema.parse(wire({ state: { state: "spawning", detail: 3 } })),
       ).state;
       assert.deepEqual(ops, {
@@ -153,13 +152,13 @@ describe("subagentWire (18-02, PROT-03)", () => {
       ...extra,
     });
     it("ref fields: omitted → unchanged, null → clear, value → set", () => {
-      const base = adaptSessionMessage(message({}));
-      assert.deepEqual(base.senderSessionId, { kind: "unchanged" });
-      assert.deepEqual(base.senderMessageId, { kind: "unchanged" });
-      const cleared = adaptSessionMessage(message({ senderSessionId: null, recipientMessageId: null }));
+      const base = messageOps(message({}));
+      assert.deepEqual(base.senderSessionId, { kind: "keep" });
+      assert.deepEqual(base.senderMessageId, { kind: "keep" });
+      const cleared = messageOps(message({ senderSessionId: null, recipientMessageId: null }));
       assert.deepEqual(cleared.senderSessionId, { kind: "clear" });
       assert.deepEqual(cleared.recipientMessageId, { kind: "clear" });
-      const set = adaptSessionMessage(
+      const set = messageOps(
         message({ senderSessionId: "s-2", recipientSessionId: "s-3", senderMessageId: "m-0" }),
       );
       assert.deepEqual(set.senderSessionId, { kind: "set", value: "s-2" });
@@ -167,10 +166,10 @@ describe("subagentWire (18-02, PROT-03)", () => {
       assert.deepEqual(set.senderMessageId, { kind: "set", value: "m-0" });
     });
     it("content: null → clear, blocks → set exact", () => {
-      assert.deepEqual(adaptSessionMessage(message({})).content, { kind: "unchanged" });
-      assert.deepEqual(adaptSessionMessage(message({ content: null })).content, { kind: "clear" });
+      assert.deepEqual(messageOps(message({})).content, { kind: "keep" });
+      assert.deepEqual(messageOps(message({ content: null })).content, { kind: "clear" });
       const blocks = [{ type: "text", text: "hi" }];
-      assert.deepEqual(adaptSessionMessage(message({ content: blocks })).content, {
+      assert.deepEqual(messageOps(message({ content: blocks })).content, {
         kind: "set",
         value: blocks,
       });

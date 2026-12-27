@@ -51,12 +51,8 @@ export function noteAnswerAuthority(pendingAuthority: Map<string, PendingAuthori
   return true;
 }
 
-/** Each chat counts unique interaction ids: a URL elicitation has both a
- * request id and a URL target but is one pending interaction. */
-export function pendingAnswerCount(pendingAuthority: ReadonlyMap<string, PendingAuthority>): number {
-  let count = 0;
-  for (const authority of pendingAuthority.values()) {
-    count += new Set([...authority.requestIds.keys(), ...authority.urlCards.keys()]).size;
-  }
-  return count;
+/** Unique interaction ids of one chat: a URL elicitation has both a request id
+ * and a URL target but is one pending interaction. */
+export function pendingAnswerCount(authority: PendingAuthority): number {
+  return new Set([...authority.requestIds.keys(), ...authority.urlCards.keys()]).size;
 }

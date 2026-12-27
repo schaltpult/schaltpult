@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { CLEAR, KEEP, set, type NormalizedUpdate } from "../src/protocol/normalized.js";
+import { adaptSessionMessage, adaptSessionMessageChunk, adaptSubagentUpdate } from "../src/protocol/subagentWire.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 
 const text = (value: string) => ({ type: "text", text: value });
@@ -71,7 +72,7 @@ describe("normalizeV2Update", () => {
     ] as const) {
       assert.deepEqual(
         normalize({ sessionUpdate: variant, messageId: "m1", content: text("hi") }),
-        [{ kind: "messageChunk", role, messageId: "m1", append: text("hi") }],
+        [{ kind: "messageChunk", role, messageId: "m1", keyed: true, append: text("hi") }],
       );
       const dropped = normalize({ sessionUpdate: variant, content: text("hi") });
       assert.deepEqual(dropped, []);
@@ -261,27 +262,27 @@ describe("normalizeV2Update", () => {
     const resolved = [{ content: "step", status: "pending", priority: "high", statusKnown: true, priorityKnown: true }];
     assert.deepEqual(normalize({ sessionUpdate: "plan_update", plan: { type: "items", planId: "plan-1", entries } }), [{
       kind: "plan",
-      plan: { planId: "plan-1", type: "items", entries: set(resolved), markdown: CLEAR, agentOwned: true },
+      plan: { planId: "plan-1", type: "items", entries: set(resolved), markdown: CLEAR },
     }]);
     assert.deepEqual(normalize({
       sessionUpdate: "plan_update",
       plan: { type: "items", planId: "plan-1", entries: [] },
     }), [{
       kind: "plan",
-      plan: { planId: "plan-1", type: "items", entries: set([]), markdown: CLEAR, agentOwned: true },
+      plan: { planId: "plan-1", type: "items", entries: set([]), markdown: CLEAR },
     }]);
     assert.deepEqual(normalize({
       sessionUpdate: "plan_update",
       plan: { type: "markdown", planId: "plan-2", content: "# Plan" },
     }), [{
       kind: "plan",
-      plan: { planId: "plan-2", type: "markdown", entries: CLEAR, markdown: set("# Plan"), agentOwned: true },
+      plan: { planId: "plan-2", type: "markdown", entries: CLEAR, markdown: set("# Plan") },
     }]);
 
     const customPlan = { type: "_com.example/tree", planId: "plan-3", nodes: [1, 2] };
     assert.deepEqual(normalize({ sessionUpdate: "plan_update", plan: customPlan }), [{
       kind: "plan",
-      plan: { planId: "plan-3", type: "_com.example/tree", entries: CLEAR, markdown: CLEAR, agentOwned: true, raw: customPlan },
+      plan: { planId: "plan-3", type: "_com.example/tree", entries: CLEAR, markdown: CLEAR, raw: customPlan },
     }]);
 
     assert.deepEqual(normalize({ sessionUpdate: "plan_removed", planId: "plan-1" }), [
@@ -382,10 +383,10 @@ describe("normalizeV2Update", () => {
     assert.deepEqual(normalize({ sessionUpdate: "terminal_update", command: "x" }), []);
   });
 
-  it("available_commands_update keeps every well-formed type and marks non-command ones", () => {
+  it("available_commands_update keeps the slash commands only", () => {
     const command = { type: "command", name: "web", description: "Search" };
     assert.deepEqual(normalize({ sessionUpdate: "available_commands_update", availableCommands: [command] }), [
-      { kind: "commands", commands: set([command]) },
+      { kind: "commands", commands: set([{ name: "web", description: "Search" }]) },
     ]);
 
     const skill = { type: "skill", name: "review", description: "Review code", path: "/skills/review" };
@@ -396,8 +397,7 @@ describe("normalizeV2Update", () => {
     }));
     assert.equal(parsed.kind, "commands");
     if (parsed.kind !== "commands") throw new Error("unreachable");
-    assert.deepEqual(parsed.commands, set([command, skill, custom]));
-    assert.deepEqual(parsed.otherTypes, ["skill", "_com.example/widget"]);
+    assert.deepEqual(parsed.commands, set([{ name: "web", description: "Search" }]));
 
     // Malformed entries are skipped like the mirror's skip-invalid-items slot.
     const malformed = first(normalize({
@@ -411,7 +411,7 @@ describe("normalizeV2Update", () => {
       ],
     }));
     if (malformed.kind !== "commands") throw new Error("unreachable");
-    assert.deepEqual(malformed.commands, set([command]));
+    assert.deepEqual(malformed.commands, set([{ name: "web", description: "Search" }, { name: "hintless", description: "x" }]));
 
     assert.deepEqual(normalize({ sessionUpdate: "available_commands_update", availableCommands: "nope" }), []);
   });
@@ -419,7 +419,7 @@ describe("normalizeV2Update", () => {
   it("config_option_update replaces the option list and never invents modes", () => {
     const configOptions = [{ configId: "mode", name: "Mode", type: "select", currentValue: "code", options: [{ value: "code", name: "Code" }] }];
     assert.deepEqual(normalize({ sessionUpdate: "config_option_update", configOptions }), [
-      { kind: "options", configOptions: set(configOptions), currentModeId: KEEP },
+      { kind: "options", configOptions: set([{ id: "mode", name: "Mode", currentValue: "code", values: [{ value: "code", label: "Code" }] }]), currentModeId: KEEP },
     ]);
     assert.deepEqual(normalize({ sessionUpdate: "config_option_update", configOptions: null }), []);
   });
@@ -474,27 +474,28 @@ describe("normalizeV2Update", () => {
     }]);
   });
 
-  it("notice, compaction, subagent and session messages keep their raw payloads", () => {
+  it("notices, compactions, subagents and session messages are typed", () => {
     const notice = { sessionUpdate: "notice", severity: "warning", title: "Careful", description: "x" };
-    assert.deepEqual(normalize(notice), [{ kind: "notice", notice }]);
+    assert.deepEqual(normalize(notice), [{ kind: "notice", notice: { severity: "warning", title: "Careful", description: "x" } }]);
     assert.deepEqual(normalize({ sessionUpdate: "notice", severity: "warning" }), []);
     assert.deepEqual(normalize({ sessionUpdate: "notice", title: "Careful" }), []);
 
-    const compaction = { sessionUpdate: "compaction_update", compactionId: "cmp_001", status: "in_progress" };
-    assert.deepEqual(normalize(compaction), [{ kind: "compaction", compaction }]);
-    const summary = { sessionUpdate: "compaction_summary_chunk", compactionId: "cmp_001", content: text("x") };
-    assert.deepEqual(normalize(summary), [{ kind: "compaction", compaction: summary }]);
+    const keep = { kind: "keep" };
+    assert.deepEqual(normalize({ sessionUpdate: "compaction_update", compactionId: "cmp_001", status: "in_progress" }),
+      [{ kind: "compaction", compactionId: "cmp_001", status: { kind: "set", value: "in_progress" }, summary: keep, error: keep }]);
+    assert.deepEqual(normalize({ sessionUpdate: "compaction_summary_chunk", compactionId: "cmp_001", content: text("x") }),
+      [{ kind: "compactionChunk", compactionId: "cmp_001", append: text("x") }]);
     assert.deepEqual(normalize({ sessionUpdate: "compaction_update", status: "in_progress" }), []);
     assert.deepEqual(normalize({ sessionUpdate: "compaction_summary_chunk", compactionId: "cmp_001" }), []);
 
     const child = { sessionUpdate: "subagent_update", sessionId: "sess_child_1", title: "Explore" };
-    assert.deepEqual(normalize(child), [{ kind: "subagent", update: child }]);
+    assert.deepEqual(normalize(child), [{ kind: "subagent", ops: adaptSubagentUpdate(child) }]);
     assert.deepEqual(normalize({ sessionUpdate: "subagent_update", title: "Explore" }), []);
 
     const message = { sessionUpdate: "session_message", messageId: "msg_x1", content: [text("hi")] };
-    assert.deepEqual(normalize(message), [{ kind: "sessionMessage", update: message }]);
+    assert.deepEqual(normalize(message), [{ kind: "sessionMessage", ops: adaptSessionMessage(message) }]);
     const messageChunk = { sessionUpdate: "session_message_chunk", messageId: "msg_x1", content: text("hi") };
-    assert.deepEqual(normalize(messageChunk), [{ kind: "sessionMessage", update: messageChunk }]);
+    assert.deepEqual(normalize(messageChunk), [{ kind: "sessionMessageChunk", ops: adaptSessionMessageChunk(messageChunk) }]);
     assert.deepEqual(normalize({ sessionUpdate: "session_message_chunk", messageId: "msg_x1" }), []);
     assert.deepEqual(normalize({ sessionUpdate: "session_message", content: [] }), []);
   });
@@ -508,9 +509,9 @@ describe("normalizeV2Update", () => {
     assert.deepEqual(normalize({ sessionUpdate: "token_usage", usage: { totalTokens: 3 } }), []);
   });
 
-  it("cursor_update becomes a cursor with the raw update; one without an id is dropped", () => {
+  it("cursor_update becomes a cursor; one without an id is dropped", () => {
     const update = { sessionUpdate: "cursor_update", cursorId: "c1", capabilities: { fork: {} } };
-    assert.deepEqual(normalize(update), [{ kind: "cursor", update }]);
+    assert.deepEqual(normalize(update), [{ kind: "cursor", cursor: { cursorId: "c1", capabilities: { fork: {} } } }]);
     assert.deepEqual(normalize({ sessionUpdate: "cursor_update" }), []);
   });
 

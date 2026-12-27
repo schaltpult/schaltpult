@@ -31,7 +31,7 @@ type StoreState = {
 };
 
 const kindOfDraft = (draft: AttachmentDraft): DraftDisplayFacts["kind"] =>
-  "kind" in draft ? draft.kind : "imageBytes" in draft ? "image" : "file";
+  draft.kind;
 
 function fakeStore(work: (owner: DraftOwner, state: StoreState) => void, initial: AttachmentDraft[] = []): {
   store: ByteOwnership;
@@ -114,7 +114,7 @@ function harness(store: ByteOwnership, caps: { image?: boolean } | null = { imag
 
 const chip = (id: string, name: string, image = false): AttachmentDraft =>
   image
-    ? { id, name, size: 3, sniffedMime: "image/png", imageBytes: new Uint8Array(3) }
+    ? { id, name, size: 3, kind: "image", mimeType: "image/png", bytes: new Uint8Array(3) }
     : { id, name, size: 3, kind: "file", bytes: new Uint8Array(3) };
 
 describe("upload ingress: bytes and refusals", () => {

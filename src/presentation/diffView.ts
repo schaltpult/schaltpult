@@ -2,7 +2,7 @@
 // from the wire unchecked, so each is checked here.
 
 import { isObjectLike, isPlainObject } from "../util/guards.js";
-import { lineDiff, type LineDiffResult } from "./lineDiff.js";
+import { lineDiff, type LineDiffResult, type LineDiffTooLarge } from "./lineDiff.js";
 
 export type StructuredHunkLine = { op: " " | "+" | "-"; text: string; oldNo?: number; newNo?: number };
 export type StructuredHunk = { header?: string; lines: StructuredHunkLine[] };
@@ -69,6 +69,21 @@ export function structuredResult(files: readonly StructuredFile[]): LineDiffResu
   return { hunks, added, removed };
 }
 
+const compared = new WeakMap<object, LineDiffResult | LineDiffTooLarge>();
+
+/** The lines of a captured old/new text; undefined when a side is missing or
+ * cut. Comparing is slow and the same block is asked for again and again, so
+ * the result stays as long as the block does. */
+export function blockDiff(block: Record<string, unknown>): LineDiffResult | LineDiffTooLarge | undefined {
+  if (typeof block.newText !== "string" || block.oldTruncated === true || block.newTruncated === true) return undefined;
+  let known = compared.get(block);
+  if (known === undefined) {
+    known = lineDiff(typeof block.oldText === "string" ? block.oldText : null, block.newText);
+    compared.set(block, known);
+  }
+  return known;
+}
+
 /** Summed added/removed over the item's comparable diffs — the same numbers
  * the inline blocks show. A truncated side is skipped: its text is partial. */
 export function diffTotals(item: object): { added: number; removed: number } {
@@ -86,9 +101,8 @@ export function diffTotals(item: object): { added: number; removed: number } {
       removed += result.removed;
       continue;
     }
-    if (typeof d.newText !== "string") continue;
-    if (d.oldTruncated === true || d.newTruncated === true) continue;
-    const out = lineDiff(typeof d.oldText === "string" ? d.oldText : null, d.newText);
+    const out = blockDiff(d);
+    if (out === undefined) continue;
     added += out.added;
     removed += out.removed;
   }

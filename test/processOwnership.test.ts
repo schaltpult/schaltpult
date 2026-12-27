@@ -8,8 +8,10 @@ import sinon from "sinon";
 import {
   createProcessOwnership,
   createShutdownDeadline,
+  spawnOwned,
   type ProcessOwner,
 } from "../src/host/processOwnership.js";
+import { spawnAgent } from "../src/connection/spawn.js";
 import { noopLog } from "../src/util/log.js";
 import { createRecordingLog } from "./support/recordingLog.js";
 
@@ -121,6 +123,18 @@ describe("createProcessOwnership (FIX-15)", () => {
     ownership.acquire(second);
     ownership.forceAll();
     assert.deepStrictEqual(forced, [1, 2], "snapshot semantics, no skipped sibling");
+  });
+
+  it("the exit of the root process releases nothing; its confirmed retirement does", async () => {
+    const ownership = createProcessOwnership({ log: noopLog });
+    const spawned = spawnOwned(ownership, onRetired =>
+      spawnAgent({ command: process.execPath, args: ["-e", ""] }, process.cwd(), { baseEnv: process.env, onRetired }));
+    await spawned.exited;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(ownership.size(), 1, "a descendant may still run");
+    ownership.killAll();
+    await ownership.settled();
+    assert.strictEqual(ownership.size(), 0);
   });
 });
 

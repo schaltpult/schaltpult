@@ -160,6 +160,14 @@ describe("argumentList renderer integration (add-form view)", () => {
     assert.deepEqual(plain(submitted(r)), [{ name: "ag", displayName: "A", command: "npx", args, protocol: "v1" }]);
   });
 
+  it("a click on the caption reaches no button: the caption is no label", () => {
+    const r = renderer();
+    r.receive({ t: "view", view: "add-form", literalValues: { name: "a", displayName: "", command: "c", args: [] } });
+    const caption = r.root.find((e) => e.textContent === "Arguments")!;
+    assert.ok(caption.closest("label") === null);
+    assert.equal(caption.parentElement!.getAttribute("aria-labelledby"), caption.id);
+  });
+
   it("zero args and one empty arg submit distinctly", () => {
     const zero = renderer();
     zero.receive({ t: "view", view: "add-form", literalValues: { name: "a", displayName: "", command: "c", args: [] } });

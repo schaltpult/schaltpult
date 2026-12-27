@@ -1,6 +1,8 @@
 // Small rules of the terminal client that need no server.
 
+import type { ServerFrame } from "../src/wire/standaloneFrames.js";
 import assert from "node:assert/strict";
+import { stripVTControlCharacters } from "node:util";
 import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,12 +12,14 @@ import { historyPage } from "../src/tui/agentRows.js";
 import { createCompletion } from "../src/tui/completion.js";
 import { readDesktopImage } from "../src/tui/desktopClipboard.js";
 import { createFailedWork } from "../src/tui/failedWork.js";
-import { chatMenu, type MenuHost } from "../src/tui/chatMenu.js";
+import { chatMenu, settingPage, type MenuHost } from "../src/tui/chatMenu.js";
 import { createChatFeed } from "../src/client/chatFeed.js";
 import { createChatMemory } from "../src/presentation/chatMemory.js";
 import { START_LOCK_FILE, takeStartLock } from "../src/tui/startLock.js";
 import { createTheme } from "../src/tui/theme.js";
 import { PromptPanel } from "../src/tui/views/promptPanel.js";
+import { createFileView } from "../src/tui/views/fileView.js";
+import { validateFormAnswer } from "../src/presentation/elicitationForm.js";
 import { quitQuestion } from "../src/tui/runningWork.js";
 
 describe("terminal client guards", () => {
@@ -75,6 +79,36 @@ describe("terminal client guards", () => {
     assert.deepEqual(asked, ["", "src", "src/tui"]);
   });
 
+  it("offers no command or file whose name would act on the terminal", async () => {
+    const evil = "plan\x1b]52;c;eA==\x07";
+    const completion = createCompletion({
+      commands: () => [{ name: evil, description: "" }, { name: "plain", description: "" }],
+      listFiles: async () => [{ name: evil, kind: "file" }, { name: "plain.txt", kind: "file" }] as never,
+    });
+    const complete = async (text: string) => (await completion.getSuggestions([text], 0, text.length, { signal: new AbortController().signal } as never))?.items.map(item => item.value);
+    assert.deepEqual(await complete("/pl"), ["/plain"]);
+    const files = await complete("@pl");
+    assert.equal(files?.length, 1);
+    assert.match(files![0]!, /plain\.txt/);
+  });
+
+  it("scrolls a file of one very long line to its end", () => {
+    const view = createFileView({ theme: createTheme({ NO_COLOR: "1" }), text: `start${"x".repeat(9000)}finish`, height: () => 10, scrollbars: () => false, onKey() {} });
+    const shown = (): string => stripVTControlCharacters(view.render(80).join("\n"));
+    assert.match(shown(), /^1 start/);
+    view.handleInput("\x1b[F");
+    assert.match(shown(), /finish/);
+    view.handleInput("\x1b[H");
+    view.handleInput("\x1b[B");
+    assert.doesNotMatch(shown(), /start/, "one step is one row");
+  });
+
+  it("an optional choice taken back is blank, a required one is missing", () => {
+    const field = { name: "tags", label: "Tags", control: "multi" as const, required: false, minItems: 1, options: [{ value: "a", label: "a" }] };
+    assert.deepEqual(validateFormAnswer([field], [], { tags: [] }), { ok: true, values: {} });
+    assert.deepEqual(validateFormAnswer([field], ["tags"], { tags: [] }), { ok: false, errors: { tags: "Tags is required." } });
+  });
+
   it("the saved sessions stop loading when the list has arrived empty", () => {
     let history: { rows: [] } | undefined;
     const page = historyPage({ history: () => history } as unknown as TuiClient, createTheme({}), { close() {}, copy() {}, newChat() {}, startChat() {} });
@@ -97,7 +131,7 @@ describe("terminal client guards", () => {
     const posted: Record<string, unknown>[] = [];
     const told: string[] = [];
     const failed = createFailedWork({ chatId: () => "c1", post: message => { posted.push(message); }, recovered() {}, live: () => true, tell: text => { told.push(text); }, changed() {} });
-    const receive = (frame: Record<string, unknown>): void => failed.frames.get(frame.t as string)!.handle({ chatId: "c1", ...frame });
+    const receive = (frame: Record<string, unknown>): void => failed.frames.get(frame.t as string)!.handle({ chatId: "c1", ...frame } as unknown as ServerFrame);
     const rows = [{ itemId: "i1", sequence: 1, text: "hello", attachments: [], outcome: "failed" }];
     receive({ t: "failed-work", rows });
     failed.recover("i1");
@@ -138,6 +172,7 @@ describe("the chat menu's turn actions", () => {
       displayMode: () => "normal",
       waiting: () => 0,
       keptTexts: () => [],
+      view: () => ({ agentsHidden: false, menuLayout: "flat" }),
     } as unknown as MenuHost;
     const page = chatMenu(client, createTheme({}), host);
     const labels = (): string[] => page.entries().map(entry => entry.label);
@@ -149,6 +184,23 @@ describe("the chat menu's turn actions", () => {
     feed.apply({ t: "turn", chatId: "c", phase: "running" } as never);
     assert.ok(labels().includes("Stop this turn"));
     assert.ok(labels().includes("Restart the agent…"));
+  });
+});
+
+describe("the values of a session option", () => {
+  it("the value in effect can be chosen again while another one is on its way", () => {
+    const feed = createChatFeed();
+    const option = { id: "mode", name: "Mode", category: "mode", currentValue: "a", values: [{ value: "a", label: "A" }, { value: "b", label: "B" }] };
+    feed.apply({ t: "view", view: "show-chat", chatId: "c", cwd: "/", sessionOptions: { source: "configOptions", options: [option] } } as never);
+    const picks: unknown[] = [];
+    const client = { feed, command: (_: string, fields: { value: string }) => { picks.push(fields.value); return true; } } as unknown as TuiClient;
+    const pick = (id: string): void => settingPage(client, createTheme({}), "mode")!.entries().find(entry => entry.id === id)!.run!();
+    pick("a");
+    assert.deepEqual(picks, [], "already in effect");
+    pick("b");
+    pick("b");
+    pick("a");
+    assert.deepEqual(picks, ["b", "a"]);
   });
 });
 

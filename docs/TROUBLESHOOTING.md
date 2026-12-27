@@ -113,6 +113,13 @@ per project, never persisted).
 - After a VS Code restart there is no stored transcript: metadata only was
   persisted, and reopening re-establishes the session through the agent.
 
+## The web app server does not start: "already uses"
+
+Another Schaltpult server uses the same state directory. Use or stop that one,
+or set `SCHALTPULT_STATE_DIR` to another absolute directory. On Windows, or when
+the message says so, a lock left by a crashed server may have to be deleted by
+hand: `server.lock` in the state directory.
+
 ## History folder problems
 
 - **Stale folder / rows from another folder:** rows always carry the folder they
@@ -123,7 +130,8 @@ per project, never persisted).
   name the history folder and session rows their folder, so two folders named
   `src` are distinguishable.
 - `Schaltpult: Forget Session` removes **metadata only** (never agent-side state) and is
-  available from the Agents view rows, not the Command Palette.
+  available from the Agents view rows, not the Command Palette. To remove the
+  agent's own record, use **Delete Session at the Agent…** on the row.
 
 ## Agent options / mode / model
 

@@ -122,6 +122,9 @@ test("a restart keeps the saved listing capability and consent so expansion list
   try {
     await openChat(page, first.server.url, project);
     await expect.poll(() => first.pids(), { timeout: 20_000 }).toHaveLength(1);
+    // The agent has started, but its capabilities are saved only after it answered.
+    await expect.poll(() => readFile(join(stateDir, "session-capabilities.json"), "utf8").catch(() => ""), { timeout: 20_000 })
+      .toMatch(/"sessionList":\s*true/);
     await page.goto("about:blank");
     await first.dispose();
 

@@ -6,7 +6,7 @@
 import { handleMessageIntent } from "../../messages/messageActions.js";
 import type { MessageActionTable } from "../../messages/messageActions.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 
 import type { Log } from "../../util/log.js";
 export const MESSAGES_COMMANDS = [
@@ -15,7 +15,7 @@ export const MESSAGES_COMMANDS = [
 ] as const;
 
 export type MessagesCommand = (typeof MESSAGES_COMMANDS)[number];
-type MessagesAuthorized = Extract<AuthorizedCommand, { command: MessagesCommand }>;
+type MessagesAuthorized = AuthorizedOf<MessagesCommand>;
 
 export type MessagesHandlersCtx = {
   /** The `message/action` dispatch table (web app: the diagnostics drawer). */

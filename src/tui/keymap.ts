@@ -1,12 +1,12 @@
 // Every key of the terminal client, in one table: the dispatcher matches from
 // it, the status line and the help screen render from it.
 
-import { matchesKey, type KeyId } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, parseKey, type KeyId } from "@earendil-works/pi-tui";
 import { cleanLine } from "./sanitize.js";
 
 export type KeyAction =
   | "previousMessage" | "nextMessage" | "ownMessages" | "findInChat" | "earlierMessages" | "writeInEditor"
-  | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "rowMenu" | "options" | "sidebar" | "details" | "nextInput" | "pasteImage" | "sendOther"
+  | "help" | "find" | "agents" | "chats" | "projects" | "newChat" | "menu" | "rowMenu" | "options" | "sidebar" | "details" | "toolDisplay" | "reasoningDisplay" | "nextInput" | "pasteImage" | "sendOther"
   | "focus" | "close" | "quit" | "follow" | "lineUp" | "lineDown";
 
 type Binding = {
@@ -30,8 +30,10 @@ const BINDINGS: readonly Binding[] = [
   { action: "menu", keys: ["f5"], help: "Menu: model, copy, files, queue, fork, display, rename, close", hint: "menu" },
   { action: "rowMenu", keys: ["alt+m"], help: "What you can do with the selected chat, agent or session; the same as a right click on it" },
   { action: "options", keys: ["alt+o"], help: "Model and other options of this chat" },
-  { action: "sidebar", keys: ["f10", "alt+i"], help: "Show or hide the context use, plan and running work of this chat" },
-  { action: "details", keys: ["f6"], help: "Show or hide the details of tools and thoughts", hint: "details" },
+  { action: "sidebar", keys: ["f10", "alt+i"], help: "Show or hide the context use, plan, running work and queued messages of this chat" },
+  { action: "details", keys: ["f6"], help: "Show or hide the details of tools, thoughts and compactions", hint: "details" },
+  { action: "toolDisplay", keys: ["alt+t"], help: "Next display of tool calls: Auto-collapse, Collapsed, Show, Hide" },
+  { action: "reasoningDisplay", keys: ["alt+r"], help: "Next display of reasoning: Auto-collapse, Collapsed, Show, Hide" },
   { action: "nextInput", keys: ["f7"], help: "Go to the next chat that needs your answer" },
   { action: "projects", keys: ["f3", "ctrl+o"], help: "Choose another project", hint: "projects" },
   { action: "focus", keys: ["tab", "shift+tab"], label: "Tab", help: "Move between message box, question, chat list and agents" },
@@ -73,6 +75,23 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 };
 
 type ReadKey = { readonly id: KeyId; readonly label: string };
+export type PressedKey = ReadKey;
+
+/** An action with its keys, the first one first. */
+export type KeyRow = {
+  readonly action: KeyAction;
+  readonly help: string;
+  readonly keys: readonly PressedKey[];
+  /** The keys without a choice of the user. */
+  readonly usual: readonly PressedKey[];
+  /** The user chose them. */
+  readonly own: boolean;
+  /** They cannot be changed. */
+  readonly fixed: boolean;
+};
+
+/** New keys by action; undefined: the usual ones. */
+export type KeyChanges = Readonly<Partial<Record<KeyAction, readonly string[] | undefined>>>;
 
 /** One spelling for each key, and its name for people. */
 function readKey(text: string): ReadKey | undefined {
@@ -84,6 +103,14 @@ function readKey(text: string): ReadKey | undefined {
     id: [...modifiers, base].join("+") as KeyId,
     label: [...modifiers.map(name => MODIFIERS[name]), KEY_NAMES[base] ?? base.toUpperCase()].join("+"),
   };
+}
+
+/** The key a terminal reports; undefined for anything else, such as the mouse. */
+export function pressedKey(data: string): PressedKey | undefined {
+  const text = isKeyRelease(data) ? undefined : parseKey(data);
+  if (text === undefined) return undefined;
+  // One that cannot be named is still a key, which is then refused.
+  return readKey(text) ?? { id: text as KeyId, label: cleanLine(text) };
 }
 
 /** Would the message box or a list lose a key it needs? */
@@ -98,11 +125,23 @@ const functionKey = (id: string): number => Number(/^f(\d+)$/.exec(id)?.[1] ?? 9
 export type Keymap = {
   action(data: string): KeyAction | undefined;
   helpRows(): readonly (readonly [string, string])[];
+  /** Every action. */
+  rows(): readonly KeyRow[];
+  /** What the focused view does with keys of its own. */
+  fixedRows(): readonly (readonly [string, string])[];
   /** The keys named in the status line; a click on one does the same. */
   statusHints(): readonly { readonly action: KeyAction; readonly text: string }[];
   /** The first key of an action, as people write it. */
   name(action: KeyAction): string;
 };
+
+/** A keymap that can be replaced while the client runs. */
+export function liveKeymap(now: () => Keymap): Keymap {
+  return {
+    action: data => now().action(data), helpRows: () => now().helpRows(), rows: () => now().rows(), fixedRows: () => now().fixedRows(),
+    statusHints: () => now().statusHints(), name: action => now().name(action),
+  };
+}
 
 /** `chosen`: the user's keys by action, one or a list. An action keeps its
  * usual keys when they are not usable, and loses one that is given away. */
@@ -138,6 +177,11 @@ export function createKeymap(chosen: Readonly<Record<string, unknown>> = {}, pro
   });
   return {
     action: data => bindings.find(({ keys }) => keys.some(({ id }) => matchesKey(data, id)))?.action,
+    rows: () => bindings.map(({ action, help, keys }) => ({
+      action, keys, usual: BINDINGS.find(binding => binding.action === action)!.keys.map(key => readKey(key)!),
+      help: action === "lineDown" ? "The same, downwards" : help, own: own.has(action), fixed: FIXED.has(action),
+    })),
+    fixedRows: () => VIEW_HELP,
     helpRows: () => [...bindings.filter(({ label }) => label !== "").map(({ label, help }) => [label, help] as const), ...VIEW_HELP],
     statusHints: () => bindings
       .flatMap(({ action, hint, keys: [first] }) => hint === undefined || first === undefined ? [] : [{ action, text: `${first.label} ${hint}`, id: first.id }])

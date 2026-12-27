@@ -2,7 +2,8 @@
 // and of the menu's "Saved sessions" page.
 
 import { basename } from "node:path";
-import type { AgentsRowConfirm, AgentsRowView } from "../agentsView/contract.js";
+import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
+import type { AgentsIntent, AgentsRowConfirm, AgentsRowDeletion, AgentsRowView } from "../agentsView/contract.js";
 import type { AgentProject } from "../client/agentProjects.js";
 import type { Dialog, MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
@@ -14,7 +15,7 @@ import { createQuestions, words } from "./questions.js";
 type RowHost = Pick<MenuHost, "close" | "copy" | "newChat" | "startChat">;
 
 /** Where the rows of one project come from and where their commands go. */
-type Source = { readonly projectId: string; send(command: string, extra?: Readonly<Record<string, unknown>>): void };
+type Source = { readonly projectId: string; send(message: AgentsIntent): void };
 
 function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowHost): (row: AgentsRowView) => MenuEntry {
   const { answer } = createQuestions(theme, host.close);
@@ -41,9 +42,21 @@ function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowH
     });
   }
 
+  /** The second question replaces the first; "keep" is selected in both. */
+  function deletionQuestions(row: AgentsRowView, deletion: AgentsRowDeletion, run: () => void): Dialog {
+    let again = false;
+    const second = confirmRow(row, deletion[1], run);
+    const first = confirmRow(row, deletion[0], () => {});
+    return () => {
+      const model = again ? second() : first();
+      if (again) return { ...model, key: `${model.key}:again` };
+      return { ...model, rows: [...model.rows.slice(0, -1), { kind: "choice", label: cleanLine(deletion[0].confirmLabel), run: () => { again = true; } }] };
+    };
+  }
+
   function historyRow(row: AgentsRowView): MenuEntry {
     const { agentName, cwd, sessionId } = row;
-    const post = (name: string, extra: Readonly<Record<string, unknown>> = {}) => () => source.send(name, { agentName, ...extra });
+    const post = (message: AgentsIntent) => () => source.send(message);
     const base = {
       id: row.id,
       label: `${row.level === 2 ? "  " : row.expanded === true ? "- " : "+ "}${cleanLine(row.label)}`,
@@ -53,26 +66,29 @@ function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowH
       ...(row.spinner === true ? { mark: theme.dim("loading") } : {}),
       stays: true,
     };
-    if (row.type === "agent") return { ...base, run: post("agents/toggle-expand"), ...(agentName === undefined ? {} : { menu: () => agentMenu(row, agentName) }) };
+    if (agentName === undefined) return base;
+    if (row.type === "agent") return { ...base, run: post({ command: "agents/toggle-expand", agentName }), menu: () => agentMenu(row, agentName) };
     if (row.type === "session") {
+      if (cwd === undefined || sessionId === undefined) return base;
       const open = (): MenuPage => ({
         title: cleanLine(row.label), empty: "",
         entries: () => [
-          ...(row.openable === false ? [] : [{ id: "open", label: "Open this session", run: post("agents/open-session", { cwd, sessionId }) }]),
-          { id: "copy", label: "Copy the session id", run: () => host.copy(sessionId ?? "") },
-          ...(row.confirm === undefined ? [] : [{ id: "forget", label: `${cleanLine(row.confirm.confirmLabel)}…`, ask: () => confirmRow(row, row.confirm!, post("agents/forget-session", { cwd, sessionId })) }]),
+          ...(row.openable === false ? [] : [{ id: "open", label: "Open this session", run: post({ command: "agents/open-session", agentName, cwd, sessionId }) }]),
+          { id: "copy", label: "Copy the session id", run: () => host.copy(sessionId) },
+          ...(row.confirm === undefined ? [] : [{ id: "forget", label: `${cleanLine(row.confirm.confirmLabel)}…`, ask: () => confirmRow(row, row.confirm!, post({ command: "agents/forget-session", agentName, cwd, sessionId })) }]),
+          ...(row.deletion === undefined ? [] : [{ id: "delete", label: SESSION_DELETION_COPY.action, ask: () => deletionQuestions(row, row.deletion!, post({ command: "agents/delete-session", agentName, cwd, sessionId })) }]),
         ],
       });
       return { ...base, stays: false, open, menu: open };
     }
     switch (row.commandHint) {
-      case "schaltpult.loadMoreSessions": return { ...base, run: post("agents/load-more") };
-      case "schaltpult.refreshSessions": return { ...base, run: post("agents/retry") };
-      case "schaltpult.treeAuthenticate": return { ...base, run: post("agents/authenticate", row.methodId === undefined ? {} : { methodId: row.methodId }) };
+      case "schaltpult.loadMoreSessions": return { ...base, run: post({ command: "agents/load-more", agentName }) };
+      case "schaltpult.refreshSessions": return { ...base, run: post({ command: "agents/retry", agentName }) };
+      case "schaltpult.treeAuthenticate": return { ...base, run: post({ command: "agents/authenticate", agentName, ...(row.methodId === undefined ? {} : { methodId: row.methodId }) }) };
       case "schaltpult.grantAgentAccess": {
         const { confirm } = row;
         if (confirm === undefined) return base;
-        return { ...base, stays: false, ask: () => confirmRow(row, confirm, post("agents/consent", confirm.revision === undefined ? {} : { revision: confirm.revision })) };
+        return { ...base, stays: false, ask: () => confirmRow(row, confirm, post({ command: "agents/consent", agentName, ...(confirm.revision === undefined ? {} : { revision: confirm.revision }) })) };
       }
       default: return base;
     }
@@ -92,7 +108,7 @@ const indented = (entries: readonly MenuEntry[]): MenuEntry[] =>
 function byProject(client: TuiClient, theme: Theme, rowsOf: RowsOf): MenuEntry[] {
   const { projectId, canonicalDir } = client.project;
   const projects = client.agentProjects;
-  const own = withProject(projectId, rowsOf(client.history()?.rows ?? [], { projectId, send: client.projectCommand }));
+  const own = withProject(projectId, rowsOf(client.history()?.rows ?? [], { projectId, send: message => { client.projectCommand(message); } }));
   const others = projects.list();
   if (others.length === 0) return own;
   const { unfolded, index } = projects.own();
@@ -131,7 +147,7 @@ function otherRows(client: TuiClient, theme: Theme, { projectId, snapshot, probl
   if (problem !== undefined) return note(problem);
   if (snapshot === undefined) return note("Loading…");
   if (snapshot.rows.length === 0) return note("No agents");
-  return withProject(projectId, rowsOf(snapshot.rows, { projectId, send: (command, extra) => { client.agentProjects.send(projectId, command, extra); } }));
+  return withProject(projectId, rowsOf(snapshot.rows, { projectId, send: message => { client.agentProjects.send(projectId, message); } }));
 }
 
 /** Every agent with everything that can be done with its sessions. */
@@ -153,9 +169,9 @@ export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost)
       const line: MenuEntry = { ...base, ...(row.status === undefined ? {} : { label: `${base.label}: ${cleanLine(row.status.text)}` }) };
       if (row.type === "session") {
         const { agentName, cwd, sessionId } = row;
-        return [row.openable === false
+        return [row.openable === false || agentName === undefined || cwd === undefined || sessionId === undefined
           ? { ...line, stays: true, mark: theme.dim("not openable") }
-          : { ...line, run: () => source.send("agents/open-session", { agentName, cwd, sessionId }) }];
+          : { ...line, run: () => source.send({ command: "agents/open-session", agentName, cwd, sessionId }) }];
       }
       const { agentName } = row;
       if (row.type !== "agent" || row.expanded !== true || agentName === undefined) return [line];

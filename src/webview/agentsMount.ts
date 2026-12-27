@@ -45,6 +45,7 @@ export function mountAgentsView(args: {
       sessionId,
       ...defined({ agentName, cwd }),
     }),
+    deleteSession: (agentName, cwd, sessionId) => bridge.post({ command: "agents/delete-session", agentName, cwd, sessionId }),
     loadMore: (agentName) => bridge.post({ command: "agents/load-more", agentName }),
     openSession: (agentName, cwd, sessionId) => bridge.post({ command: "agents/open-session", agentName, cwd, sessionId }),
     consent: (agentName, revision) => bridge.post({

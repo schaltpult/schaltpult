@@ -4,6 +4,7 @@
 
 import { Input, matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { clickOf } from "./quickClick.js";
+import type { PressedKey } from "../keymap.js";
 import type { Theme } from "../theme.js";
 
 /** All text is cleaned and may be styled. */
@@ -19,6 +20,10 @@ export type PromptModel = {
   readonly key: string;
   readonly title: string;
   readonly rows: readonly PromptRow[];
+  /** Left and Right go to another part of the same question. */
+  readonly pages?: { readonly at: number; turn(by: -1 | 1): void };
+  /** The question is which key; every key except Esc comes here. */
+  press?(key: PressedKey): void;
 };
 
 /** An Enter or a click meant for something else must not answer a new question. */
@@ -30,6 +35,7 @@ type Line = { readonly text: string; readonly row: number };
 export class PromptPanel implements Component, Focusable {
   private isFocused = false;
   private key: string | undefined;
+  private pageAt: number | undefined;
   /** The selected answer, counted without the text rows: an error line that
    * appears above it must not move the selection. */
   private selectedAnswer = 0;
@@ -69,11 +75,16 @@ export class PromptPanel implements Component, Focusable {
     this.answers = this.selectable(model);
     if (model.key !== this.key) {
       this.key = model.key;
+      this.pageAt = model.pages?.at;
       this.top = 0;
       this.inputs.clear();
       this.selectedAnswer = 0;
       // Also without the focus: a click needs none.
       this.guard();
+    } else if (model.pages?.at !== this.pageAt) {
+      this.pageAt = model.pages?.at;
+      this.top = 0;
+      this.selectedAnswer = 0;
     } else {
       this.selectedAnswer = Math.min(this.selectedAnswer, Math.max(0, this.answers.length - 1));
     }
@@ -108,6 +119,11 @@ export class PromptPanel implements Component, Focusable {
     if (matchesKey(data, "down")) return this.move(1);
     if (matchesKey(data, "pageUp")) { this.top -= this.page; return; }
     if (matchesKey(data, "pageDown")) { this.top += this.page; return; }
+    // In a text field they move the cursor.
+    if (model.pages !== undefined && row?.kind !== "input") {
+      if (matchesKey(data, "left")) return model.pages.turn(-1);
+      if (matchesKey(data, "right")) return model.pages.turn(1);
+    }
     if (row === undefined || row.kind === "text") return;
     if (row.kind === "input") {
       if (matchesKey(data, "enter")) return this.move(1);
@@ -166,7 +182,7 @@ export class PromptPanel implements Component, Focusable {
     }
     this.sync(model);
     const { theme } = this.options;
-    const hint = this.isFocused ? "Up/Down, Enter  Esc: back" : "Tab: answer";
+    const hint = this.isFocused ? `Up/Down, Enter${model.pages === undefined ? "" : "  Left/Right: question"}  Esc: back` : "Tab: answer";
     const title = truncateToWidth(model.title, Math.max(1, width - hint.length - 6));
     const all = model.rows.flatMap((row, index) => this.lines(row, index, width));
     // The answers stay in view under a long text; many answers scroll with it.

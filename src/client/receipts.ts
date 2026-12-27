@@ -2,6 +2,7 @@
 // surface out of main.ts. The moved bodies are the pre-split text; only
 // module-scope reads became `ctx.*`. No module-scope mutable state.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import {
   localDeliveryKey,
@@ -17,7 +18,7 @@ import {
 } from "../messages/deliveryMessages.js";
 import type { Emitter } from "../util/emitter.js";
 import type { ChatDisplay } from "./ackGate.js";
-import { framesOf, type ShellFrameHandler } from "./frameHandler.js";
+import { framesOf, type ShellFrames } from "./frameHandler.js";
 import type { HostMessage } from "../wire/protocol.js";
 import { cardById, chatTitleOf } from "./overviewLookup.js";
 import type { KeyValueStore, MessageSurface } from "./ports.js";
@@ -62,7 +63,7 @@ export type ReceiptsFeatureCtx = {
   lastOverviewSnapshot(): OverviewSnapshot | undefined;
   setDisplay(state: ChatDisplay): void;
   setSelectionTitle(title: string): void;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   deliverLocal(message: Record<string, unknown>): void;
   /** False when the connection could not carry the activation. */
   requestRootActivation(chatId: string): boolean;
@@ -79,7 +80,7 @@ type ReceiptsFrame = Extract<HostMessage, { t: "attachment-refused" | "receipts"
 export type ReceiptsFeature = {
   mount(): void;
   handleMessage(message: ReceiptsFrame): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
   /** The base install: mark the connection installed. */
   noteInstall(): void;
   /** Start a new episode when the connection was not live or the root changed. */
@@ -125,12 +126,20 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
   let connectionInstalled = false;
   let queuedReceipts: Extract<HostMessage, { t: "receipts" }> | undefined;
 
-  // --- The pending composer submission -----
+  // --- The pending composer submissions, one per chat -----
   // Correlated by the action id this tab minted in postToHost — never by a count
   // of pending submissions. Memory only: text must never reach browser storage.
-  let composerPending: { chatId: string; actionId: string; text: string } | undefined;
-  /** True once the loss of the connection has been reported for that id. */
-  let composerPendingUnsettled = false;
+  /** `lost`: the loss of the connection has been reported for that id. */
+  const composerPending = new Map<string, { chatId: string; actionId: string; text: string; lost: boolean }>();
+  /** Forget the send and return it; undefined when it is not the pending one. */
+  function takePending(chatId: string, actionId: string) {
+    const pending = composerPending.get(chatId);
+    if (pending?.actionId !== actionId) return undefined;
+    composerPending.delete(chatId);
+    return pending;
+  }
+  const pendingChatOf = (actionId: string): string | undefined =>
+    [...composerPending.values()].find(pending => pending.actionId === actionId)?.chatId;
 
   /** A base install re-projects the delivery notice; the `Sending…` entry is
    * the host's (it settles it with the receipt). */
@@ -324,10 +333,8 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
   /** Settle the pending composer without a reservation: accepted only when
    * its text is still the submitted one. */
   function settleComposerPending(chatId: string, actionId: string): boolean {
-    const pending = composerPending;
-    if (pending === undefined || pending.actionId !== actionId || pending.chatId !== chatId) return false;
-    composerPending = undefined;
-    composerPendingUnsettled = false;
+    const pending = takePending(chatId, actionId);
+    if (pending === undefined) return false;
     ctx.deliverLocal({
       t: "submission-state",
       chatId: pending.chatId,
@@ -339,12 +346,9 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
   /** The one settlement of this tab's pending send for a receipt outcome — a
    * live `receipt` frame and a resumed `receipts` push both come here. */
   function settleComposerReceipt(chatId: string, actionId: string, outcome: ReceiptOutcome): boolean {
-    const pending = composerPending;
-    if (pending === undefined || pending.actionId !== actionId || pending.chatId !== chatId) return false;
     if (outcome === "uncertain") return settleComposerPending(chatId, actionId);
-    const wasUnsettled = composerPendingUnsettled;
-    composerPending = undefined;
-    composerPendingUnsettled = false;
+    const pending = takePending(chatId, actionId);
+    if (pending === undefined) return false;
     if (outcome === "failed") {
       ctx.deliverLocal({ t: "submission-state", chatId, state: "refused" });
       if (chatId === ctx.session.currentChatId) {
@@ -358,7 +362,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     ctx.deliverLocal({ t: "submission-state", chatId, state: unchanged ? "accepted" : "refused" });
     // The host confirmed a round trip this tab had reported as lost. Only
     // this tab knows the composer still holds the exact text (4C).
-    if (unchanged && chatId === ctx.session.currentChatId && (outcome === "sent" || wasUnsettled)) {
+    if (unchanged && chatId === ctx.session.currentChatId && (outcome === "sent" || pending.lost)) {
       const key = localDeliveryKey(chatId);
       clearLocalReceipt(chatId);
       raiseDeliveryAccepted(ctx.localStatus, key, chatId);
@@ -368,9 +372,8 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
 
   /** The outcome is settled and the host tombstones the record on the ack. */
   function settleUnconfirmedSend(actionId: string): void {
-    const pending = composerPending;
-    if (pending === undefined || pending.actionId !== actionId) return;
-    settleComposerReceipt(pending.chatId, actionId, "sent");
+    const chatId = pendingChatOf(actionId);
+    if (chatId !== undefined) settleComposerReceipt(chatId, actionId, "sent");
   }
 
   function settleSent(chatId: string, actionId: string): void {
@@ -482,10 +485,9 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       if (typeof actionId === "string") {
         // The resume lookup found no record for this tab's
         // pending send — the draft stays and the refusal sentence is written once.
-        if (composerPending?.actionId === actionId) {
-          const pendingChatId = composerPending.chatId;
-          composerPending = undefined;
-          composerPendingUnsettled = false;
+        const pendingChatId = pendingChatOf(actionId);
+        if (pendingChatId !== undefined) {
+          takePending(pendingChatId, actionId);
           ctx.deliverLocal({ t: "submission-state", chatId: pendingChatId, state: "refused" });
           if (pendingChatId === ctx.session.currentChatId) {
             const key = localDeliveryKey(pendingChatId);
@@ -503,9 +505,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       // only. Nothing was queued and the captured text stays in the composer.
       const chatId = message.chatId;
       const actionId = message.actionId;
-      if (typeof chatId === "string" && typeof actionId === "string" && composerPending?.actionId === actionId) {
-        composerPending = undefined;
-        composerPendingUnsettled = false;
+      if (typeof chatId === "string" && typeof actionId === "string" && takePending(chatId, actionId) !== undefined) {
         forgetPendingAction(ctx.sessionStorage, actionId);
         ctx.deliverLocal({ t: "submission-state", chatId, state: "refused" });
         if (chatId === ctx.session.currentChatId) {
@@ -635,8 +635,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
    * never reaches storage. A new send starts a fresh receipt episode. */
   function noteSend(chatId: string | undefined, actionId: string, text: string | undefined): void {
     if (chatId !== undefined && text !== undefined) {
-      composerPending = { chatId, actionId, text };
-      composerPendingUnsettled = false;
+      composerPending.set(chatId, { chatId, actionId, text, lost: false });
     }
   }
 
@@ -651,9 +650,10 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
       if (presented !== undefined && !(message.scope.kind === "chat" && message.scope.chatId === presented)) continue;
       ctx.messages.clear(message.key);
     }
-    if (composerPending !== undefined && !composerPendingUnsettled) {
-      composerPendingUnsettled = true;
-      const pendingChatId = composerPending.chatId;
+    for (const pending of composerPending.values()) {
+      if (pending.lost) continue;
+      pending.lost = true;
+      const pendingChatId = pending.chatId;
       ctx.deliverLocal({ t: "submission-state", chatId: pendingChatId, state: "unconfirmed" });
       // Only this tab knows the socket died mid-round-trip (4C).
       if (pendingChatId === ctx.session.currentChatId) {
@@ -679,7 +679,7 @@ export function createReceiptsFeature(ctx: ReceiptsFeatureCtx): ReceiptsFeature 
     }
   }
 
-  const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
+  const frames: ShellFrames = framesOf(
     "early",
     handleReceiptMessage,
     ["attachment-refused", "receipts", "receipt-absent", "submission-refused", "receipt-restored", "receipt-restore-refused", "receipt"],

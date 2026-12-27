@@ -4,11 +4,12 @@
 // No module-scope mutable state: the notice maps are owned by createPanel.
 
 import * as vscode from "vscode";
-import { appendPicked, markSendErrors, removeAttachment, removeAttachments, resolveIds, restoreSubmission } from "../../attachments/attachmentDraft.js";
-import { appendPastedImage, MAX_PASTED_IMAGE_BYTES } from "../../attachments/pasteImage.js";
+import { markSendErrors, removeAttachment, removeAttachments, resolveIds, restoreSubmission } from "../../attachments/attachmentDraft.js";
+import { MAX_CLIENT_IMAGE_BYTES } from "../../attachments/limits.js";
+import { appendPastedImage } from "../../attachments/pasteImage.js";
 import { appendClientFile } from "../../attachments/clientFile.js";
 import { messageText } from "../../messages/catalog.js";
-import { attachmentCapKey, attachmentUnknownKey, raiseAttachmentCap, raiseAttachmentUnknown } from "../../messages/refusalMessages.js";
+import { attachmentUnknownKey, raiseAttachmentUnknown } from "../../messages/refusalMessages.js";
 import { deliveryStatusKey, raiseDeliveryAccepted, raiseDeliveryNotAccepted, raiseDeliverySending, raiseDeliveryUncertain } from "../../messages/deliveryMessages.js";
 import { chatMarkdown, hasMessages, markdownFileName } from "../../presentation/chatMarkdown.js";
 import { COMPOSER_COMMANDS } from "./families.js";
@@ -18,6 +19,7 @@ import type { ChatDisplayStore } from "../../wire/panelState.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
 import type { recoveryKindOf as recoveryKindOfBinding } from "../../host/recoveryProjection.js";
+import { errorMessage } from "../../util/errorMessage.js";
 import { routeChatSubmission } from "../../application/submissionRouting.js";
 import { reportAttachmentNotAdded, type AttachmentNoticeLedger } from "../../messages/attachmentNoticeLedger.js";
 
@@ -26,8 +28,6 @@ export type ComposerHandlerCtx = {
   readonly display: ChatDisplayStore;
   readonly statusSink: StatusSink;
   readonly STATUS_ID: string;
-  /** Last-send notices per chat, owned by createPanel (also read by its snapshot builder). */
-  readonly attachmentNotices: Map<string, { id: string; name: string; text: string }[]>;
   /** Shared per-chat attachment notice ledger (file/image kinds). */
   readonly attachmentLedger: AttachmentNoticeLedger;
   post(frame: HostMessage): void;
@@ -75,7 +75,6 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         }
         ctx.deps.telemetry?.event("message_sent"); // count only — never text
         // The service owns the prompt + first-send history effects.
-        ctx.attachmentNotices.delete(intent.chatId); // a new attempt retires the last send notices
         ctx.attachmentLedger.clear(intent.chatId);
         if (unknownIds.length > 0) {
           raiseAttachmentUnknown(ctx.statusSink, { chatId: intent.chatId, count: unknownIds.length });
@@ -99,19 +98,19 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           ctx.postAttachments(intent.chatId);
         };
         if (intent.sendAt !== undefined) {
-          sendChat.schedulePrompt(intent.text, attachments, intent.sendAt);
+          sendChat.schedulePrompt({ text: intent.text, attachments }, intent.sendAt);
           consumeAttachments();
           ctx.postQueuedPrompts(intent.chatId);
           return;
         }
         if (route === "queue") {
-          sendChat.enqueuePrompt(intent.text, attachments);
+          sendChat.enqueuePrompt({ text: intent.text, attachments });
           consumeAttachments();
           ctx.postQueuedPrompts(intent.chatId);
           return; // never falls into the prompt-error draft-restore branch
         }
         if (route === "next") {
-          sendChat.enqueueNextPrompt(intent.text, attachments);
+          sendChat.enqueueNextPrompt({ text: intent.text, attachments });
           consumeAttachments();
           ctx.postQueuedPrompts(intent.chatId);
           return;
@@ -171,7 +170,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           ctx.post({
             t: "prompt-error",
             chatId: intent.chatId,
-            reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+            reason: sendChat.redactText(errorMessage(outcome.error)),
             draft,
           });
           return;
@@ -183,11 +182,6 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         if (outcome.status === "sent") {
           ctx.statusSink.clear(deliveryKey);
           raiseDeliveryAccepted(ctx.statusSink, deliveryKey, intent.chatId);
-          // Merge — the skip notice stored above must survive the
-          // sent outcome's fallback notices, not be replaced by them.
-          const sent = outcome.attachmentNotices?.map((n) => ({ id: n.attachmentId, name: n.name, text: n.text })) ?? [];
-          const prior = ctx.attachmentNotices.get(intent.chatId) ?? [];
-          if (sent.length > 0 || prior.length > 0) ctx.attachmentNotices.set(intent.chatId, [...prior, ...sent]);
         }
         ctx.postAttachments(intent.chatId);
         return;
@@ -217,45 +211,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         const entry = ctx.deps.registry.get(intent.chatId);
         if (entry !== undefined) await ctx.deps.editMessage?.(intent.chatId, markdownFileName(ctx.titleOf(intent.chatId, entry.agentName)), intent.text);
       },
-      "chat/attach": async (intent) => {
-        // The ONLY file channel is the host-owned native
-        // dialog. The chatId is captured at dialog-open; results are
-        // discarded when the chat closed meanwhile.
-        // The composer no longer emits this intent (the local picker
-        // uses chat/attach-client-file). It is retained
-        // deliberately as the host-dialog fallback path for hosts/tests that
-        // drive the native file picker through the panel intent surface.
-        if (ctx.deps.pickAttachments === undefined) {
-          ctx.deps.log.warn("panel: chat/attach ignored (no attachment picker)");
-          return;
-        }
-        const picked = await ctx.deps.pickAttachments();
-        if (picked === undefined) return; // user cancelled the dialog
-        if (ctx.deps.registry.get(intent.chatId) === undefined) return; // chat closed meanwhile
-        // Retire the last notices only once the pick is real — on
-        // cancel the host map keeps mirroring what the webview still shows.
-        ctx.attachmentNotices.delete(intent.chatId);
-        ctx.attachmentLedger.clear(intent.chatId);
-        // Files beyond the per-chat cap are counted, never silently
-        // dropped — a visible notice names the truncation.
-        const { list, dropped } = appendPicked(
-          ctx.display.attachmentsOf(intent.chatId),
-          picked.map((f) => ({
-            fsPath: f.fsPath,
-            uri: vscode.Uri.file(f.fsPath).toString(),
-            ...(f.size !== undefined ? { size: f.size } : {}),
-          })),
-        );
-        ctx.display.setAttachments(intent.chatId, list);
-        if (dropped > 0) {
-          raiseAttachmentCap(ctx.statusSink, { chatId: intent.chatId, dropped });
-          ctx.attachmentLedger.remember(intent.chatId, attachmentCapKey(intent.chatId), "file");
-        }
-        ctx.postAttachments(intent.chatId);
-        return;
-      },
       "chat/attach-remove": (intent) => {
-        ctx.attachmentNotices.delete(intent.chatId);
         ctx.attachmentLedger.clear(intent.chatId);
         ctx.display.setAttachments(
           intent.chatId,
@@ -335,7 +291,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
           pasteNotice("couldn't read the image file.");
           return;
         }
-        if (size > MAX_PASTED_IMAGE_BYTES) {
+        if (size > MAX_CLIENT_IMAGE_BYTES) {
           pasteNotice("larger than 8 MB.");
           return;
         }

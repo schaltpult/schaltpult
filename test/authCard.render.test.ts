@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
-import type { InteractionCapabilities } from "../src/webview/interactionForms.js";
+import type { InteractionCapabilities } from "../src/webview/capabilities.js";
 import type { AuthCardMessage, AuthManualMethodView } from "../src/wire/protocol.js";
 
 interface Mounted {

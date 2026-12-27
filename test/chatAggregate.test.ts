@@ -8,7 +8,6 @@ import {
   RequestError,
   type NewSessionRequest,
   type NewSessionResponse,
-  type PromptRequest,
   type PromptResponse,
   type RequestPermissionRequest,
   type SessionUpdate,
@@ -28,6 +27,7 @@ import type { AcpPeer } from "../src/protocol/peer.js";
 import type { TurnHealth, TurnWatchdog } from "../src/host/turnWatchdog.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
+import { recordingOwner, type SettlementRecords } from "./support/submissionOwner.js";
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [] };
 
@@ -537,8 +537,9 @@ describe("ChatAggregate pasted-image matrix (09.1-02)", () => {
     id,
     name,
     size: bytes.length,
-    sniffedMime: "image/png",
-    imageBytes: new Uint8Array(bytes),
+    kind: "image",
+    mimeType: "image/png",
+    bytes: new Uint8Array(bytes),
   });
   const imageMock = (prompt?: () => Promise<PromptResponse>) =>
     createMockAgent({
@@ -660,99 +661,37 @@ describe("ChatAggregate pasted-image matrix (09.1-02)", () => {
   });
 });
 
-// 09-03 (ATT-01): send-path gating — embed/link decision at the single send
-// site, capability gating, out-of-cwd warning, send-time read failures.
+// 09-03 (ATT-01): send-path gating at the single send site.
 describe("ChatAggregate prompt attachments (09-03)", () => {
-  const encoder = new TextEncoder();
-  type Reads = Record<string, Uint8Array | Error>;
+  const file: AttachmentDraft = { id: "att-1", name: "a.txt", size: 7, kind: "file", bytes: new TextEncoder().encode("content") };
+  const fixtureWith = (embeddedContext: boolean) => makeFixture(createMockAgent({
+    initialize: { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { promptCapabilities: { embeddedContext } } },
+  }));
 
-  function makeAttachmentFixture(opts: { embeddedContext: boolean; reads?: Reads }) {
-    const mock = createMockAgent({
-      initialize: {
-        ...DEFAULT_INITIALIZE_RESPONSE,
-        agentCapabilities: { promptCapabilities: { embeddedContext: opts.embeddedContext } },
-      },
-    });
-    const f = makeFixture(mock);
-    const deps = f.deps as {
-      resolveAttachmentPath?: (p: string) => Promise<string>;
-      readAttachmentBytes?: (p: string) => Promise<Uint8Array>;
-    };
-    deps.resolveAttachmentPath = async (p) => p;
-    if (opts.reads !== undefined) {
-      deps.readAttachmentBytes = async (p) => {
-        const v = opts.reads![p];
-        if (v === undefined) throw new Error("ENOENT");
-        if (v instanceof Error) throw v;
-        return v;
-      };
-    }
-    return f;
-  }
-
-  it("embeds an out-of-cwd text file when embeddedContext is advertised", async () => {
-    const f = makeAttachmentFixture({
-      embeddedContext: true,
-      reads: { "/x/a.txt": encoder.encode("outside content") },
-    });
+  it("embeds a text file when embeddedContext is advertised", async () => {
+    const f = fixtureWith(true);
     await f.chat.start();
-    await f.chat.prompt("look", [
-      { id: "att-1", name: "a.txt", uri: "file:///x/a.txt", fsPath: "/x/a.txt" },
-    ]);
-    const frame = f.mock.received.prompt.at(-1)!;
-    assert.deepEqual(frame.prompt, [
+    await f.chat.prompt("look", [file]);
+    assert.deepEqual(f.mock.received.prompt.at(-1)!.prompt, [
       { type: "text", text: "look" },
-      { type: "resource", resource: { uri: "file:///x/a.txt", text: "outside content" } },
+      { type: "resource", resource: { uri: "attachment://att-1/a.txt", text: "content" } },
     ]);
   });
 
-  it("embeds an in-cwd file only on the explicit user embed choice", async () => {
-    const reads: Reads = { "/ws/a.txt": encoder.encode("chosen") };
-    const withChoice = makeAttachmentFixture({ embeddedContext: true, reads });
-    await withChoice.chat.start();
-    await withChoice.chat.prompt("look", [
-      { id: "att-1", name: "a.txt", uri: "file:///ws/a.txt", fsPath: "/ws/a.txt", embed: true },
-    ]);
-    assert.equal(withChoice.mock.received.prompt.at(-1)!.prompt[1]!.type, "resource");
-
-    const withoutChoice = makeAttachmentFixture({ embeddedContext: true, reads });
-    await withoutChoice.chat.start();
-    await withoutChoice.chat.prompt("look", [
-      { id: "att-1", name: "a.txt", uri: "file:///ws/a.txt", fsPath: "/ws/a.txt" },
-    ]);
-    assert.equal(withoutChoice.mock.received.prompt.at(-1)!.prompt[1]!.type, "resource_link");
-  });
-
-  it("a send-time read failure rejects with AttachmentSendError and sends no frame", async () => {
-    const f = makeAttachmentFixture({ embeddedContext: true, reads: {} });
+  it("a file the agent cannot take rejects with AttachmentSendError and sends no frame", async () => {
+    const f = fixtureWith(false);
     await f.chat.start();
-    const drafts = [
-      { id: "att-1", name: "gone.txt", uri: "file:///x/gone.txt", fsPath: "/x/gone.txt" },
-    ];
     await assert.rejects(
-      f.chat.prompt("look", drafts),
+      f.chat.prompt("look", [file]),
       (error: unknown) =>
         error instanceof AttachmentSendError &&
         error.failures.length === 1 &&
-        error.failures[0]!.name === "gone.txt" &&
-        /could not be read/.test(error.failures[0]!.reason),
+        error.failures[0]!.name === "a.txt" &&
+        /does not support file attachments/.test(error.failures[0]!.reason),
     );
     assert.equal(f.mock.received.sessionNew.length, 0, "no session/new frame for the aborted turn");
     assert.equal(f.mock.received.prompt.length, 0, "no prompt frame for the aborted turn");
     assert.equal(f.states.at(-1)!.turn, "idle", "no turn was started");
-  });
-
-  it("image attachments always link with a not-inlined notice (D9-1)", async () => {
-    const f = makeAttachmentFixture({ embeddedContext: true, reads: { "/ws/pic.png": encoder.encode("x") } });
-    await f.chat.start();
-    const notices = await f.chat.prompt("look", [
-      { id: "att-1", name: "pic.png", uri: "file:///ws/pic.png", fsPath: "/ws/pic.png", mimeType: "image/png", embed: true },
-    ]);
-    assert.deepEqual(f.mock.received.prompt.at(-1)!.prompt, [
-      { type: "text", text: "look" },
-      { type: "resource_link", uri: "file:///ws/pic.png", name: "pic.png" },
-    ]);
-    assert.equal(notices![0]!.kind, "not-inlined");
   });
 });
 
@@ -767,14 +706,17 @@ describe("ChatAggregate two-chat attachment matrix (09-04)", () => {
     // single connected client, so two chats model two real agent processes.
     let resolvePromptB!: (v: PromptResponse) => void;
     const pendingB = new Promise<PromptResponse>((res) => { resolvePromptB = res; });
-    const fa = makeFixture(createMockAgent({ prompt: () => pending }));
+    const fa = makeFixture(createMockAgent({
+      initialize: { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { promptCapabilities: { embeddedContext: true } } },
+      prompt: () => pending,
+    }));
     const fb = makeFixture(createMockAgent({ prompt: () => pendingB }));
     try {
       await fa.chat.start();
       await fb.chat.start();
 
       const sendA = fa.chat.prompt("for a", [
-        { id: "att-1", name: "a.txt", uri: "file:///x/a.txt", fsPath: "/x/a.txt" },
+        { id: "att-1", name: "a.txt", size: 1, kind: "file", bytes: new Uint8Array([0x61]) },
       ]);
       await settle();
       // B's turn runs (pending prompt) while A's attachment prompt is pending.
@@ -804,11 +746,11 @@ describe("ChatAggregate two-chat attachment matrix (09-04)", () => {
       assert.strictEqual(fa.mock.received.sessionNew.length, 1, "one session per chat");
       assert.strictEqual(fb.mock.received.sessionNew.length, 1, "one session per chat");
       const frame = fa.mock.received.prompt.find(
-        (p) => Array.isArray(p.prompt) && p.prompt.some((b) => b.type === "resource_link"),
+        (p) => Array.isArray(p.prompt) && p.prompt.some((b) => b.type === "resource"),
       )!;
       assert.ok(frame, "the attachment frame exists");
       assert.strictEqual((frame.prompt[0] as { text: string }).text, "for a");
-      assert.strictEqual((frame.prompt.find((p) => p.type === "resource_link") as { name: string }).name, "a.txt");
+      assert.strictEqual((frame.prompt.find((p) => p.type === "resource") as { resource: { uri: string } }).resource.uri, "attachment://att-1/a.txt");
     } finally {
       resolvePrompt({ stopReason: "cancelled" });
       resolvePromptB({ stopReason: "cancelled" });
@@ -886,21 +828,18 @@ describe("snapshot boundary (49 D-11)", () => {
 // 51-01 (QUEUE-01): the drain hands the queued item's acceptance owner to the
 // single settlement seam; no other observable changes.
 describe("51-01 queue owner", () => {
-  it("the queued head reaches settlement with its actionId intact", async () => {
+  it("the queued head settles with its owner, once", async () => {
     const responses: Array<(r: PromptResponse) => void> = [];
     const mock = createMockAgent({
       prompt: () => new Promise<PromptResponse>((res) => { responses.push(res); }),
     });
     const f = makeFixture(mock);
-    // The seam itself is the assertion point: the drain hands the owner id to
-    // onQueuedDeliverySettled (no module-level probe).
-    const settledIds: string[] = [];
-    f.deps.onQueuedDeliverySettled = (settled) => { settledIds.push(settled.actionId); };
+    const records: SettlementRecords = { settled: [], dropped: [] };
     try {
       await f.chat.start();
       const turn = f.chat.prompt("turn");
       await settle();
-      f.chat.enqueuePrompt("owned", undefined, "act-9");
+      f.chat.enqueuePrompt({ text: "owned", owner: recordingOwner("act-9", records) });
       responses[0]({ stopReason: "end_turn" });
       await turn;
       await settle();
@@ -908,7 +847,7 @@ describe("51-01 queue owner", () => {
       assert.strictEqual(f.mock.received.prompt.length, 2, "the queued head was delivered");
       responses[1]?.({ stopReason: "end_turn" });
       await settle();
-      assert.deepStrictEqual(settledIds, ["act-9"], "settlement received the owner id");
+      assert.deepStrictEqual(records, { settled: [{ actionId: "act-9", outcome: "sent" }], dropped: [] });
     } finally {
       await f.chat.close();
     }

@@ -1,9 +1,9 @@
 import { renderMarkdown } from "./markdown";
 import { formatCreatedAt } from "./createdAt";
+import { canonicalMime } from "../attachments/sniff.js";
 import { validateImageBlock, type ImageBlockVerdictAccept } from "./imageIngress.js";
-import { parseAvailableCommands, parseConfigOptions } from "../domain/acpProjection.js";
 import {
-  isNormalizedUpdate,
+  type NormalizedCompaction,
   type NormalizedContentBlock,
   type NormalizedMessage,
   type NormalizedMessageChunk,
@@ -18,7 +18,7 @@ import {
   type NormalizedUpdate,
   type Patch,
 } from "../protocol/normalized.js";
-import { normalizeV1Update } from "../protocol/v1/normalize.js";
+import { compactionLabel } from "../presentation/compactionText.js";
 import type { PresentationScheduler } from "./presentationScheduler.js";
 import { noopLog, type Log } from "../util/log.js";
 import { createTerminalTranscript, type TerminalTranscript } from "./terminalTranscript.js";
@@ -26,6 +26,7 @@ import { normalizePlanEntries } from "./planEntries.js";
 import {
   accumulateToolContent,
   capToolText,
+  isLiveToolStatus,
   parseLocations,
   parseRawDetail,
   toolContent,
@@ -35,17 +36,20 @@ import {
 import { usageOp } from "./usage.js";
 import type {
   AgentItem,
+  CompactionItem,
   Envelope,
   ImageItem,
   NoticeItem,
   PlaceholderItem,
   PlanItem,
   SessionMetaOp,
+  SessionTarget,
   ThoughtItem,
   TimelineBudget,
   TimelineItem,
   TimelineOp,
   TimelineReducer,
+  ToolBlockView,
   ToolItem,
   ToolTerminalView,
   UserEchoAttachment,
@@ -70,6 +74,8 @@ export function createTimelineReducer(
      * and writes go through it; when absent the closure-private counter
      * behaves exactly as before (root-only users unchanged). */
     budget?: TimelineBudget;
+    /** The session a tool call refers to, when the user can go to it. */
+    sessionTarget?: (sessionId: string) => SessionTarget | undefined;
     /** Host clock — injected for deterministic tests. */
     now?: () => number;
   },
@@ -84,10 +90,14 @@ export function createTimelineReducer(
   type Identity = { type: "anonymous" } | { type: "explicit"; value: string };
   type ActiveText = { type: "closed" } | { type: "text"; identity: Identity; item: AgentItem | UserItem | ThoughtItem };
   let active: ActiveText = { type: "closed" };
+  /** The thought the agent has not finished; rows of others do not end it. */
+  let openThought: ThoughtItem | null = null;
   const byToolCallId = new Map<string, ToolItem>();
   /** The agent's last status word per tool call: the row status is coarser. */
   const agentToolStatus = new Map<string, string>();
   let backgroundTools: ReadonlySet<string> = new Set();
+  /** Calls that refer to a session. */
+  const sessionTools = new Set<string>();
   /** Keyed message entities (v2 entity rule: unique per role + messageId).
    * v1 chunk merging stays gated by `active` so interleaved same-id chunks
    * keep producing the rows they produced before the normalized model; the
@@ -150,6 +160,7 @@ export function createTimelineReducer(
   }
   /** Keyed plan entities; v1's per-user-turn id makes the old reset natural. */
   const plans = new Map<string, PlanItem>();
+  const compactions = new Map<string, CompactionItem>();
   /** v2 display terminal state (not a timeline row). */
   type TerminalEntry = {
     command?: string;
@@ -169,7 +180,7 @@ export function createTimelineReducer(
   /** Cumulative accepted image bytes, recounted in restore(). */
   let imageBudgetUsed = 0;
   /** The v1 user-turn number behind `v1:<turn>` plan ids. */
-  let v1PlanSeq = 0;
+  let userTurnSeq = 0;
   /** The explicit messageId of this turn's user message; undefined for
    * echo/anonymous turns (indistinguishable continuations). */
   let turnUserIdentity: string | undefined;
@@ -196,7 +207,7 @@ export function createTimelineReducer(
   /** The single user-turn reset seam (echo, echo claim, replayed
    * user chunk, restore). Never called from settleEcho/closeOpenRuns. */
   function beginUserTurn(): void {
-    v1PlanSeq += 1;
+    userTurnSeq += 1;
     unsupported.clear();
   }
 
@@ -212,11 +223,11 @@ export function createTimelineReducer(
   };
 
   let collecting: Envelope[] | undefined;
-  function presentItem(item: AgentItem | UserItem | ThoughtItem): void {
+  function presentItem(item: AgentItem | UserItem | ThoughtItem | CompactionItem): void {
     // A row removed (rewindTo, dropEcho, restore) after being marked dirty
     // has no presentation to emit.
     if (!items.includes(item)) return;
-    if (item.type === "agent" || item.type === "thought") item.html = render(item.text);
+    if (item.type !== "user") item.html = render(item.text);
     const env = envelope({ kind: "patch", id: item.id, patch: { ...item } });
     collecting?.push(env);
     onPresent?.(env);
@@ -232,10 +243,16 @@ export function createTimelineReducer(
   /** Settle the open thought once; mutate before the caller emits the patch.
    * `endedAt` is the only done signal. */
   function finalizeThoughtRun(): Envelope | null {
-    if (active.type !== "text" || active.item.type !== "thought" || active.item.endedAt !== undefined) return null;
-    if (!items.includes(active.item)) return null;
-    active.item.endedAt = now();
-    return envelope({ kind: "patch", id: active.item.id, patch: { ...active.item } });
+    const thought = openThought;
+    openThought = null;
+    if (thought === null || thought.endedAt !== undefined || !items.includes(thought)) return null;
+    thought.endedAt = now();
+    return envelope({ kind: "patch", id: thought.id, patch: { ...thought } });
+  }
+  /** Text of this identity now goes to this row. */
+  function openRun(identity: Identity, item: AgentItem | UserItem | ThoughtItem): void {
+    active = { type: "text", identity, item };
+    if (item.type === "thought" && item.endedAt === undefined) openThought = item;
   }
 
   const append = (item: TimelineItem) => {
@@ -250,6 +267,12 @@ export function createTimelineReducer(
     const finalized = finalizeThoughtRun();
     if (finalized !== null) onPresent?.(finalized);
     active = { type: "closed" };
+  };
+  /** A row that is not the agent's own next step: a message of the user, or a
+   * host row. The agent still thinks, so the open thought stays open. */
+  const boundaryKeepingThought = (): void => {
+    flushPresentation();
+    if (active.type === "text" && active.item !== openThought) active = { type: "closed" };
   };
   /** Metadata updates cut only an anonymous text run; an
    * explicit messageId keeps its identity (and its open run) across them. */
@@ -267,7 +290,9 @@ export function createTimelineReducer(
   /** v2-only binding: v1's echo claim window and row behavior stay untouched. */
   let echoBindsById = false;
   const hostAppend = (item: TimelineItem): TimelineOp | null => {
-    boundary();
+    // Only an id tells later text of the same thought from a new one.
+    if (openThought?.messageId !== undefined) boundaryKeepingThought();
+    else boundary();
     accept(item);
     items.push(item);
     return { kind: "append", item };
@@ -292,14 +317,14 @@ export function createTimelineReducer(
     const mime = row.src.slice("data:".length, comma - ";base64".length);
     const declaredRaw = block.mimeType;
     const declared = typeof declaredRaw === "string" ? declaredRaw.replace(/[\r\n\t]/g, " ").slice(0, 64) : "";
-    if (declared.length > 0 && declared !== mime) return false;
+    if (declared.length > 0 && canonicalMime(declared) !== mime) return false;
     return row.src.slice(comma + 1) === block.data;
   }
 
   /** Absent IDs cannot distinguish adjacent same-kind messages; use content/turn boundaries, not text or timing guesses.
    *  v2 (`v2Semantics`) keys every chunk by (role, messageId) instead, so
    *  interleaved entities keep their first-seen position and merge in place. */
-  function applyMessageChunk(chunk: NormalizedMessageChunk, v2Semantics: boolean): Envelope | null {
+  function applyMessageChunk(chunk: NormalizedMessageChunk): Envelope | null {
     const kind = chunk.role;
     const block = chunk.append;
     if (block.type !== "text") {
@@ -334,7 +359,8 @@ export function createTimelineReducer(
       echoItem = null;
       beginUserTurn();
       turnUserIdentity = identity.type === "explicit" ? identity.value : undefined;
-      boundary();
+      if (echoBindsById) boundaryKeepingThought();
+      else boundary();
       item.text = chunkText;
       echoChunkSeen = true;
       if (identity.type === "explicit") {
@@ -361,7 +387,7 @@ export function createTimelineReducer(
         return envelope({ kind: "patch", id: item.id, patch: { ...item } });
       }
     }
-    if (v2Semantics && identity.type === "explicit") {
+    if (chunk.keyed === true && identity.type === "explicit") {
       const key = messageKey(kind, identity.value);
       const existing = messages.get(key);
       if (existing !== undefined && existing.type === kind) {
@@ -384,10 +410,11 @@ export function createTimelineReducer(
       }
       // A new row ends the open run (thought `endedAt`), as on v1. Patching an
       // earlier entity leaves the open run alone.
-      boundary();
+      if (kind === "user") boundaryKeepingThought();
+      else boundary();
       const item = createMessageItem(kind, chunkText, identity.value);
       bindMessageRow(kind, identity.value, item);
-      if (item.type === "thought") active = { type: "text", identity, item };
+      if (item.type === "thought") openRun(identity, item);
       return append(item);
     }
     const sameIdentity = active.type === "text" && active.identity.type === identity.type &&
@@ -429,7 +456,7 @@ export function createTimelineReducer(
         : kind === "user"
           ? { type: "user" as const, id: nextId("user"), text: chunkText, ...identityField }
           : { type: "thought" as const, id: nextId("thought"), text: chunkText, html: render(chunkText), ...identityField };
-    active = { type: "text", identity, item };
+    openRun(identity, item);
     if (identity.type === "explicit") bindMessageRow(kind, identity.value, item);
     return append(item);
   }
@@ -467,7 +494,7 @@ export function createTimelineReducer(
     flushPresentation();
     item.text = update.content.kind === "set" ? echoTextOf(update.content.value) : "";
     echoChunkSeen = true;
-    active = { type: "closed" };
+    boundaryKeepingThought();
     return envelope({ kind: "patch", id: item.id, patch: { ...item } });
   }
 
@@ -475,10 +502,9 @@ export function createTimelineReducer(
    * in place. Images become image rows (or labelled reject rows), other
    * non-text blocks become placeholder rows, and text blocks share one text
    * row; unchanged rows are reused with their ids. */
-  function applyMessageUpsert(update: NormalizedMessage, v2Semantics: boolean): Envelope | null {
+  function applyMessageUpsert(update: NormalizedMessage): Envelope | null {
     const echo = applyMessageEcho(update);
     if (echo !== null) return echo;
-    if (!v2Semantics || update.messageId === undefined) return null;
     if (update.content.kind === "keep") return null;
     const key = messageKey(update.role, update.messageId);
     const existingText = messages.get(key);
@@ -608,7 +634,8 @@ export function createTimelineReducer(
     };
     const beforeNewRow = (): void => {
       flushPending();
-      boundary();
+      if (update.role === "user") boundaryKeepingThought();
+      else boundary();
     };
     const syncKeyRows = (): void => {
       const rowsFor = items.filter((item) => {
@@ -656,7 +683,7 @@ export function createTimelineReducer(
         items.push(item);
         syncKeyRows();
         if (item.type === "thought") {
-          active = { type: "text", identity: { type: "explicit", value: update.messageId }, item };
+          openRun({ type: "explicit", value: update.messageId }, item);
         }
         pushOp({ kind: "append", item });
       } else if (result.kind === "newImage") {
@@ -765,7 +792,7 @@ export function createTimelineReducer(
     }
     if (views.length > 0) item.terminals = views;
     else delete item.terminals;
-    const effective = item.cancelAdvertised === true && item.status === "running";
+    const effective = item.cancelAdvertised === true && isLiveToolStatus(item.status);
     if (effective) item.canCancel = true;
     else delete item.canCancel;
   }
@@ -839,6 +866,23 @@ export function createTimelineReducer(
       else delete item.cancelAdvertised;
     }
     if (v2Semantics) syncTerminals(item);
+    linkSessions(item);
+  }
+
+  /** Name the sessions this call refers to; true when that changed the row. A
+   *  session that is gone keeps its last name and link. */
+  function linkSessions(item: ToolItem): boolean {
+    let changed = false;
+    const blocks = item.blocks?.map((block): ToolBlockView => {
+      if (block.kind !== "session") return block;
+      sessionTools.add(item.toolCallId);
+      const link = opts?.sessionTarget?.(block.sessionId);
+      if (link === undefined || (block.open !== undefined && block.label === link.label && block.open.childId === link.childId)) return block;
+      changed = true;
+      return { ...block, label: link.label, open: link.childId === undefined ? {} : { childId: link.childId } };
+    });
+    if (changed) item.blocks = blocks;
+    return changed;
   }
 
   function cancelTargetOf(toolRowId: string): { terminalId: string } | { toolCallId: string } | undefined {
@@ -847,7 +891,7 @@ export function createTimelineReducer(
     if (item === undefined) return undefined;
     const terminal = item.terminals?.find((view) => view.canCancel);
     if (terminal !== undefined) return { terminalId: terminal.terminalId };
-    return item.canCancel === true && item.status === "running"
+    return item.canCancel === true && isLiveToolStatus(item.status)
       ? { toolCallId: item.toolCallId }
       : undefined;
   }
@@ -897,6 +941,7 @@ export function createTimelineReducer(
       if (out.diffs.length > 0) item.diffs = out.diffs;
       if (out.terminalRefs.length > 0) item.terminalRefs = out.terminalRefs;
       syncTerminals(item);
+      linkSessions(item);
       byToolCallId.set(update.toolCallId, item);
       return append(item);
     }
@@ -913,6 +958,7 @@ export function createTimelineReducer(
     existing.diffs = out.diffs;
     if (out.terminalRefs.length > 0) existing.terminalRefs = out.terminalRefs;
     syncTerminals(existing);
+    linkSessions(existing);
     return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
   }
 
@@ -969,9 +1015,13 @@ export function createTimelineReducer(
     boundary();
     const entries = entriesValue !== undefined ? normalizePlanEntries(entriesValue, log) : [];
     const markdownHtml = markdownValue !== undefined ? render(markdownValue) : undefined;
-    const existing = plans.get(plan.planId);
+    // v1 reports one plan per user turn, without an id of its own.
+    const planId = plan.planId ?? `v1:${userTurnSeq}`;
+    const existing = plans.get(planId);
     if (existing !== undefined) {
       existing.entries = entries;
+      if (plan.path !== undefined) existing.path = plan.path;
+      else delete existing.path;
       if (markdownHtml !== undefined) {
         existing.markdownHtml = markdownHtml;
         existing.markdown = markdownValue;
@@ -986,15 +1036,17 @@ export function createTimelineReducer(
       id: nextId("plan"),
       entries,
       emptyLabel: "No plan items",
-      ...(plan.agentOwned === true ? { planId: plan.planId } : {}),
+      // The agent's own id: a snapshot restore binds later updates to this row.
+      ...(plan.planId !== undefined ? { planId } : {}),
       ...(markdownValue !== undefined && markdownHtml !== undefined ? { markdownHtml, markdown: markdownValue } : {}),
+      ...(plan.path !== undefined ? { path: plan.path } : {}),
     };
-    plans.set(plan.planId, accept(item));
+    plans.set(planId, accept(item));
     items.push(item);
     return envelope({ kind: "append", item });
   }
 
-  /** v2 `plan_removed`: withdraw one keyed plan row (the existing remove op). */
+  /** `plan_removed`: withdraw one keyed plan row (the existing remove op). */
   function applyPlanRemoved(planId: string): Envelope | null {
     const existing = plans.get(planId);
     if (existing === undefined) return null;
@@ -1003,6 +1055,64 @@ export function createTimelineReducer(
     const index = items.indexOf(existing);
     if (index >= 0) items.splice(index, 1);
     return envelope({ kind: "remove", id: existing.id });
+  }
+
+  /** The row takes its place at the first update for its id. */
+  function createCompaction(compactionId: string): CompactionItem {
+    const status = "in_progress";
+    const item: CompactionItem = {
+      type: "compaction", id: nextId("compaction"), compactionId,
+      status, label: compactionLabel(status), text: "", html: "",
+    };
+    compactions.set(compactionId, item);
+    return item;
+  }
+
+  function summaryText(blocks: readonly NormalizedContentBlock[]): string {
+    return blocks.map((block) => block.type === "text"
+      ? typeof block.text === "string" ? block.text : ""
+      : placeholderLabel(block.type)).join("");
+  }
+
+  /** Later updates change the row where it is and leave an open text run alone. */
+  function applyCompaction(update: NormalizedCompaction): Envelope {
+    const existing = compactions.get(update.compactionId);
+    if (existing === undefined) boundary();
+    else flushPresentation();
+    const item = existing ?? createCompaction(update.compactionId);
+    if (update.status.kind !== "keep") {
+      item.status = update.status.kind === "set" ? update.status.value : "in_progress";
+      item.label = compactionLabel(item.status);
+    }
+    if (update.summary.kind !== "keep") {
+      item.text = update.summary.kind === "set" ? summaryText(update.summary.value) : "";
+      item.html = item.text === "" ? "" : render(item.text);
+    }
+    if (update.error.kind === "set") item.error = update.error.value;
+    else if (update.error.kind === "clear") delete item.error;
+    return existing === undefined ? append(item) : envelope({ kind: "patch", id: item.id, patch: { ...item } });
+  }
+
+  function applyCompactionChunk(compactionId: string, block: NormalizedContentBlock): Envelope | null {
+    const existing = compactions.get(compactionId);
+    if (existing === undefined) boundary();
+    const item = existing ?? createCompaction(compactionId);
+    item.text += summaryText([block]);
+    if (existing !== undefined && scheduler !== undefined) {
+      scheduler.markDirty(item.id, () => presentItem(item));
+      deferredApply = true;
+      return null;
+    }
+    item.html = render(item.text);
+    return existing === undefined ? append(item) : envelope({ kind: "patch", id: item.id, patch: { ...item } });
+  }
+
+  function cancelCompactions(): Envelope[] {
+    return [...compactions.values()]
+      .filter((item) => item.status === "in_progress")
+      .map(({ compactionId }) => applyCompaction({
+        kind: "compaction", compactionId, status: { kind: "set", value: "cancelled" }, summary: { kind: "keep" }, error: { kind: "keep" },
+      }));
   }
 
   /** Unknown variants are logged and never settle anything — only the prompt
@@ -1029,12 +1139,12 @@ export function createTimelineReducer(
     return envelope({ kind: "append", item });
   }
 
-  function applyNormalized(update: NormalizedUpdate, v2Semantics: boolean): Envelope | null {
+  function applyUpdate(update: NormalizedUpdate): Envelope | null {
     switch (update.kind) {
       case "messageChunk":
-        return applyMessageChunk(update, v2Semantics);
+        return applyMessageChunk(update);
       case "message":
-        return applyMessageUpsert(update, v2Semantics);
+        return applyMessageUpsert(update);
       case "tool":
         boundary();
         return applyTool(update);
@@ -1048,6 +1158,10 @@ export function createTimelineReducer(
         return applyPlan(update.plan);
       case "planRemoved":
         return applyPlanRemoved(update.planId);
+      case "compaction":
+        return applyCompaction(update);
+      case "compactionChunk":
+        return applyCompactionChunk(update.compactionId, update.append);
       // Usage is per-chat metadata on the aggregate — the
       // envelope shares the single rev space but never becomes a snapshot row.
       // Options/commands are per-chat aggregate metadata —
@@ -1056,12 +1170,8 @@ export function createTimelineReducer(
       case "commands":
         boundaryAnonymous();
         if (update.commands.kind !== "set") return null;
-        {
-          const commands = parseAvailableCommands(update.commands.value);
-          if (commands === undefined) return null;
-          flushPresentation();
-          return envelope({ kind: "commands", commands });
-        }
+        flushPresentation();
+        return envelope({ kind: "commands", commands: update.commands.value });
       case "options":
         return applyOptions(update);
       case "usage":
@@ -1076,15 +1186,13 @@ export function createTimelineReducer(
         return applySessionInfo(update);
       case "unknown":
         return applyUnknown(update.variant);
-      // v1 never produces the variants below; each stage that does adds its
-      // row semantics (V6 terminals, V7 subagents). Everything here is not a
-      // timeline row today.
+      // None of these is a timeline row.
       case "notice":
-      case "compaction":
       case "foregroundState":
       case "replayComplete":
       case "subagent":
       case "sessionMessage":
+      case "sessionMessageChunk":
       case "cursor":
       case "rewound":
         return null;
@@ -1094,10 +1202,8 @@ export function createTimelineReducer(
   function applyOptions(update: NormalizedOptions): Envelope | null {
     boundaryAnonymous();
     if (update.configOptions.kind === "set") {
-      const options = parseConfigOptions(update.configOptions.value);
-      if (options === undefined) return null;
       flushPresentation();
-      return envelope({ kind: "options", configOptions: options });
+      return envelope({ kind: "options", configOptions: update.configOptions.value });
     }
     if (update.currentModeId.kind === "set") {
       flushPresentation();
@@ -1132,24 +1238,16 @@ export function createTimelineReducer(
       case "agent_message": return messages.get(messageKey("agent", id))?.id;
       case "agent_thought": return messages.get(messageKey("thought", id))?.id;
       case "tool_call": return byToolCallId.get(id)?.id;
+      case "compaction": return compactions.get(id)?.id;
       case "session_message":
         return items.find((item) => item.type === "sessionMessage" && item.messageId === id)?.id;
     }
   }
 
   return {
-    apply(input: unknown): Envelope | null {
+    apply(update) {
       deferredApply = false;
-      // v2 seam: the remaining flag selects the event-model branches.
-      if (isNormalizedUpdate(input)) return applyNormalized(input, true);
-      // v1 wire: adapt before reducing. The plan identity is the
-      // reducer's current user turn, so per-turn plan resets stay identical.
-      let last: Envelope | null = null;
-      for (const update of normalizeV1Update(input, { planId: `v1:${v1PlanSeq}` })) {
-        // v1 seam: same event-model branches; plan vocabulary is pre-resolved.
-        last = applyNormalized(update, false) ?? last;
-      }
-      return last;
+      return applyUpdate(update);
     },
     lastApplyDeferred: () => deferredApply,
     boundary,
@@ -1167,6 +1265,7 @@ export function createTimelineReducer(
       messages.clear();
       messageRows.clear();
       plans.clear();
+      compactions.clear();
       terminals.clear();
       // Recount the budget from the restored items so
       // rollback and snapshot replay land on the same counter by construction.
@@ -1185,10 +1284,14 @@ export function createTimelineReducer(
       for (const raw of source) {
         const item = { ...raw };
         items.push(item);
-        if (item.type === "tool") byToolCallId.set(item.toolCallId, item);
+        if (item.type === "tool") {
+          byToolCallId.set(item.toolCallId, item);
+          linkSessions(item);
+        }
         // Keyed entities rebind so a snapshot replay patches the same rows
         // instead of duplicating them.
         if (item.type === "plan" && typeof item.planId === "string") plans.set(item.planId, item);
+        if (item.type === "compaction") compactions.set(item.compactionId, item);
         const ref = messageRefOf(item);
         if (ref !== undefined) bindMessageRow(ref.role, ref.messageId, item);
         recount += imageBytesOf(item);
@@ -1202,11 +1305,13 @@ export function createTimelineReducer(
       flushPresentation();
       const patches: Envelope[] = [];
       for (const item of byToolCallId.values()) {
-        if (item.status !== "running" || backgroundTools.has(item.toolCallId)) continue;
+        if (!isLiveToolStatus(item.status) || backgroundTools.has(item.toolCallId)) continue;
         item.status = "done";
         syncTerminals(item);
         patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
       }
+      // A replay that never reported the end is over all the same.
+      patches.push(...cancelCompactions());
       // Non-emitting variant: the returned array carries finalization exactly once.
       const finalized = finalizeThoughtRun();
       if (finalized !== null) patches.push(finalized);
@@ -1214,6 +1319,7 @@ export function createTimelineReducer(
       active = { type: "closed" };
       return patches;
     },
+    cancelCompactions,
     finalizeThought() {
       // Thought-only settle for child idle/historical/dispose paths.
       flushPresentation();
@@ -1231,7 +1337,9 @@ export function createTimelineReducer(
       echoChunkSeen = false;
       beginUserTurn();
       turnUserIdentity = undefined;
-      boundary();
+      // v2 inserts a message while the agent works; it may go on thinking.
+      if (echoBindsById) boundaryKeepingThought();
+      else boundary();
       // Image-bearing echo attachments cross the same
       // trust boundary as agent images — validate host-side through the
       // single authority; rejects keep the existing label-only entry.
@@ -1311,7 +1419,7 @@ export function createTimelineReducer(
       flushPresentation();
       const patches: Envelope[] = [];
       for (const item of byToolCallId.values()) {
-        if (item.status !== "running" || backgroundTools.has(item.toolCallId)) continue;
+        if (!isLiveToolStatus(item.status) || backgroundTools.has(item.toolCallId)) continue;
         item.status = "cancel-requested";
         syncTerminals(item);
         patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
@@ -1326,9 +1434,21 @@ export function createTimelineReducer(
       for (const id of backgroundTools) {
         const item = byToolCallId.get(id);
         // A final word from the agent stands, even while it still lists the call.
-        if (item === undefined || item.status === "running" || toolStatus(agentToolStatus.get(id)) !== "running") continue;
-        item.status = "running";
+        const status = toolStatus(agentToolStatus.get(id));
+        if (item === undefined || isLiveToolStatus(item.status) || !isLiveToolStatus(status)) continue;
+        item.status = status;
         syncTerminals(item);
+        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+      }
+      return patches;
+    },
+    refreshSessionLinks() {
+      const patches: Envelope[] = [];
+      for (const id of sessionTools) {
+        const item = byToolCallId.get(id);
+        if (item === undefined) { sessionTools.delete(id); continue; }
+        if (!linkSessions(item)) continue;
+        if (patches.length === 0) flushPresentation();
         patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
       }
       return patches;
@@ -1414,6 +1534,7 @@ export function createTimelineReducer(
         for (const [key, item] of map) if (gone.has(item)) map.delete(key);
       };
       forget(plans);
+      forget(compactions);
       for (const [key, rows] of messageRows) {
         const keptRows = rows.filter((item) => !gone.has(item));
         if (keptRows.length === 0) {

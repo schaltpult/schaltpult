@@ -6,9 +6,11 @@
 // Pure of vscode/fs; all byte facts stay host-side.
 
 import { appendPastedImage } from "../attachments/pasteImage.js";
-import { MAX_ATTACHMENTS_PER_CHAT, sanitizeBasename } from "../attachments/attachmentDraft.js";
+import { sanitizeBasename } from "../attachments/attachmentDraft.js";
+import { MAX_ATTACHMENTS_PER_CHAT } from "../attachments/limits.js";
+import { attachmentsFrame, type AttachmentsFrame } from "../presentation/attachmentsFrame.js";
 import { resolveClientFileKind } from "../attachments/clientFile.js";
-import type { ByteEntryView, ByteOwnership, DraftOwner, ReadingVia } from "../application/byteOwnership.js";
+import type { ByteOwnership, DraftOwner, ReadingVia } from "../application/byteOwnership.js";
 import type { StatusSink } from "../messages/deliveryMessages.js";
 import { createAttachmentNoticeLedger, reportAttachmentNotAdded } from "../messages/attachmentNoticeLedger.js";
 import {
@@ -19,6 +21,7 @@ import {
 import type { Log } from "../util/log.js";
 export type IngressCapabilities = { image?: boolean } | null;
 
+
 export type IngressDeps = {
   /** The live runtime byte store getter — one store per project runtime. */
   bytes(): ByteOwnership;
@@ -26,7 +29,7 @@ export type IngressDeps = {
   hasChat(chatId: string): boolean;
   /** Per-connection capability truth (promptCapabilities), never from wire. */
   capabilities(chatId: string): IngressCapabilities;
-  post(message: Record<string, unknown>): void;
+  post(message: AttachmentsFrame): void;
   log: Log;
   /** The project's message sink for ingress rejections; absent in hand-built channels. */
   refusals?(): Pick<StatusSink, "raise" | "clear"> | undefined;
@@ -54,33 +57,6 @@ function base64Size(text: string): number {
   return (text.length / 4) * 3 - padding;
 }
 
-/** The native panel's exact field rules, copied once: bounded keys, host
- * reasons only, and the two rendered fallbacks for capability gaps. It adds the
- * additive state/reason fields; a ready entry keeps its old shape. */
-function projectEntry(
-  entry: ByteEntryView,
-  imageUnsupported: boolean,
-): Record<string, unknown> {
-  const isImage = entry.kind === "image";
-  const pendingCopy = entry.state === "copy-pending";
-  const unavailable = entry.state === "unavailable";
-  return {
-    id: entry.id,
-    name: entry.name,
-    size: entry.size,
-    ...(isImage ? { image: true } : {}),
-    ...(entry.state === "reading" ? { pending: true } : {}),
-    ...(pendingCopy ? { state: "pending", reason: "copy" } : {}),
-    ...(unavailable ? { state: "unavailable", reason: "snapshot" } : {}),
-    ...(isImage && imageUnsupported && entry.error === undefined && !pendingCopy && !unavailable
-      ? { error: `Couldn't attach ${entry.name}: this agent does not support images.` }
-      : {}),
-    ...(entry.error !== undefined
-      ? { error: `Couldn't attach ${entry.name}: ${entry.error}.` }
-      : {}),
-  };
-}
-
 export function createUploadIngress(deps: IngressDeps) {
   const refuse = (): Pick<StatusSink, "raise" | "clear"> | undefined => deps.refusals?.();
   const targetOf = (): { targetTabId?: string } => (deps.tabId === undefined ? {} : { targetTabId: deps.tabId });
@@ -94,21 +70,8 @@ export function createUploadIngress(deps: IngressDeps) {
     ...(deps.tabId !== undefined ? { targetTabId: deps.tabId } : {}),
   });
 
-  const project = (chatId: string, owner: DraftOwner): Record<string, unknown> => {
-    const caps = deps.capabilities(chatId);
-    // The browser picker always exists; a known initialize
-    // record is all the capability support this frame reports.
-    const supported = caps === null ? null : true;
-    const entries = deps.bytes().entriesOf(owner);
-    const imageUnsupported = caps !== null && caps.image !== true &&
-      entries.some(entry => entry.kind === "image");
-    return {
-      t: "chat-attachments",
-      chatId,
-      supported,
-      ...(imageUnsupported ? { imageUnsupported: true } : {}),
-      attachments: entries.map(entry => projectEntry(entry, imageUnsupported)),
-    };
+  const project = (chatId: string, owner: DraftOwner): AttachmentsFrame => {
+    return attachmentsFrame(chatId, deps.capabilities(chatId), deps.bytes().entriesOf(owner));
   };
 
   const postProjected = (chatId: string, owner: DraftOwner): void => {

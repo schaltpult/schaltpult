@@ -71,7 +71,7 @@ describe("permission card", () => {
     assert.equal(container!.parent!.parent!.dataset.role, "bottom");
     assert.equal(textOf(container).includes("Agent needs permission"), true, "heading");
     assert.equal(textOf(container).includes("Run tool"), true, "tool title");
-    assert.equal(textOf(container).includes("execute"), true, "tool kind label");
+    assert.equal(container.querySelector(".permission-card")!.dataset.kind, "execute", "tool kind picks the icon");
     // locations: basename[:line]
     assert.equal(textOf(container).includes("Open file — a.ts:12"), true, "location with line");
     assert.equal(textOf(container).includes("Open file — README.md"), true, "location without line");
@@ -160,7 +160,7 @@ describe("permission card", () => {
     assert.equal(r.sent.filter((m) => m.command === "chat/permission-answer").length, 1, "exactly-once");
   });
 
-  it("host push of the settled state freezes the card with an Answered footer (stateless re-render)", () => {
+  it("host push of the settled state freezes the card as a receipt (stateless re-render)", () => {
     const r = renderer();
     pushInteractions(r, { interactions: [CARD] });
     pushInteractions(r, {
@@ -172,12 +172,12 @@ describe("permission card", () => {
     assert.equal(buttons.length, 3, "audit card keeps all options visible");
     assert.ok(buttons.every((b) => b.disabled), "siblings disabled");
     assert.equal(buttons[1]!.getAttribute("aria-label"), "Allow once — chosen", "chosen marker in aria-label");
-    assert.ok(textOf(container).includes("Answered"), "frozen footer");
+    assert.equal(container.querySelector(".permission-receipt-text")!.textContent, "Allowed · Run tool (Allow once)", "the receipt");
     // survives a fresh push of the same host state unchanged
     pushInteractions(r, {
       settled: [{ interactionId: "interaction-1", title: "Run tool", options: OPTS, chosenOptionId: "allow", autoPicked: false, outcome: "answered" }],
     });
-    assert.ok(textOf(settledCardsEl(r.root)!).includes("Answered"), "frozen state survives re-render");
+    assert.equal(settledCardsEl(r.root)!.querySelector(".permission-receipt-text")!.textContent, "Allowed · Run tool (Allow once)", "frozen state survives re-render");
   });
 
   it("settled cards name the projected auto-approval source and never guess (36-03, UXR-02b)", () => {
@@ -199,7 +199,6 @@ describe("permission card", () => {
       "Auto-approval enabled by Settings (global)",
     );
     assert.equal(textOf(settingContainer).includes("Auto-approved"), true, "badge copy unchanged");
-    assert.equal(textOf(settingContainer).includes("Answered — auto-approved"), true, "footer copy unchanged");
 
     const chatRun = renderer();
     pushInteractions(chatRun, { settled: [sourceCard({ autoApprovalSource: "chat" })] });

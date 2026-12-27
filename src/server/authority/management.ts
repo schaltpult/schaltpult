@@ -4,10 +4,6 @@
 // authorizer.
 import { parseMessageAction, parseMessageDismiss } from "../../messages/messageIntents.js";
 import {
-  MESSAGE_ACTION_KEYS,
-  MESSAGE_DISMISS_KEYS,
-  REMOVAL_CANCEL_KEYS,
-  SETTINGS_READ_KEYS,
   checkKeys,
   validateAgentDefinitionRemovePayload,
   validateAgentDefinitionSavePayload,
@@ -39,24 +35,24 @@ const agentDefinitionSave = payloadAuthorizer<"configuration/agent-definition-sa
 const agentDefinitionRemove = projectBound(payloadAuthorizer<"configuration/agent-definition-remove">("configuration", validateAgentDefinitionRemovePayload));
 const agentRemovePlan = projectBound(payloadAuthorizer<"configuration/agent-remove-plan">("configuration", validateRemovalPlanPayload));
 const agentRemoveConfirm = projectBound(payloadAuthorizer<"configuration/agent-remove-confirm">("configuration", validateRemovalConfirmPayload));
-const agentRemoveCancel = projectBound(keysOnlyAuthorizer<"configuration/agent-remove-cancel">("configuration", REMOVAL_CANCEL_KEYS));
+const agentRemoveCancel = projectBound(keysOnlyAuthorizer<"configuration/agent-remove-cancel">("configuration"));
 
-const settingsRead = keysOnlyAuthorizer<"settings/read">("settings", SETTINGS_READ_KEYS);
+const settingsRead = keysOnlyAuthorizer<"settings/read">("settings");
 const settingsSave = payloadAuthorizer<"settings/save">("settings", validateSettingsSavePayload);
-const permissionRules = projectBound(keysOnlyAuthorizer<"settings/permission-rules">("settings", SETTINGS_READ_KEYS));
+const permissionRules = projectBound(keysOnlyAuthorizer<"settings/permission-rules">("settings"));
 const permissionRuleRemove = projectBound(payloadAuthorizer<"settings/permission-rule-remove">("settings", validatePermissionRuleRemovePayload));
 const settingsRemove = payloadAuthorizer<"settings/remove">("settings", validateSettingsRemovePayload);
 
 // 3A: message intents carry only the key (and an episode or action id).
 const messageDismiss = projectBound(payloadAuthorizer<"message/dismiss">("project", (envelope, command) => {
-  const keys = checkKeys(envelope, MESSAGE_DISMISS_KEYS, command);
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
   const parsed = parseMessageDismiss(envelope);
   return parsed.ok ? { ok: true, payload: parsed.fields } : { ok: false, reason: parsed.reason };
 }));
 
 const messageAction = projectBound(payloadAuthorizer<"message/action">("project", (envelope, command) => {
-  const keys = checkKeys(envelope, MESSAGE_ACTION_KEYS, command);
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
   const parsed = parseMessageAction(envelope);
   return parsed.ok ? { ok: true, payload: parsed.fields } : { ok: false, reason: parsed.reason };

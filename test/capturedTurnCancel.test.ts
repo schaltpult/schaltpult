@@ -5,6 +5,7 @@
 // and stale authority has zero effects. Fixture analog: cancellationSettlement.test.ts.
 
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
+import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { client, methods, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
@@ -47,7 +48,7 @@ function fixture(overrides: { resumeAdvertised?: boolean } = {}): Fixture & { se
     spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
     createConnection: (_child, h: ChatHooks) => {
       const conn = client({ name: "race" })
-        .onNotification(methods.client.session.update, ctx => h.onUpdate(ctx.params))
+        .onNotification(methods.client.session.update, ctx => deliverV1(h, ctx.params))
         .connect(mock.app);
       return testV1Connection(conn);
     },
@@ -217,7 +218,7 @@ describe("captured turn cancellation race (40-13-02)", () => {
     const first = f.chat.prompt("first"); await f.entered.promise;
 
     // Cancel the live turn with a queued successor behind it.
-    f.chat.enqueuePrompt("successor");
+    f.chat.enqueuePrompt({ text: "successor" });
     const identity = f.chat.turnIdentity() as { status: "active"; generation: number; turnToken: number };
     assert.equal(await f.chat.cancelTurn({ generation: identity.generation, turnToken: identity.turnToken }), true);
 
@@ -257,7 +258,7 @@ describe("captured turn cancellation race (40-13-02)", () => {
         hooks = h;
         const conn = client({ name: "perm" })
           .onRequest(methods.client.session.requestPermission, ctx => new Promise(resolve => {
-            h.trackAgentRequest(String(ctx.requestId), {
+            h.openRequest(String(ctx.requestId), {
               responder: { respond: () => { answers.push("answered"); resolve({ outcome: { outcome: "cancelled" } }); }, respondWithError: () => resolve({ outcome: { outcome: "cancelled" } }) },
               signal: ctx.signal, cancelledResult: { outcome: { outcome: "cancelled" } },
             });

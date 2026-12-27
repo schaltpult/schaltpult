@@ -10,6 +10,7 @@
 // dropped, and a gap is never forwarded: it asks for one silent resync per gap
 // (a second gap frame is dropped until a snapshot re-installs the base).
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { childKey, classifyChildFrame, type ChildFrameClassifier } from "./childFrames.js";
 import type { RevisionTracker } from "./resumeInstall.js";
 
@@ -23,7 +24,7 @@ export type HandoffVerdict =
   | { readonly kind: "forward" }
   | { readonly kind: "drop" }
   /** Drop the frame and post `request` once for this gap. */
-  | { readonly kind: "resync"; readonly request: Record<string, unknown> };
+  | { readonly kind: "resync"; readonly request: ClientCommand };
 
 export type RevisionHandoff = {
   accept(record: Record<string, unknown>, current: HandoffPosition): HandoffVerdict;

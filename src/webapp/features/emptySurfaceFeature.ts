@@ -1,6 +1,7 @@
 // 8F7: the no-conversation surface out of main.ts. The moved bodies are
 // the pre-split text; only module-scope reads became `ctx.*`. No module-scope
-// mutable state; rendering is a pure projection of the live context.
+// mutable state; rendering is a projection of the live context, except for the
+// open-folder form, which keeps what the user typed.
 
 import { emptyState, type EmptyStateOptions } from "../emptyState.js";
 import { PROJECT_DIRECTORY_PLACEHOLDER } from "../projectDirectory.js";
@@ -21,7 +22,6 @@ type RecentRecord = {
 
 export type EmptySurfaceFeatureCtx = {
   readonly shell: ShellController;
-  
   readonly session: Pick<ViewSessionState, "selection">;
   /** The chat of another project that is being opened now. */
   opening(): { readonly name: string; readonly chatTitle?: string } | undefined;
@@ -44,6 +44,8 @@ export type EmptySurfaceFeature = {
 
 export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySurfaceFeature {
   const shell = ctx.shell;
+  /** Kept over renders until a project is selected. */
+  let openFolder: HTMLFormElement | undefined;
 
   /** 6.1: up to three saved projects above the inline open-folder form. The
    * rows reuse `openRecent`, so they follow the same path as the drawer. */
@@ -135,6 +137,9 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
     const selection = ctx.session.selection;
     const preselection = ctx.preselection();
     const catalogEntries = ctx.catalogEntries();
+    if (selection.kind === "present") openFolder = undefined;
+    const active = document.activeElement;
+    const focused = active !== null && openFolder?.contains(active) === true ? active as HTMLElement : undefined;
     empty.replaceChildren();
     const catalog = selection.kind === "present" && catalogEntries?.projectId === selection.projectId
       ? catalogEntries.entries
@@ -167,7 +172,8 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       const start = document.createElement("div");
       start.className = "acp-empty-start";
       if (recents !== undefined) start.append(recents);
-      start.append(openFolderForm(), manageProjectsButton());
+      openFolder ??= openFolderForm();
+      start.append(openFolder, manageProjectsButton());
       state = {
         icon: "brand",
         title: "No project selected",
@@ -205,6 +211,7 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       };
     }
     empty.append(emptyState(state));
+    if (focused !== undefined && empty.contains(focused)) focused.focus();
   }
 
   return { render: renderChatEmpty };

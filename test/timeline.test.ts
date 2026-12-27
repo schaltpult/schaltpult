@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { createHash } from "node:crypto";
-import { createTimelineReducer } from "../src/timeline/reducer";
 import type { Envelope } from "../src/timeline/types";
 
 interface Update {
@@ -28,7 +28,7 @@ const GOLDEN_STREAM: Update[] = [
 describe("timeline reducer", () => {
 
   it("every op carries the {chatId, rev} envelope with a monotonic rev", () => {
-    const r = createTimelineReducer("chat-9");
+    const r = createV1TimelineReducer("chat-9");
     const envs = GOLDEN_STREAM.map((u) => r.apply(u)).filter((e): e is Envelope => e !== null);
     let prev = 0;
     for (const env of envs) {
@@ -39,7 +39,7 @@ describe("timeline reducer", () => {
   });
 
   it("merges every chunk in arrival order, including repeated equal text", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const chunk = { sessionUpdate: "agent_message_chunk", messageId: "m1", content: text("A") };
     const e1 = r.apply(chunk);
     assert.ok(e1 && e1.op.kind === "append", "first chunk appends");
@@ -59,7 +59,7 @@ describe("timeline reducer", () => {
 
   it("fence-closing: an unclosed code fence renders closed and continues correctly next chunk", () => {
     // identity renderer so the op's html field is exactly the fence-closed text
-    const r = createTimelineReducer("c", { render: (t) => t });
+    const r = createV1TimelineReducer("c", { render: (t) => t });
     const e1 = r.apply({ sessionUpdate: "agent_message_chunk", messageId: "f1", content: text("```js\nfoo") });
     const item1 = e1?.op.kind === "append" ? (e1.op.item as { html: string }) : undefined;
     assert.ok(item1, "append op");
@@ -70,7 +70,7 @@ describe("timeline reducer", () => {
   });
 
   it("non-image non-text content blocks become labeled placeholder rows; nothing is silently dropped", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     // image blocks flow through validateImageBlock (14-01); this covers the
     // untouched kinds.
     const labels = ["audio", "resource_link", "resource"] as const;
@@ -84,7 +84,7 @@ describe("timeline reducer", () => {
   });
 
   it("tool_call_update maps statuses and replaces capped text content (D-08, ACP v1 replacement)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: "T", kind: "other", status: "pending" });
     const running = r.apply({ sessionUpdate: "tool_call_update", toolCallId: "t", status: "in_progress" });
     const runItem = running?.op.kind === "patch" ? (running.op.patch as { status: string }) : undefined;
@@ -105,7 +105,7 @@ describe("timeline reducer", () => {
   });
 
   it("tool_call_update accepts a single (non-array) content block (CR-01)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: "T", kind: "other", status: "pending" });
     const env = r.apply({ sessionUpdate: "tool_call_update", toolCallId: "t", content: { type: "content", content: text("solo") } });
     const item = env?.op.kind === "patch" ? (env.op.patch as { content: string }) : undefined;
@@ -114,7 +114,7 @@ describe("timeline reducer", () => {
 
   // --- Nyquist audit 2026-10-05 (VALIDATION gaps G-V1..G-V3) ---
   it("G-V3: tool_call with non-string title/kind coerces to \"\"/\"other\" instead of throwing (AO-04 / 4534539)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const env = r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: 42, kind: null } as unknown as Update);
     assert.ok(env && env.op.kind === "append", "malformed title/kind must not throw and still appends");
     const tool = (r.snapshot() as Array<{ type: string; title?: string; kind?: string }>).find((i) => i.type === "tool");
@@ -124,7 +124,7 @@ describe("timeline reducer", () => {
   });
 
   it("06.3-11/WR-01: settleEcho closes the claim window — a later user chunk appends, not claims", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.echoUser("sent prompt");
     r.settleEcho(); // prompt-response turn boundary
     const e = r.apply({ sessionUpdate: "user_message_chunk", content: text("later") });
@@ -134,7 +134,7 @@ describe("timeline reducer", () => {
   });
 
   it("06.3-11: a matching live echo claims once; continuation chunks merge into the claimed row", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.echoUser("show ");
     const claim = r.apply({ sessionUpdate: "user_message_chunk", messageId: "u1", content: text("show me") });
     assert.ok(claim && claim.op.kind === "patch", "the echo is claimed by a patch, not a duplicate append");
@@ -145,7 +145,7 @@ describe("timeline reducer", () => {
   });
 
   it("06.3-11: dropEcho withdraws only the owning echo and is inert after a claim or settlement", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "user_message_chunk", messageId: "prior", content: text("prior turn") });
     r.echoUser("doomed");
     const drop = r.dropEcho();
@@ -160,7 +160,7 @@ describe("timeline reducer", () => {
   });
 
   it("WR-01: consecutive turns — each turn's echo claims only its own row", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.echoUser("one");
     r.settleEcho();
     r.echoUser("two");
@@ -171,7 +171,7 @@ describe("timeline reducer", () => {
   });
 
   it("thought chunks: append and continuation carry markdown-rendered html", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const e1 = r.apply({ sessionUpdate: "agent_thought_chunk", content: text("*italic* thought") });
     const item1 = e1?.op.kind === "append" ? (e1.op.item as { type: string; html: string }) : undefined;
     assert.ok(item1 && item1.type === "thought", "thought append");
@@ -184,7 +184,7 @@ describe("timeline reducer", () => {
   });
 
   it("thought chunks: an unclosed code fence is closed before rendering", () => {
-    const r = createTimelineReducer("c", { render: (t) => t });
+    const r = createV1TimelineReducer("c", { render: (t) => t });
     const e1 = r.apply({ sessionUpdate: "agent_thought_chunk", content: text("```js\nfoo") });
     const item1 = e1?.op.kind === "append" ? (e1.op.item as { html: string }) : undefined;
     assert.equal(item1?.html, "```js\nfoo", "in-flight thought fence is closed for rendering");
@@ -210,11 +210,11 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
     return png;
   };
 
-  const applyImage = (r: ReturnType<typeof createTimelineReducer>, data: unknown, id = "i1") =>
+  const applyImage = (r: ReturnType<typeof createV1TimelineReducer>, data: unknown, id = "i1") =>
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: { type: "image", data } });
 
   it("accept: a valid canonical-base64 PNG becomes an image item with host-built data: URI (sniffed mime)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const env = applyImage(r, PNG_1X1_B64);
     const item = env?.op.kind === "append" ? (env.op.item as unknown as Record<string, unknown>) : undefined;
     assert.ok(item, "append op");
@@ -229,7 +229,7 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
   });
 
   it("each rejected block is its own placeholder row in arrival order (IMG-05)", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     applyImage(r, PNG_1X1_B64.replace(/A/g, "_"), "r1");
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: "t1", content: text("between") });
     applyImage(r, "", "r2");
@@ -241,7 +241,7 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
   });
 
   it("regression: tool-path image blocks keep the placeholderLabelFor generic label", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: "T", kind: "other", status: "pending" });
     r.apply({ sessionUpdate: "tool_call_update", toolCallId: "t", status: "completed", content: [{ type: "content", content: { type: "image" } }] });
     const tool = (r.snapshot() as Array<{ type: string; blocks?: { kind: string; label?: string }[] }>).find((i) => i.type === "tool");
@@ -271,11 +271,11 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
   type Row = Record<string, unknown>;
   const appended = (env: Envelope | null): Row | undefined =>
     env?.op.kind === "append" ? (env.op.item as unknown as Row) : undefined;
-  const applyImage = (r: ReturnType<typeof createTimelineReducer>, data: unknown, id = "i") =>
+  const applyImage = (r: ReturnType<typeof createV1TimelineReducer>, data: unknown, id = "i") =>
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: { type: "image", data } });
 
   it("cumulative budget: accepts increment by payload size; a block pushing past 67,108,864 rejects chat-budget and consumes nothing", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     // 31 full 2 MiB images + one leaving exactly 100 bytes of headroom
     const last = paddedPng(MAX_IMG - 100).toString("base64");
     for (let i = 0; i < 31; i++) applyImage(r, paddedPng(MAX_IMG).toString("base64"), `f${i}`);
@@ -291,7 +291,7 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
   });
 
   it("restore() recounts the budget from restored image items — rollback to a pre-fill snapshot allows acceptance again", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     applyImage(r, PNG_1X1_B64, "pre");
     const preFill = r.snapshot();
     // the pre-image (69 B) leaves headroom for 31 full 2 MiB images, not 32
@@ -305,7 +305,7 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
   });
 
   it("no retro-degradation: after the budget trips, earlier accepted image items are byte-identical", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     const before: Row[] = [];
     for (let i = 0; i < 32; i++) {
       applyImage(r, paddedPng(MAX_IMG).toString("base64"), `n${i}`);
@@ -321,28 +321,28 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
   });
 
   it("determinism: two fresh reducers fed the identical mixed accept/reject sequence produce deep-equal snapshots", () => {
-    const seq = (r: ReturnType<typeof createTimelineReducer>): void => {
+    const seq = (r: ReturnType<typeof createV1TimelineReducer>): void => {
       applyImage(r, PNG_1X1_B64, "a");
       applyImage(r, paddedPng(300).toString("base64"), "b");
       applyImage(r, "!!!not-base64!!!", "c"); // reject: invalid-base64
       r.apply({ sessionUpdate: "agent_message_chunk", messageId: "t", content: text("between") });
       applyImage(r, PNG_1X1_B64.replace(/A/g, "-"), "d"); // reject
     };
-    const a = createTimelineReducer("c", { now: () => FIXED_NOW });
-    const b = createTimelineReducer("c", { now: () => FIXED_NOW });
+    const a = createV1TimelineReducer("c", { now: () => FIXED_NOW });
+    const b = createV1TimelineReducer("c", { now: () => FIXED_NOW });
     seq(a); seq(b);
     assert.deepEqual(a.snapshot(), b.snapshot());
   });
 
   it("replay: restoring a mid-history snapshot into a fresh reducer reproduces identical verdicts after the restore point", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     for (let i = 0; i < 32; i++) applyImage(r, paddedPng(MAX_IMG).toString("base64"), `p${i}`);
     const mid = r.snapshot();
     const verdictOf = (item: Row | undefined) =>
       item === undefined ? "no-op" : item.type === "image" ? "accept" : `reject:${String(item.reason)}`;
     const first = verdictOf(appended(applyImage(r, PNG_1X1_B64, "tail")));
 
-    const fresh = createTimelineReducer("c");
+    const fresh = createV1TimelineReducer("c");
     fresh.restore(mid); // recount must bring the fresh reducer to a full budget
     const second = verdictOf(appended(applyImage(fresh, PNG_1X1_B64, "tail")));
     assert.deepEqual(second, first, "blocks after the restore point reject again identically");
@@ -364,12 +364,12 @@ describe("timeline reducer image ingress Layer-2 (14-03 IMG-02/IMG-04)", () => {
 
   it("both ingress points: user_message_chunk and agent_message_chunk each validate image blocks", () => {
     for (const kind of ["user", "agent"] as const) {
-      const ok = createTimelineReducer("c");
+      const ok = createV1TimelineReducer("c");
       const okItem = itemOf(ok.apply({ sessionUpdate: `${kind}_message_chunk`, messageId: "m", content: { type: "image", data: PNG_1X1_B64 } }));
       assert.equal(okItem?.type, "image", `${kind} path accepts a valid image`);
       assert.equal(okItem?.size, Buffer.from(PNG_1X1_B64, "base64").byteLength);
 
-      const bad = createTimelineReducer("c");
+      const bad = createV1TimelineReducer("c");
       const badItem = itemOf(bad.apply({ sessionUpdate: `${kind}_message_chunk`, messageId: "m", content: { type: "image", data: "-bad-" } }));
       assert.equal(badItem?.type, "placeholder", `${kind} path routes rejects through the validator`);
       assert.equal(badItem?.reason, "invalid-base64");
@@ -377,7 +377,7 @@ describe("timeline reducer image ingress Layer-2 (14-03 IMG-02/IMG-04)", () => {
   });
 
   it("adjacency: an image block closes the open text row; later same-id text starts a fresh row", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: "t", content: text("before") });
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: "t", content: { type: "image", data: PNG_1X1_B64 } });
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: "t", content: text("after") });

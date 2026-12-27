@@ -99,7 +99,14 @@ describe("terminal client: several projects", function () {
       await terminal.waitForText("▾ other-place");
       tab.send({ command: "overview/rename", projectId, chatId, title: "Far away" });
       await terminal.waitForText("Far away");
-      assert.match(await terminal.text(), /Open project, 1 chat/);
+      const list = await terminal.text();
+      assert.match(list, /Open project, 1 chat/);
+      const agentLine = (title: string): string | undefined => {
+        const rows = list.split("\nChats")[1]!.split("\n").map(row => row.split("│")[0]!.trim());
+        return rows[rows.findIndex(row => row.includes(title)) + 1];
+      };
+      assert.equal(agentLine("Conversation 1"), "Echo", "the header names the folder");
+      assert.equal(agentLine("Far away"), "Smoke");
 
       await terminal.click("▾ other-place");
       await terminal.waitForNoText("Far away");
@@ -146,8 +153,10 @@ describe("terminal client: several projects", function () {
       tab.send({ command: "chat/send", projectId, chatId, text: "subagents-hold" });
       await terminal.waitForText("1 active subagent");
       terminal.press(KEYS.f5);
-      await terminal.waitForText("This terminal client");
-      await terminal.click("This terminal client");
+      await terminal.waitForText("Letters: filter");
+      terminal.type("terminal client");
+      await terminal.waitForText("Filter: terminal client");
+      terminal.press(KEYS.enter);
       await terminal.waitForText("List all active subagents");
       await terminal.click("List all active subagents");
       terminal.press(KEYS.escape);
@@ -293,6 +302,7 @@ describe("terminal client: several projects", function () {
       assert.match(terminal.written(), /Schaltpult: The agent needs your answer in another project\x07/);
       terminal.press(KEYS.focusIn);
       terminal.press(KEYS.f5);
+      await terminal.click("Project");
       await terminal.waitForText("Go to the next chat that needs input");
       await terminal.click("Go to the next chat that needs input");
       await terminal.waitForText("Smoke | other-place");

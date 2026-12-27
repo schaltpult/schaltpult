@@ -181,8 +181,8 @@ export type StoppedChatsContract = {
   cancelStop(chatId: string): boolean;
   /** Owner-scoped summary of this tab's retained stopped work. */
   stoppedWork(tabId: string): StoppedWorkSummary[];
-  /** Retain one view's own draft + the shared transcript before retirement. */
-  retainStopped(input: { tabId: string; chatId: string; draft: RetainedDraft; transcript: { rev: number; items: readonly import("../timeline/types.js").TimelineItem[] } }): StoppedWorkRecord | undefined;
+  /** Retain one view's own draft before retirement. */
+  retainStopped(input: { tabId: string; chatId: string; draft: RetainedDraft }): StoppedWorkRecord | undefined;
   /** Owner-only lookup (a foreign tab id is indistinguishable from absent). */
   stoppedRecord(tabId: string, recordId: string): StoppedWorkRecord | undefined;
   /** Explicit recovery — commits before releasing the private source. */
@@ -249,7 +249,8 @@ export type ProjectRuntime = {
     | FailedWorkDiscardOutcome
     | { kind: "refused"; recoveryId: string; itemId: string; reason: string };
   /** V9 (D6c): resend an uncertain v2 row with its stored idempotency key. */
-  retryFailed(request: FailedRetryRequest): Promise<FailedRetryResult>;
+  /** `later` gets the final result after a `pending` one, exactly once. */
+  retryFailed(request: FailedRetryRequest, later?: (result: FailedRetryResult) => void): Promise<FailedRetryResult>;
   /** Lost-response lookup: the memo of this tab's own recovery id. */
   failedRecoveryState(tabId: string, recoveryId: string): FailedRecoveryStateOutcome;
   /** A queued delivery settled under its acceptance owner. */

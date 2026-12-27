@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
-import type { AuthorityFacts, AgentDefinitionSavePayload } from "../src/server/authority/types.js";
+import type { AuthorityFacts, CommandPayloads } from "../src/server/authority/types.js";
 import { validateAgentDefinitionSavePayload } from "../src/server/authority/payloads.js";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,7 +62,7 @@ function saveEnvelope(agentDefinition: Record<string, unknown>, extra: Record<st
   };
 }
 
-function accepted(envelope: Record<string, unknown>): AgentDefinitionSavePayload {
+function accepted(envelope: Record<string, unknown>): CommandPayloads["configuration/agent-definition-save"] {
   const verdict = validateCommandAuthority(envelope, facts(), state());
   assert.equal(verdict.ok, true, `expected acceptance, got ${JSON.stringify(verdict)}`);
   if (!verdict.ok || verdict.command.command !== "configuration/agent-definition-save") throw new Error("wrong verdict shape");

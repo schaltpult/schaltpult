@@ -25,6 +25,8 @@ export type PromptHistory = Latchable & {
   /** Newest first. */
   list(): readonly SavedPrompt[];
   record(prompt: Omit<SavedPrompt, "at">): void;
+  /** The session was deleted at the agent: its prompts go too. */
+  forget(agentName: string, cwd: string, sessionId: string): void;
   enabled(): boolean;
   /** The setting may have changed: off removes what is saved. */
   settingChanged(): void;
@@ -60,6 +62,10 @@ export function createPromptHistory(state: WorkspaceStateLike, deps: { enabled()
       settingChanged();
       if (!deps.enabled() || prompt.text.trim() === "" || prompt.text.length > MAX_PROMPT_LENGTH) return;
       save([...prompts.filter(known => known.text !== prompt.text), { ...prompt, at: now() }].slice(-MAX_PROMPTS));
+    },
+    forget(agentName, cwd, sessionId) {
+      const kept = prompts.filter(known => known.agentName !== agentName || known.cwd !== cwd || known.sessionId !== sessionId);
+      if (kept.length < prompts.length) save(kept);
     },
     latch: () => writer.latch(),
     flush: () => writer.flush(),

@@ -134,7 +134,3 @@ export function scheduledText(row: Pick<QueuedPromptView, "sendAt" | "held">, no
 export function missingAttachmentsText(count: number): string {
   return count === 1 ? "1 attachment is missing after the restart" : `${count} attachments are missing after the restart`;
 }
-
-export function hasScheduled(rows: readonly Pick<QueuedPromptView, "state">[]): boolean {
-  return rows.some(row => row.state === "scheduled");
-}

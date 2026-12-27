@@ -3,7 +3,7 @@
 // byte-identically, and patches never recompute them.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "../support/v1Updates.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { formatCreatedAt } from "../../src/timeline/createdAt.js";
 
@@ -14,8 +14,8 @@ const PNG_1X1_B64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 const text = (t: string) => ({ type: "text", text: t });
-const make = (extra: Parameters<typeof createTimelineReducer>[1] = {}) =>
-  createTimelineReducer("c", { now: () => FIXED_NOW, ...extra });
+const make = (extra: Parameters<typeof createV1TimelineReducer>[1] = {}) =>
+  createV1TimelineReducer("c", { now: () => FIXED_NOW, ...extra });
 
 type Stamped = { createdAt?: number; createdAtLabel?: string; type: string };
 
@@ -83,7 +83,7 @@ describe("25-01 createdAt: one accept point (FIX-04)", () => {
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t1", title: "T", kind: "other", status: "completed" });
     const snap = r.snapshot();
 
-    const fresh = createTimelineReducer("c", { now: () => FIXED_NOW + 60_000 });
+    const fresh = createV1TimelineReducer("c", { now: () => FIXED_NOW + 60_000 });
     fresh.restore(snap);
     assert.deepEqual(fresh.snapshot(), snap, "restore copies the stored identity unchanged");
     assert.equal(JSON.stringify(fresh.snapshot()), JSON.stringify(snap), "byte-identical");

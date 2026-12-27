@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { renderMarkdown } from "../src/timeline/markdown";
-import { createTimelineReducer } from "../src/timeline/reducer";
 import { assertSafeHtml } from "./mocks/safeHtml";
 
 describe("markdown security", () => {
@@ -108,7 +108,7 @@ describe("markdown security", () => {
   });
 
   it("keeps tool-content adversarial images safe through the full reducer pipeline", () => {
-    const reducer = createTimelineReducer("c1");
+    const reducer = createV1TimelineReducer("c1");
     reducer.apply({ sessionUpdate: "tool_call", toolCallId: "t1", title: "T", kind: "other",
       content: { type: "text", text: `!["><img src=x onerror=alert(1)>](https://evil.example/i.png)` } });
     const item = reducer.snapshot().find((i) => i.type === "tool");
@@ -151,7 +151,7 @@ describe("markdown security through the coalesced presentation scheduler", () =>
 
   it("every flushed envelope is safe and settlement equals the direct Markdown render", async () => {
     const emitted: Envelope[] = [];
-    const r = createTimelineReducer("c", {
+    const r = createV1TimelineReducer("c", {
       scheduler: createPresentationScheduler(eventLoopPresentationPorts()),
       onPresent: (env) => emitted.push(env),
     });
@@ -174,7 +174,7 @@ describe("markdown security through the coalesced presentation scheduler", () =>
 
   it("mid-stream flush of an unclosed fence stays safe and the boundary flush is exact", async () => {
     const emitted: Envelope[] = [];
-    const r = createTimelineReducer("c", {
+    const r = createV1TimelineReducer("c", {
       scheduler: createPresentationScheduler(eventLoopPresentationPorts()),
       onPresent: (env) => emitted.push(env),
     });

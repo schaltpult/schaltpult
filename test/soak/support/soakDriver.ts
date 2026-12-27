@@ -67,7 +67,7 @@ export type SoakHarness = {
   rxSnapshot(): string;
   /** Latest session/prompt params on chat `chatIndex`'s wire. */
   lastPromptParams(chatIndex: number): unknown;
-  /** Sends the attachment-bearing soak prompt (text + resource_link +
+  /** Sends the attachment-bearing soak prompt (text +
    * embedded-text + image drafts) through the real aggregate prompt path. */
   sendSoakPrompt(chatId: string): Promise<void>;
   /** Bounded poll until the chat's timeline holds >= `items` items. */
@@ -83,32 +83,26 @@ const PNG_BYTES = Uint8Array.from(
   (c) => c.charCodeAt(0),
 );
 
+const SOAK_TEXT = new TextEncoder().encode("soak embedded text");
+
 function soakDrafts(i: number): AttachmentDraft[] {
   return [
-    // In-cwd dialog file without embed → resource_link block.
-    {
-      id: `att-link-${i}`,
-      name: `link${i}.txt`,
-      uri: `file:///w/link${i}.txt`,
-      fsPath: `/w/link${i}.txt`,
-      size: 6,
-    },
-    // Dialog file with explicit embed → embedded-text resource block (bytes
-    // come from the injected readAttachmentBytes seam).
+    // Text file → embedded-text resource block.
     {
       id: `att-embed-${i}`,
       name: `embed${i}.txt`,
-      uri: `file:///w/embed${i}.txt`,
-      fsPath: `/w/embed${i}.txt`,
-      embed: true,
+      size: SOAK_TEXT.length,
+      kind: "file",
+      bytes: SOAK_TEXT,
     },
     // Pasted bitmap → image block.
     {
       id: `att-img-${i}`,
       name: `shot${i}.png`,
       size: PNG_BYTES.length,
-      sniffedMime: "image/png",
-      imageBytes: PNG_BYTES,
+      kind: "image",
+      mimeType: "image/png",
+      bytes: PNG_BYTES,
     },
     // Renderer-picked local file → embedded-text resource block.
     {
@@ -238,8 +232,6 @@ export async function startSoakHarness(
             return testV1Connection(conn);
           },
           initialize: (peer: AcpPeer) => peer.initialize(),
-          readAttachmentBytes: async () => new TextEncoder().encode("soak embedded text"),
-          resolveAttachmentPath: async (p) => p,
         };
         return opts?.instrument ? opts.instrument(chatIndex, deps) : deps;
       },

@@ -4,12 +4,12 @@
 // cwd-filtered rows plus the ids of currently open sessions (a live chat
 // that opened during the sweep is never pruned).
 
-import type { HistoryStore } from "../chat/historyStore.js";
+import type { ReconcileInput } from "../chat/historyStore.js";
 
-export type CompleteSweepInput = {
-  history: Pick<HistoryStore, "reconcile">;
+export type CompleteSweepInput<Result> = {
+  history: { reconcile(input: ReconcileInput): Result };
   agentName: string;
-  /** The project's canonical directory — the same string upsert wrote. */
+  /** The listed folder — the same string upsert wrote. */
   cwd: string;
   /** The accumulated, cwd-filtered page union. */
   rows: ReadonlyArray<{ sessionId: string }>;
@@ -17,8 +17,8 @@ export type CompleteSweepInput = {
   openSessionIds: Iterable<string>;
 };
 
-/** Returns the number of local entries pruned. */
-export function reconcileCompleteSweep(input: CompleteSweepInput): number {
+/** Returns the store's answer: the number of local entries pruned. */
+export function reconcileCompleteSweep<Result>(input: CompleteSweepInput<Result>): Result {
   const sessions = new Map<string, { sessionId: string }>();
   for (const row of input.rows) sessions.set(row.sessionId, { sessionId: row.sessionId });
   for (const sessionId of input.openSessionIds) sessions.set(sessionId, { sessionId });

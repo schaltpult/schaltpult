@@ -34,6 +34,19 @@ describe("the list of the terminal client", () => {
     assert.equal(first(view), "row 6");
   });
 
+  it("cuts a long mark before it hides the name of its row", () => {
+    const view = list();
+    const mark = "Claude Opus 4.5 (recommended) · Accept edits · High · Default permissions";
+    view.setRows([{ id: "options", label: "Session options…", mark }, { id: "short", label: "A name that is longer than the row has room for", mark: "off" }]);
+    for (const width of [40, 60, 86]) {
+      const [, options, short] = view.render(width);
+      assert.match(options!, /Session options… Claude/);
+      assert.ok(visibleWidth(options!) <= width);
+      assert.ok(short!.endsWith(" off"), "a short mark stays whole");
+    }
+    assert.ok(view.render(120)[1]!.includes(mark), "nothing is cut when there is room");
+  });
+
   it("a right click selects a row and asks for its menu, and opens nothing", () => {
     const asked: unknown[] = [];
     const view = new ListView({ theme: createTheme({ NO_COLOR: "1" }), title: "Rows", empty: "", height: () => 11, scrollbars: () => false, onOpen: id => asked.push(`open ${id}`), onMenu: (id, at) => asked.push([id, at]) });

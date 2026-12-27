@@ -7,8 +7,8 @@
 // exclusively through test/support/fakeDom.ts (no private DOM stubs).
 
 import assert from "node:assert/strict";
+import { createV1TimelineReducer } from "../support/v1Updates.js";
 import { renderer, serializeTree, textOf } from "../support/fakeDom.js";
-import { createTimelineReducer } from "../../src/timeline/reducer.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { MAX_CHAT_IMAGE_BYTES } from "../../src/timeline/imageIngress.js";
 import { acceptFixtures, expectedVerdict, rejectFixtures, unitPathItems } from "./determinismFixtures.js";
@@ -96,7 +96,7 @@ describe("16-01 IMG-06 image determinism (unit, fakeDom)", () => {
     // The reducer's live counter cannot be injected; seed it by restoring a
     // full-budget image row (restore recounts imageBudgetUsed from items —
     // IMG-04), then stream the fixture through the ordinary live path.
-    const reducer = createTimelineReducer("c");
+    const reducer = createV1TimelineReducer("c");
     reducer.restore([{ type: "image", id: "seed", src: "", width: 1, height: 1, size: MAX_CHAT_IMAGE_BYTES, hash: "0".repeat(64) }]);
     reducer.apply({
       sessionUpdate: "agent_message_chunk",

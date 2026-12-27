@@ -3,13 +3,13 @@
 // before Markdown computation. Deterministic counters, no invented latency.
 
 import assert from "node:assert/strict";
+import { deliverV1, createV1TimelineReducer } from "./support/v1Updates.js";
 import {
   createPresentationScheduler,
   eventLoopPresentationPorts,
   type PresentationPorts,
   type PresentationScheduler,
 } from "../src/timeline/presentationScheduler";
-import { createTimelineReducer } from "../src/timeline/reducer";
 import type { Envelope, TimelineItem } from "../src/timeline/types";
 import { renderMarkdown } from "../src/timeline/markdown";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
@@ -76,7 +76,7 @@ describe("A05 presentation scheduler", () => {
 
   it("event-loop default port coalesces a synchronous burst into one flush", async () => {
     const presented: Envelope[] = [];
-    const r = createTimelineReducer("c", {
+    const r = createV1TimelineReducer("c", {
       scheduler: createPresentationScheduler(eventLoopPresentationPorts()),
       onPresent: (env) => presented.push(env),
     });
@@ -101,7 +101,7 @@ describe("A05 measured volume reduction", () => {
   function drive(scheduler?: PresentationScheduler) {
     let renders = 0;
     const envelopes: Envelope[] = [];
-    const r = createTimelineReducer("c", {
+    const r = createV1TimelineReducer("c", {
       now: () => CLOCK,
       render: (text: string) => { renders++; return `<md:${text.length}/>`; },
       ...(scheduler !== undefined
@@ -148,7 +148,7 @@ describe("A05 measured volume reduction", () => {
       const full = deltas.join("");
       const run = (scheduler?: PresentationScheduler): TimelineItem[] => {
         const m = manualPorts();
-        const r = createTimelineReducer("c", {
+        const r = createV1TimelineReducer("c", {
           now: () => CLOCK,
           ...(scheduler !== undefined ? { scheduler, onPresent() {} } : {}),
         });
@@ -174,7 +174,7 @@ describe("A05 authority boundaries", () => {
   it("restore drops queued presentations — rollback never emits stale patches", () => {
     const m = manualPorts();
     const presented: Envelope[] = [];
-    const r = createTimelineReducer("c", {
+    const r = createV1TimelineReducer("c", {
       scheduler: createPresentationScheduler(m.ports),
       onPresent: (env) => presented.push(env),
     });
@@ -194,7 +194,7 @@ describe("A05 authority boundaries", () => {
     const m = manualPorts();
     const presented: Envelope[] = [];
     const ops: string[] = [];
-    const r = createTimelineReducer("c", {
+    const r = createV1TimelineReducer("c", {
       scheduler: createPresentationScheduler(m.ports),
       onPresent: (env) => { presented.push(env); ops.push(env.op.kind); },
     });
@@ -237,9 +237,9 @@ function aggregateFixture() {
   const chat = createChatAggregate({ agentDefinition: { command: "mock" }, cwd: "/ws", chatId: "c", deps: {
     spawnAgent: () => spawned,
     createConnection: (_c, hooks) => {
-      deliver = (p) => hooks.onUpdate(p);
+      deliver = (p) => deliverV1(hooks, p);
       const { client, methods } = require("@agentclientprotocol/sdk/unstable") as typeof import("@agentclientprotocol/sdk/unstable");
-      const conn = client({ name: "a05" }).onNotification(methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params)).connect(mock.app);
+      const conn = client({ name: "a05" }).onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params)).connect(mock.app);
       return testV1Connection(conn);
     },
     initialize: (peer: AcpPeer) => peer.initialize(),

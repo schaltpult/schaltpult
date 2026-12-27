@@ -9,6 +9,7 @@
 // in the composition root turns it into a message (the panel's bar, or the
 // native notification the palette has always shown when no panel is open).
 
+import { runSessionDeletion, type SessionDeletionFlow } from "../application/sessionDeletionFlow.js";
 import type { Failure } from "../messages/failure.js";
 import { forgetConfirmation } from "../sessionTree/model.js";
 import { nonEmptyString } from "../util/guards.js";
@@ -72,6 +73,15 @@ export async function forgetSession(
   deps.forget(agentName, cwd, sessionId);
   deps.applied();
   return { ...APPLIED };
+}
+
+// --- Delete at the agent: both questions were answered in the row --------
+
+export async function deleteSession(flow: SessionDeletionFlow): Promise<HistoryCommandOutcome> {
+  const result = await runSessionDeletion(flow);
+  if (result.status === "deleted") return { ...APPLIED };
+  const code = result.status === "refused" ? "history.delete-refused" : "history.delete-failed";
+  return { ok: false, failure: { code, params: { reason: result.reason } } };
 }
 
 // --- Copy Session ID: silent clipboard copy of the full id -------

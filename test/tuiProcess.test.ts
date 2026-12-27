@@ -209,13 +209,13 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
       await until(() => output.includes("Connected"), () => `the chat screen; got ${JSON.stringify(output.slice(-600))}`);
       const serverPid = await pidOf("server/main.js");
       child.stdin!.write("\x1b[15~");
-      await until(() => output.includes("Project files"), () => "the menu");
-      for (let i = 0; i < 40 && !output.includes("notes.txt"); i++) {
-        // The entry's place in the menu is not this test's business.
-        const at = /\x1b\[7m[^\x1b]*Project files/.test(output);
-        child.stdin!.write(at ? "\r" : "\x1b[B");
-        await pause(150);
-      }
+      await until(() => output.includes("Letters: filter"), () => "the menu");
+      child.stdin!.write("Project files");
+      await until(() => output.includes("Filter: Project files"), () => `the entry; got ${JSON.stringify(output.slice(-600))}`);
+      // The filter lists the file too: only the page's own row takes the Enter.
+      output = "";
+      child.stdin!.write("\r");
+      await until(() => /\x1b\[7m[^\x1b]*notes\.txt/.test(output), () => `the files page; got ${JSON.stringify(output.slice(-600))}`);
       child.stdin!.write("\r");
       await until(() => output.includes("e: open in the editor"), () => `the file; got ${JSON.stringify(output.slice(-600))}`);
       child.stdin!.write("e");
@@ -238,8 +238,10 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
     child.stdin!.write("\r");
     await until(() => output.includes("Connected"), () => `the chat screen; got ${JSON.stringify(output.slice(-600))}`);
     child.stdin!.write("\x1b[15~");
-    await until(() => output.includes("Reset settings and state"), () => "the menu");
-    child.stdin!.write("\x1b[F");
+    await until(() => output.includes("Letters: filter"), () => "the menu");
+    output = "";
+    child.stdin!.write("Reset settings and state");
+    await until(() => output.includes("Filter: Reset settings and state"), () => `the entry; got ${JSON.stringify(output.slice(-600))}`);
     child.stdin!.write("\r");
     await until(() => output.includes("To confirm, type"), () => "the question");
     child.stdin!.write(RESET_PHRASE);

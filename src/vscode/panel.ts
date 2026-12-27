@@ -98,15 +98,6 @@ const PANEL_VIEW_ID = "schaltpult.chat.view";
 // --- Inbound intent dispatch (8G2) -------------------------------------------
 //
 // One handler per IntentCommand, keyed by the same union the validator accepts.
-// CommandsMatch already ties IntentCommand to PANEL_COMMANDS; these guards add
-// the missing PANEL_COMMANDS ↔ PanelIntent pair.
-
-const everyCommandHasIntent:
-  Exclude<IntentCommand, PanelIntent["command"]> extends never ? true : never = true;
-const noStrayIntent:
-  Exclude<PanelIntent["command"], IntentCommand> extends never ? true : never = true;
-void everyCommandHasIntent;
-void noStrayIntent;
 
 // --- Wire protocol (host → webview). Mirrored as plain shapes in main.ts. ---
 // Types live in protocol.ts, authorization in intentValidator.ts (pure, testable).
@@ -281,14 +272,11 @@ export function createPanel(
   const stopGuard = createStopGuard();
   function stopCaptureOf(chatId: string, entry: ChatRegistryEntry): StopCapture {
     const text = display.draftOf(chatId);
-    return captureChatStop(chatId, entry.chat, text === "" ? { kind: "absent" } : { kind: "present", text });
+    return captureChatStop(chatId, entry.chat, text === "" && display.attachmentsOf(chatId).length === 0 ? { kind: "absent" } : { kind: "present", text });
   }
   // Attachment drafts ride the SAME per-chat display record
   // as the text draft — keyed by chatId, never a singleton.
 
-  // Last send's per-attachment fallback notices (out-of-cwd,
-  // not-inlined, oversize) — cleared when a new send starts.
-  const attachmentNotices = new Map<string, { id: string; name: string; text: string }[]>();
   /** Attachment notice ledger: picker rejections accumulate in the bar and an
    * accepted pick/send retires the raised keys, as the strip did (4F). */
   const attachmentLedger = createAttachmentNoticeLedger({
@@ -305,11 +293,9 @@ export function createPanel(
     );
     if (out.status === "applied") {
       flow = out.state;
-      const visible = visibleViewOf(flow.flow);
-      if (visible.view === "show-child" && flow.flow.t === "show-child") {
-        viewContext.select({ kind: "chat", chatId: visible.chatId, childId: flow.flow.childId });
-      } else if (visible.view === "show-chat") {
-        viewContext.select({ kind: "chat", chatId: visible.chatId });
+      const shown = displayedTarget();
+      if (shown !== undefined) {
+        viewContext.select({ kind: "chat", chatId: shown.chatId, ...(shown.kind === "child" ? { childId: shown.childId } : {}) });
       }
     }
     // A view transition changes the strict display predicate —
@@ -331,12 +317,9 @@ export function createPanel(
     | { chatId: string; childId: string; kind: "child" }
     | { chatId: string; kind: "root" }
     | undefined {
-    const current = ui();
-    if (flow.flow.t === "show-child" && current.view === "show-child") {
-      return { chatId: current.chatId, childId: flow.flow.childId, kind: "child" as const };
-    }
-    if (current.view === "show-chat") return { chatId: current.chatId, kind: "root" as const };
-    return undefined;
+    const shown = flow.flow;
+    if (shown.t === "show-child") return { chatId: shown.chatId, childId: shown.childId, kind: "child" };
+    return shown.t === "show-chat" ? { chatId: shown.chatId, kind: "root" } : undefined;
   }
 
   /** The owner scope an answer intent addresses. The intent validator admits an answer only for a
@@ -364,12 +347,13 @@ export function createPanel(
   /** The strict displayed-child predicate — the root view
    * never satisfies a child target and vice versa. */
   function isDisplayedChild(chatId: string, childId: string): boolean {
-    return (
-      visibleViewOf(flow.flow).view === "show-child" &&
-      flow.flow.t === "show-child" &&
-      flow.flow.chatId === chatId &&
-      flow.flow.childId === childId
-    );
+    const target = displayedTarget();
+    return target?.kind === "child" && target.chatId === chatId && target.childId === childId;
+  }
+  /** The chat's own view is up: not a subagent, a card or a form. */
+  function showsChat(chatId: string): boolean {
+    const target = displayedTarget();
+    return target?.kind === "root" && target.chatId === chatId;
   }
   /** Facts value compare: childFactsOf is the single construction site, so
    * its fixed key order makes a serialized compare a faithful diff. */
@@ -414,8 +398,7 @@ export function createPanel(
    * the schaltpult.cancelCurrentTurn keybinding yields Escape to the load. */
   function updateLoadOverlayKey(): void {
     deps.setLoadOverlay?.(
-      visibleViewOf(flow.flow).view === "show-chat" &&
-        display.isLoading(focusedChatId()),
+      displayedTarget()?.kind === "root" && display.isLoading(focusedChatId()),
     );
   }
 
@@ -487,10 +470,10 @@ export function createPanel(
   }
 
   const { mgmt, showAddForm } = createPanelAgentManagement({
-    deps, coordinator, display, opRouter, panelInitiatedClose, notices,
+    deps, notices,
     getFlow: () => flow,
     panelVisible: () => deps.panelVisible?.() ?? surface.view?.visible === true,
-    applyFlow, post, ui, focusedChatId, focusChat, showWelcome, refreshWelcome,
+    applyFlow, post, ui, focusedChatId, retireChats: (chatIds) => retireChats(chatIds), focusChat, showWelcome, refreshWelcome,
   });
 
   const { beginChat, requestReconnectConsent, startChat, openExistingSession, presentOpenSessionOutcome } =
@@ -525,7 +508,7 @@ export function createPanel(
     // Queue projection push mirrors the interactions sink
     // (focused chat only — presentChat replays it for every switch).
     onQueuedChange: (chatId: string) => {
-      if (chatId === focusedChatId() && visibleViewOf(flow.flow).view === "show-chat") postQueuedPrompts(chatId);
+      if (showsChat(chatId)) postQueuedPrompts(chatId, true);
     },
     onQueuedDeliveryFailure: (chatId, failure) => {
       // The queued send already consumed the draft and cleared the
@@ -580,10 +563,10 @@ export function createPanel(
     // mirrors onSubagentsChange, and the gate mirrors the root `delivered`.
     // Health publication only — never unread, never selection.
     onTurnHealth: (chatId: string) => {
-      if (chatId === focusedChatId() && visibleViewOf(flow.flow).view === "show-chat") postTurnHealth(chatId);
+      if (showsChat(chatId)) postTurnHealth(chatId);
     },
     onHealthDismissal: (chatId: string) => {
-      if (chatId === focusedChatId() && visibleViewOf(flow.flow).view === "show-chat") postTurnHealth(chatId);
+      if (showsChat(chatId)) postTurnHealth(chatId);
     },
     // A pre-session pick failed at send time — the same
     // field-scoped message and rollback frame as chat/option-select (never a
@@ -606,19 +589,14 @@ export function createPanel(
     isDisplayed: (chatId, childId) =>
       surface.view !== undefined &&
       (childId !== undefined
-        ? // Strict child-display predicate — the root view never
-          // satisfies a child target and vice versa (full-target compare).
-          ui().view === "show-child" &&
-          ui().chatId === chatId &&
-          flow.flow.t === "show-child" &&
-          flow.flow.childId === childId
-        : ui().view === "show-chat" && ui().chatId === chatId),
+        ? isDisplayedChild(chatId, childId)
+        : showsChat(chatId)),
   });
 
   const operationDelivery = createSnapshotDelivery<Extract<import("../application/projectFacts.js").ProjectFactEvent, { type: "aggregate"; seam: "emit" | "onChildOp" }>>((event) => {
     if (event.seam === "emit") {
       const [env] = event.args;
-      if (surface.view !== undefined && panelVisibleNow() && ui().view === "show-chat" && ui().chatId === env.chatId && opRouter.deliver(env)) {
+      if (surface.view !== undefined && panelVisibleNow() && showsChat(env.chatId) && opRouter.deliver(env)) {
         // The first agent row of a turn proves it is under way; the receipt
         // line yields to it (4C), as the browser's own clear did.
         if (provesTurnUnderWay(env.op, (deps.registry.get(env.chatId)?.chat.state().turn.phase ?? "idle") !== "idle")) {
@@ -646,26 +624,25 @@ export function createPanel(
 
   const presentation = createPanelPresentation({
     deps, childState, messageCenter, presenter, operationDelivery, launch, display, coordinator, opRouter,
-    recoveryState, panelInitiatedClose, recoveryCtl, attachmentNotices, statusSink, viewContext, mgmt,
+    recoveryState, panelInitiatedClose, recoveryCtl, statusSink, viewContext, mgmt,
     get attention() { return attention; },
     get flow() { return flow; },
     get composerHeight() { return uiState.composerHeight; },
-    focusedChatId, applyFlow, post, updateLoadOverlayKey, focusChat, showWelcome,
+    focusedChatId, showsChat, applyFlow, post, updateLoadOverlayKey, focusChat, showWelcome,
     ui, displayedTarget, refreshWelcome,
   });
   const {
     presentChat, presentChild, childFactsOf, onChatState, postSessionMeta,
     postAttachments, recoveryKindOf, postRestart, postTurnHealth, postRecovery, displayTitle,
-    optionsOf, commandsOf, favoritesOf, postDisplayDefaults, postBusySendModeChanged, hostState,
+    optionsOf, postDisplayDefaults, postBusySendModeChanged, hostState,
     postQueuedPrompts, repostFocusedInteractions, handleAuthFlowChange,
   } = presentation;
 
-  const { closeChat, confirmStopAndClose, cancelCloseDecision, dismissReplacement } = createPanelClose({
+  const { closeChat, confirmStopAndClose, cancelCloseDecision, retireChats } = createPanelClose({
     deps, stopGuard, coordinator, recoveryState, display, opRouter, statusSink, STATUS_ID,
-    viewState, panelInitiatedClose,
+    panelInitiatedClose,
     get flow() { return flow; },
-    get composerHeight() { return uiState.composerHeight; },
-    stopCaptureOf, ui, focusedChatId, applyFlow, post, displayTitle, commandsOf, optionsOf, favoritesOf,
+    stopCaptureOf, ui, focusedChatId, post, displayTitle,
     clearAttachmentMessages: (chatId, kind) => attachmentLedger.clear(chatId, kind), logError, refreshWelcome, focusChat, showWelcome,
   });
 
@@ -674,7 +651,7 @@ export function createPanel(
     panelViewId: PANEL_VIEW_ID,
     get flow() { return flow; },
     setFocusKey, setPopupKey, updateLoadOverlayKey, post, ui, focusedChatId, focusChat, presentChild,
-    isDisplayedChild, handleIntent,
+    isDisplayedChild, showsChat, handleIntent,
   });
   const { replayCurrentView, location: chatLocation, clearWebviewState } = surfaceController;
 
@@ -702,7 +679,7 @@ export function createPanel(
     refreshWelcome, showWelcome, focusChat, applyFlow, ui, showAddForm,
   };
   const composerCtx: ComposerHandlerCtx = {
-    deps, display, statusSink, STATUS_ID, attachmentNotices, attachmentLedger, post, postAttachments,
+    deps, display, statusSink, STATUS_ID, attachmentLedger, post, postAttachments,
     postQueuedPrompts, recoveryKindOf, titleOf: displayTitle,
   };
   /** Arms the restart confirmation lease under current launch authority (the shared pre-check,
@@ -727,7 +704,7 @@ export function createPanel(
 
   const chatCtx: ChatHandlerCtx = {
     deps, display, messageCenter, opRouter,
-    answerOwner, closeChat, confirmStopAndClose, cancelCloseDecision, dismissReplacement, focusChat,
+    answerOwner, closeChat, confirmStopAndClose, cancelCloseDecision, focusChat,
     focusedChatId, liveChat, post, postTurnHealth, repostFocusedInteractions,
     requestReconnectConsent,
     setPopupKey,
@@ -924,8 +901,10 @@ export function createPanel(
         notices.notify("chats.none-open");
         return false;
       }
-      const text = withPart(display.draftOf(entry.chatId) ?? "", part);
-      if (text.length > MESSAGE_CAP) {
+      const draft = display.draftOf(entry.chatId) ?? "";
+      const text = withPart(draft, part);
+      // A draft of the full length can be the beginning of a longer text in the box.
+      if (text.length > MESSAGE_CAP || draft.length >= MESSAGE_CAP) {
         notices.notify("chat.message-full");
         return false;
       }
@@ -944,27 +923,13 @@ export function createPanel(
     onBusySendModeChanged: postBusySendModeChanged,
     onAgentsConfigChanged() {
       // Idempotent full-snapshot push; welcome also re-tracks its view
-      // message so a later webview reload replays the fresh catalog.
-      // The replacement/catalog overlay is owned by the select-agent
-      // flow — its dismiss intent is rejected in every other view
-      // (validatePanelIntent), so pushing it elsewhere would strand an
-      // undismissible overlay. Other views pick the fresh catalog up lazily
-      // on their next beginChat/catalogSnapshot() read.
-      if (ui().view === "select-agent") {
-        post({
-          t: "replacement/catalog",
-          // matches the owning id the overlay was opened with (chat/new
-          // setUi("select-agent", intent.chatId)); the module-level
-          // liveChatId is "" when the overlay came from the consent view.
-          liveChatId: ui().chatId,
-          catalog: catalogSnapshot(),
-        });
-      }
+      // message so a later webview reload replays the fresh catalog. Other
+      // views read the catalog on their next beginChat/catalogSnapshot().
       if (ui().view === "welcome") refreshWelcome();
       // A hidden-options edit reaches an open chat without reconnecting:
       // re-push the focused chat's options frame from the fresh catalog.
       const chatId = focusedChatId();
-      if (chatId !== "" && visibleViewOf(flow.flow).view === "show-chat") postSessionMeta(chatId);
+      if (showsChat(chatId)) postSessionMeta(chatId);
     },
     showAddForm,
     editAgent: (name: string) => mgmt.editAgent(name),

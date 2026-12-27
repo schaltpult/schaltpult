@@ -31,7 +31,8 @@ export type ProjectSwitchFeatureCtx = {
   /** Free this tab's place in the old project, after everything sent before. */
   release(projectId: string): Promise<void>;
   rememberProject(projectId: string, canonicalDir: string): void;
-  clearStoredChat(): void;
+  /** The remembered chat belongs to the old project; the result puts it back. */
+  forgetStoredChat(): () => void;
   /** End this app; the next one goes to the stored target. */
   restart(target: SwitchTarget, canonicalDir: string): void;
 };
@@ -58,8 +59,7 @@ export function createProjectSwitchFeature(ctx: ProjectSwitchFeatureCtx): Projec
       return { kind: "refused", reason: "this browser stores nothing for the page; open the project in a new tab" };
     }
     const previous = ctx.session.selection;
-    // The stored chat belongs to the old project.
-    ctx.clearStoredChat();
+    const rememberChat = ctx.forgetStoredChat();
     ctx.rememberProject(target.projectId, answer.canonicalDir);
     ctx.flushChatAnchor();
     // Whatever is typed or sent from here on would reach nobody.
@@ -71,6 +71,7 @@ export function createProjectSwitchFeature(ctx: ProjectSwitchFeatureCtx): Projec
       takeInput();
       clearSwitchTarget(ctx.storage);
       if (previous.kind === "present") ctx.rememberProject(previous.projectId, previous.canonicalDir);
+      rememberChat();
       throw error;
     }
     return { kind: "leaving" };

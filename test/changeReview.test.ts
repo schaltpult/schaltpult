@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { editTotals, failedEditsText, fileTotals, reviewChanges, reviewSummary } from "../src/presentation/changeReview.js";
+import { blockDiff, diffTotals } from "../src/presentation/diffView.js";
 
 const plain = (path: string, oldText: string | null, newText: string) => ({ path, oldText, newText, oldTruncated: false, newTruncated: false });
 const tool = (id: string, status: string, ...diffs: object[]) => ({ type: "tool", id, toolCallId: `call-${id}`, title: `Tool ${id}`, status, diffs });
@@ -22,6 +23,11 @@ describe("review of a chat's changes", () => {
     assert.equal(failedEditsText(review.failed), "1 edit of failed tools is left out.");
   });
 
+  it("shows the edits of a cancelled tool without calling it running", () => {
+    const { files } = reviewChanges([tool("1", "cancelled", plain("/w/a", "x", "y")), tool("2", "cancel-requested", plain("/w/a", "x", "y"))]);
+    assert.deepEqual(files[0]!.edits.map(edit => edit.running), [false, true]);
+  });
+
   it("splits a patch over several files and loses no section", () => {
     const block = {
       path: "/w/a", oldText: null, newText: "", patchText: "whole patch",
@@ -40,5 +46,12 @@ describe("review of a chat's changes", () => {
     const deleted = { path: "/w/a", newText: "", changes: [{ label: "Deleted", path: "/w/a" }], files: [] };
     const { files } = reviewChanges([tool("1", "done", plain("/w/a", null, "x"), 5 as never, {}), { type: "tool", diffs: "no" }, tool("2", "done", deleted)]);
     assert.deepEqual(files.map(file => [file.shownPath, file.kind]), [["/w/a", "Deleted"]]);
+  });
+
+  it("compares the texts of a captured edit once", () => {
+    const block = { path: "a", oldText: "x\n", newText: "y\n" };
+    assert.deepEqual(diffTotals({ diffs: [block] }), { added: 1, removed: 1 });
+    assert.equal(blockDiff(block), blockDiff(block));
+    assert.equal(blockDiff({ ...block, newTruncated: true }), undefined);
   });
 });

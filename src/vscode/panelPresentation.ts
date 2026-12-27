@@ -8,8 +8,9 @@
 // strip diff baseline lives in `ctx.childState`, a record owned by createPanel
 // and shared by reference (the live child-facts patch reads it too).
 
+import { attachmentsFrame } from "../presentation/attachmentsFrame.js";
 import { createRestoreRollbackWatch } from "../presentation/restoreRollback.js";
-import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
+import type { AuthAccountView, BackgroundItemView, QuotaView } from "../wire/protocol.js";
 import type { PanelDeps } from "./panelTypes.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatOpRouter } from "../chat/chatRegistry.js";
@@ -39,7 +40,7 @@ import {
   projectChatInteractions,
   projectChatOptions,
   projectQueuedPrompts,
-  accountFactOf,
+  accountFactsOf,
   forkFactOf,
   sendNowFactsOf,
 } from "../presentation/chatSemantics.js";
@@ -53,7 +54,7 @@ import type { StatusSink } from "../messages/deliveryMessages.js";
 import type { PanelHostState, PanelViewName } from "../wire/intentValidator.js";
 import type { ChatViewContext } from "../application/viewContext.js";
 import type { createConversationRecovery } from "../host/conversationRecovery.js";
-import type { createAgentManagementController } from "../webview/agentManagementController.js";
+import type { createAgentManagementController } from "./agentManagementController.js";
 import type { LaunchState, RecoveryState } from "./panelTypes.js";
 
 /** The child strip facts last posted for the DISPLAYED
@@ -80,7 +81,6 @@ export type PanelPresentationCtx = {
   readonly recoveryState: RecoveryState;
   readonly panelInitiatedClose: Set<string>;
   readonly recoveryCtl: ReturnType<typeof createConversationRecovery>;
-  readonly attachmentNotices: Map<string, { id: string; name: string; text: string }[]>;
   readonly statusSink: StatusSink;
   readonly viewContext: ChatViewContext;
   readonly mgmt: ReturnType<typeof createAgentManagementController>;
@@ -89,6 +89,7 @@ export type PanelPresentationCtx = {
   /** The live composer height (createPanel's `let`). */
   readonly composerHeight: number;
   focusedChatId(): string;
+  showsChat(chatId: string): boolean;
   applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
   post(frame: HostMessage): void;
   updateLoadOverlayKey(): void;
@@ -106,8 +107,8 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
   const rollbackWatch = createRestoreRollbackWatch();
   const {
     deps, childState, messageCenter, presenter, operationDelivery, launch, display, coordinator, opRouter,
-    recoveryState, panelInitiatedClose, recoveryCtl, attachmentNotices, statusSink, viewContext, mgmt,
-    focusedChatId, applyFlow, post, updateLoadOverlayKey, focusChat, showWelcome,
+    recoveryState, panelInitiatedClose, recoveryCtl, statusSink, viewContext, mgmt,
+    focusedChatId, showsChat, applyFlow, post, updateLoadOverlayKey, focusChat, showWelcome,
     ui, displayedTarget, refreshWelcome,
   } = ctx;
 
@@ -263,6 +264,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     sendNowDefault?: boolean;
     forkOffered?: boolean;
     account?: AuthAccountView | null;
+    quota?: QuotaView | null;
   };
 
   function postTurn(chatId: string, state: ChatStateFacts): void {
@@ -283,7 +285,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
         : null,
       ...sendNowFactsOf(chat, state),
       ...forkFactOf(state),
-      ...accountFactOf(state),
+      ...accountFactsOf(state),
     });
     deps.setTurnInProgress(
       state.turn.phase === "running" ||
@@ -321,13 +323,12 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     // hostAppend envelopes, so the emit seam sees those.
     if (
       rollbackWatch.rolledBack(chatId, state)
-      && chatId === focusedChatId()
-      && visibleViewOf(ctx.flow.flow).view === "show-chat"
+      && showsChat(chatId)
     ) {
       representRestoredChat(chatId);
       return;
     }
-    if (chatId === focusedChatId() && visibleViewOf(ctx.flow.flow).view === "show-chat") {
+    if (showsChat(chatId)) {
       postRecovery(chatId);
       postRestart(chatId); // Offer follows the turn phase
       // Capability settles (null → record) during
@@ -342,9 +343,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       // dropped it (external close).
       const ownedAtClose =
         chatId === focusedChatId() ||
-        (visibleViewOf(ctx.flow.flow).view === "show-chat" &&
-          visibleViewOf(ctx.flow.flow).chatId === chatId &&
-          deps.registry.get(chatId) === undefined);
+        (showsChat(chatId) && deps.registry.get(chatId) === undefined);
       if (ownedAtClose && !panelInitiatedClose.has(chatId)) {
         post({ t: "turn", chatId, phase: state.turn.phase, ready: false });
         deps.setTurnInProgress(false);
@@ -384,44 +383,10 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
 
   function postAttachments(chatId: string): void {
     const entry = deps.registry.get(chatId);
-    // Derived from the owning connection's initialize record only
-    // plus the picker port's existence — text + resource_link
-    // are protocol baseline, so a known record means usable support.
-    const supported =
-      deps.pickAttachments === undefined || entry === undefined
-        ? false
-        : entry.chat.promptCapabilities() === null
-          ? null
-          : true;
-    // A pasted image on a promptImage=false connection
-    // gets a persistent note + per-chip error on every push — recomputed
-    // here so removing the last image clears both, send or not.
-    const capsOf = (): { image: boolean; audio: boolean; embeddedContext: boolean } | null =>
-      typeof entry?.chat.promptCapabilities === "function" ? entry.chat.promptCapabilities() : null;
-    const caps = capsOf();
     const drafts = display.attachmentsOf(chatId);
-    const imageUnsupported = caps !== null && caps.image !== true &&
-      drafts.some((a) => "imageBytes" in a || ("kind" in a && a.kind === "image"));
-    post({
-      t: "chat-attachments",
-      chatId,
-      supported,
-      ...(imageUnsupported ? { imageUnsupported: true } : {}),
-      attachments: drafts.map((a) => ({
-        id: a.id,
-        name: a.name,
-        ...(a.size !== undefined ? { size: a.size } : {}),
-        ...("imageBytes" in a ? { image: true } : {}),
-        ...(!("imageBytes" in a) && "kind" in a && a.kind === "image" ? { image: true } : {}),
-        ...(("imageBytes" in a || ("kind" in a && a.kind === "image")) && imageUnsupported && a.sendError === undefined
-          ? { error: `Couldn't attach ${a.name}: this agent does not support images.` }
-          : {}),
-        ...(a.sendError !== undefined ? { error: `Couldn't attach ${a.name}: ${a.sendError}.` } : {}),
-      })),
-      ...(attachmentNotices.get(chatId) ?? []).length > 0
-        ? { notices: attachmentNotices.get(chatId) }
-        : {},
-    });
+    post(attachmentsFrame(chatId, entry?.chat.promptCapabilities(), drafts.map(({ sendError, ...draft }) => (
+      { ...draft, ...(sendError !== undefined ? { error: sendError } : {}) }
+    ))));
   }
 
   /** The chat's recovery truth comes from the shared pure projector;
@@ -499,7 +464,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       // background work (empty is omitted, not sent as a new key).
       ...(background.backgroundText.length > 0 ? background : {}),
       ...forkFactOf(deps.registry.get(chatId)?.chat.state()),
-      ...accountFactOf(deps.registry.get(chatId)?.chat.state()),
+      ...accountFactsOf(deps.registry.get(chatId)?.chat.state()),
     };
   }
 
@@ -555,7 +520,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
    * that carry the composer's Send now default to the displayed chat. */
   function postBusySendModeChanged(): void {
     const chatId = focusedChatId();
-    if (chatId === "" || visibleViewOf(ctx.flow.flow).view !== "show-chat") return;
+    if (!showsChat(chatId)) return;
     const chat = deps.registry.get(chatId)?.chat;
     if (chat === undefined) return;
     postTurn(chatId, chat.state());
@@ -649,10 +614,11 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
    * (full-state push, postInteractions shape). Called on change AND in the
    * presentChat tail — live/reload/session-load render identically by
    * construction; no "queued" timeline row ever exists. */
-  function postQueuedPrompts(chatId: string): void {
+  /** `live`: the queue just changed, so the strip may announce it. */
+  function postQueuedPrompts(chatId: string, live?: true): void {
     const chat = deps.registry.get(chatId)?.chat;
     const projection = chat?.queuedProjection() ?? { count: 0, items: [] };
-    post(projectQueuedPrompts(chatId, projection, sendNowFactsOf(chat)));
+    post(projectQueuedPrompts(chatId, projection, sendNowFactsOf(chat), live));
   }
 
   /** AuthController onFlowChange sink — posts the card when the flow's chat is shown. */
@@ -665,7 +631,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       refreshWelcome();
       return;
     }
-    if (ui().view === "show-chat" && chatId === focusedChatId()) postAuthCard(chatId);
+    if (showsChat(chatId)) postAuthCard(chatId);
   }
 
   return { presentChat, presentChild, childFactsOf, onChatState, postTurn, postSessionMeta, postAttachments, recoveryKindOf, postRestart, postTurnHealth, postRecovery, displayTitle, optionsOf, commandsOf, favoritesOf, postDisplayDefaults, postBusySendModeChanged, hostState, postInteractions, postChildInteractions, postQueuedPrompts, repostFocusedInteractions, handleAuthFlowChange };

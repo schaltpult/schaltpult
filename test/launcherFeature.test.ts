@@ -21,7 +21,7 @@ type Launcher = {
   isStarting(): boolean;
   hasPendingStart(): boolean;
   setStarting(next: boolean): void;
-  reopenAfterFailure(reason: string | undefined): void;
+  reopenAfterFailure(reason: string | undefined): boolean;
   connectionLost(): void;
   conversationPresented(chatId: string, startId?: string): void;
   clearPendingPrompt(): void;
@@ -411,5 +411,67 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(launcher.hasPendingStart(), false);
     launcher.conversationPresented("new-chat", startId);
     assert.equal(posts.some(post => post.command === "chat/send"), false);
+  });
+
+  describe("the first message of a start outlives the form", () => {
+    const START = "launcher-start";
+    function started(text: string) {
+      const h = setup([{ id: "p1", canonicalDir: "/work/p1", directory: "available" }]);
+      h.setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+      h.launcher.mount();
+      const open = (): void => {
+        h.launcher.open();
+        h.launcher.applyCatalog("p1", [{ name: "alpha", agentDefinition: { command: "/bin/a", displayName: "Alpha" } }]);
+      };
+      const field = h.region.find(el => el.id === "launcher-first-message")!;
+      const start = (message: string): string => {
+        open();
+        field.value = message;
+        h.region.find(el => el.id === START)!.click();
+        return String(h.posts.at(-1)?.startId);
+      };
+      const sent = (): unknown[] => h.posts.filter(post => post.command === "chat/send").map(post => [post.chatId, post.text]);
+      return { ...h, open, field, start, sent, startId: start(text) };
+    }
+
+    it("closing a reopened form leaves the start its message", () => {
+      const h = started("do the work");
+      h.open();
+      h.launcher.close(true);
+      h.launcher.conversationPresented("c1", h.startId);
+      assert.deepEqual(h.sent(), [["c1", "do the work"]]);
+    });
+
+    it("a declined start gives the text back to the next form", () => {
+      const h = started("do the work");
+      h.launcher.setStarting(false);
+      h.launcher.clearPendingPrompt();
+      h.open();
+      assert.equal(h.field.value, "do the work");
+      h.launcher.close(true);
+      h.open();
+      assert.equal(h.field.value, "", "offered once");
+    });
+
+    it("a failure after the form was closed is left to the caller, and the text is kept", () => {
+      const h = started("do the work");
+      h.open();
+      h.launcher.close(true);
+      assert.equal(h.launcher.hasPendingStart(), true);
+      assert.equal(h.launcher.reopenAfterFailure("spawn failed"), false);
+      assert.equal(h.launcher.isOpen(), false, "it does not cover what the user went to");
+      h.open();
+      assert.equal(h.field.value, "do the work");
+    });
+
+    it("two starts keep their own messages", () => {
+      const h = started("first");
+      h.open();
+      h.launcher.close(true);
+      const second = h.start("second");
+      h.launcher.conversationPresented("c2", second);
+      h.launcher.conversationPresented("c1", h.startId);
+      assert.deepEqual(h.sent(), [["c2", "second"], ["c1", "first"]]);
+    });
   });
 });

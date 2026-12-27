@@ -57,6 +57,7 @@ export type PanelSurfaceCtx = {
   focusChat(chatId: string): void;
   presentChild(chatId: string, childId: string): void;
   isDisplayedChild(chatId: string, childId: string): boolean;
+  showsChat(chatId: string): boolean;
   handleIntent(raw: Record<string, unknown>): Promise<void>;
 };
 
@@ -84,7 +85,7 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
   const {
     context, deps, surface, uiState, viewState, messageCenter, viewContext, attention, panelViewId,
     setFocusKey, setPopupKey, updateLoadOverlayKey, post, ui, focusedChatId, focusChat, presentChild,
-    isDisplayedChild, handleIntent,
+    isDisplayedChild, showsChat, handleIntent,
   } = ctx;
 
   /** Reload replay (R4/R5): the chat view gets the full focusChat tail,
@@ -100,8 +101,7 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
   function replayView(): void {
     const focusedId = focusedChatId();
     if (
-      ui().view === "show-chat" &&
-      focusedId !== "" &&
+      showsChat(focusedId) &&
       deps.registry.get(focusedId)
     ) {
       focusChat(focusedId);
@@ -113,7 +113,7 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
       presentChild(ctx.flow.flow.chatId, ctx.flow.flow.childId);
       return;
     }
-    for (const message of viewState.replayStack()) post(message);
+    post(viewState.replay());
   }
 
   // --- HTML shell with CSP + nonce. ---
@@ -241,9 +241,8 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
         }
         if (raw.command === "chat/partial-form") {
           const selection = viewContext.selection();
-          const visible = ui();
           if (selection.kind !== "chat" || raw.chatId !== selection.chatId || raw.childId !== selection.childId || typeof raw.interactionId !== "string") return;
-          if (visible.chatId !== selection.chatId || (selection.childId === undefined ? visible.view !== "show-chat" : visible.view !== "show-child" || !isDisplayedChild(selection.chatId, selection.childId))) return;
+          if (!(selection.childId === undefined ? showsChat(selection.chatId) : isDisplayedChild(selection.chatId, selection.childId))) return;
           if (Object.keys(raw).some((key) => !["command", "chatId", "childId", "interactionId", "values"].includes(key))) return;
           const card = projectChatInteractions(selection.chatId, deps.registry.get(selection.chatId)?.chat, selection.childId).interactions.find((i) => i.interactionId === raw.interactionId && i.kind === "elicitation" && i.mode === "form");
           if (!card) return;

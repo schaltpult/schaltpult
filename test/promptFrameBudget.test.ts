@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
 import { DEFAULT_MAX_MESSAGE_BYTES, ndJsonStream } from "@agentclientprotocol/sdk/unstable";
 import { MAX_PROMPT_FRAME_BYTES, PROMPT_SESSION_ID_RESERVE_BYTES, promptFrameBytes } from "../src/attachments/promptBudget.js";
-import { loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, takesFiles, loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
 
 const textBlock = (text: string): ContentBlock => ({ type: "text", text });
 
@@ -68,13 +68,12 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
   });
 
   it("an oversized prompt keeps the draft and every chip without chip errors", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
+    const h = loadHostPanel(takesFiles, undefined, {
       // Any real prompt exceeds this; the fixture stays tiny.
       aggregateDeps: () => ({ maxPromptFrameBytes: 64 }),
-      pickAttachments: async () => [{ fsPath: "/w/notes.txt" }],
     });
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "notes.txt");
     const before = lastAttachments(h.posts, chatId)!.attachments.map((a) => a.id);
     assert.equal(before.length, 1, "one chip is present before the send");
 
@@ -124,6 +123,7 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
     const pending: Array<(r: { stopReason: "end_turn" }) => void> = [];
     const h = loadHostPanel(
       () => ({
+        ...takesFiles(),
         prompt: () =>
           new Promise((resolve) => {
             pending.push(resolve as (r: { stopReason: "end_turn" }) => void);
@@ -132,15 +132,14 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
       undefined,
       {
         aggregateDeps: () => ({ maxPromptFrameBytes: 512 }),
-        pickAttachments: async () => [{ fsPath: "/w/notes.txt" }],
-      },
+        },
     );
     const chatId = await startChat(h);
     // The first turn stays in flight, so the next send is queued.
     await h.receive({ command: "chat/send", chatId, text: "hello" });
     await waitFor(() => h.toolsFor(chatId).mock.received.prompt.length === 1);
 
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "notes.txt");
     const chips = lastAttachments(h.posts, chatId)!.attachments.map((a) => a.id);
     assert.equal(chips.length, 1, "one chip before queueing");
 

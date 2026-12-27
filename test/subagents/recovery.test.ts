@@ -656,7 +656,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "restore gated");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => f.mock.received.load.length === 2, "retry load in flight");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, title: "replayed" });
       await waitFor(() => [...f.chat.subagentTree().groups].some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")), "replay reached the tree");
@@ -738,7 +738,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "restore gated");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => f.mock.received.load.length === 2, "retry in flight");
       // Interleaved LIVE content on the still-usable transport, mid-RPC —
       // the candidate announcement restores routing first, then a FRESH
@@ -778,7 +778,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "gated");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => f.mock.received.load.length === 2, "retry in flight");
       // The replay re-announces the child inside the window (retained
       // candidate) so the live request below scopes to it.
@@ -817,7 +817,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "gated");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => f.mock.received.load.length === 2, "retry in flight");
       // The child is FIRST announced during the failing restore, then a LIVE
       // request arrives for it on the still-usable transport.
@@ -866,7 +866,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "gated");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => f.mock.received.load.length === 2, "failing restore in flight");
       // Child first announced during the FAILED restore + a live request.
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });

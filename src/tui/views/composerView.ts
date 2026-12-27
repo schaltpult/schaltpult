@@ -2,10 +2,11 @@
 // text stays here until it is accepted, so a refusal or a lost connection
 // never loses it.
 
+import type { EmitChatCommand } from "../../wire/clientCommands.js";
 import { SEND_LATER_COPY } from "../../presentation/sendLater.js";
 import { Editor, matchesKey, truncateToWidth, type Component, type Focusable, type TUI, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { ChatFeed } from "../../client/chatFeed.js";
-import { acceptsInput, alternateMode, createSubmission, enterMode, MESSAGE_CAP } from "../../client/composerSubmission.js";
+import { acceptsInput, alternateMode, createSubmissions, draftOf, enterMode, MESSAGE_CAP, tooLongText, wholeText } from "../../client/composerSubmission.js";
 import { withPart } from "../../presentation/messageParts.js";
 import { composerReason } from "../../presentation/composerReason.js";
 import type { SlashCommandLite } from "../../presentation/slashCommands.js";
@@ -25,7 +26,7 @@ export type ComposerOptions = {
   keys: Keymap;
   tui: TUI;
   feed: ChatFeed;
-  command(command: string, extra?: Readonly<Record<string, unknown>>): void;
+  readonly command: EmitChatCommand<unknown>;
   ownCommands(): readonly OwnCommand[];
   listFiles(directory: string): Promise<readonly FilesEntryView[]>;
   focus(): void;
@@ -37,12 +38,10 @@ export type ComposerOptions = {
   tell(text: string): void;
 };
 
-const draftOf = (text: string): string => text.slice(0, MESSAGE_CAP);
-
 export class ComposerView implements Component, Focusable, ComposerPort {
   private editor: Editor;
   private isFocused = false;
-  private submission = createSubmission();
+  private readonly submissions = createSubmissions();
   private chatId: string | undefined;
   /** The user changed the text since the host last set it. */
   private edited = false;
@@ -52,6 +51,9 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   private readonly kept: string[] = [];
   private historyLoaded = false;
   private readonly drafts = new Map<string, string>();
+
+  /** Of the displayed chat. */
+  private get submission() { return this.submissions.of(this.chatId ?? ""); }
 
   constructor(private readonly options: ComposerOptions) {
     this.editor = this.newEditor();
@@ -105,8 +107,6 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   }
 
   text(): string { return this.editor.getExpandedText(); }
-  /** The server refuses a longer draft, so of a very long text it has the
-   * beginning; the whole text stays here. */
   private sendDraft(): void { this.options.command("chat/draft", { text: draftOf(this.text()) }); }
   /** The text this client holds for `chatId`: the displayed box or a stored one. */
   textOf(chatId: string): string {
@@ -199,13 +199,15 @@ export class ComposerView implements Component, Focusable, ComposerPort {
   }
 
   chatClosed(): void {
-    if (this.chatId !== undefined) this.drafts.delete(this.chatId);
+    if (this.chatId !== undefined) {
+      this.drafts.delete(this.chatId);
+      this.submissions.forget(this.chatId);
+    }
     this.start();
   }
 
   private start(): void {
     this.chatId = undefined;
-    this.submission = createSubmission();
     this.editor = this.newEditor();
   }
 
@@ -216,7 +218,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     }
     if (!("chatId" in frame) || typeof frame.chatId !== "string") return;
     if (frame.chatId !== this.chatId) {
-      if (frame.t === "submission-state" && frame.state === "accepted") this.drafts.delete(frame.chatId);
+      if (frame.t === "submission-state" && this.submissions.of(frame.chatId).answer(frame.state)?.clear === true) this.drafts.delete(frame.chatId);
       return;
     }
     switch (frame.t) {
@@ -252,7 +254,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
       this.edited = false;
       this.historyLoaded = false;
       const known = this.drafts.get(chatId);
-      const stored = draft === "" || (known !== undefined && known.length > MESSAGE_CAP && draft === draftOf(known)) ? known : undefined;
+      const stored = draft === "" ? known : wholeText(known, draft);
       this.drafts.delete(chatId);
       this.setText(stored ?? draft);
       if (stored !== undefined && stored !== "") {
@@ -287,7 +289,7 @@ export class ComposerView implements Component, Focusable, ComposerPort {
       if (sendAt !== undefined) this.options.tell(SEND_LATER_COPY.empty);
       return;
     }
-    if (full.length > MESSAGE_CAP) return this.options.tell(`This message is too long: ${full.length} characters, at most ${MESSAGE_CAP}.`);
+    if (full.length > MESSAGE_CAP) return this.options.tell(tooLongText(full.length));
     this.submission.begin();
     this.options.command("chat/send", { text: full, attachmentIds, mode, ...(sendAt === undefined ? {} : { sendAt }) });
   }
@@ -338,13 +340,12 @@ export class ComposerView implements Component, Focusable, ComposerPort {
 
   private files(): string[] {
     const { theme, feed } = this.options;
-    const { attachments, attachmentNotices, imageUnsupported } = feed.model.compose;
-    if (attachments.length === 0 && attachmentNotices.length === 0) return [];
+    const { attachments, imageUnsupported } = feed.model.compose;
+    if (attachments.length === 0) return [];
     const names = attachments.map(file => `${cleanLine(file.name)}${file.pending === true ? " (reading)" : file.error !== undefined || file.state !== undefined ? " (not usable)" : ""}`);
     return [
-      ...(names.length === 0 ? [] : [`Files: ${names.join(", ")} ${theme.dim(`(${this.options.keys.name("menu")}: Attach files)`)}`]),
+      `Files: ${names.join(", ")} ${theme.dim(`(${this.options.keys.name("menu")}: Attach files)`)}`,
       ...attachments.flatMap(file => file.error === undefined ? [] : [theme.warning(cleanLine(`${file.name}: ${file.error}`))]),
-      ...attachmentNotices.map(notice => theme.warning(cleanLine(notice.text))),
       ...(imageUnsupported ? [theme.warning("This agent does not support images. Remove the image to send your message.")] : []),
     ];
   }

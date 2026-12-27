@@ -46,6 +46,13 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
     // The pending permission/elicitation cards are placed in the question
     // timeline, not the interaction slot: both containers are gate-listed.
     ".permission-card button",
+    // The label too: a click on its text switches the box.
+    ".auto-approve",
+    ".auto-approve input",
+    ".auto-continue-choice",
+    ".auto-continue input",
+    "[data-role='saved-prompt-save']",
+    ".saved-prompt-remove",
     ".elicitation-card button",
     ".consent .btn-row button",
     "[data-role='auth-card'] > button",
@@ -61,6 +68,7 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
     ".card-menu",
     ".card-menu-item",
     ".card:not(.other-card) .card-main", // the others have their own state
+    ".child-row:not([data-other-child-id]) .child-row-main",
     ".agent-group-open .agent-group-new",
     ".overview-start",
     ".search-result",

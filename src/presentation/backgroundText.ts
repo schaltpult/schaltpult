@@ -60,15 +60,26 @@ export function queuedLossText(queued: number, queueNext: number): string | unde
   return parts.length > 0 ? `${parts.join(" and ")} will be lost.` : undefined;
 }
 
+/** Requests that closing cancels; undefined = none. */
+function waitingRequestsText(count: number): string | undefined {
+  return count > 0 ? `${count} request${count === 1 ? " is" : "s are"} still waiting for your answer.` : undefined;
+}
+
 /** The close card's reason; undefined = the card's own sentence covers it. */
 export function closeWarningText(capture: StopCapture): string | undefined {
   const running = backgroundRunningText(capture.background.length);
   const queued = queuedLossText(capture.queue.length, capture.queueNext.length);
-  if (running === undefined && queued === undefined) return undefined;
-  const unfinished = capture.turn.kind === "present" || capture.draft === "present" || capture.requests.length > 0;
+  const unfinished = capture.turn.kind === "present" || capture.draft === "present";
+  // A subagent can wait for an answer while the root turn is idle; a live turn's sentence covers its requests.
+  const waiting = capture.turn.kind === "absent" ? waitingRequestsText(capture.requests.length) : undefined;
+  if (running === undefined && queued === undefined && waiting === undefined) {
+    // Asked again because the last consequence ended before the answer.
+    return unfinished ? undefined : "Nothing in this chat is running or waiting any more.";
+  }
   const parts: string[] = [];
   if (unfinished) parts.push("This chat has a running turn or an unsent draft.");
+  if (waiting !== undefined) parts.push(waiting);
   if (queued !== undefined) parts.push(queued);
-  if (running !== undefined) parts.push(unfinished || queued !== undefined ? `${running}.` : `${running} in this chat.`);
+  if (running !== undefined) parts.push(parts.length > 0 ? `${running}.` : `${running} in this chat.`);
   return parts.join(" ");
 }

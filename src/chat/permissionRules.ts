@@ -86,7 +86,7 @@ export function describeDraft(draft: PermissionRuleDraft): { title: string; line
 export function createPermissionRules(storage: PermissionRulesStorage, log: Log): PermissionRules {
   let tail: Promise<unknown> = Promise.resolve();
   let latched = false;
-  /** Removed here, whatever the stored list still says. */
+  /** Removed here and not written yet, whatever the stored list still says. */
   const removed = new Set<string>();
   let reported: string | undefined;
 
@@ -120,6 +120,7 @@ export function createPermissionRules(storage: PermissionRulesStorage, log: Log)
       const next = edit(rules);
       if (typeof next === "string") return list(project, next);
       if (latched) return list(project, "The application is being reset.");
+      const written = [...removed];
       try {
         await storage.save({ version: PERMISSION_RULES_VERSION, rules: next });
       } catch (error) {
@@ -127,6 +128,9 @@ export function createPermissionRules(storage: PermissionRulesStorage, log: Log)
         log.error(`permission rules: ${failure}`);
         return list(project, failure);
       }
+      // `next` is without them. From here on the stored list decides, so that a
+      // rule saved again in another window counts.
+      for (const id of written) removed.delete(id);
       return list(project);
     });
     tail = work;

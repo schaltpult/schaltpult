@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { ToolItem } from "../src/timeline/types";
 import { createToolActions, type OpenLocationOutcome } from "../src/host/toolActions";
 import { resolveAgentPath } from "../src/util/pathFamily";
@@ -38,7 +38,7 @@ function harness(overrides?: {
 
 describe("open-location wire replay (open-button-broken-on-remote)", () => {
   it("replays the captured frames end-to-end: stored item → openLocation → opener gets the exact wire path", async () => {
-    const reducer = createTimelineReducer("chat");
+    const reducer = createV1TimelineReducer("chat");
     for (const frame of [WIRE_FRAME_UI_SPEC, WIRE_FRAME_DEBUG]) {
       reducer.apply(frame.params.update);
     }
@@ -110,7 +110,7 @@ describe("open-location wire replay (open-button-broken-on-remote)", () => {
       "/home/buz/.config/demo-agent/x.md",
     );
     assert.equal(resolveAgentPath("~", CHAT_CWD, "/home/buz"), "/home/buz");
-    assert.equal(resolveAgentPath("~/a/../../b", CHAT_CWD, "/home/buz"), "/home/buz/b");
+    assert.equal(resolveAgentPath("~/a/../../b", CHAT_CWD, "/home/buz"), "/home/b");
     assert.equal(resolveAgentPath("~/.config/demo-agent/x.md", CHAT_CWD), undefined);
   });
 });

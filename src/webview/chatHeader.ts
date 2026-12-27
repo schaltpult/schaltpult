@@ -2,8 +2,8 @@
 // background indicator text, the header patch and the child-recovery banner.
 // Two closure lets live here; no reset is added (matching the mount).
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import type { BackgroundItemView, ChatHeaderView, ChildRecoveryView } from "../wire/protocol.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { isBadStateWord, isWarnStateWord } from "./stateWord.js";
 import { cssEscape } from "./cssEscape.js";
@@ -13,11 +13,10 @@ import { backgroundIndicator, createBackgroundList } from "./backgroundList.js";
 
 export type ChatHeaderPort = {
   readonly viewState: ChatViewState;
-  readonly capabilities: InteractionCapabilities;
   byId(id: string): HTMLElement | null;
   /** Late-bound: the options controller that owns the status bar is created after this module. */
   refreshStatusBar(): void;
-  emit(command: string, payload: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   scrollToRow(rowId: string): void;
 };
 
@@ -33,7 +32,7 @@ export type ChatHeaderHandle = {
 };
 
 export function createChatHeader(port: ChatHeaderPort): ChatHeaderHandle {
-  const { viewState, capabilities, byId, refreshStatusBar } = port;
+  const { viewState, byId, refreshStatusBar } = port;
 
 /** The recovery banner the host's frame created — null until
  * the first non-none frame, and it dies with the child shell. */
@@ -101,7 +100,7 @@ function patchHeader(header: ChatHeaderView): void {
     agent.title = header.agent;
   }
   viewState.session.sessionAgentName = header.agent;
-  if (capabilities.presentation === "refreshed") viewState.handles.timelineView?.refreshEmpty();
+  viewState.handles.timelineView?.refreshEmpty();
   const dir = byId("banner-dir");
   if (dir) {
     dir.textContent = header.directoryLabel;

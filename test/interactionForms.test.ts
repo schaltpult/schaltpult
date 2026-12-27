@@ -81,8 +81,8 @@ describe("U03: interactionForms native accessible semantics (06.2-25)", () => {
     }] })]);
     const fs = fieldset(r, "Choice");
     const rows = fs.querySelectorAll("label");
-    assert.deepEqual(rows.map((row) => textOf(row)), ["Ship it", "Review first"]);
-    assert.equal(rows[0].find((c) => c.tag === "span")?.title, "merge immediately", "description surfaces as tooltip");
+    assert.deepEqual(rows.map((row) => row.find((c) => c.tag === "span")?.textContent), ["Ship it", "Review first"]);
+    assert.ok(textOf(rows[0]).includes("merge immediately"), "the description is visible");
     const radios = fs.querySelectorAll("input");
     assert.deepEqual(radios.map((rad) => rad.value), ["0", "1"], "wire values stay the consts");
     radios[1].checked = true;

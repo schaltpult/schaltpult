@@ -4,10 +4,11 @@
 // `stoppedDraft` move with their only callers; every other helper is reached
 // through ctx. No module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { AttachmentDescriptor } from "../../application/submissionAcceptance.js";
 import type { RetainedDraft } from "../../application/stoppedWork.js";
 import type { AttachmentDraft } from "../../attachments/attachmentDraft.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type {
   FailedRecoveryOutcome,
   FailedRecoveryStateOutcome,
@@ -28,12 +29,12 @@ export const FAILED_STOP_COMMANDS = [
 ] as const;
 
 export type FailedStopCommand = (typeof FAILED_STOP_COMMANDS)[number];
-type FailedStopAuthorized = Extract<AuthorizedCommand, { command: FailedStopCommand }>;
+type FailedStopAuthorized = AuthorizedOf<FailedStopCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type FailedStopHandlersCtx = {
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   postAttachments(chatId: string): void;
   readonly state: Pick<ConnectionState, "context" | "view" | "focusedChatId" | "viewContext">;
@@ -87,9 +88,6 @@ export function createFailedStopHandlers(ctx: FailedStopHandlersCtx): FailedStop
     }
   }
 
-  /** One push of every unacknowledged receipt of this tab
-   * context across chats plus its rejected rows. Acknowledged actions are
-   * tombstoned, so they never reappear — except an `uncertain` one, whose
   /** This connection's own draft chips as recovery destination
    * descriptors — opaque ids and safe display fields only, never bytes. */
   function draftDescriptorsOf(runtime: ProjectRuntime, chatId: string): readonly AttachmentDescriptor[] {
@@ -103,7 +101,6 @@ export function createFailedStopHandlers(ctx: FailedStopHandlersCtx): FailedStop
     const revision = ctx.state.viewContext.displayStore.draftRevisionOf(":stopped");
     return text === "" ? { kind: "absent", revision } : { kind: "present", text, revision };
   }
-
 
   function handle(authorized: FailedStopAuthorized): void {
     const tabContext = ctx.state.context;
@@ -168,7 +165,7 @@ export function createFailedStopHandlers(ctx: FailedStopHandlersCtx): FailedStop
           chatId,
           itemId: target.itemId,
           recoveryId: target.recoveryId,
-        }).then(outcome => postFailedOutcome(chatId, outcome)));
+        }, outcome => postFailedOutcome(chatId, outcome)).then(outcome => postFailedOutcome(chatId, outcome)));
         return;
       }
       case "failed/recovery-state": {

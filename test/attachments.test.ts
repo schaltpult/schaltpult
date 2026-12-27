@@ -1,58 +1,38 @@
 // ATT-01 (09-01 Task 1 — tracer): the host attachment path end-to-end.
-// linkBlock shape is pinned against the SDK ContentBlock contract; the
-// end-to-end case drives the REAL compiled panel: chat/attach → injected
-// native picker → per-chat host draft → chat/send with opaque ids → the
-// mock agent's session/prompt frames carrying resource_link blocks.
+// The end-to-end case drives the REAL compiled panel: picked files →
+// per-chat host draft → chat/send with opaque ids → the mock agent's
+// session/prompt frames carrying their text.
 
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { INLINE_MAX_BYTES, attachmentKind, buildBlocks, isPathInCwd, linkBlock } from "../src/attachments/blockBuilder.js";
+import { attachmentKind, buildBlocks } from "../src/attachments/blockBuilder.js";
 import {
-  appendPicked,
   removeAttachment,
   resolveIds,
   sanitizeBasename,
 } from "../src/attachments/attachmentDraft.js";
-import { promises as fs } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { lastPostedMessage, loadHostPanel, postedMessages, startChat, activateChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
-import { DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides } from "./mocks/agent.js";
+import { attachFiles, loadHostPanel, postedMessages, startChat, flushTwice, takesFiles, waitFor } from "./support/panelHostHarness.js";
+import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
+import { appendClientFile } from "../src/attachments/clientFile.js";
 import { appendPastedImage } from "../src/attachments/pasteImage.js";
 import { MAX_CLIENT_FILE_BYTES } from "../src/attachments/limits.js";
 import { createTimelineReducer } from "../src/timeline/reducer.js";
 import { renderer } from "./support/fakeDom.js";
 
-describe("blockBuilder (ATT-01)", () => {
-
-  it("keeps mimeType/size when present", () => {
-    const block = linkBlock({
-      uri: "file:///w/a.txt",
-      name: "a.txt",
-      mimeType: "text/plain",
-      size: 12,
-    }) as Record<string, unknown>;
-    assert.equal(block.mimeType, "text/plain");
-    assert.equal(block.size, 12);
-  });
-
-});
+const textFile = (fileName: string) => ({ fileName, bytes: new TextEncoder().encode(`text of ${fileName}`) });
 
 describe("attachmentDraft helpers (ATT-01)", () => {
   it("sanitizes to a basename and mints opaque host ids", () => {
     assert.equal(sanitizeBasename("/w/notes a.txt"), "notes a.txt");
     assert.equal(sanitizeBasename("C:\\Users\\x\\f.rs"), "f.rs");
     assert.equal(sanitizeBasename("/w/"), "file");
-    const { list: added } = appendPicked([], [{ fsPath: "/w/a.txt", uri: "file:///w/a.txt" }]);
+    const { list: added } = appendClientFile([], textFile("a.txt"));
     assert.match(added[0]!.id, /^att-\d+$/);
     assert.equal(added[0]!.name, "a.txt");
   });
 
   it("removes by id and resolves send-time ids against one list", () => {
-    const { list } = appendPicked([], [
-      { fsPath: "/w/a.txt", uri: "file:///w/a.txt" },
-      { fsPath: "/w/b.txt", uri: "file:///w/b.txt" },
-    ]);
+    const { list } = appendClientFile(appendClientFile([], textFile("a.txt")).list, textFile("b.txt"));
     const ids = list.map((a) => a.id);
     assert.equal(removeAttachment(list, ids[0]!).length, 1);
     assert.equal(resolveIds(list, ids).resolved.length, 2);
@@ -64,222 +44,23 @@ describe("attachmentDraft helpers (ATT-01)", () => {
   });
 });
 
-describe("blockBuilder embed path (09-03 — D9-1/D9-2)", () => {
-  const caps = (embeddedContext: boolean) => ({ embeddedContext });
-  const encoder = new TextEncoder();
-  const readOf = (files: Record<string, Uint8Array | Error>) =>
-    async (fsPath: string): Promise<Uint8Array> => {
-      const v = files[fsPath];
-      if (v === undefined) throw new Error("file not found");
-      if (v instanceof Error) throw v;
-      return v;
-    };
-
-  it("never embeds when embeddedContext is false (CROSS-06 no-silent-embed)", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "a.txt", uri: "file:///w/a.txt", fsPath: "/w/a.txt", embed: true, inCwd: true },
-      ],
-      capabilities: caps(false),
-      read: readOf({ "/w/a.txt": encoder.encode("hello") }),
-    });
-    assert.deepEqual(r.blocks, [
-      { type: "text", text: "hi" },
-      { type: "resource_link", uri: "file:///w/a.txt", name: "a.txt" },
-    ]);
-    assert.ok(!r.blocks.some((b) => b.type === "resource"), "no embedded block anywhere");
-  });
-
-  it("embeds when advertised and chosen (in-cwd, explicit user choice)", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "a.txt", uri: "file:///w/a.txt", fsPath: "/w/a.txt", embed: true, inCwd: true },
-      ],
-      capabilities: caps(true),
-      read: readOf({ "/w/a.txt": encoder.encode("hello") }),
-    });
-    assert.deepEqual(r.blocks, [
-      { type: "text", text: "hi" },
-      { type: "resource", resource: { uri: "file:///w/a.txt", text: "hello" } },
-    ]);
-  });
-
-  it("embeds an out-of-cwd file when embeddedContext is available", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "a.txt", uri: "file:///x/a.txt", fsPath: "/x/a.txt", inCwd: false },
-      ],
-      capabilities: caps(true),
-      read: readOf({ "/x/a.txt": encoder.encode("outside") }),
-    });
-    assert.deepEqual(r.blocks[1], { type: "resource", resource: { uri: "file:///x/a.txt", text: "outside" } });
-    assert.equal(r.notices.length, 0, "no out-of-cwd warning once embedded");
-  });
-
-  it("links an out-of-cwd file with a visible warning when embed is unavailable", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "a.txt", uri: "file:///x/a.txt", fsPath: "/x/a.txt", inCwd: false },
-      ],
-      capabilities: caps(false),
-      read: readOf({ "/x/a.txt": encoder.encode("outside") }),
-    });
-    assert.deepEqual(r.blocks[1], { type: "resource_link", uri: "file:///x/a.txt", name: "a.txt" });
-    assert.equal(r.notices.length, 1);
-    assert.equal(r.notices[0]!.kind, "out-of-cwd");
-    assert.match(r.notices[0]!.text, /agent may not be able to read this path/i);
-  });
-
-  it("refuses oversize files for embed with a typed oversize outcome (link fallback)", async () => {
-    const big = { id: "att-1", name: "big.txt", uri: "file:///w/big.txt", fsPath: "/w/big.txt", embed: true, inCwd: true };
-    // Known size metadata path (no read needed).
-    const byMeta = await buildBlocks({
-      text: "hi",
-      attachments: [{ ...big, size: INLINE_MAX_BYTES + 1 }],
-      capabilities: caps(true),
-      read: readOf({}),
-    });
-    assert.deepEqual(byMeta.blocks[1], {
-      type: "resource_link", uri: "file:///w/big.txt", name: "big.txt", size: INLINE_MAX_BYTES + 1,
-    });
-    assert.equal(byMeta.notices[0]!.kind, "oversize");
-    // Read-bytes path agrees.
-    const byBytes = await buildBlocks({
-      text: "hi",
-      attachments: [big],
-      capabilities: caps(true),
-      read: readOf({ "/w/big.txt": new Uint8Array(INLINE_MAX_BYTES + 1) }),
-    });
-    assert.equal(byBytes.blocks[1]!.type, "resource_link");
-    assert.equal(byBytes.notices[0]!.kind, "oversize");
-  });
-
-  it("enforces the 8 MiB total embed budget across files", async () => {
-    // Six individually-compliant 1.5 MB files: five embed (7.5 MB), the sixth exceeds the 8 MB total.
-    const each = 1536 * 1024;
-    const files = [1, 2, 3, 4, 5, 6].map((n) => ({
-      id: `att-${n}`, name: `f${n}.txt`, uri: `file:///w/f${n}.txt`, fsPath: `/w/f${n}.txt`, embed: true, inCwd: true,
-    }));
-    const reads: Record<string, Uint8Array> = {};
-    for (const f of files) reads[f.fsPath] = new Uint8Array(each).fill(97);
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: files,
-      capabilities: caps(true),
-      read: readOf(reads),
-    });
-    assert.deepEqual(r.blocks.slice(1, 6).map((b) => b.type), ["resource", "resource", "resource", "resource", "resource"]);
-    assert.equal(r.blocks[6]!.type, "resource_link", "the budget-exceeding file falls back to a link");
-    assert.equal(r.notices[0]!.kind, "total", "WR-04: budget exhaustion gets honest total-budget copy");
-    assert.match(r.notices[0]!.text, /budget for this message was already used/);
-  });
-
-  it("never embeds non-UTF-8 bytes as mangled text (T-9-08)", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "blob.bin", uri: "file:///w/blob.bin", fsPath: "/w/blob.bin", embed: true, inCwd: true },
-      ],
-      capabilities: caps(true),
-      read: readOf({ "/w/blob.bin": new Uint8Array([0xff, 0xfe, 0xfd, 0x00, 0x81, 0x82]) }),
-    });
-    assert.equal(r.blocks[1]!.type, "resource_link");
-    assert.equal(r.notices[0]!.kind, "binary");
-    const serialized = JSON.stringify(r.blocks);
-    assert.ok(!serialized.includes("\uFFFD"), "no U+FFFD replacement chars ever sent");
-  });
-
-  it("image/audio kinds always link with a not-inlined notice (D9-1)", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "pic.png", uri: "file:///w/pic.png", fsPath: "/w/pic.png", mimeType: "image/png", embed: true, inCwd: true },
-        { id: "att-2", name: "song.mp3", uri: "file:///w/song.mp3", fsPath: "/w/song.mp3", mimeType: "audio/mpeg", embed: true, inCwd: true },
-      ],
-      capabilities: caps(true),
-      read: readOf({ "/w/pic.png": encoder.encode("x"), "/w/song.mp3": encoder.encode("x") }),
-    });
-    assert.deepEqual(r.blocks.slice(1).map((b) => b.type), ["resource_link", "resource_link"]);
-    assert.deepEqual(r.notices.map((n) => n.kind), ["not-inlined", "not-inlined"]);
-    // FIX-20: a dialog-picked audio draft holds no bytes — it stays a link
-    // with no claimed MIME, and no inline pathway is added.
-    assert.deepEqual(r.blocks[2], { type: "resource_link", uri: "file:///w/song.mp3", name: "song.mp3" });
-    assert.ok(!("mimeType" in (r.blocks[2] as object)), "no MIME claim on link-only audio");
-  });
-
-  it("a send-time read failure produces a typed failed outcome, not a link", async () => {
-    const r = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "gone.txt", uri: "file:///w/gone.txt", fsPath: "/w/gone.txt", embed: true, inCwd: true },
-      ],
-      capabilities: caps(true),
-      read: readOf({}),
-    });
-    assert.equal(r.blocks.length, 1, "only the text block — no partial attachment block");
-    assert.equal(r.outcomes[0]!.status, "failed");
-    assert.match(r.outcomes[0]!.reason, /could not be read/);
-    // CR-03 (09 review): raw fs error text (absolute paths) never survives.
-    const pathy = new Error("ENOENT: no such file or directory, open '/home/user/secret/gone.txt'");
-    (pathy as { code?: string }).code = "ENOENT";
-    const r2 = await buildBlocks({
-      text: "hi",
-      attachments: [
-        { id: "att-1", name: "gone.txt", uri: "file:///w/gone.txt", fsPath: "/w/gone.txt", embed: true, inCwd: true },
-      ],
-      capabilities: caps(true),
-      read: async () => { throw pathy; },
-    });
-    const failed = r2.outcomes[0]!;
-    assert.equal(failed.status, "failed");
-    const reason = (failed as { reason: string }).reason;
-    assert.ok(!reason.includes("/home/user"), "no host path in the reason");
-    assert.ok(!reason.includes("open'"), "no fs message text in the reason");
-    assert.match(reason, /\[ENOENT\]/, "stable code token at most");
-  });
-
-  it("attachmentKind derives kind from mime/extension; isPathInCwd compares resolved paths", () => {
+describe("attachment kinds", () => {
+  it("attachmentKind derives kind from mime/extension", () => {
     assert.equal(attachmentKind("a.png"), "image");
     assert.equal(attachmentKind("a.jpeg"), "image");
     assert.equal(attachmentKind("a"), "file");
     assert.equal(attachmentKind("a", "audio/wav"), "audio");
     assert.equal(attachmentKind("a", "image/svg+xml"), "image");
     assert.equal(attachmentKind("a", "text/plain"), "file");
-    assert.ok(isPathInCwd("/w/sub/a.txt", "/w"));
-    assert.ok(!isPathInCwd("/wx/a.txt", "/w"), "no prefix-sibling false positive");
-    assert.ok(isPathInCwd("/w", "/w"));
   });
 
-  it("B13: Windows containment is separator- and case-insensitive without prefix-sibling matches; POSIX stays case-sensitive", () => {
-    assert.ok(isPathInCwd("C:\\proj\\a.txt", "C:\\proj"));
-    assert.ok(isPathInCwd("c:/PROJ/A.TXT", "C:\\proj"));
-    assert.ok(isPathInCwd("C:\\proj", "c:/proj"));
-    assert.ok(isPathInCwd("C:\\a.txt", "c:\\"));
-    assert.ok(!isPathInCwd("C:\\project2\\a", "C:\\proj"));
-    assert.ok(!isPathInCwd("D:\\proj\\a", "C:\\proj"));
-    assert.ok(isPathInCwd("\\\\Server\\Share\\a", "\\\\server\\share"));
-    assert.ok(!isPathInCwd("\\\\server\\share2\\a", "\\\\server\\share"));
-    assert.ok(!isPathInCwd("/w/a", "/W"), "POSIX comparison remains case-sensitive");
-    assert.ok(isPathInCwd("/w/sub/a", "/w"));
-  });
 });
 
 describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
-  const files = [
-    { fsPath: "/w/notes a.txt" },
-    { fsPath: "/w/src/main.rs" },
-  ];
-
-  it("chat/attach → dialog → draft → chat/send → resource_link blocks on the wire", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => files,
-    });
+  it("picked files → draft → chat/send → embedded text on the wire", async () => {
+    const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "notes a.txt", "main.rs");
 
     // The webview-facing DTO carries sanitized names + opaque ids only.
     const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
@@ -306,15 +87,12 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     });
 
     const tools = h.toolsFor(chatId);
-    // Sends with attachments settle after real-fs round-trips (realpath of
-    // cwd + each path) that h.receive()'s two flush ticks cannot cover —
-    // wait for the terminal observable instead of assuming settlement.
     const frame = await waitFor(() => tools.mock.received.prompt.at(-1));
     assert.ok(frame, "session/prompt reached the mock agent");
     assert.deepEqual(frame.prompt, [
       { type: "text", text: "review these" },
-      { type: "resource_link", uri: "file:///w/notes%20a.txt", name: "notes a.txt" },
-      { type: "resource_link", uri: "file:///w/src/main.rs", name: "main.rs" },
+      { type: "resource", resource: { uri: `attachment://${ids[0]}/notes a.txt`, text: "text of notes a.txt" } },
+      { type: "resource", resource: { uri: `attachment://${ids[1]}/main.rs`, text: "text of main.rs" } },
     ]);
 
     // Exactly one prompt frame — no replay.
@@ -324,12 +102,10 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
   // CR-01 (09 review): the renderer permits attachments-only sends; the host
   // validator must accept text:"" with ids — end-to-end, no state loss.
   // No empty text block goes out: some model APIs refuse one.
-  it("a text-empty send with attachment ids reaches the agent as links only", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/w/a.txt" }],
-    });
+  it("a text-empty send with attachment ids reaches the agent as files only", async () => {
+    const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "a.txt");
     const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
       { chatId: string; attachments: { id: string }[] } | undefined;
     assert.ok(dto && dto.attachments.length === 1, "one attachment drafted");
@@ -337,31 +113,15 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.ok(frame, "session/prompt reached the mock agent");
     assert.equal(h.posts.filter((p) => p.t === "prompt-error").length, 0, "no silent rejection");
-    assert.deepEqual(frame.prompt.map((block) => block.type), ["resource_link"]);
-  });
-
-  // WR-01 (09 review): files beyond the 20-per-chat cap surface a visible
-  // notice — never a silent drop.
-  it("picking past the per-chat cap truncates with a visible notice", async () => {
-    const many = Array.from({ length: 22 }, (_, n) => ({ fsPath: `/w/f${n}.txt` }));
-    const h = loadHostPanel(() => ({}), undefined, { pickAttachments: async () => many });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
-      { attachments: unknown[]; notices?: { text: string }[] } | undefined;
-    assert.ok(dto);
-    assert.equal(dto.attachments.length, 20, "cap holds at 20");
-    assert.match(lastPostedMessage(h)?.text ?? "", /Only 20 attachments per chat — 2 files were not added/);
+    assert.deepEqual(frame.prompt.map((block) => block.type), ["resource"]);
   });
 
   // WR-03 (09 review): one forged/unknown id must not strip the whole set —
   // valid ids still send, with a visible notice about the skipped ones.
   it("a send with one forged id keeps the valid attachments and notices the skip", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/w/a.txt" }, { fsPath: "/w/b.txt" }],
-    });
+    const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "a.txt", "b.txt");
     const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
       { chatId: string; attachments: { id: string }[] } | undefined;
     assert.ok(dto && dto.attachments.length === 2);
@@ -374,7 +134,7 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.deepEqual(frame.prompt, [
       { type: "text", text: "hi" },
-      { type: "resource_link", uri: "file:///w/a.txt", name: "a.txt" },
+      { type: "resource", resource: { uri: `attachment://${dto.attachments[0]!.id}/a.txt`, text: "text of a.txt" } },
     ]);
     await flushTwice();
     assert.equal(h.posts.filter((p) => p.t === "prompt-error").length, 0, "not rejected wholesale");
@@ -454,12 +214,10 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
     const h = loadHostPanel(
       // A definite pre-execution failure (-32602) is the only class that
       // withdraws the echo; an uncertain one keeps it as the record (CR-05).
-      () => ({ prompt: async () => { throw new RequestError(-32602, "agent refused the prompt"); } }),
-      undefined,
-      { pickAttachments: async () => [{ fsPath: "/w/f.txt" }] },
+      () => ({ ...takesFiles(), prompt: async () => { throw new RequestError(-32602, "agent refused the prompt"); } }),
     );
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "f.txt");
     const ids = (h.posts.filter((p) => p.t === "chat-attachments") as
       { chatId: string; attachments: { id: string }[] }[])
       .filter((p) => p.chatId === chatId)
@@ -472,11 +230,9 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
   });
 
   it("end-to-end: accepted send keeps the echo with attachment labels", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/w/ok.txt" }],
-    });
+    const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "ok.txt");
     const ids = (h.posts.filter((p) => p.t === "chat-attachments") as
       { chatId: string; attachments: { id: string }[] }[])
       .filter((p) => p.chatId === chatId)
@@ -524,47 +280,17 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
   });
 });
 
-// 09-03 (ATT-01): panel-level capability/failure contract — embed on the
-// wire, visible fallbacks in the DTO, per-attachment send errors.
+// 09-03 (ATT-01): per-attachment send errors.
 describe("attachment send-path gating end-to-end (09-03)", () => {
-  const withEmbeddedContext = (): MockAgentOverrides => ({
-    initialize: {
-      ...DEFAULT_INITIALIZE_RESPONSE,
-      agentCapabilities: { promptCapabilities: { embeddedContext: true } },
-    },
-  });
   const lastAttachmentsDto = (h: ReturnType<typeof loadHostPanel>, chatId: string) =>
     (h.posts.filter((p) => p.t === "chat-attachments") as Record<string, unknown>[])
       .filter((p) => p.chatId === chatId)
       .pop()!;
 
-  it("an out-of-cwd real file embeds when the agent advertises embeddedContext", async () => {
-    const tmp = await fs.mkdtemp(join(tmpdir(), "att9-"));
-    const file = join(tmp, "notes.txt");
-    await fs.writeFile(file, "embedded notes", "utf8");
-    const h = loadHostPanel(withEmbeddedContext, undefined, {
-      pickAttachments: async () => [{ fsPath: file }],
-    });
+  it("a file the agent cannot take yields a per-attachment error, no frame, retained draft", async () => {
+    const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
-    await h.receive({ command: "chat/send", chatId, text: "read this", attachmentIds: ids });
-    // 06.3-12 title wiring added awaited hops to the send pipeline — wait for
-    // the observable frame instead of a fixed flush count.
-    const frame = await waitFor(
-      () => h.toolsFor(chatId).mock.received.prompt.at(-1),
-    )!;
-    assert.equal(frame.prompt[1]!.type, "resource");
-    assert.equal((frame.prompt[1] as { resource: { text: string } }).resource.text, "embedded notes");
-    assert.ok(!JSON.stringify(frame).includes("\uFFFD"));
-  });
-
-  it("a deleted file yields a per-attachment error, no frame, retained draft", async () => {
-    const h = loadHostPanel(withEmbeddedContext, undefined, {
-      pickAttachments: async () => [{ fsPath: "/nonexistent-att-dir/gone.txt" }],
-    });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "gone.txt");
     const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
     await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
     await waitFor(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
@@ -576,75 +302,9 @@ describe("attachment send-path gating end-to-end (09-03)", () => {
     const dto = lastAttachmentsDto(h, chatId);
     const atts = dto.attachments as { id: string; name: string; error?: string }[];
     assert.equal(atts.length, 1, "failed attachment retained in the draft");
-    assert.match(atts[0]!.error ?? "", /could not be read/);
+    assert.match(atts[0]!.error ?? "", /does not support file attachments/);
   });
 
-  it("image and out-of-cwd links surface visible notices in the DTO", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/w/pic.png" }, { fsPath: "/outside/o.txt" }],
-    });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
-    await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
-    assert.deepEqual(frame.prompt.slice(1).map((b) => b.type), ["resource_link", "resource_link"]);
-    await flushTwice();
-    const dto = lastAttachmentsDto(h, chatId);
-    const notices = (dto.notices as { name: string; text: string }[]) ?? [];
-    assert.equal(notices.length, 2);
-    assert.match(notices.find((n) => n.name === "pic.png")!.text, /link/i);
-    assert.match(notices.find((n) => n.name === "o.txt")!.text, /agent may not be able to read this path/);
-    for (const n of notices) {
-      assert.ok(!n.text.includes("file://"), "notices never carry paths");
-    }
-  });
-
-  it("unknown-id skip notice and sent fallback notices are both visible (WR-05)", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/outside/o.txt" }],
-    });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
-    await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: [...ids, "bogus-id"] });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
-    await flushTwice();
-    assert.match(
-      postedMessages(h).filter((m) => m.code === "attachment.unknown").at(-1)?.text ?? "",
-      /could not be found and was not sent/,
-    );
-    const dto = lastAttachmentsDto(h, chatId);
-    const notices = (dto.notices as { id: string; text: string }[]) ?? [];
-    assert.ok(notices.length > 0, "the sent fallback notices are still in the chip strip");
-  });
-
-  it("dialog cancel preserves the host's last notices (WR-06, no desync)", async () => {
-    let next: { fsPath: string }[] | undefined = [{ fsPath: "/outside/o.txt" }];
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => next,
-    });
-    const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
-    const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
-    await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
-    await flushTwice();
-    assert.ok((lastAttachmentsDto(h, chatId).notices as unknown[] | undefined)?.length, "send stored a notice");
-
-    next = undefined; // user cancels the attach dialog
-    await h.receive({ command: "chat/attach", chatId });
-
-    // A later re-present (chat switch away and back) must still carry the
-    // notices — the host map was the webview's mirror all along.
-    const other = await startChat(h);
-    await activateChat(h, chatId);
-    const dto = lastAttachmentsDto(h, chatId);
-    const notices = (dto.notices as { text: string }[]) ?? [];
-    assert.equal(notices.length, 1, "cancel kept exactly the last send's notices");
-    assert.match(notices[0]!.text, /agent may not be able to read this path/);
-    void other;
-  });
 });
 
 describe("blockBuilder image-branch gating (09.1-01, T-9.1-01/T-9.1-05)", () => {
@@ -652,10 +312,10 @@ describe("blockBuilder image-branch gating (09.1-01, T-9.1-01/T-9.1-05)", () => 
 
   it("a lying declared mime never reaches the wire: the sniffed mime wins", async () => {
     const draft = appendPastedImage([], { bytes: JPEG_MAGIC, declaredMime: "image/png" })!.accepted!;
-    assert.equal(draft.sniffedMime, "image/jpeg");
+    assert.equal(draft.mimeType, "image/jpeg");
     const built = await buildBlocks({
       text: "x",
-      attachments: [{ id: draft.id, name: draft.name, imageBytes: draft.imageBytes, sniffedMime: draft.sniffedMime }],
+      attachments: [{ id: draft.id, name: draft.name, kind: draft.kind, bytes: draft.bytes, mimeType: draft.mimeType }],
       capabilities: { embeddedContext: false, promptImage: true },
     });
     assert.equal((built.blocks[1] as { mimeType: string }).mimeType, "image/jpeg");

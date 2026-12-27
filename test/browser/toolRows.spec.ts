@@ -240,7 +240,7 @@ test.describe("FILE-05 host-driven copy (chromium)", () => {
   });
 });
 
-test.describe("FILE-06 inline captured diff viewer (chromium)", () => {
+test.describe("FILE-06 inline diff viewer (chromium)", () => {
   const DIFF_ITEM: Record<string, unknown> = {
     ...TOOL_ITEM, toolCallId: "call_diff",
     diffs: [{
@@ -251,109 +251,27 @@ test.describe("FILE-06 inline captured diff viewer (chromium)", () => {
     blocks: [{ kind: "diff", index: 0 }],
   };
 
-  async function tool(r: Awaited<ReturnType<typeof openBrowserRenderer>>) {
+  async function tool(r: Awaited<ReturnType<typeof openBrowserRenderer>>, oldText: string, newText: string) {
     await r.showChat();
-    await r.receive({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: DIFF_ITEM } });
+    const diffs = [{ ...(DIFF_ITEM.diffs as Record<string, unknown>[])[0], oldText, newText }];
+    await r.receive({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...DIFF_ITEM, diffs } } });
     return r.page.locator('[data-id="tool-1"]');
   }
-
-  const ANSWER = {
-    t: "captured/answer", projectId: "p1", chatId: "c1", toolCallId: "call_diff", token: "tok_diff",
-    kind: "diff", diffIndex: 0, available: true, truncated: false, displayPath: "src/a.ts",
-  };
 
   test("hostile bodies stay literal text with no errors and no active elements", async ({ browser }) => {
     const ctx = await browser.newContext();
     const r = await openBrowserRenderer(ctx);
     try {
-      const row = await tool(r);
-      await row.locator(".tool-toggle").click();
-      await row.locator(".review-diff").click();
-      await r.receive(ANSWER);
       const hostile = '<script>alert(1)</script><svg onload="alert(2)"><iframe src="https://example.invalid"></iframe>';
-      await r.receive({ t: "captured/body", token: "tok_diff", kind: "diff", oldText: hostile, newText: hostile });
-      await expect(row.locator(".diff-viewer")).toHaveAttribute("data-state", "ready");
-      await expect(row.locator('[data-role="diff-side-old"] .diff-side-body')).toHaveText(hostile);
-      await expect(row.locator('[data-role="diff-side-new"] .diff-side-body')).toHaveText(hostile);
-      expect(await row.locator(".diff-viewer").locator("script, svg, iframe, object, embed").count()).toBe(0);
-      expect(await row.evaluate(el => (el.querySelector(".diff-viewer")!.textContent ?? "").includes("alert(1)"))).toBe(true);
-      expect(await row.evaluate(el => Array.from(el.querySelectorAll(".diff-viewer [src], .diff-viewer [href], .diff-viewer [srcdoc]")).length)).toBe(0);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
-
-  test("review focus, button node and viewer node survive an answer and a streaming patch", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openBrowserRenderer(ctx);
-    try {
-      const row = await tool(r);
+      const row = await tool(r, `${hostile}old`, `${hostile}new`);
       await row.locator(".tool-toggle").click();
-      const review = row.locator(".review-diff");
-      await review.focus();
-      await review.evaluate(el => { (el as unknown as Record<string, unknown>).__b15mark = true; });
-      await review.click();
-      await r.receive(ANSWER);
-      await r.receive({ t: "captured/body", token: "tok_diff", kind: "diff", oldText: "old", newText: "new" });
       const viewer = row.locator(".diff-viewer");
-      await viewer.evaluate(el => { (el as unknown as Record<string, unknown>).__b15mark = true; });
-      await r.receive({ t: "op", chatId: "c1", rev: 2, op: { kind: "patch", id: "tool-1", patch: { ...DIFF_ITEM, html: "<p>v2</p>" } } });
-      expect(await review.evaluate(el => (el as unknown as Record<string, unknown>).__b15mark === true)).toBe(true);
-      expect(await viewer.evaluate(el => (el as unknown as Record<string, unknown>).__b15mark === true)).toBe(true);
-      expect(await r.page.evaluate(() => document.activeElement?.className ?? "")).toContain("review-diff");
-      await r.receive({ t: "captured/body", token: "tok_diff", kind: "diff", oldText: "old2", newText: "new2" });
-      await expect(viewer).toHaveAttribute("data-state", "ready");
-      await expect(viewer.locator('[data-role="diff-side-new"] .diff-side-body')).toHaveText("new");
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
-
-  test("a foreign-chat answer leaves the viewer loading and emits no resolve", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openBrowserRenderer(ctx);
-    try {
-      const row = await tool(r);
-      await row.locator(".tool-toggle").click();
-      await row.locator(".review-diff").click();
-      await r.receive({ ...ANSWER, chatId: "c2" });
-      await expect(row.locator(".diff-viewer")).toHaveAttribute("data-state", "loading");
-      expect((await r.sent()).some(m => m.command === "captured/resolve")).toBe(false);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
-  });
-
-  test("a refused diff re-requests on a second activation and completes with the new handle", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openBrowserRenderer(ctx);
-    try {
-      const row = await tool(r);
-      await row.locator(".tool-toggle").click();
-      const review = row.locator(".review-diff");
-      await review.focus();
-      await review.evaluate(el => { (el as unknown as Record<string, unknown>).__retrymark = true; });
-      await review.click();
-      await expect(row.locator(".diff-viewer")).toHaveAttribute("data-state", "loading");
-      await r.waitForMessage(m => m.command === "tool/review-diff");
-      await r.receive({ t: "captured/refused", projectId: "p1", chatId: "c1", toolCallId: "call_diff", kind: "diff", diffIndex: 0, reason: "stale" });
-      const viewer = row.locator(".diff-viewer");
-      await expect(viewer).toHaveAttribute("data-state", "refused");
-      await expect(row.locator('[data-role="diff-status"]')).toHaveText("");
-      await viewer.evaluate(el => { (el as unknown as Record<string, unknown>).__viewermark = true; });
-      await review.click();
-      await expect(viewer).toHaveAttribute("data-state", "loading");
-      await expect(row.locator('[data-role="diff-status"]')).toHaveText("Loading captured diff…");
-      expect(await viewer.evaluate(el => (el as unknown as Record<string, unknown>).__viewermark === true)).toBe(true);
-      const intents = (await r.sent()).filter(m => m.command === "tool/review-diff");
-      expect(intents.length).toBe(2);
-      for (const intent of intents) {
-        expect(Object.keys(intent).sort()).toEqual(["chatId", "command", "diffIndex", "toolCallId"]);
-      }
-      await r.receive({ ...ANSWER, token: "tok_retry" });
-      await r.receive({ t: "captured/body", token: "tok_retry", kind: "diff", oldText: "retry old", newText: "retry new" });
-      await expect(viewer).toHaveAttribute("data-state", "ready");
-      await expect(viewer.locator('[data-role="diff-side-old"] .diff-side-body')).toHaveText("retry old");
-      await expect(viewer.locator('[data-role="diff-side-new"] .diff-side-body')).toHaveText("retry new");
-      expect(await review.evaluate(el => (el as unknown as Record<string, unknown>).__retrymark === true)).toBe(true);
-      expect(await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.className ?? "")).toContain("review-diff");
+      await expect(viewer.locator(".diff-unified")).toContainText(`${hostile}new`);
+      await row.locator(".diff-view-mode").click();
+      await expect(row.locator('[data-role="diff-side-old"] .diff-side-body')).toHaveText(`${hostile}old`);
+      await expect(row.locator('[data-role="diff-side-new"] .diff-side-body')).toHaveText(`${hostile}new`);
+      expect(await viewer.locator("script, svg, iframe, object, embed").count()).toBe(0);
+      expect(await viewer.locator("[src], [href], [srcdoc]").count()).toBe(0);
       assertNoErrors(r);
     } finally { await ctx.close(); }
   });
@@ -363,11 +281,9 @@ test.describe("FILE-06 inline captured diff viewer (chromium)", () => {
       const ctx = await browser.newContext({ viewport: { width, height: 800 } });
       const r = await openBrowserRenderer(ctx);
       try {
-        const row = await tool(r);
+        const row = await tool(r, "longtoken ".repeat(200), "other ".repeat(200));
         await row.locator(".tool-toggle").click();
-        await row.locator(".review-diff").click();
-        await r.receive(ANSWER);
-        await r.receive({ t: "captured/body", token: "tok_diff", kind: "diff", oldText: "longtoken ".repeat(200), newText: "other ".repeat(200) });
+        await row.locator(".diff-view-mode").click();
         const metrics = await r.page.evaluate(() => {
           const viewer = document.querySelector<HTMLElement>(".diff-viewer")!;
           const body = viewer.querySelector<HTMLElement>(".diff-side-body")!;

@@ -2,6 +2,8 @@
 // app and in VS Code: jump between your messages, search earlier ones, save
 // the chat. One place, so both hosts offer the same.
 
+import type { EmitCommand } from "../wire/clientCommands.js";
+import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { hasMessages, chatMarkdown, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
 import { REVIEW_COPY } from "../presentation/changeReview.js";
 import { FIND_COPY } from "../presentation/findInChat.js";
@@ -10,7 +12,7 @@ import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
 import type { ViewMenuAction } from "./bannerControls.js";
 import type { ChatViewState } from "./chatViewState.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import { isImeComposing } from "./ime.js";
 import { keyText, onMac, pressed } from "./shortcuts.js";
 
@@ -71,7 +73,7 @@ export const reviewAction = (viewState: ChatViewState): ViewMenuAction => ({
 export function chatMenuActions(ctx: {
   viewState: ChatViewState;
   capabilities: InteractionCapabilities;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
 }, chatId: string): ViewMenuAction[] {
   const { viewState, capabilities } = ctx;
   const items = (): readonly object[] => viewState.handles.timelineView?.items() ?? [];
@@ -99,7 +101,12 @@ export function chatMenuActions(ctx: {
     },
     ...(capabilities.messageEditor === true ? [{
       role: "edit-message", label: "Write in an editor tab…", help: "Saving the tab puts the text into the message box", opens: true,
-      run: () => ctx.emit("chat/edit-message", { chatId, text: viewState.compose.handle?.input.value ?? "" }),
+      run: () => {
+        const composer = viewState.compose.handle;
+        const text = composer?.input.value ?? "";
+        if (text.length > MESSAGE_CAP) composer?.showPasteRefusal("Shorten the message before you write it in an editor tab.");
+        else ctx.emit("chat/edit-message", { chatId, text });
+      },
     }] : []),
   ];
 }

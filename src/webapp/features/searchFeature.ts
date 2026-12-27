@@ -3,6 +3,7 @@
 // module-scope reads became `ctx.*`. No module-scope mutable state. The feature
 // owns `pendingRequests` and `renderPendingStrip`; main's `setDisplay` calls it.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { projectOtherPending, projectPendingStrip } from "../../agentOverview/pendingStrip.js";
 import { PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
@@ -25,14 +26,14 @@ export type SearchFeatureCtx = {
   readonly shell: ShellController;
   readonly escapeStack: EscapeStack;
   lastOverviewSnapshot(): OverviewSnapshot | undefined;
-  
-  readonly session: Pick<ViewSessionState, "selection" | "currentChatId" | "currentChildId">;connectionState(): State;
+  readonly session: Pick<ViewSessionState, "selection" | "currentChatId" | "currentChildId">;
+  connectionState(): State;
   connectionIsLive(): boolean;
   pendingStripFocusChatId(): string | undefined;
   setPendingStripFocusChatId(next: string | undefined): void;
   requestRootActivation(chatId: string): void;
   closeLauncher(restoreFocus: boolean): void;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   /** The chats of the other projects and the way to them. */
   otherProjects?(): readonly ProjectGroup[];
   openOther?(target: OtherTarget): void;
@@ -204,6 +205,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
         shell.regions.searchStatus.textContent = "That conversation is no longer open.";
         return;
       }
+      if (ctx.escapeStack.isOpen("launcher")) ctx.closeLauncher(false);
       ctx.postToHost({ command: "overview/select-child", chatId, childId: row.childId });
       closeSearch(false);
       shell.regions.runningSearch.focus();
@@ -327,6 +329,8 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
       shell.regions.searchResults.replaceChildren(block);
     } else {
       shell.regions.searchResults.replaceChildren(...results.map(hit => hit.build(hit.key === focusKey)));
+      // The rows are new; the focus goes on in the one that had it.
+      if (focusWasInResults && kept !== -1) searchResultButtons()[kept]?.focus();
     }
     shell.regions.searchResults.hidden = false;
     searchFocusKey = focusKey;

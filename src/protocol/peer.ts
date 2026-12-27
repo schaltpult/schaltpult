@@ -122,7 +122,7 @@ export type AcpPeer = {
   /** `session/set_title`: resolves with the title the agent stored, which it may
    * have normalized. Callers check `capabilities.sessionTitle` first. */
   setTitle(sessionId: string, title: string, signal?: AbortSignal): Promise<string>;
-  /** v2 only, and only while the agent advertises `session.delete`. */
+  /** `session/delete`. Callers check `capabilities.sessionDelete` first. */
   deleteSession?(sessionId: string, signal?: AbortSignal): Promise<void>;
   prompt(params: PromptParams): Promise<PromptResult>;
   /** `session/cancel` notification; completion is reported by the agent. */
@@ -133,6 +133,8 @@ export type AcpPeer = {
   authenticate(methodId: string, signal?: AbortSignal): Promise<void>;
   /** `auth/status`: read-only. Callers check `capabilities.authStatus` first. */
   authStatus(signal?: AbortSignal): Promise<unknown>;
+  /** `quota/status`: read-only. Callers check `capabilities.quota` first. */
+  quotaStatus(signal?: AbortSignal): Promise<unknown>;
   /** v1 `logout`, v2 `auth/logout`. Callers check `capabilities.authLogout` first. */
   logout(signal?: AbortSignal): Promise<void>;
   /** v2 only: `tool_call/cancel` / `terminal/cancel` for one advertised item. */

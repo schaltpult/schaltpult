@@ -1,6 +1,5 @@
-// UI refresh stage 3b: the refreshed tool row (icons, mono target, status chip)
-// and the hidden-failure notice. The native path keeps its shipped title and
-// status line; its disclosure glyph is the shared chevron. The shared fake DOM
+// UI refresh stage 3b: the tool row (icons, mono target, status chip) and the
+// hidden-failure notice. The shared fake DOM
 // is the only DOM.
 
 import assert from "node:assert/strict";
@@ -28,7 +27,6 @@ interface EnvShape {
   scope(): string;
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
-  presentation?: "refreshed";
 }
 
 function prefsFor(ctx: Ctx): unknown {
@@ -75,11 +73,11 @@ function shapeD(name: keyof typeof ICON_SHAPES): string | null {
   return first === undefined ? null : first[1].d ?? null;
 }
 
-describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
+describe("tool row presentation (UI refresh stage 3b)", () => {
 
   it("a failed row keeps its visible pill", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item({ status: "failed" }), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item({ status: "failed" }), rowEnv(ctx, {}));
     const toggle = findAll(handle.root, "tool-toggle")[0]!;
     const chip = findAll(toggle, "acp-chip")[0]!;
     assert.equal(chip.dataset.tone, "bad");
@@ -91,7 +89,7 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
 
   it("the chevron swaps in place on toggle and the toggle node is never re-created", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
     const toggle = findAll(handle.root, "tool-toggle")[0]!;
     const glyph = toggle.children[0]!;
     const before = glyph.children[0]!;
@@ -106,7 +104,7 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
 
   it("a kind change swaps the icon in place and keeps the row and toggle nodes", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item({ kind: "read", title: "Read src/http/client.ts" }), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item({ kind: "read", title: "Read src/http/client.ts" }), rowEnv(ctx, {}));
     const root = handle.root;
     const toggle = findAll(root, "tool-toggle")[0]!;
     const readIcon = toggle.children[1]!;
@@ -128,7 +126,6 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
       scope: () => "root",
       prefs: prefsFor(ctx),
       emit: () => undefined,
-      presentation: "refreshed",
       onCrashSeen: () => undefined,
       visibility: {
         reasoningMode: () => "auto",
@@ -139,7 +136,6 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
     view.append({ type: "tool", id: "t1", toolCallId: "c1", title: "Boom", kind: "execute", status: "failed" });
     const notice = el.children.find((c) => c.classList.contains("tool-failure"))!;
     assert.ok(notice, "the notice mounts while tool calls are hidden");
-    assert.equal(notice.dataset.presentation, "refreshed");
     const icon = notice.children[0]!;
     assert.equal(icon.tag, "svg");
     assert.equal(icon.getAttribute("class"), "acp-icon");
@@ -163,7 +159,6 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
       scope: () => "root",
       prefs: prefsFor(hiddenCtx),
       emit: () => undefined,
-      presentation: "refreshed",
       onCrashSeen: () => undefined,
       visibility: { reasoningMode: () => "auto", toolMode: () => "hide", subscribe: () => () => undefined },
     });
@@ -182,7 +177,6 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
       scope: () => "root",
       prefs: prefsFor(shownCtx),
       emit: () => undefined,
-      presentation: "refreshed",
       onCrashSeen: () => undefined,
     });
     shownView.append(before);
@@ -192,5 +186,23 @@ describe("tool row refreshed presentation (UI refresh stage 3b)", () => {
     assert.equal("locations" in shown, false, "deleted fields do not stay in lastToolItems");
     assert.equal("canCancel" in shown, false);
     shownView.dispose();
+  });
+});
+
+describe("tool rows that name a session, and the file of a plan", () => {
+  it("a known session is a button for that conversation; an unknown one is text", () => {
+    const ctx = minimalContext();
+    const sent: Record<string, unknown>[] = [];
+    const block = (over: object) => ({ id: "t1", toolCallId: "t1", title: "Ask", kind: "other", status: "paused", html: "", blocks: [{ kind: "session", sessionId: "s2", ...over }] });
+    const row = loadRow(ctx)(block({ label: "Session s2" }), rowEnv(ctx, { emit: intent => { sent.push(intent); } }));
+    assert.equal(textOf(findAll(row.root, "acp-chip")[0]!), "paused");
+    assert.equal(findAll(row.root, "tool-label")[0]!.textContent, "Session s2");
+    assert.equal(findAll(row.root, "session-link").length, 0);
+    row.update(block({ label: "Reader", open: { childId: "c7" } }));
+    findAll(row.root, "session-link")[0]!.click();
+    row.update(block({ label: "Root conversation", open: {} }));
+    findAll(row.root, "session-link")[0]!.click();
+    assert.deepEqual(sent.map(intent => ({ ...intent })), [{ t: "open-session", childId: "c7" }, { t: "open-session" }]);
+    row.dispose();
   });
 });

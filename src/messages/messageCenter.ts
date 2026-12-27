@@ -115,8 +115,6 @@ export function clearRetiredChatScopes(
   });
 }
 
-/** How long a saved dismissal lasts. */
-
 type Entry = { message: UserMessage; target: PublishTarget; onDismiss?: () => void };
 
 /** Records the center remembers (never in a snapshot): repeats merge into them and "Details" finds them. */

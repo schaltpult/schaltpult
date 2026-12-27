@@ -17,7 +17,7 @@ import {
   type StatusSink,
 } from "../../messages/deliveryMessages.js";
 import type { HostMessage } from "../../wire/protocol.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectRuntime } from "../projectTypes.js";
 import type { ConnectionState } from "../connectionState.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
@@ -29,7 +29,7 @@ export const RECEIPTS_COMMANDS = [
 ] as const;
 
 export type ReceiptsCommand = (typeof RECEIPTS_COMMANDS)[number];
-type ReceiptsAuthorized = Extract<AuthorizedCommand, { command: ReceiptsCommand }>;
+type ReceiptsAuthorized = AuthorizedOf<ReceiptsCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */

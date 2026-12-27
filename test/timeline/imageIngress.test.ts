@@ -249,6 +249,16 @@ describe("imageIngress mime-mismatch gate (IMG-02)", () => {
     expectAccept(validateImageBlock({ data: b64(PNG_1X1), mimeType: "image/png" }, { usedBytes: 0 }));
   });
 
+  it("the declared type ignores case and takes image/jpg for image/jpeg, but must still be the real one", () => {
+    const jpeg = b64(jpegFrom([sof0(48, 64)]));
+    for (const mimeType of ["image/jpg", "IMAGE/JPG", "image/JPEG"]) {
+      assert.match(expectAccept(validateImageBlock({ data: jpeg, mimeType }, { usedBytes: 0 })).src, /^data:image\/jpeg;/);
+    }
+    expectAccept(validateImageBlock({ data: b64(PNG_1X1), mimeType: "image/PNG" }, { usedBytes: 0 }));
+    const r = expectReject(validateImageBlock({ data: b64(PNG_1X1), mimeType: "image/jpg" }, { usedBytes: 0 }), "mime-mismatch");
+    assert.match(r.label, /declared image\/jpg, sniffed image\/png/);
+  });
+
   it("declared mime is never echoed outside the mime-mismatch label", () => {
     // the oversize-dimensions path (declared mime matches the sniff) must not name the mime
     const r = expectReject(

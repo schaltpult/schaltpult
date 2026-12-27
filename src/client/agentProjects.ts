@@ -3,6 +3,7 @@
 // over a connection of its own, because a connection belongs to one project. The
 // connection exists while its group is expanded, and what it lists ends with it.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { AGENTS_BROWSE_FEATURE, type AgentsBrowseFrame, type AgentsSnapshot } from "../agentsView/contract.js";
 import { compareGroups, type ProjectGroup } from "../agentOverview/projectFeed.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
@@ -42,7 +43,7 @@ export type AgentProjects = {
   /** The main connection takes commands of the open project now. */
   ownReady(): void;
   /** Ask before sending a command of the own pane. False: nothing to send. */
-  passesOwn(command: string, extra: Readonly<Record<string, unknown>>): boolean;
+  passesOwn(message: ClientCommand): boolean;
   /** All saved projects, the open one too. */
   saved(): readonly SavedProject[];
   /** The main connection is authorized. */
@@ -52,7 +53,7 @@ export type AgentProjects = {
   noteProjects(projectIds: readonly string[]): void;
   setExpanded(projectId: string, expanded: boolean): void;
   /** False: this project has no live connection. */
-  send(projectId: string, command: string, extra?: Readonly<Record<string, unknown>>): boolean;
+  send(projectId: string, message: ClientCommand): boolean;
   dispose(): void;
 };
 
@@ -68,11 +69,11 @@ export type AgentsMemory = {
   /** The chats of all projects, for the hosts that hand them over here. */
   groups?: readonly ProjectGroup[];
   saved: readonly SavedProject[];
-  /** By project; without an entry it was never unfolded. */
   /** What the user filters the pane by. */
   query?: string;
   /** How tall the pane was before that, where a host keeps it so. */
   queryHeight?: number;
+  /** By project; without an entry it was never unfolded. */
   readonly places: Map<string, { unfolded: boolean; snapshot?: AgentsSnapshot }>;
 };
 
@@ -103,7 +104,7 @@ export function createAgentProjects(ctx: {
   opened(target: SwitchTarget): void;
   /** Whether the main connection takes commands of the open project. */
   isOwnReady(): boolean;
-  sendOwn(command: string, extra: Readonly<Record<string, unknown>>): void;
+  sendOwn(message: ClientCommand): void;
   readonly memory: AgentsMemory;
 }): AgentProjects {
   const { memory } = ctx;
@@ -131,15 +132,15 @@ export function createAgentProjects(ctx: {
       keeper: createAgentsKeeper({
         ...(known === undefined ? {} : { known: withoutManaging(known) }),
         isReady: () => side.bound,
-        send: (command, extra) => { post(projectId, side, command, extra); },
+        send: message => { post(projectId, side, message); },
       }),
     };
     return side;
   }
 
-  function post(projectId: string, side: Side, command: string, extra: Readonly<Record<string, unknown>>): boolean {
+  function post(projectId: string, side: Side, message: ClientCommand): boolean {
     if (side.socket === undefined || !side.bound || side.socket.readyState !== SOCKET_OPEN) return false;
-    side.socket.send(JSON.stringify({ command, projectId, ...extra }));
+    side.socket.send(JSON.stringify({ ...message, projectId }));
     return true;
   }
 
@@ -257,8 +258,8 @@ export function createAgentProjects(ctx: {
       rememberOwn();
       ctx.changed();
     },
-    passesOwn(command, extra) {
-      const passes = own.passes(command, extra);
+    passesOwn(message) {
+      const passes = own.passes(message);
       if (!passes) { rememberOwn(); ctx.changed(); }
       return passes;
     },
@@ -315,10 +316,10 @@ export function createAgentProjects(ctx: {
       }
       ctx.changed();
     },
-    send(projectId, command, extra = {}) {
+    send(projectId, message) {
       const side = sides.get(projectId);
       if (side === undefined) return false;
-      if (side.keeper.passes(command, extra)) return post(projectId, side, command, extra);
+      if (side.keeper.passes(message)) return post(projectId, side, message);
       remember(projectId, true, side.keeper);
       ctx.changed();
       return true;

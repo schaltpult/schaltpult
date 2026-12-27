@@ -36,6 +36,42 @@ describe("agent form edit mode (copy)", () => {
     assert.equal(saveLabel(r), "Save", "rename-collision re-push stays an edit");
   });
 
+  describe("question about an existing agent", () => {
+    const button = (r: ReturnType<typeof renderer>, label: string) =>
+      r.root.querySelectorAll("button").find((b) => b.textContent === label);
+    const asked = () => {
+      const r = renderer();
+      r.receive({
+        t: "view", view: "add-form",
+        literalValues: { name: "other", displayName: "", command: "c", args: ["a"] },
+        overrideConfirm: { name: "other" },
+      });
+      const command = r.root.querySelectorAll("input").find((i) => i.value === "c")!;
+      command.value = "edited";
+      return { r, command, intents: () => r.sent.filter((m) => String(m.command).startsWith("agent-form/")) };
+    };
+
+    it("Override & save sends what the form shows now", () => {
+      const { r, intents } = asked();
+      button(r, "Override & save")!.click();
+      assert.deepEqual(JSON.parse(JSON.stringify(intents())), [{
+        command: "agent-form/override-accept",
+        values: { name: "other", displayName: "", command: "edited", args: ["a"], protocol: "v1" },
+      }]);
+    });
+
+    it("Cancel removes only the question and submits nothing", () => {
+      const { r, command, intents } = asked();
+      button(r, "Cancel")!.click();
+      assert.deepEqual(intents().map((m) => m.command), ["agent-form/override-cancel"]);
+      assert.equal(button(r, "Override & save"), undefined);
+      assert.ok(!textOf(r.root).includes("already exists"));
+      assert.equal(command.value, "edited", "the form keeps what was typed");
+      assert.ok(r.root.querySelectorAll("input").includes(command));
+      assert.equal(saveLabel(r), "Save");
+    });
+  });
+
   describe("ACP protocol selector", () => {
     const select = (r: ReturnType<typeof renderer>) =>
       r.root.querySelectorAll("select").find((e) => e.dataset.role === "agent-form-protocol")!;

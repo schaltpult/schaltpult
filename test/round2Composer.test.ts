@@ -1,8 +1,8 @@
 // UI round 2 stage R2-4: composer polish and the session-aware guidance.
-// Direct mounts of the compiled components prove the refreshed empty state
+// Direct mounts of the compiled components prove the empty state
 // follows readiness, the context footer hides its unknown chip from sight but
 // not from assistive tech, the key hint stays visible, and the status-bar
-// prefixes come from the host's own picker names. Native mounts stay shipped.
+// prefixes come from the host's own picker names.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -21,7 +21,6 @@ interface TimelineEnvShape {
   scope(): string;
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
-  presentation?: "refreshed";
   sessionState?(): { agentName: string; ready: boolean };
   onCrashSeen(): void;
 }
@@ -53,10 +52,10 @@ function guidance(el: Element): Element | undefined {
 }
 
 describe("round 2 composer polish (R2-4)", () => {
-  it("refreshed guidance names the starting agent, then turns ready; native keeps the shipped copy", () => {
+  it("guidance names the starting agent, then turns ready", () => {
     const ctx = minimalContext();
     const state = { agentName: "Smoke Agent", ready: false };
-    const { el, view } = mountTimeline(ctx, { presentation: "refreshed", sessionState: () => state });
+    const { el, view } = mountTimeline(ctx, { sessionState: () => state });
     view.replaceSnapshot([], {});
     const starting = guidance(el)!;
     assert.equal(textOf(starting), "Starting Smoke Agent…");
@@ -65,14 +64,9 @@ describe("round 2 composer polish (R2-4)", () => {
     state.ready = true;
     view.refreshEmpty();
     assert.equal(textOf(guidance(el)!), "Ready. Send a message to begin.");
-
-    const nativeCtx = minimalContext();
-    const native = mountTimeline(nativeCtx);
-    native.view.replaceSnapshot([], {});
-    assert.equal(textOf(guidance(native.el)!), "No messages yet — send a prompt to begin.");
   });
 
-  it("the refreshed context footer is sr-only until the first usage report", () => {
+  it("the context footer is sr-only until the first usage report", () => {
     const ctx = minimalContext();
     const mod = loadWebviewModule(ctx.context, STATUS_BAR) as {
       buildStatusBar: (state: Record<string, unknown>, cb: Record<string, unknown>) => Element;
@@ -84,7 +78,6 @@ describe("round 2 composer polish (R2-4)", () => {
       optionError: null,
       favoriteError: null,
       favorites: {},
-      presentation: "refreshed",
     }, { onSelect: () => undefined, onToggleFavorite: () => undefined, onOpenOptions: () => undefined });
 
     const unknown = build(null).querySelector("[data-role='ctx-footer']")!;

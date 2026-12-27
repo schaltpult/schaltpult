@@ -12,7 +12,7 @@ import type { MessageCenter } from "../../messages/messageCenter.js";
 import type { PanelDeps } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
-import { answerElicitation, answerPermission, saveAnsweredRule, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, sendScheduledPrompt, updateScheduledPrompt, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
+import { answerUsageLimit, setChatAutoContinue, answerElicitation, answerPermission, saveAnsweredRule, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, sendWaitingPrompt, updateScheduledPrompt, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
 import { clearFavoriteFailure, clearFieldFailures, clearOptionFailure, favoriteFailure } from "../../messages/optionFailures.js";
 import { savedPromptsAnswer, type SavedPromptsRequest } from "../../chat/savedPrompts.js";
 import { chatFilesFrame } from "../../files/chatFiles.js";
@@ -26,7 +26,6 @@ export type ChatHandlerCtx = {
   confirmStopAndClose(chatId: string): Promise<void>;
   cancelCloseDecision(chatId: string): void;
   readonly deps: PanelDeps;
-  dismissReplacement(): void;
   readonly display: ChatDisplayStore;
   focusChat(chatId: string, origin?: ActivationOrigin): void;
   focusedChatId(): string;
@@ -133,7 +132,19 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
       },
       "chat/queue-send": (intent) => {
         const entry = ctx.deps.registry.get(intent.chatId);
-        if (entry && !sendScheduledPrompt(entry.chat, intent.id).acted) ctx.deps.log.warn("panel: chat/queue-send for an unknown scheduled message");
+        if (entry && !sendWaitingPrompt(entry.chat, intent.id).acted) ctx.deps.log.warn("panel: chat/queue-send for a message that is not waiting");
+      },
+      "chat/limit-continue": (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry && !answerUsageLimit(entry.chat, intent).acted) ctx.deps.log.warn("panel: chat/limit-continue without an offer");
+      },
+      "chat/limit-dismiss": (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry && !answerUsageLimit(entry.chat, intent).acted) ctx.deps.log.warn("panel: chat/limit-dismiss without an offer");
+      },
+      "chat/limit-auto": (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry) setChatAutoContinue(entry.chat, intent.mode);
       },
       "chat/queue-show": (intent) => {
         // Strict registry resolve; the answer is connection-scoped and
@@ -318,10 +329,6 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
           return;
         }
         ctx.deps.openInactivitySettings();
-        return;
-      },
-      "chat/replacement-dismiss": () => {
-        ctx.dismissReplacement();
         return;
       },
       "chat/reconnect": async (intent) => {

@@ -109,8 +109,8 @@ describe("40-14 stop guard — one conversation-scoped decision", () => {
   it("captures only waiting queue ids as stop consequences, never the handoff row", () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueue("handoff", []);
-    const waiting = queue.enqueue("waiting", []);
+    queue.enqueue({ text: "handoff" });
+    const waiting = queue.enqueue({ text: "waiting" });
     const head = queue.shift()!;
     const chat = {
       state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle" } }),
@@ -129,8 +129,8 @@ describe("40-14 stop guard — one conversation-scoped decision", () => {
   it("captures queued and next row ids in the stop fingerprint separately", () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    const queued = queue.enqueue("queued", []);
-    const next = queue.enqueueNext("next", []);
+    const queued = queue.enqueue({ text: "queued" });
+    const next = queue.enqueueNext({ text: "next" });
     const chat = {
       state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle" } }),
       turnIdentity: () => ({ status: "absent" as const }),
@@ -149,5 +149,22 @@ describe("40-14 stop guard — one conversation-scoped decision", () => {
     assert.equal(guard.request(captureChatStop("chat", chat, { kind: "absent" })).kind, "renewed",
       "changing next row identities renews the decision");
   });
-});
 
+  it("a subagent's pending request alone asks before closing, and settling it renews the question", () => {
+    let cards: unknown[] = [{ interactionId: "child-ask", child: { childId: "k" } }];
+    const chat = {
+      state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle" } }),
+      turnIdentity: () => ({ status: "absent" as const }),
+      connectionIdentity: () => undefined,
+      pendingInteractions: () => cards,
+      queuedProjection: () => createPromptQueue(() => "q").projection(),
+    } as unknown as Parameters<typeof captureChatStop>[1];
+    const live = () => captureChatStop("chat", chat, { kind: "absent" });
+    const guard = createStopGuard();
+    assert.equal(guard.request(live()).kind, "confirmation");
+    assert.deepEqual(live().requests, ["child-ask"]);
+    cards = [];
+    assert.equal(guard.confirm(live()).kind, "renewed", "the same as a settled root request");
+    assert.equal(guard.confirm(live()).kind, "confirmed");
+  });
+});

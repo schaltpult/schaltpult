@@ -2,6 +2,7 @@
 // and how the copy opens as a chat of its own.
 
 import assert from "node:assert/strict";
+import { deliverV1, createV1TimelineReducer } from "./support/v1Updates.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import { createForkCursors, type CursorTimeline } from "../src/chat/forkCursors.js";
 import { forkChat } from "../src/application/chatCommands.js";
@@ -9,7 +10,6 @@ import type { ForkConversationOutcome } from "../src/application/chatService.js"
 import type { ChatAggregate, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import type { ForkSessionParams } from "../src/protocol/peer.js";
 import type { TimelineItem } from "../src/timeline/types.js";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
 import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 import { fakePeer } from "./support/fakePeer.js";
@@ -106,7 +106,7 @@ describe("fork cursors", () => {
   });
 
   it("places v1 cursors again after restore rebuilds the timeline", () => {
-    const reducer = createTimelineReducer("c1");
+    const reducer = createV1TimelineReducer("c1");
     reducer.apply(chunk("user", "m1", "one"));
     reducer.apply({ sessionUpdate: "user_message_chunk", messageId: "m1", content: { type: "resource_link", uri: "file:///a", name: "a" } });
     reducer.apply(chunk("user", "m1", "two"));
@@ -146,7 +146,7 @@ describe("chat aggregate fork", () => {
     const envelopes: OutEnvelope[] = [];
     let hooks!: ChatHooks;
     let turns = 0;
-    const update = (value: unknown, sessionId = "s1") => hooks.onUpdate({ sessionId, update: value });
+    const update = (value: unknown, sessionId = "s1") => deliverV1(hooks, { sessionId, update: value });
     const peer = fakePeer(1, {
       forkSession: (params) => { forks.push(params); return fork(params); },
       closeSession: async (id) => { closed.push(id); },

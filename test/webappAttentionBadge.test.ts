@@ -31,7 +31,7 @@ function setup(): { feature: AttentionFeature; pendingAuthority: Map<string, Pen
   const feature = module.createAttentionFeature({
     shell: { regions: { headerActions, headerMore, chatMount: new Element("div") } },
     pendingAuthority,
-    session: { selection: { kind: "none" }, awaitingNextInput: false },
+    session: { selection: { kind: "none" }, awaitingNextInput: false, currentChatId: "chat-1" },
     postToHost: () => {},
     navigation: { release: () => {} },
   });
@@ -43,7 +43,7 @@ function setup(): { feature: AttentionFeature; pendingAuthority: Map<string, Pen
 
 describe("webapp attention badge count (F30)", () => {
 
-  it("sums unique pending interactions across cards and chats", () => {
+  it("counts the unique interactions of the chat on screen, not what is left of others", () => {
     const { feature, pendingAuthority, badge } = setup();
     feature.noteFrame({
       chatId: "chat-1",
@@ -61,6 +61,6 @@ describe("webapp attention badge count (F30)", () => {
       ],
     });
     assert.equal(pendingAuthority.size, 2);
-    assert.equal(badge().textContent, "3");
+    assert.equal(badge().textContent, "2");
   });
 });

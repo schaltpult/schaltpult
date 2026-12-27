@@ -236,6 +236,10 @@ Status: all entries are active unless listed under **Superseded decisions**.
   survive a full server restart, the texts of queued and next rows do, paused
   (D-73). Source: temp/queue-steer-functional-spec.md §12 (stage 2
   decisions), 2026-12-19.*
+  *Amended 2026-12-26 (user request): on v2 a queued row can be sent now; it
+  overtakes the others, which keep their order. A message into a running turn is
+  never called steering before the agent inserted it, and it does not end the
+  agent's open reasoning row.*
 - **D-22 — Retained work has one owner and explicit recovery.** A draft transfers
   to a chat-owned submission/failed item only at acceptance; failed and
   uncertain sends retain full text/attachments/reason as shared recoverable
@@ -358,7 +362,9 @@ Status: all entries are active unless listed under **Superseded decisions**.
   Captured bodies are bounded host-owned opaque tokens; the host re-reads the
   live stored item at dispatch and never substitutes current disk contents;
   truncated content is visibly marked and partial copy disabled; raw detail is
-  host-escaped and capped. Source: v2.3 P54.*
+  host-escaped and capped. Source: v2.3 P54.* The token-based diff viewer was
+  removed on 2026-12-26: the diff is drawn in the tool row from the item itself,
+  and tokens remain for copying raw input and output.
 - **D-40 — Files, images, audio and pasted bytes are host-owned and validated.**
   Hosts own file access, byte/base64 storage, magic-byte sniffing, size/cost
   caps and prompt construction; rejected items are labelled visibly, never
@@ -372,7 +378,7 @@ Status: all entries are active unless listed under **Superseded decisions**.
   transcripts or message content. Discovery starts only on expansion with
   consent; agent-listed history is exclusive when available, local metadata is a
   fallback and prunes only after a complete error-free canonical-folder sweep;
-  Forget affects local metadata only. Reopening reuses a live owner (never a
+  Forget affects local metadata only (deleting at the agent: D-86). Reopening reuses a live owner (never a
   second process), uses advertised load/resume, and restart restores approved
   metadata only — never sessions, drafts, queues, bytes or automatic actions.
   Source: v2.3 P41, v2.3 P57.*
@@ -582,14 +588,16 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   Rows a display mode hides stay hidden. *(Why: most text of a chat is in folded
   tools, which neither search could see.) Source: user request 2026-12-25.*
 - **D-82 — "This chat" stands beside the conversation in the terminal and the
-  web app, with context, plan and running work only.** `src/client/chatSidebar.ts`
+  web app, with context, plan, running work and queued messages only.** `src/client/chatSidebar.ts`
   works out the content from the chat feed and the chat's card; each client only
   draws it. The web app shares the right column between it and Files, never a
   fourth column, and leaves it closed until the user opens it. The terminal
   shows it unasked only while there is something to follow. No list of edited
   files: without git it would miss what commands changed. No MCP servers, which
   agents do not report, and no language servers. VS Code has its own places for
-  this. *(Why: plan and background work scroll away or hide in menus.) Source:
+  this. Since 2026-12-27 it lists the messages that wait, and then the area
+  above the message box does not; the buttons stand in the sidebar in both.
+  Offers and messages on their way to the agent stay above the message box. *(Why: plan and background work scroll away or hide in menus.) Source:
   user decisions 2026-12-25.*
 - **D-83 — An on/off session option is a list of On and Off inside the client.**
   `src/domain/acpProjection.ts` gives it the values `"true"` and `"false"` and a
@@ -609,6 +617,44 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   has; when they are not the theme's, its own colours stay. *(Why: no cell needs
   painting, and light text colours never land on a dark background.) Source: user
   request 2026-12-25.*
+
+- **D-86 — Deleting a session at the agent asks twice.** Two questions with
+  different words, "keep" selected or in the place of the last click; only the
+  second answer sends anything. Not offered while a chat here has the session
+  open. An agent that does not answer leaves the result "not confirmed", never
+  "deleted" or "failed". *(Why: it cannot be undone, and Forget looks similar.)
+  Source: user request 2026-12-25.*
+- **D-87 — A chat goes on after a usage limit only when the user says so,** by a
+  click or in advance for one chat: only short limits (reset within 24 hours), or
+  any. Off by default, no default for all chats, and gone when the chat closes;
+  after three limits in a row it asks again. Only
+  the error code `-32003` counts, never its text. The offer becomes a scheduled
+  row (D-74, D-75), so it can be seen, edited and cancelled, and the queue waits
+  until then. On v1 the error ends the turn like a stop reason, because v1 has
+  one answer for the whole turn. *(Why: work nobody watches spends the new
+  window.) Source: user requests 2026-12-26 and 2026-12-27.*
+
+- **D-88 — One server per state directory.** The second one refuses to start.
+  *(Why: each server writes whole documents from memory, so two of them undo each
+  other's changes, a withdrawn consent included.) Source: user decision 2026-12-26.*
+- **D-89 — A consent that cannot be saved is withdrawn, in every host.** *(Why:
+  one rule; a consent that ends with the process is not what the user agreed to.)
+  Source: user decision 2026-12-26.*
+- **D-90 — Usage limits are shown as the agent reports them** (`quota/status`),
+  in the sidebar below the context. Nothing is worked out or read from texts. A
+  limit without a value is left out, and an agent without the capability shows
+  nothing. One warning in the chat for each limit and window. *(Why: the numbers
+  belong to the account, and a wrong one is worse than none.) Source: user
+  request 2026-12-27.*
+- **D-91 — A question form shows the title and the description of each field,
+  without a rule for single agents.** Some agents put the question into the one,
+  some into the other. Several questions get a page each, sent and declined
+  together. *Source: user request 2026-12-27.*
+- **D-92 — The terminal is told `blocked` only for an open question, permission
+  request or sign-in.** An agent's word that it waits is not enough. The end of a
+  turn is `done`, or `error`, until the user is back, without a bell. *(Why:
+  terminals call the user for `blocked` and for a bell.) Source: user decision
+  2026-12-27.*
 
 ## 9. Several projects in one client
 

@@ -1,26 +1,22 @@
 // The panel's close family out of createPanel: closeChat (idle-and-draft-free
 // closes at once, otherwise the inline Stop/Keep card decides),
-// confirmStopAndClose, doClose (the real teardown and the hand-off to a
-// survivor or welcome) and dismissReplacement. The moved bodies are the
+// confirmStopAndClose and doClose (the real teardown and the hand-off to a
+// survivor or welcome). The moved bodies are the
 // pre-extraction text; closure access is destructured from `ctx` at the top of
 // the factory. The close family owns no closure `let`: the panel-initiated
 // close set is shared by reference with onChatState and the agent-management
 // block, the navigation epoch is read live from `ctx.flow`.
 
 import type { PanelDeps } from "./panelTypes.js";
-import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatRegistryEntry, ChatOpRouter } from "../chat/chatRegistry.js";
 import type { StopCapture, createStopGuard } from "../application/stopGuard.js";
-import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { StatusSink } from "../messages/deliveryMessages.js";
-import type { ChatDisplayStore, FlowTransition, PanelFlowState } from "../wire/panelState.js";
+import type { ChatDisplayStore, PanelFlowState } from "../wire/panelState.js";
 import type { PanelViewName } from "../wire/intentValidator.js";
-import type { createViewStateTracker } from "../wire/viewStateTracker.js";
 import type { RecoveryState } from "./panelTypes.js";
 import { closeWarningText } from "../presentation/backgroundText.js";
-import { showChatFrame } from "../presentation/chatViewPresenter.js";
 import { clearQueueForTeardown } from "../application/chatCommands.js";
 import { errorSummary } from "../messages/boundary.js";
 import {
@@ -41,21 +37,14 @@ export type PanelCloseCtx = {
   readonly opRouter: ChatOpRouter;
   readonly statusSink: StatusSink;
   readonly STATUS_ID: "panel";
-  readonly viewState: ReturnType<typeof createViewStateTracker>;
   readonly panelInitiatedClose: Set<string>;
   /** The live flow record (createPanel reassigns it on every transition). */
   readonly flow: PanelFlowState;
-  /** The live composer height (createPanel's `let`). */
-  readonly composerHeight: number;
   stopCaptureOf(chatId: string, entry: ChatRegistryEntry): StopCapture;
   ui(): { view: PanelViewName; chatId: string };
   focusedChatId(): string;
-  applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
   post(frame: HostMessage): void;
   displayTitle(chatId: string, agentName: string): string;
-  commandsOf(chatId: string | undefined, chat: ChatAggregate | undefined): SlashCommandView[] | null;
-  optionsOf(chatId: string | undefined, chat: ChatAggregate | undefined): SessionOptionsView | null;
-  favoritesOf(agentName: string): { modelFavorites?: Record<string, readonly string[]> };
   clearAttachmentMessages(chatId: string, kind?: "file" | "image"): void;
   logError(command: string, what: string, text: string): number;
   refreshWelcome(): void;
@@ -63,11 +52,13 @@ export type PanelCloseCtx = {
   showWelcome(): void;
 };
 
+type RetiredChat = { title: string; cleared: number; clearedNext: number; failed: boolean };
+
 export function createPanelClose(ctx: PanelCloseCtx) {
   const {
     deps, stopGuard, coordinator, recoveryState, display, opRouter, statusSink, STATUS_ID,
-    viewState, panelInitiatedClose, stopCaptureOf, ui, focusedChatId, applyFlow, post, displayTitle,
-    commandsOf, optionsOf, favoritesOf, clearAttachmentMessages, logError, refreshWelcome, focusChat, showWelcome,
+    panelInitiatedClose, stopCaptureOf, ui, focusedChatId, post, displayTitle,
+    clearAttachmentMessages, logError, refreshWelcome, focusChat, showWelcome,
   } = ctx;
 
   function postCloseConfirm(capture: StopCapture): void {
@@ -131,48 +122,70 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     if (ui().view === "welcome") refreshWelcome();
   }
 
-  async function doClose(chatId: string): Promise<void> {
-    const genAtClose = coordinator.navigationGeneration(); // §7.4 race guard
-    const survivor = coordinator.neighborAfter(chatId); // captured pre-close
+  /** Ends one chat for good: its presentation facts, its queue and its agent
+   * work. Every way to close a chat in this panel comes through here. A failed
+   * teardown is shown at the chat and returned, never thrown. */
+  async function retireChat(chatId: string): Promise<RetiredChat> {
+    const entry = deps.registry.get(chatId);
+    const title = displayTitle(chatId, entry?.agentName ?? "");
     coordinator.settleCloseConfirmation(chatId);
     if (recoveryState.pendingNewSessionChatId === chatId) recoveryState.pendingNewSessionChatId = undefined;
-    // A queued message is user text —
-    // teardown clears it with a VISIBLE host notice (UI-SPEC §7 copy
-    // verbatim), never a silent drop. Appended BEFORE the chat goes away so
-    // the row is posted while the view still shows this chat.
-    const closingChat = deps.registry.get(chatId)?.chat;
-    const clearedAtClose = closingChat === undefined ? { cleared: 0, clearedNext: 0 } : clearQueueForTeardown(closingChat);
-    const queuedAtClose = clearedAtClose.cleared;
-    const nextAtClose = clearedAtClose.clearedNext;
-    const titleAtClose = displayTitle(chatId, deps.registry.get(chatId)?.agentName ?? "");
+    // A queued message is user text: teardown clears it with a visible notice,
+    // before the chat goes away.
+    const dropped = entry === undefined ? { cleared: 0, clearedNext: 0 } : clearQueueForTeardown(entry.chat);
     coordinator.retire(chatId);
     display.setAttachments(chatId, []); // Drafts die with the chat
     clearAttachmentMessages(chatId); // and so do their refusal messages
     opRouter.forget(chatId);
-    const wasFocused = chatId === focusedChatId();
-    if (wasFocused) {
-      // Detach: registry.close (inside closeConversation below) removes
-      // the entry and clears focus BEFORE its teardown await, so this chat's
-      // own closed event cannot drive onChatState into showWelcome (which
-      // bumps the epoch and would look like a newer flow to the guard below).
-      deps.setTurnInProgress(false);
-    }
-    const e0 = ctx.flow.epoch;
-    let teardownFailed = false;
-    panelInitiatedClose.add(chatId); // doClose owns the post-close transition
+    // The registry removes the entry and clears focus before its teardown
+    // await, so this chat's own closed event cannot reset the key.
+    if (chatId === focusedChatId()) deps.setTurnInProgress(false);
+    panelInitiatedClose.add(chatId); // the caller owns the transition after the close
     try {
       await deps.chatService.closeConversation(chatId); // registry close, exactly once
+      return { title, ...dropped, failed: false };
     } catch (error) {
-      teardownFailed = true;
-      // Report teardown failure honestly — never label a possibly
-      // still-tracked process as successfully stopped.
-      deps.log.error(`panel: stop-and-close teardown failed for ${chatId}: ${String(error)}`);
-      raiseStopCloseFailed(statusSink, chatId, titleAtClose, {
+      // Never label a possibly still-tracked process as successfully stopped.
+      deps.log.error(`panel: stop-and-close teardown failed for ${chatId}: ${errorSummary(error)}`);
+      raiseStopCloseFailed(statusSink, chatId, title, {
         diagnosticRef: logError("stop-and-close", "teardown failed", errorSummary(error)),
       });
+      return { title, ...dropped, failed: true };
     } finally {
       panelInitiatedClose.delete(chatId);
     }
+  }
+
+  /** Closes every chat of a removed agent. One that does not stop does not keep the others open. */
+  async function retireChats(chatIds: readonly string[]): Promise<{ failed: string[] }> {
+    const failed: string[] = [];
+    let cleared = 0;
+    let clearedNext = 0;
+    for (const chatId of chatIds) {
+      stopGuard.beginClosing(chatId);
+      try {
+        const retired = await retireChat(chatId);
+        if (retired.failed) failed.push(chatId);
+        cleared += retired.cleared;
+        clearedNext += retired.clearedNext;
+      } finally {
+        stopGuard.settle(chatId);
+      }
+    }
+    if (cleared > 0 || clearedNext > 0) {
+      const key = stopStatusKey(STATUS_ID);
+      statusSink.clear(key);
+      raiseStopStopped(statusSink, key, cleared, false, undefined, clearedNext);
+    }
+    return { failed };
+  }
+
+  async function doClose(chatId: string): Promise<void> {
+    const genAtClose = coordinator.navigationGeneration(); // §7.4 race guard
+    const survivor = coordinator.neighborAfter(chatId); // captured pre-close
+    const wasFocused = chatId === focusedChatId();
+    const e0 = ctx.flow.epoch;
+    const closed = await retireChat(chatId);
     // A chat/focus completing during the close await owns the view;
     // a stale continuation must not clobber the newer focus or post a stale
     // view/snapshot for the closed chat.
@@ -193,13 +206,13 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     // The stop outcome and successor sentence (4C), exactly where the web app's
     // server raises them. A failed teardown keeps its own warning instead.
     const announceClosed = (successorTitle: string | undefined): void => {
-      if (teardownFailed) return;
+      if (closed.failed) return;
       const key = stopStatusKey(STATUS_ID);
       statusSink.clear(key);
-      if (queuedAtClose > 0 || nextAtClose > 0) {
-        raiseStopStopped(statusSink, key, queuedAtClose, false, undefined, nextAtClose);
-      } else if (successorTitle !== undefined) raiseStopSuccessor(statusSink, key, titleAtClose, successorTitle);
-      else raiseStopSuccessorLauncher(statusSink, key, titleAtClose);
+      if (closed.cleared > 0 || closed.clearedNext > 0) {
+        raiseStopStopped(statusSink, key, closed.cleared, false, undefined, closed.clearedNext);
+      } else if (successorTitle !== undefined) raiseStopSuccessor(statusSink, key, closed.title, successorTitle);
+      else raiseStopSuccessorLauncher(statusSink, key, closed.title);
     };
     if (ui().view === "welcome") {
       refreshWelcome(); // rows re-render without the closed chat
@@ -212,47 +225,5 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     announceClosed(successor === undefined ? undefined : displayTitle(successor, deps.registry.get(successor)?.agentName ?? ""));
   }
 
-  function dismissReplacement(): void {
-    // The cover records the covered chat; dismissal restores its view
-    // with the full tail (zero RPC). A cover with no covered chat (opened
-    // from welcome/consent with no focused chat) falls back to welcome.
-    const applied = applyFlow({ t: "dismiss-cover" });
-    const coveredId = applied ? ui().chatId : "";
-    const owner = coveredId !== "" ? deps.registry.get(coveredId) : undefined;
-    if (!owner) {
-      showWelcome();
-      return;
-    }
-    const anchor = display.anchorOf(coveredId);
-    // The tracked view carries the full tail (draft/anchor/usage/
-    // bannerTitle) so a reload replay from the dismissed state loses nothing.
-    // Not posted live — the renderer already owns this view; replacement/dismiss
-    // only toggles its overlay state.
-    viewState.track(showChatFrame({
-      chatId: coveredId,
-      cwd: owner.cwd,
-      draft: display.draftOf(coveredId) || null,
-      anchorItemId: anchor?.anchorItemId ?? null,
-      pinned: anchor?.pinned ?? false,
-      usage: owner.chat.latestUsage() ?? null,
-      bannerTitle: displayTitle(coveredId, owner.agentName),
-      autoApprove: owner.chat.autoApprove() ?? false,
-      availableCommands: commandsOf(coveredId, owner.chat),
-      sessionOptions: optionsOf(coveredId, owner.chat),
-      ...favoritesOf(owner.agentName),
-      ...(display.isLoading(coveredId)
-        ? { loadInProgress: true, loadLabel: display.loadLabelOf(coveredId) }
-        : {}),
-      composerHeight: ctx.composerHeight,
-    }));
-    const state = owner.chat.state();
-    post({
-      t: "replacement/dismiss",
-      liveChatId: coveredId,
-      phase: state.turn.phase,
-      ready: state.lifecycle.phase === "ready",
-    });
-  }
-
-  return { closeChat, confirmStopAndClose, cancelCloseDecision, doClose, dismissReplacement };
+  return { closeChat, confirmStopAndClose, cancelCloseDecision, retireChats };
 }

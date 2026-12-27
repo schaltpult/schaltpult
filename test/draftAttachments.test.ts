@@ -7,10 +7,10 @@ import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createChatDisplayStore } from "../src/wire/panelState.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
-import { clearedMessageKeys, lastPostedMessage, loadHostPanel, postedMessages, startChat, activateChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, clearedMessageKeys, lastPostedMessage, loadHostPanel, postedMessages, startChat, activateChat, flushTwice, takesFiles, waitFor } from "./support/panelHostHarness.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 
-const draft = (id: string, name: string): AttachmentDraft => ({ id, name, uri: `file:///w/${name}`, fsPath: `/w/${name}` });
+const draft = (id: string, name: string): AttachmentDraft => ({ id, name, size: 1, kind: "file", bytes: new Uint8Array(1) });
 
 describe("panelState: attachments ride the per-chat display record (UI-11 analog)", () => {
   it("stores attachments per chatId; retire drops the whole record", () => {
@@ -44,19 +44,6 @@ function lastAttachments(
     (p): p is AttachDto => p.t === "chat-attachments" && p.chatId === chatId,
   );
   return posts[posts.length - 1]?.attachments ?? [];
-}
-
-function mutablePicker(): {
-  set(files: { fsPath: string }[] | undefined): void;
-  pick(): Promise<{ fsPath: string }[] | undefined>;
-} {
-  let next: { fsPath: string }[] | undefined = undefined;
-  return {
-    set: (files) => {
-      next = files;
-    },
-    pick: async () => next,
-  };
 }
 
 // 09.1-02 (ATT-01-PI): pasted images ride the SAME per-chat draft record —
@@ -99,9 +86,7 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
   // initialize settles (supported:null). When capability later settles, the
   // Attach affordance must appear WITHOUT switching chats away and back.
   it("capability settle (null → record) repushes chat-attachments for the focused chat", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => undefined,
-    });
+    const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
     const postsFor = () => h.posts.filter(
       (p): p is { chatId: string; supported: boolean | null } =>
@@ -118,14 +103,11 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
   });
 
   it("switching chats A→B→A restores A's attachments exactly; B never sees A's ids", async () => {
-    const picker = mutablePicker();
-    const h = loadHostPanel(() => ({}), undefined, { pickAttachments: picker.pick });
+    const h = loadHostPanel(() => ({}));
     const a = await startChat(h);
-    picker.set([{ fsPath: "/w/a.txt" }]);
-    await h.receive({ command: "chat/attach", chatId: a });
+    await attachFiles(h, a, "a.txt");
     const b = await startChat(h);
-    picker.set([{ fsPath: "/w/b.txt" }]);
-    await h.receive({ command: "chat/attach", chatId: b });
+    await attachFiles(h, b, "b.txt");
 
     await activateChat(h, a);
     assert.deepEqual(lastAttachments(h, a).map((x) => x.name), ["a.txt"]);
@@ -137,12 +119,10 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
 
   it("failed send restores the draft text AND attachments; exactly one prompt frame (no replay)", async () => {
     const h = loadHostPanel(
-      () => ({ prompt: async () => { throw new RequestError(-32602, "agent down"); } }),
-      undefined,
-      { pickAttachments: async () => [{ fsPath: "/w/f.txt" }] },
+      () => ({ ...takesFiles(), prompt: async () => { throw new RequestError(-32602, "agent down"); } }),
     );
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "f.txt");
     const ids = lastAttachments(h, chatId).map((x) => x.id);
     assert.equal(ids.length, 1);
 
@@ -167,11 +147,9 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
   });
 
   it("accepted send clears attachments at the same boundary as the text draft", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/w/ok.txt" }],
-    });
+    const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "ok.txt");
     const ids = lastAttachments(h, chatId).map((x) => x.id);
 
     await h.receive({
@@ -189,11 +167,9 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
   });
 
   it("chat/attach-remove removes exactly the named id", async () => {
-    const h = loadHostPanel(() => ({}), undefined, {
-      pickAttachments: async () => [{ fsPath: "/w/x.txt" }, { fsPath: "/w/y.txt" }],
-    });
+    const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "x.txt", "y.txt");
     const [first] = lastAttachments(h, chatId);
     assert.equal(lastAttachments(h, chatId).length, 2);
     await h.receive({ command: "chat/attach-remove", chatId, attachmentId: first!.id });
@@ -207,11 +183,9 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
 // drafts and replays no prompts — 09-CONTEXT no-replay.
 describe("attachment drafts at the host-restart boundary (UI-11)", () => {
   it("a restarted host carries no attachment drafts and issues zero replay RPCs", async () => {
-    const picker = mutablePicker();
-    const h1 = loadHostPanel(() => ({}), undefined, { pickAttachments: picker.pick });
+    const h1 = loadHostPanel(() => ({}));
     const chatId = await startChat(h1);
-    picker.set([{ fsPath: "/w/a.txt" }]);
-    await h1.receive({ command: "chat/attach", chatId });
+    await attachFiles(h1, chatId, "a.txt");
     assert.equal(lastAttachments(h1, chatId).length, 1, "draft recorded on the first host");
 
     const sendsBefore = h1.posts.filter((p) => p.command === "chat/send").length;
@@ -221,7 +195,7 @@ describe("attachment drafts at the host-restart boundary (UI-11)", () => {
     assert.equal(h1.posts.filter((p) => p.command === "chat/send").length, sendsBefore, "no send on view teardown");
     assert.equal(h1.rpcCount(), rpcBefore, "no RPC on view teardown");
 
-    const h2 = loadHostPanel(() => ({}), undefined, { pickAttachments: picker.pick });
+    const h2 = loadHostPanel(() => ({}));
     assert.equal(
       h2.posts.filter((p) => p.t === "chat-attachments").length,
       0,

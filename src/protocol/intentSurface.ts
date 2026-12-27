@@ -17,6 +17,9 @@ export const PANEL_COMMANDS = [
   "chat/queue-resume",
   "chat/queue-update",
   "chat/queue-send",
+  "chat/limit-continue",
+  "chat/limit-dismiss",
+  "chat/limit-auto",
   "chat/queue-show",
   // The messages sent earlier in this project, to search in.
   "chat/prompts",
@@ -26,7 +29,6 @@ export const PANEL_COMMANDS = [
   "chat/saved-prompt-remove",
   "chat/cancel-load",
   "chat/stop",
-  "chat/replacement-dismiss",
   "chat/reconnect",
   // Fork the session into a new chat: the whole chat, or at one message row.
   "chat/fork",
@@ -37,7 +39,6 @@ export const PANEL_COMMANDS = [
   "chat/draft",
   // Renderer callers were replaced by chat/attach-client-file;
   // retained for the host-owned native-dialog path (see panel.ts handler).
-  "chat/attach",
   "chat/save-markdown",
   "chat/new-chat",
   "chat/edit-message",
@@ -75,6 +76,7 @@ export const PANEL_COMMANDS = [
   "chat/open-inactivity-settings",
   "agent-form/submit-argv",
   "agent-form/override-accept",
+  "agent-form/override-cancel",
   "agent-form/back",
   "welcome/add-agent",
   "welcome/remove-confirm",
@@ -104,6 +106,7 @@ export const AGENTS_COMMANDS = [
   "agents/remove",
   "agents/copy-session-id",
   "agents/forget-session",
+  "agents/delete-session",
   "agents/load-more",
   "agents/open-session",
   "agents/consent",

@@ -670,7 +670,7 @@ describe("watchdog: root directed messages (32-04, C-3/C-4)", () => {
       );
 
       const keys = () => signals.filter((s) => s.signal.kind === "message").map((s) => s.signal.key);
-      assert.ok(keys().includes("shared-id"), "the agent chunk keeps its unprefixed key");
+      assert.ok(keys().includes("agent:shared-id"), "the agent chunk keeps its own key");
       assert.ok(keys().includes("dm:shared-id"), "the directed message uses the dm: namespace");
 
       ports.advance(THRESHOLD_MS - 1_000);
@@ -679,7 +679,7 @@ describe("watchdog: root directed messages (32-04, C-3/C-4)", () => {
       assert.equal(stalledCount(health), 1);
 
       // A plan frame closes the agent text run; the next same-id chunk opens a
-      // NEW run and must still report progress under its unprefixed key.
+      // NEW run and must still report progress under its own key.
       f.mock.emitSessionUpdate("s1", frame({
         sessionUpdate: "plan",
         entries: [{ content: "next step", status: "in_progress", priority: "high" }],

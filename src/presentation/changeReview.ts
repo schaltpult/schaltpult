@@ -134,7 +134,7 @@ export function reviewChanges(items: Iterable<object>, directory?: string): Chan
         file.kinds.push(part.kind);
         file.edits.push({
           itemId: String(item.id ?? ""), toolCallId: String(item.toolCallId ?? ""), title: String(item.title ?? ""),
-          running: item.status !== "done", diffIndex, block: part.block,
+          running: item.status !== "done" && item.status !== "cancelled", diffIndex, block: part.block,
         });
       }
     });

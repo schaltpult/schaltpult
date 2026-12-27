@@ -5,45 +5,11 @@
 // keys or values, no raw settings, never the full environment.
 
 import { isPlainObject } from "../util/guards.js";
-import { launchShapesOf, type LaunchShape } from "../util/launchShapes.js";
+import { launchShapesOf } from "../util/launchShapes.js";
 import { pathDirs } from "../util/pathDirs.js";
+import type { StandaloneAgentInfo, StandaloneLayers, StandaloneReport, StandaloneServerFacts } from "../wire/standaloneFrames.js";
 
-export type StandaloneServerFacts = {
-  platform: string;
-  arch: string;
-  pathDirs: string[];
-  clientVersion: string;
-};
-
-export type StandaloneLaunchShape = LaunchShape;
-
-export type StandaloneLayers = {
-  global: boolean;
-  project: boolean;
-};
-
-export type StandaloneAgentInfo = {
-  agentName: string;
-  name: string;
-  version: string;
-  /** Present whenever a negotiation was recorded for the current launch definition. */
-  protocolVersion?: 1 | 2;
-  fellBackFromV2?: true;
-};
-
-export type StandaloneProjectFacts = {
-  projectId: string;
-  layers: StandaloneLayers;
-  launchShapes: StandaloneLaunchShape[];
-  agentInfo: StandaloneAgentInfo[];
-};
-
-export type StandaloneReport = {
-  server: StandaloneServerFacts;
-  project?: StandaloneProjectFacts;
-  /** The project tier could not be produced; server facts are still valid. */
-  failed?: true;
-};
+export type { StandaloneReport };
 
 export type StandaloneServerInputs = {
   platform: unknown;

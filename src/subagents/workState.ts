@@ -5,7 +5,8 @@
 // Unrecognized discriminators/stop reasons are stored verbatim, never
 // normalized, inferred, or dropped.
 
-import type { Patch, StateView } from "../protocol/subagentWire.js";
+import type { StateView } from "../protocol/subagentWire.js";
+import type { Patch } from "../protocol/normalized.js";
 
 /** Stop reasons this client can label; anything else is an unrecognized
  * outcome — idle stays confirmed, the raw reason is preserved verbatim. */
@@ -55,7 +56,7 @@ export function interpretWorkState(
   current: WorkStateView | undefined,
   patch: Patch<StateView>,
 ): WorkStateView {
-  if (patch.kind === "unchanged") {
+  if (patch.kind === "keep") {
     // Announcement without state never manufactures running.
     return current ?? UNCONFIRMED;
   }

@@ -2,10 +2,11 @@
 // out of chatMount.ts. The moved bodies are the pre-split text; the mount-scope
 // state they read and write is the shared `ctx.viewState` record (N-2).
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
 import type { AgentProtocol } from "../domain/agentProtocol.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import type { ChatShell } from "./chatShell.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { createArgumentListEditor } from "./argumentList.js";
@@ -18,7 +19,7 @@ export type SetupViewsCtx = {
   capabilities: InteractionCapabilities;
   chatShell: ChatShell;
   byId(id: string): HTMLElement | null;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   /** The teardown the welcome launcher and the add form open with. */
   teardownChatSurface(): void;
 };
@@ -129,21 +130,13 @@ function renderConsent(m: Extract<HostMessage, { t: "view" }> & { view: "consent
   // it is not a transcript scroll region and must never host the return
   // control (a affordance on a safety-critical surface).
   ctx.chatShell.mount(m.chatId, null, null, undefined, undefined, undefined, false);
-  const refreshed = ctx.capabilities.presentation === "refreshed";
   const timeline = ctx.byId("timeline")!;
   const card = h("div", "consent");
 
-  // The refreshed card names the agent the user chose; the native
-  // mount keeps its shipped `display (key)` title.
-  let title: HTMLElement;
-  if (refreshed) {
-    title = h("h3", "consent-title");
-    const display = m.displayName.trim() === "" ? m.agentName : m.displayName;
-    title.textContent = `Run ${display}?`;
-  } else {
-    title = h("div");
-    title.textContent = `Run "${m.displayName}" (${m.agentName})?`;
-  }
+  // The card names the agent the user chose.
+  const title = h("h3", "consent-title");
+  const display = m.displayName.trim() === "" ? m.agentName : m.displayName;
+  title.textContent = `Run ${display}?`;
   const cmd = h("div", "cwd");
   cmd.textContent = `command: ${m.command}`;
   const dirLine = typeof m.cwd === "string" && m.cwd.length > 0 ? h("div", "cwd") : null;
@@ -151,23 +144,18 @@ function renderConsent(m: Extract<HostMessage, { t: "view" }> & { view: "consent
   const envNames = Array.isArray(m.envKeys) ? m.envKeys.filter((name) => typeof name === "string") : [];
   const envLine = envNames.length > 0 ? h("div", "cwd") : null;
   if (envLine !== null) envLine.textContent = `environment: ${envNames.join(", ")}`;
-  const warn = h("div", refreshed ? "consent-warning" : undefined);
+  const warn = h("div", "consent-warning");
   warn.textContent = m.localCodeWarning;
-  if (refreshed) {
-    // One centred card — icon and heading, the risk sentence, then
-    // the literal command/cwd in a muted details block (mono on both paths).
-    card.dataset.presentation = "refreshed";
-    const head = h("div", "consent-head");
-    const slot = h("span", "consent-icon");
-    slot.setAttribute("aria-hidden", "true");
-    slot.append(icon("triangle-alert", 20));
-    head.append(slot, title);
-    const facts = h("div", "consent-facts");
-    facts.append(cmd, ...(dirLine !== null ? [dirLine] : []), ...(envLine !== null ? [envLine] : []));
-    card.append(head, warn, facts);
-  } else {
-    card.append(title, cmd, ...(dirLine !== null ? [dirLine] : []), ...(envLine !== null ? [envLine] : []), warn);
-  }
+  // One centred card — icon and heading, the risk sentence, then
+  // the literal command/cwd in a muted details block (mono).
+  const head = h("div", "consent-head");
+  const slot = h("span", "consent-icon");
+  slot.setAttribute("aria-hidden", "true");
+  slot.append(icon("triangle-alert", 20));
+  head.append(slot, title);
+  const facts = h("div", "consent-facts");
+  facts.append(cmd, ...(dirLine !== null ? [dirLine] : []), ...(envLine !== null ? [envLine] : []));
+  card.append(head, warn, facts);
   if (m.npxNote !== null) {
     const note = h("div");
     note.textContent = m.npxNote;
@@ -293,9 +281,12 @@ function renderAddForm(m: Extract<HostMessage, { t: "view" }> & { view: "add-for
   app.appendChild(protocolRow);
 
   // Literal argument list — one multiline box per argv entry, exact data.
-  const argsCaption = h("label", "row");
+  const argsCaption = h("div", "row"); // a label would press the first button on a click
   const argsCaptionText = h("div");
   argsCaptionText.textContent = "Arguments";
+  argsCaptionText.id = "agent-form-args-caption";
+  argsCaption.setAttribute("role", "group");
+  argsCaption.setAttribute("aria-labelledby", argsCaptionText.id);
   argsCaption.appendChild(argsCaptionText);
   app.appendChild(argsCaption);
   const argsHost = h("div");
@@ -327,11 +318,14 @@ function renderAddForm(m: Extract<HostMessage, { t: "view" }> & { view: "add-for
     const actions = h("div", "btn-row");
     const accept = h("button", "btn-primary");
     accept.textContent = "Override & save";
-    accept.addEventListener("click", () => ctx.emit("agent-form/override-accept"));
+    accept.addEventListener("click", () => ctx.emit("agent-form/override-accept", { values: formValues() }));
     const cancel = h("button", "btn-secondary");
     cancel.textContent = "Cancel";
     cancel.addEventListener("click", () => {
-      ctx.emit("agent-form/submit-argv", { values: formValues() }); // back to plain validation feedback
+      // Only the question goes; the form keeps what was typed.
+      card.remove();
+      ctx.emit("agent-form/override-cancel");
+      save.focus();
     });
     actions.append(accept, cancel);
     card.append(text, actions);

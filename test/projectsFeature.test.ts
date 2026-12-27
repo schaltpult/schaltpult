@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { Element, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
 
 type Selection = { kind: "absent" } | { kind: "present"; projectId: string; canonicalDir: string };
 type Recent = {
@@ -54,6 +54,9 @@ type Setup = {
   setBootHint(next: string | null): void;
   setDrawerKey(next: "projects" | undefined): void;
 };
+
+const find = (env: ReturnType<typeof minimalContext>, role: string): Element | undefined =>
+  (env.document.body as Element).find(element => element.dataset.role === role);
 
 function record(id: string, over: Partial<Recent> = {}): Recent {
   return {
@@ -216,9 +219,32 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
     assert.ok(rows[0]!.querySelector(".open-recent"), "a non-current row offers Open");
   });
 
+  it("forget asks first, says what stays, and sends nothing on Cancel", async () => {
+    let sent = 0;
+    const { env, projects, drawerHome, setSelection } = setup({ forget: async () => { sent += 1; return { ok: true, status: 200, json: async () => ({}) }; } });
+    projects.mount();
+    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    await projects.loadRecents();
+    const recents = drawerHome.children[0]!.querySelector("#recents")!;
+    const forget = (): void => recents.children.find(candidate => candidate.dataset.projectId === "p2")!.querySelector(".forget-project")!.click();
+    forget();
+    const text = textOf(find(env, "confirm-dialog")!);
+    for (const kept of ["agent definitions", "API keys", "settings", "consents", "favourites", "permission rules"]) assert.ok(text.includes(kept), kept);
+    find(env, "confirm-cancel")!.click();
+    await new Promise<void>(res => setTimeout(res, 0));
+    assert.equal(find(env, "confirm-dialog"), undefined);
+    assert.equal(sent, 0);
+    assert.equal(recents.children.length, 2);
+    forget();
+    find(env, "confirm-accept")!.click();
+    await new Promise<void>(res => setTimeout(res, 0));
+    assert.equal(sent, 1);
+    assert.equal(recents.children.length, 1);
+  });
+
   it("forget shows one sentence on other statuses and network failures and keeps the row", async () => {
     for (const outcome of ["status", "network"] as const) {
-      const { projects, drawerHome, setSelection } = setup({
+      const { env, projects, drawerHome, setSelection } = setup({
         forget: outcome === "status"
           ? async () => ({ ok: false, status: 500, json: async () => ({}) })
           : async () => { throw new Error("offline"); },
@@ -230,6 +256,7 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
       const recents = shell.querySelector("#recents")!;
       const row = recents.children.find(candidate => candidate.dataset.projectId === "p2")!;
       row.querySelector(".forget-project")!.click();
+      find(env, "confirm-accept")!.click();
       await new Promise<void>((res) => setTimeout(res, 0));
       assert.ok(recents.children.includes(row), `${outcome}: the row stays`);
       const message = shell.querySelector("#project-message")!;

@@ -31,7 +31,7 @@ export type ListPlace = { readonly selected: string | undefined; readonly top: n
 
 export type ListViewOptions = {
   theme: Theme;
-  title: string;
+  title: string | (() => string);
   empty: string | (() => string);
   height(): number;
   /** Whether a list that is longer than its place has a scrollbar. */
@@ -211,12 +211,13 @@ export class ListView implements Component, Focusable {
   private rowHeight(): number { return this.rows.some(row => row.detail !== undefined) ? 2 : 1; }
 
   render(width: number): string[] {
-    const { theme, title } = this.options;
+    const { theme } = this.options;
+    const title = typeof this.options.title === "string" ? this.options.title : this.options.title();
     const empty = typeof this.options.empty === "string" ? this.options.empty : this.options.empty();
     const height = Math.max(1, this.options.height());
     const heading = truncateToWidth(title, width);
-    const lines = [this.focused ? theme.bold(theme.accent(heading)) : theme.bold(heading)];
-    this.lineIds = [undefined];
+    const lines = title === "" ? [] : [this.focused ? theme.bold(theme.accent(heading)) : theme.bold(heading)];
+    this.lineIds = title === "" ? [] : [undefined];
     for (const line of this.options.note?.(width) ?? []) {
       lines.push(line);
       this.lineIds.push(undefined);
@@ -237,10 +238,12 @@ export class ListView implements Component, Focusable {
     if (this.detached) this.top = Math.min(Math.max(this.top, 0), last);
     else if (this.rows.length > 0) this.top = Math.min(Math.max(this.top, at - fit + 1, 0), at, last);
     for (const row of this.rows.slice(this.top, this.top + fit)) {
-      const mark = row.mark ?? "";
-      const markWidth = mark === "" ? 0 : visibleWidth(mark) + 1;
       // `>` marks the open entry; the selection is reversed, or bold on the theme's bed.
       const lead = row.id === this.current ? "> " : "  ";
+      // A long mark is cut before the label loses more than half of the row.
+      const labelMin = Math.min(visibleWidth(row.label), Math.floor((inner - lead.length) / 2));
+      const mark = truncateToWidth(row.mark ?? "", Math.max(1, inner - lead.length - labelMin - 1), "…");
+      const markWidth = mark === "" ? 0 : visibleWidth(mark) + 1;
       const room = Math.max(1, inner - lead.length - markWidth);
       const label = truncateToWidth(row.label, room, "…", true);
       const selected = row.id === this.selected && this.focused;

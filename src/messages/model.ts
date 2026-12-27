@@ -98,7 +98,6 @@ export type MessageCode =
   | "stop.conversation-stopped"
   | "stop.successor"
   | "stop.successor-launcher"
-  | "stop.unconfirmed"
   | "item.not-stoppable"
   | "item.stop-not-accepted"
   // agent / session notices (timeline records)
@@ -114,6 +113,8 @@ export type MessageCode =
   | "agent.session-gone"
   | "agent.cancelled"
   | "agent.rejected-request"
+  | "agent.quota-exceeded"
+  | "agent.quota-warning"
   | "agent.unsupported"
   | "agent.protocol-mismatch"
   | "agent.error"
@@ -150,16 +151,19 @@ export type MessageCode =
   | "history.forget-needs-row"
   | "history.forget-stale"
   | "history.copy-needs-row"
+  | "history.delete-refused"
+  | "history.delete-failed"
   | "history.copy-failed"
   | "history.load-more-needs-row"
   | "history.load-more-stale"
   | "history.load-more-unavailable"
-  // agent-management notices (4G, src/webview/agentManagementController.ts)
+  // agent-management notices (4G, src/vscode/agentManagementController.ts)
   | "agents.edit-not-found"
   | "agents.edit-bad-args"
   | "agents.added"
   | "agents.saved"
   | "agents.remove-not-found"
+  | "agents.save-failed"
   | "agents.remove-failed"
   | "agents.removed"
   // field-scoped option / favorite write failures
@@ -170,11 +174,9 @@ export type MessageCode =
   | "chat.message-full"
   // files drawer, captured bodies and attachment/paste/upload refusals (4F)
   | "files.refused"
-  | "captured.refused"
   | "captured.copy-failed"
   | "attachment.not-added"
   | "attachment.upload-cap"
-  | "attachment.cap"
   | "attachment.unknown"
   // `notice` frames (src/messages/noticeFrames.ts): bar notices (info, transient)
   | "launch.failed"
@@ -189,6 +191,7 @@ export type MessageCode =
   | "agents.open-unknown-agent"
   | "agents.open-gone"
   | "configuration.missing-agent-definition"
+  | "configuration.file-problem"
   | "boundary.failure"
   | "restore.previous-unavailable"
   | "project.refused"

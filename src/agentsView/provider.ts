@@ -38,6 +38,7 @@ export type AgentsActions = {
   removeAgent(agentName: string): void;
   copySessionId(sessionId: string): void;
   forgetSession(sessionId: string, agentName?: string, cwd?: string): void;
+  deleteSession(ref: { agentName: string; cwd: string; sessionId: string }): void;
   loadMore(agentName: string): void;
   openSession(ref: { agentName: string; cwd: string; sessionId: string }): void;
   consent(agentName: string): void;
@@ -164,6 +165,11 @@ export function createAgentsProvider(deps: AgentsProviderDeps): AgentsProviderHa
             case "agents/forget-session":
               deps.actions.forgetSession(intent.sessionId, intent.agentName, intent.cwd);
               return;
+            case "agents/delete-session": {
+              const { agentName, cwd, sessionId } = intent;
+              deps.actions.deleteSession({ agentName, cwd, sessionId });
+              return;
+            }
             case "agents/load-more":
               deps.actions.loadMore(intent.agentName);
               return;

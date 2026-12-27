@@ -100,6 +100,7 @@ describe("terminal client: themes", function () {
   }
   async function themes(terminal: VirtualTerminal): Promise<void> {
     await terminal.click("F5 menu");
+    await terminal.click("Display");
     await terminal.click("This terminal client…");
     await terminal.click("Theme…");
     await terminal.waitForText("Catppuccin Latte");
@@ -132,7 +133,7 @@ describe("terminal client: themes", function () {
     const before = terminal.written().length;
     await terminal.click("Catppuccin Mocha");
     await until(terminal, MOCHA_COLORS);
-    for (let at = 0; at < 3; at++) terminal.press(KEYS.escape);
+    for (let at = 0; at < 4; at++) terminal.press(KEYS.escape);
     await terminal.waitForNoText("Catppuccin");
     // The chat was drawn before the choice; "You" stands there in the new accent.
     assert.match(terminal.written().slice(before), /\x1b\[38;(?:2;250;179;135|5;216)m[^\n]*You/);

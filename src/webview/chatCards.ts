@@ -1,9 +1,8 @@
-// The transient chat cards out of mountChatView: remove-confirm, replacement
-// catalog/dismiss, the load overlay and the close-confirm card. They read no
+// The transient chat cards out of mountChatView: remove-confirm,
+// the load overlay and the close-confirm card. They read no
 // closure let; state and DOM access come through the port.
 
-import type { HostMessage } from "../wire/protocol.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
 import { El } from "./chatElements.js";
@@ -11,14 +10,13 @@ import { El } from "./chatElements.js";
 export type ChatCardsPort = {
   readonly root: HTMLElement;
   readonly viewState: ChatViewState;
-  readonly capabilities: InteractionCapabilities;
   byId(id: string): HTMLElement | null;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   composerUpdate(): void;
 };
 
 export function createChatCards(port: ChatCardsPort) {
-  const { root, viewState, capabilities, byId, emit, composerUpdate } = port;
+  const { root, viewState, byId, emit, composerUpdate } = port;
 
 const LOAD_ESCAPE_HINT = "Esc cancels opening";
 
@@ -43,47 +41,6 @@ function renderRemoveConfirmCard(m: { agentName: string; liveChats: number }): v
   actions.append(confirm, cancel);
   card.append(text, actions);
   app.appendChild(card);
-}
-
-function replacementContainer(): HTMLElement {
-  byId("replacement")?.remove();
-  const container = h("div", "consent");
-  container.dataset.role = "replacement";
-  const explanation = h("div");
-  explanation.textContent = "Composer actions resume after Keep or Cancel selection; you can keep editing your draft.";
-  container.appendChild(explanation);
-  byId(El.App)!.appendChild(container);
-  return container;
-}
-
-function renderReplacementCatalog(m: Extract<HostMessage, { t: "replacement/catalog" }>): void {
-  if (m.liveChatId !== viewState.session.currentChatId) return;
-  viewState.compose.owner = "replacement-selection";
-  composerUpdate();
-  const container = replacementContainer();
-  for (const entry of m.catalog) {
-    const agentDefinition = h("button", "btn-secondary");
-    agentDefinition.textContent = entry.displayName;
-    agentDefinition.addEventListener("click", () => emit("welcome/click", { name: entry.name, chatId: viewState.session.currentChatId }));
-    container.appendChild(agentDefinition);
-  }
-  const cancel = h("button", "btn-secondary");
-  cancel.textContent = "Cancel selection";
-  cancel.addEventListener("click", () => emit("chat/replacement-dismiss", { chatId: viewState.session.currentChatId }));
-  container.appendChild(cancel);
-}
-
-function dismissReplacement(m: Extract<HostMessage, { t: "replacement/dismiss" }>): void {
-  if (m.liveChatId !== viewState.session.currentChatId || viewState.compose.owner === "active-chat") return;
-  byId("replacement")?.remove();
-  viewState.session.turnPhase = m.phase;
-  viewState.handles.timelineView?.setTurnRunning(m.phase !== "idle");
-  viewState.session.cancelling = m.phase === "cancelRequested";
-  viewState.session.crashed = !m.ready;
-  viewState.session.sessionReady = m.ready === true;
-  viewState.compose.owner = "active-chat";
-  composerUpdate();
-  if (capabilities.presentation === "refreshed") viewState.handles.timelineView?.refreshEmpty();
 }
 
 /** The load overlay — host-owned state, rendered as a
@@ -153,8 +110,6 @@ function renderCloseConfirm(m: { chatId: string; text?: string }): void {
 
   return {
     renderRemoveConfirmCard,
-    renderReplacementCatalog,
-    dismissReplacement,
     renderLoadOverlay,
     renderCloseConfirm,
   };

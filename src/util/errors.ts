@@ -7,6 +7,8 @@ import { isObjectLike } from "./guards.js";
 const AUTH_REQUIRED_CODE = -32000;
 const REQUEST_CANCELLED_CODE = -32800;
 export const RESOURCE_NOT_FOUND_CODE = -32002;
+/** The agent reached a usage limit of the account (draft RFD "Quotas and Limits"). */
+export const QUOTA_EXCEEDED_CODE = -32003;
 /** JSON-RPC invalid-params: the agent rejected the request itself. */
 export const INVALID_PARAMS_CODE = -32602;
 
@@ -16,6 +18,11 @@ const AUTH_INTENT_RE = /\bauthenticat\w*|\b(?:log[\s-]?in|login)\b|unauthorized|
 
 function asRequestError(e: unknown): RequestError | null {
   return e instanceof RequestError ? e : null;
+}
+
+/** The agent answered the request, with an error. */
+export function isRequestError(e: unknown): boolean {
+  return asRequestError(e) !== null;
 }
 
 function sessionIdOf(data: unknown): string | undefined {
@@ -59,6 +66,28 @@ export function isSessionGone(e: unknown, expectedSessionId?: string): boolean {
     return expectedSessionId === undefined || sid === expectedSessionId;
   }
   return SESSION_GONE_RE.test(re.message);
+}
+
+/** `poolId` and `meterId` name an entry of the agent's `quota/status`. */
+export type ReachedLimit = { resetsAt?: number; poolId?: string; meterId?: string };
+
+/** The usage limit an error reports, with its reset time (epoch ms) when the
+ * agent named one. Takes the plain error of an idle `state_update` too.
+ * Decided by the code alone, never by the text. */
+export function quotaExceededOf(e: unknown): ReachedLimit | undefined {
+  if (!isObjectLike(e) || e.code !== QUOTA_EXCEEDED_CODE) return undefined;
+  const { resetsAt: raw, poolId, meterId } = isObjectLike(e.data) ? e.data as Record<string, unknown> : {} as Record<string, unknown>;
+  const resetsAt = typeof raw === "string" ? Date.parse(raw) : Number.NaN;
+  return {
+    ...(Number.isFinite(resetsAt) && resetsAt > 0 ? { resetsAt } : {}),
+    ...(typeof poolId === "string" ? { poolId } : {}),
+    ...(typeof meterId === "string" ? { meterId } : {}),
+  };
+}
+
+/** Only the authoritative `-32002`, for a caller that must not act on prose. */
+export function isSessionNotFound(e: unknown, expectedSessionId: string): boolean {
+  return asRequestError(e)?.code === RESOURCE_NOT_FOUND_CODE && isSessionGone(e, expectedSessionId);
 }
 
 /**
@@ -114,7 +143,9 @@ export function classifyPromptFailure(error: unknown): PromptFailureClassificati
     // Only an error that proves the request was never executed is definite.
     // Any other agent answer can follow streamed output and tool side effects,
     // so restoring the text and inviting a re-send could execute them twice.
-    if (error.code === INVALID_PARAMS_CODE) return { outcome: "failed", failureKind: "agent-refused" };
+    // A usage limit gets here only on v2, where an error answer means that the
+    // message was not inserted; on v1 it ends the turn (promptDelivery).
+    if (error.code === INVALID_PARAMS_CODE || error.code === QUOTA_EXCEEDED_CODE) return { outcome: "failed", failureKind: "agent-refused" };
     return { outcome: "uncertain" };
   }
   return { outcome: "uncertain" };

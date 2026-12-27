@@ -3,10 +3,17 @@
 import { Container } from "@earendil-works/pi-tui";
 import type { Transcript, TranscriptChange } from "../../client/transcript.js";
 import { findPattern, rowHolds } from "../../presentation/findInChat.js";
+import { toolRunFacts, toolRuns } from "../../presentation/toolRuns.js";
 import type { TurnReceipt } from "../../presentation/turnReceipt.js";
-import type { TimelineItem } from "../../timeline/types.js";
+import type { TimelineItem, ToolItem } from "../../timeline/types.js";
 import type { VisibilityMode } from "../../wire/visibilityMode.js";
+import { cleanLine } from "../sanitize.js";
 import { ChatRow, type RowContext } from "./chatRow.js";
+
+function runText(items: readonly ToolItem[]): string {
+  const { count, lines, kinds } = toolRunFacts(items);
+  return [count, ...(lines === undefined ? [] : [`+${lines.added} -${lines.removed}`]), ...kinds.map(cleanLine)].join(", ");
+}
 
 /** A place in the transcript that survives another width and new rows. The
  * offset counts from the row's own first line: the mark of unseen text above it
@@ -36,15 +43,21 @@ export class TranscriptView extends Container {
   private receipts: ReadonlyMap<string, TurnReceipt> = new Map();
   private unread: string | undefined;
   private unreadAbout = "";
+  /** Runs of tool calls the user opened, by the id of their first row. */
+  private readonly openRuns = new Set<string>();
+  private runs: readonly { readonly key: string; readonly items: readonly ToolItem[]; readonly rows: readonly ChatRow[]; readonly text: string }[] = [];
+  /** The rows changed since the runs were found. */
+  private regroups = true;
 
   constructor(private readonly transcript: Transcript, context: RowContext, private readonly find?: TranscriptFind) {
     super();
-    this.context = { ...context, mode: kind => this.mode(context.mode(kind)) };
+    this.context = { ...context, mode: kind => this.mode(context.mode(kind)), allOpen: () => this.forced === true };
     this.apply({ kind: "reset" });
   }
 
   apply(change: TranscriptChange): void {
     if (change.kind === "none") return;
+    this.regroups = true;
     if (change.kind === "reset") {
       this.reset();
       return;
@@ -75,31 +88,91 @@ export class TranscriptView extends Container {
 
   override render(width: number): readonly string[] {
     const query = this.find?.query().trim() ?? "";
-    if (this.find === undefined || query === this.query) return super.render(width);
+    if (this.find === undefined || query === this.query) return this.draw(width);
     const places = this.find.lines().map(line => this.anchorAt(line));
     this.search(query, this.find.shown());
-    const drawn = super.render(width);
+    const drawn = this.draw(width);
     this.find.moved(places.map(place => place === undefined ? undefined : this.lineOf(place)));
     return drawn;
+  }
+
+  private draw(width: number): readonly string[] {
+    if (this.regroups) this.group();
+    return super.render(width);
+  }
+
+  /** Fold runs of finished tool calls, by the same rule as the web app. */
+  private group(): void {
+    this.regroups = false;
+    const mode = this.context.mode("tool");
+    const logical: (ChatRow | undefined)[] = [];
+    if (mode !== "show" && mode !== "hide") {
+      for (const [id, row] of this.rows) {
+        if (id === this.unread) logical.push(undefined);
+        if (row.finishedTool !== undefined) logical.push(row); else if (!row.isHidden) logical.push(undefined);
+        if (row.hasEnd) logical.push(undefined);
+      }
+    }
+    const before = new Map(this.runs.map(run => [run.key, run]));
+    this.runs = toolRuns(logical).map(({ members: rows }) => {
+      const items = rows.map(row => row.finishedTool!);
+      const key = items[0]!.id;
+      const old = before.get(key);
+      // Counting changed lines compares files, so only for a run that changed.
+      const same = old !== undefined && old.items.length === items.length && items.every((item, at) => item === old.items[at]);
+      return { key, items, rows, text: same ? old.text : runText(items) };
+    });
+    const grouped = new Set<ChatRow>();
+    for (const { key, rows, text } of this.runs) {
+      const open = this.openRuns.has(key) || rows.some(row => row.isFound);
+      rows.forEach((row, at) => {
+        grouped.add(row);
+        row.setRun(at === 0 ? { text, open, toggle: () => this.toggleRun(key, rows, open) } : open ? undefined : "folded");
+      });
+    }
+    for (const row of this.rows.values()) if (!grouped.has(row)) row.setRun(undefined);
+  }
+
+  private toggleRun(key: string, rows: readonly ChatRow[], open: boolean): void {
+    if (open) {
+      this.openRuns.delete(key);
+      for (const row of rows) row.setFound(false);
+    } else this.openRuns.add(key);
+    this.regroups = true;
+  }
+
+  /** Unfold the run that holds this row; false when it was in sight. */
+  reveal(id: string): boolean {
+    const row = this.rows.get(id);
+    const run = row === undefined ? undefined : this.runs.find(({ rows }) => rows.includes(row));
+    if (run === undefined || this.openRuns.has(run.key)) return false;
+    this.openRuns.add(run.key);
+    this.regroups = true;
+    return true;
   }
 
   /** Open the rows that hold the text, and fold the others again. */
   private search(query: string, shown: { readonly from: number; readonly to: number }): void {
     this.query = query;
     this.pattern = findPattern(query);
+    this.regroups = true;
+    const keyOf = new Map(this.runs.flatMap(({ key, rows }) => rows.map(row => [row, key] as const)));
     let top = 0;
     for (const [id, row] of this.rows) {
       const visible = top < shown.to && top + row.height > shown.from;
       top += row.height;
       const item = this.transcript.get(id);
+      const run = keyOf.get(row);
+      // A run the search opened stays open with the rows that stay open in it.
+      if (this.pattern === undefined && visible && row.isFound && run !== undefined) this.openRuns.add(run);
       row.setFound(this.pattern === undefined ? visible && "keep" : item !== undefined && rowHolds(item, this.pattern));
     }
   }
 
-  /** Open or close the details of every tool and thought. */
+  /** Open or close the details of every tool, thought and compaction. */
   toggleDetails(): boolean {
     this.forced = !(this.forced ?? (this.context.mode("tool") === "show" && this.context.mode("reasoning") === "show"));
-    for (const row of this.rows.values()) row.modeChanged();
+    this.decideAgain();
     return this.forced;
   }
 
@@ -111,6 +184,13 @@ export class TranscriptView extends Container {
   /** The user chose another display mode. */
   modesChanged(): void {
     this.forced = undefined;
+    this.decideAgain();
+  }
+
+  /** The mode counts again for every row and run. */
+  private decideAgain(): void {
+    this.openRuns.clear();
+    this.regroups = true;
     for (const row of this.rows.values()) row.modeChanged();
   }
 
@@ -127,8 +207,11 @@ export class TranscriptView extends Container {
   /** Where that row is now; undefined when it is gone. */
   lineOf(anchor: TranscriptAnchor): number | undefined {
     let top = 0;
+    /** The line of the run a folded row is in. */
+    let runTop = 0;
     for (const [id, row] of this.rows) {
-      if (id === anchor.id) return top + Math.max(0, Math.min(row.markHeight + anchor.offset, row.height - 1));
+      if (!row.isFolded) runTop = top + row.markHeight;
+      if (id === anchor.id) return row.isFolded && row.height === 0 ? runTop : top + Math.max(0, Math.min(row.markHeight + anchor.offset, row.height - 1));
       top += row.height;
     }
     return undefined;
@@ -140,6 +223,7 @@ export class TranscriptView extends Container {
     if (this.unread !== undefined && id !== this.unread) this.rows.get(this.unread)?.setUnread(undefined);
     this.unread = id;
     this.unreadAbout = about;
+    this.regroups = true;
     if (id !== undefined) this.rows.get(id)?.setUnread(about);
   }
 
@@ -164,12 +248,14 @@ export class TranscriptView extends Container {
   setNotes(notes: ReadonlyMap<string, readonly string[]>): void {
     if (notes.size === 0 && this.notes.size === 0) return;
     this.notes = notes;
+    this.regroups = true;
     for (const [id, row] of this.rows) row.setNotes(notes.get(id) ?? []);
   }
 
   /** The line that closes a turn, below its last row. */
   setReceipts(receipts: readonly TurnReceipt[]): void {
     if (receipts.length === 0 && this.receipts.size === 0) return;
+    this.regroups = true;
     this.receipts = new Map(receipts.map(receipt => [receipt.rowId, receipt]));
     for (const [id, row] of this.rows) row.setReceipt(this.receipts.get(id));
   }

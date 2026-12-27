@@ -1,6 +1,6 @@
 // UI refresh stage 4: a snapshot replay rebuilds every transcript row. The
-// browser keeps the reader on the exact pixel it sat on (the anchor protocol
-// carries row ids only); the native mount keeps its shipped row-top restore.
+// reader stays on the exact pixel it sat on (the anchor protocol carries row
+// ids only).
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -42,8 +42,8 @@ function parkReader(timeline: Element): void {
 }
 
 describe("reading position across a snapshot replay (UI refresh stage 4)", () => {
-  it("refreshed: a replay keeps the reader's exact intra-row offset", () => {
-    const { view, root } = mount({ presentation: "refreshed" });
+  it("a replay keeps the reader's exact intra-row offset", () => {
+    const { view, root } = mount({});
     showChat(view);
     snapshot(view, 1);
     const timeline = timelineOf(root);
@@ -52,13 +52,4 @@ describe("reading position across a snapshot replay (UI refresh stage 4)", () =>
     assert.equal(timeline.scrollTop, 110, "the reader does not move on a replay");
   });
 
-  it("native: the shipped row-top restore is untouched", () => {
-    const { view, root } = mount({});
-    showChat(view);
-    snapshot(view, 1);
-    const timeline = timelineOf(root);
-    parkReader(timeline);
-    snapshot(view, 2);
-    assert.equal(timeline.scrollTop, timeline.scrollHeight, "the native replay still targets the bottom");
-  });
 });

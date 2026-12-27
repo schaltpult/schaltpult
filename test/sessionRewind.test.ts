@@ -2,13 +2,14 @@
 // chat, and what may not happen while the agent cuts the history.
 
 import assert from "node:assert/strict";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { join } from "node:path";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
 import type { ForkSessionParams, PromptResult, RewindSessionParams } from "../src/protocol/peer.js";
+import { normalizeV1Update } from "../src/protocol/v1/normalize.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
 import { noopLog } from "../src/util/log.js";
 import { deferred } from "./support/deferred.js";
 import { fakePeer } from "./support/fakePeer.js";
@@ -52,7 +53,7 @@ describe("chat aggregate rewind", () => {
     capabilities?: Partial<PeerCapabilities>;
     replay?: readonly unknown[];
     replayOnReconnect?: boolean;
-    readAttachmentBytes?: (fsPath: string) => Promise<Uint8Array>;
+    beforeHandOver?: () => Promise<void>;
   } = {}) {
     const rewinds: RewindSessionParams[] = [];
     const prompts: string[] = [];
@@ -63,7 +64,7 @@ describe("chat aggregate rewind", () => {
     let hooks!: ChatHooks;
     const version = options.version ?? 2;
     const update = (value: unknown) => {
-      for (const item of version === 2 ? normalizeV2Update(value) : [value]) hooks.onUpdate({ sessionId: "s1", update: item });
+      for (const item of version === 2 ? normalizeV2Update(value) : normalizeV1Update(value)) hooks.onUpdate({ sessionId: "s1", update: item });
     };
     const peer = fakePeer(version, {
       forkSession: (params) => options.fork?.(params) ?? Promise.resolve("s1-fork"),
@@ -99,10 +100,7 @@ describe("chat aggregate rewind", () => {
         initialize: (p) => p.initialize(),
         isAuthIntent: () => false, isAuthRequired: () => false, log: noopLog,
         emit: (env) => envelopes.push(env), onStateChange: () => {},
-        ...(options.readAttachmentBytes !== undefined ? {
-          resolveAttachmentPath: async (fsPath: string) => fsPath,
-          readAttachmentBytes: options.readAttachmentBytes,
-        } : {}),
+        ...(options.beforeHandOver !== undefined ? { beforeHandOver: options.beforeHandOver } : {}),
       },
     });
     open.push(chat);
@@ -197,7 +195,7 @@ describe("chat aggregate rewind", () => {
     const sent = f.chat.prompt("live");
     await until(() => offers(f.chat).at(-1)?.[1] === "offered" && offers(f.chat).at(-1)?.[0] === "live");
     f.update({ sessionUpdate: "tool_call_update", toolCallId: "t9", title: "Run", status: "in_progress" });
-    f.chat.enqueuePrompt("waiting");
+    f.chat.enqueuePrompt({ text: "waiting" });
     assert.deepEqual(offers(f.chat).at(-1), ["live", "offered"]);
     assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "live")), { ok: true, promptText: "live" });
     await sent;
@@ -218,7 +216,7 @@ describe("chat aggregate rewind", () => {
     assert.equal((await f.chat.rewindSession(row)).ok, false);
     assert.equal(f.chat.busyForSend(), true);
     await assert.rejects(f.chat.prompt("direct"), /going back/);
-    f.chat.enqueuePrompt("next");
+    f.chat.enqueuePrompt({ text: "next" });
     await settle();
     assert.deepEqual(f.prompts, []);
     gate.resolve();
@@ -280,20 +278,18 @@ describe("chat aggregate rewind", () => {
   });
 
   it("refuses while a prompt is still being prepared", async () => {
-    const gate = deferred<Uint8Array>();
-    const f = chatWith({ readAttachmentBytes: () => gate.promise });
+    const gate = deferred<void>();
+    const f = chatWith({ beforeHandOver: () => gate.promise });
     await f.chat.loadExisting("s1");
     const row = rowOf(f.chat, "second");
-    const sending = f.chat.prompt("next", [
-      { id: "att-1", name: "a.txt", uri: "file:///ws/a.txt", fsPath: "/ws/a.txt", embed: true },
-    ]);
+    const sending = f.chat.prompt("next");
     await settle();
     assert.deepEqual(await f.chat.rewindSession(row), {
       ok: false,
       reason: "another operation is in progress",
     });
     assert.equal(f.rewinds.length, 0);
-    gate.resolve(new TextEncoder().encode("a"));
+    gate.resolve();
     await sending;
   });
 });
@@ -301,13 +297,13 @@ describe("chat aggregate rewind", () => {
 describe("timeline rewind", () => {
   it("frees the image budget and terminals of removed rows and keeps the agent's plan", () => {
     let used = 0;
-    const reducer = createTimelineReducer("c1", { budget: { current: () => used, add: (delta) => { used += delta; } } });
+    const reducer = createV1TimelineReducer("c1", { budget: { current: () => used, add: (delta) => { used += delta; } } });
     const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     reducer.echoUser("keep");
     reducer.settleEcho();
     reducer.echoUser("drop", [{ name: "a.png", kind: "image", image: { data: png, mimeType: "image/png" } }], { bindByMessageId: true });
     assert.ok(used > 0);
-    reducer.apply({ kind: "plan", plan: { planId: "p", agentOwned: true, entries: { kind: "set", value: [] }, markdown: { kind: "keep" } } });
+    reducer.apply({ kind: "plan", plan: { planId: "p", entries: { kind: "set", value: [] }, markdown: { kind: "keep" } } });
     const removed = reducer.rewindTo(1);
     assert.equal(removed.length, 1);
     assert.equal(used, 0);
@@ -319,7 +315,7 @@ describe("timeline rewind", () => {
   });
 
   it("starts at the first row of a prompt streamed as several rows", () => {
-    const reducer = createTimelineReducer("c1");
+    const reducer = createV1TimelineReducer("c1");
     reducer.apply(chunk("user", "m1", "one"));
     reducer.apply({ sessionUpdate: "user_message_chunk", messageId: "m1", content: { type: "resource_link", uri: "file:///a", name: "a" } });
     reducer.apply(chunk("user", "m1", "two"));

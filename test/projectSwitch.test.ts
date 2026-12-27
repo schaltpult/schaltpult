@@ -45,6 +45,7 @@ describe("switch target", () => {
 describe("project switch of the web app", () => {
   function setup(options: { live?: boolean; edits?: boolean; discard?: boolean; full?: boolean; releaseFails?: boolean; restartFails?: boolean; open?: () => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> } = {}) {
     const calls: string[] = [];
+    const chat = { stored: true };
     const storage = store();
     if (options.full === true) storage.setItem = () => { throw new Error("full"); };
     const feature = createProjectSwitchFeature({
@@ -61,10 +62,10 @@ describe("project switch of the web app", () => {
       holdInput: () => { calls.push("hold input"); return () => { calls.push("take input"); }; },
       release: async projectId => { calls.push(`release ${projectId}`); if (options.releaseFails === true) throw new Error("release"); },
       rememberProject: (projectId, dir) => { calls.push(`remember ${projectId} ${dir}`); },
-      clearStoredChat: () => { calls.push("forget chat"); },
+      forgetStoredChat: () => { calls.push("forget chat"); chat.stored = false; return () => { chat.stored = true; }; },
       restart: () => { calls.push("restart"); if (options.restartFails === true) throw new Error("restart"); },
     });
-    return { calls, storage, feature };
+    return { calls, chat, storage, feature };
   }
   const OPEN = '/api/projects/open {"projectId":"p2"}';
 
@@ -108,6 +109,17 @@ describe("project switch of the web app", () => {
     const t = setup({ releaseFails: true });
     assert.equal((await t.feature.switchProject({ projectId: "p2" })).kind, "refused");
     assert.deepEqual(t.calls.slice(-3), ["release p1", "take input", "remember p1 /p1"]);
+  });
+
+  it("puts the remembered chat back when the leaving or the restart fails", async () => {
+    for (const options of [{ releaseFails: true }, { restartFails: true }]) {
+      const t = setup(options);
+      await t.feature.switchProject({ projectId: "p2" });
+      assert.equal(t.chat.stored, true);
+    }
+    const left = setup();
+    await left.feature.switchProject({ projectId: "p2" });
+    assert.equal(left.chat.stored, false);
   });
 
   it("removes the stored target and remembers the old project when restart fails", async () => {

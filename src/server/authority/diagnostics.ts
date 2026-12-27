@@ -2,10 +2,6 @@
 // None carries a panel intent. Read targets are project-optional: the channel
 // performs its own claimed-vs-bound comparison.
 import {
-  REPORT_READ_KEYS,
-  TRAFFIC_ENABLE_KEYS,
-  TRAFFIC_MUTATE_KEYS,
-  TRAFFIC_READ_KEYS,
   checkKeys,
 } from "./payloads.js";
 import { keysOnlyAuthorizer, projectBound, refuse, type Authorizer } from "./shared.js";
@@ -24,20 +20,20 @@ const diagnosticsRead: Authorizer<"diagnostics/read"> = (envelope, ctx) => {
 };
 
 /** Traffic reads carry the claimed project (null = unbound). */
-const trafficRead = keysOnlyAuthorizer<"traffic/read">("traffic", TRAFFIC_READ_KEYS);
+const trafficRead = keysOnlyAuthorizer<"traffic/read">("traffic");
 
 const trafficEnable = projectBound<"traffic/enable">((envelope, ctx) => {
-  const keys = checkKeys(envelope, TRAFFIC_ENABLE_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   // The warned opt-in is a host-verified fact, never UI copy.
   if (envelope.acknowledge !== true) return refuse("traffic/enable requires an explicit acknowledge");
   return { ok: true, command: { command: ctx.command, target: { kind: "project", projectId: ctx.projectId } } };
 });
 
-const trafficMutate = projectBound(keysOnlyAuthorizer<"traffic/disable" | "traffic/clear">("project", TRAFFIC_MUTATE_KEYS));
+const trafficMutate = projectBound(keysOnlyAuthorizer<"traffic/disable" | "traffic/clear">("project"));
 
 /** The report carries the claimed project (null = unbound). */
-const reportRead = keysOnlyAuthorizer<"report/read">("report", REPORT_READ_KEYS);
+const reportRead = keysOnlyAuthorizer<"report/read">("report");
 
 export const DIAGNOSTICS_AUTHORIZERS = {
   "diagnostics/read": diagnosticsRead,

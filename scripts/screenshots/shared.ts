@@ -17,6 +17,10 @@ export const FIRST_PROMPT = "Harden the retry logic in the http client";
 export const SECOND_PROMPT = "Yes, update the test";
 /** The demo agent asks for a permission at once for this. */
 export const OTHER_PROMPT = "Update the retry test for the new delays";
+/** Holds a turn with a running subagent, for the sidebar screenshot. */
+export const SIDEBAR_PROMPT = "Run the release build and check the changelog";
+/** Messages sent while that turn runs. */
+export const SIDEBAR_QUEUED = ["Also update the CHANGELOG", "Add a retry test"] as const;
 
 export type Surface = "webapp" | "mobile" | "vscode" | "tui";
 export type Scheme = "dark" | "light";

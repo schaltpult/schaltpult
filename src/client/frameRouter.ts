@@ -2,19 +2,20 @@
 // position, its early "stop" and its fall-through are the frame semantics.
 // Never merge or reorder stages.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import type { AgentsSnapshot } from "../agentsView/contract.js";
 import { messageText } from "../messages/catalog.js";
 import { retiredTabStoppedKeys, tabNoticeChatId } from "../messages/tabMessages.js";
 import { decodeFrame } from "./frameDecoder.js";
-import type { ShellFrameHandler } from "./frameHandler.js";
+import type { ShellFrames } from "./frameHandler.js";
 import type { RevisionHandoff } from "./revisionHandoff.js";
 import type { HostMessageFeed } from "./hostMessages.js";
 import type { ShellNavigation } from "./navigation.js";
 import type { Emitter } from "../util/emitter.js";
 import { fieldsOf } from "../util/guards.js";
 import type { ViewSessionState } from "./viewSessionState.js";
-import type { HostMessage } from "../wire/protocol.js";
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ClientSocket, MessageSurface, SurfaceState } from "./ports.js";
 
 /** The connection fields the frame pipeline reads and writes; the record
@@ -26,7 +27,7 @@ type FrameRouterConnection = {
 
 export type FrameRouterCtx = {
   readonly tabLifecycle: { handleSessionStatus(ws: ClientSocket, data: object): boolean };
-  readonly SHELL_FRAME_HANDLERS: ReadonlyMap<string, ShellFrameHandler>;
+  readonly SHELL_FRAME_HANDLERS: ShellFrames;
   readonly agentsListeners: Pick<Emitter<[AgentsSnapshot]>, "emit">;
   readonly connection: FrameRouterConnection;
   applyShellSelection(): void;
@@ -59,13 +60,14 @@ export type FrameRouterCtx = {
     isStarting(): boolean;
     hasPendingStart(): boolean;
     setStarting(starting: boolean): void;
-    reopenAfterFailure(reason: string): void;
+    /** False when the form is gone: the notice is shown like any other. */
+    reopenAfterFailure(reason: string): boolean;
   };
   /** The mounted chat renderer, if any; only its presence is read. */
   chatView(): unknown;
   readonly viewPresentation: { present(record: Record<string, unknown>): "continue" | "stop" };
   readonly revisionHandoff: Pick<RevisionHandoff, "accept">;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   readonly chatHead: {
     noteFrame(message: Record<string, unknown>): void;
     syncControls(message: Record<string, unknown>): void;
@@ -81,7 +83,7 @@ export type FrameRouter = {
 
 type DecodedState = {
   readonly ws: ClientSocket;
-  readonly frame: HostMessage;
+  readonly frame: ServerFrame;
   readonly record: Record<string, unknown>;
   interactionsFocus?: () => void;
 };
@@ -99,12 +101,11 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
 
   function lifecycleFirstStage(state: DecodedState): StageOutcome {
     const frame = state.frame;
-    const record = state.record;
     // The tab lifecycle frames come before every other branch, and
     // before the host message feed and the shell handlers' own stages.
     const lifecycleHandler = SHELL_FRAME_HANDLERS.get(frame.t);
     if (lifecycleHandler?.stage === "first") {
-      lifecycleHandler.handle(record);
+      lifecycleHandler.handle(frame);
       return "stop";
     }
     return "continue";
@@ -181,13 +182,12 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
 
   function earlyShellStage(state: DecodedState): StageOutcome {
     const frame = state.frame;
-    const record = state.record;
     // Diagnostics are shell-owned and never enter the chat renderer.
     // These shell-owned
     // frames end here and never reach the shared chat renderer.
     const shellHandler = SHELL_FRAME_HANDLERS.get(frame.t);
     if (shellHandler?.stage === "early") {
-      shellHandler.handle(record);
+      shellHandler.handle(frame);
       return "stop";
     }
     return "continue";
@@ -233,8 +233,7 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
       && (frame.code === "launch.failed" || frame.code === "launch.already-starting");
     if (frame.t === "notice" && (launcher.isStarting() || (launchFailureNotice && launcher.hasPendingStart()))) {
       launcher.setStarting(false);
-      launcher.reopenAfterFailure(frame.text);
-      return "stop";
+      return launcher.reopenAfterFailure(frame.text) ? "stop" : "continue";
     }
     return "continue";
   }
@@ -292,12 +291,11 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
 
   function lateShellStage(state: DecodedState): StageOutcome {
     const frame = state.frame;
-    const record = state.record;
     // Files frames are shell-owned — the last link of the
     // chain terminates them before the shared chat renderer.
     const lateHandler = SHELL_FRAME_HANDLERS.get(frame.t);
     if (lateHandler?.stage === "late") {
-      lateHandler.handle(record);
+      lateHandler.handle(frame);
       return "stop";
     }
     return "continue";

@@ -2,8 +2,9 @@
 // pre-split text; only module-scope reads became `ctx.*`. No module-scope
 // mutable state.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { ShellController } from "../shell.js";
-import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
+import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
 import { createFilesView, type FilesFrame, type FilesView } from "../filesView.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { changedPathsFromItems, resolveProjectPath, toolCwdOf, type ToolPathLocation } from "../../files/toolPaths.js";
@@ -13,8 +14,8 @@ import { isPlainObject } from "../../util/guards.js";
  * live value; `openDrawer`/`closeDrawer` are main's shell drawer pair. */
 export type FilesFeatureCtx = {
   readonly shell: ShellController;
-  
-  readonly session: Pick<ViewSessionState, "selection" | "currentChatId" | "currentChildId">;postToHost(message: Record<string, unknown>): void;
+  readonly session: Pick<ViewSessionState, "selection" | "currentChatId" | "currentChildId">;
+  postToHost(message: ClientCommand): void;
   openDrawer(key: "files" | "projects"): void;
   closeDrawer(): void;
 };
@@ -23,7 +24,7 @@ export type FilesFeature = {
   mount(): void;
   dispose(): void;
   handleMessage(message: FilesFrame): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
   onVisibilityChange(): void;
   refresh(): void;
   /** Bind the view to the tab's current project (selection change). */
@@ -213,6 +214,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     // The refusal sentence is a project message in the bar (4F); the drawer
     // card below stays as the files region's own state.
     filesView.update(message);
+    if (t === "files/refused" && message.request === "list" && !message.path) filesPendingOpenFocus = false;
     if (t === "files/listing" && message.path === "" && filesPendingOpenFocus) {
       filesPendingOpenFocus = false;
       filesView.focus();
@@ -300,7 +302,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     }
   }
 
-  const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
+  const frames: ShellFrames = framesOf(
     "late",
     handleFilesMessage,
     ["files/listing", "files/content", "files/refused", "files/open"],

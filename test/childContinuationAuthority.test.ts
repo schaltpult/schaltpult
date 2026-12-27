@@ -106,7 +106,7 @@ describe("child continuation byte authority matrix (56-11, AM-14)", () => {
   });
 
   it("accepts the displayed child's own captured claim and refuses every other claim", () => {
-    const body = { toolCallId: "t1", diffIndex: 0 };
+    const body = { toolCallId: "t1", field: "input" };
     const displayed = verdict("captured/body", { ...body, childId: CHILD }, childState(), { displayedChildId: () => CHILD });
     assert.equal(displayed.ok, true, "the displayed child's own claim is authorized");
 
@@ -124,8 +124,8 @@ describe("child continuation byte authority matrix (56-11, AM-14)", () => {
   });
 
   it("applies the same child claim to resolve, copy and copy-result", () => {
-    const handle = { toolCallId: "t1", diffIndex: 0, token: "handle-1" };
-    for (const command of ["captured/resolve", "captured/copy"]) {
+    const handle = { toolCallId: "t1", field: "input", token: "handle-1" };
+    for (const command of ["captured/copy"]) {
       assert.equal(verdict(command, { ...handle, childId: CHILD }, childState(), { displayedChildId: () => CHILD }).ok, true, command);
       assert.equal(verdict(command, { ...handle, childId: GHOST }, childState(), { displayedChildId: () => CHILD }).ok, false, command);
     }
@@ -136,7 +136,7 @@ describe("child continuation byte authority matrix (56-11, AM-14)", () => {
 
   it("refuses an unbounded or non-string child claim without any effect", () => {
     for (const childId of ["", "x".repeat(129), 42, null]) {
-      const result = verdict("captured/body", { toolCallId: "t1", diffIndex: 0, childId }, childState(), { displayedChildId: () => CHILD });
+      const result = verdict("captured/body", { toolCallId: "t1", field: "input", childId }, childState(), { displayedChildId: () => CHILD });
       assert.equal(result.ok, false, `childId ${JSON.stringify(childId)}`);
     }
   });

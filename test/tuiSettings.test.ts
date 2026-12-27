@@ -96,11 +96,11 @@ describe("terminal client: own keys and colours", () => {
     const path = join(await mkdtemp(join(tmpdir(), "tui-view-")), "tui-view.json");
     try {
       const view = await openViewSettings(path);
-      view.set({ last: { directory: "/p", chatId: "c1" }, quiet: true });
+      view.set({ last: { directory: "/p", chatId: "c1" }, quiet: true, menuLayout: "flat" });
       await view.saved();
       const again = (await openViewSettings(path)).current();
-      assert.deepEqual([again.last, again.quiet], [{ directory: "/p", chatId: "c1" }, true]);
-      await writeFile(path, '{"last":{"chatId":"c1"},"askProject":"yes"}');
+      assert.deepEqual([again.last, again.quiet, again.menuLayout], [{ directory: "/p", chatId: "c1" }, true, "flat"]);
+      await writeFile(path, '{"last":{"chatId":"c1"},"askProject":"yes","menuLayout":"diagonal"}');
       assert.deepEqual((await openViewSettings(path)).current(), { agentsHidden: false });
     } finally {
       await rm(dirname(path), { recursive: true });

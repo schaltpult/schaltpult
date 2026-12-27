@@ -9,14 +9,14 @@ import { reconcileKeyed, type ReconcileOptions } from "../src/webview/reconcile.
 type Item = { id: string };
 type Els = { item: Element };
 
-type Mode = "insert-new-after-previous" | "reposition-every-row";
 type Removal = "before-pass" | "after-pass";
+
+const page: { activeElement: Element | null } = { activeElement: null };
 
 function harness(
   initial: readonly string[],
-  placement: Mode,
-  removeStale: Removal,
-): { container: Element; entries: Map<string, Els>; events: string[]; options: ReconcileOptions<Els, Item> } {
+  removeStale: Removal = "after-pass",
+): { container: Element; entries: Map<string, Els>; events: string[]; moved: string[]; run(...ids: string[]): void } {
   const container = new Element("div");
   const entries = new Map<string, Els>();
   for (const id of initial) {
@@ -26,28 +26,24 @@ function harness(
     entries.set(id, { item });
   }
   const events: string[] = [];
-  const keyOf = (els: Els): string => els.item.dataset.id ?? "?";
-  const options: ReconcileOptions<Els, Item> = {
+  const moved: string[] = [];
+  const insertBefore = container.insertBefore.bind(container);
+  container.insertBefore = (child: Element, ref: Element | null) => {
+    moved.push(child.dataset.id ?? "?");
+    return insertBefore(child, ref);
+  };
+  const options: Omit<ReconcileOptions<Els, Item>, "items"> = {
     container: container as unknown as HTMLElement,
-    items: [],
     key: (item) => item.id,
     entries,
+    element: (els) => els.item as unknown as HTMLElement,
     build: (item) => {
       events.push(`build:${item.id}`);
       const el = new Element("div");
       el.dataset.id = item.id;
       return { item: el };
     },
-    patch: (els, item, isNew) => { events.push(`patch:${item.id}:${isNew ? "new" : "old"}`); },
-    placement,
-    placeFirst: (els) => {
-      events.push(`first:${keyOf(els)}`);
-      container.appendChild(els.item);
-    },
-    placeAfter: (els, previous) => {
-      events.push(`after:${keyOf(els)}:${keyOf(previous)}`);
-      previous.item.after(els.item);
-    },
+    patch: (_els, item, isNew) => { events.push(`patch:${item.id}:${isNew ? "new" : "old"}`); },
     removeStale,
     onRemove: (stale) => {
       events.push(`remove:${stale.join(",")}`);
@@ -57,82 +53,72 @@ function harness(
       }
     },
   };
-  return { container, entries, events, options };
+  return { container, entries, events, moved, run: (...ids) => reconcileKeyed({ ...options, items: ids.map(id => ({ id })) }) };
 }
 
-const items = (...ids: string[]): Item[] => ids.map((id) => ({ id }));
 const domOrder = (container: Element): string[] => container.children.map((el) => el.dataset.id ?? "?");
 
 describe("reconcileKeyed", () => {
-  it("keeps element identity and item order when every key exists", () => {
-    const h = harness(["a", "b", "c"], "insert-new-after-previous", "after-pass");
-    const before = [...h.entries.values()].map((els) => els.item);
-    h.options.items = items("c", "b", "a");
-    reconcileKeyed(h.options);
-
-    assert.deepEqual(domOrder(h.container), ["a", "b", "c"], "existing rows never reposition");
-    for (const id of ["a", "b", "c"]) assert.ok(before.includes(h.entries.get(id)!.item), `${id} identity kept`);
-    assert.deepEqual(h.events, ["patch:c:old", "patch:b:old", "patch:a:old", "remove:"], "patch in item order, hook once");
+  const before = Object.getOwnPropertyDescriptor(globalThis, "document");
+  beforeEach(() => {
+    page.activeElement = null;
+    Object.defineProperty(globalThis, "document", { value: page, configurable: true });
+  });
+  afterEach(() => {
+    if (before === undefined) delete (globalThis as { document?: unknown }).document;
+    else Object.defineProperty(globalThis, "document", before);
   });
 
-  it("builds a missing key once and inserts it after the previous item", () => {
-    const h = harness(["a"], "insert-new-after-previous", "after-pass");
-    h.options.items = items("a", "c");
-    reconcileKeyed(h.options);
-
-    assert.deepEqual(domOrder(h.container), ["a", "c"]);
-    assert.deepEqual(h.events, ["patch:a:old", "build:c", "after:c:a", "patch:c:new", "remove:"]);
+  it("moves nothing when every element is in place", () => {
+    const h = harness(["a", "b", "c"]);
+    h.run("a", "b", "c");
+    assert.deepEqual(h.moved, []);
+    assert.deepEqual(h.events, ["patch:a:old", "patch:b:old", "patch:c:old", "remove:"], "patch in item order, hook once");
   });
 
-  it("places the first new item through placeFirst with the caller container", () => {
-    const h = harness([], "insert-new-after-previous", "after-pass");
-    h.options.items = items("a");
-    let seenContainer: unknown;
-    const placeFirst = h.options.placeFirst;
-    h.options.placeFirst = (els, container) => { seenContainer = container; placeFirst(els, container); };
-    reconcileKeyed(h.options);
-
-    assert.equal(seenContainer, h.container);
-    assert.deepEqual(h.events, ["build:a", "first:a", "patch:a:new", "remove:"]);
+  it("puts kept elements into the item order, and the map with them", () => {
+    const h = harness(["a", "b", "c"]);
+    const kept = h.entries.get("c")!.item;
+    h.run("c", "a", "b");
+    assert.deepEqual(domOrder(h.container), ["c", "a", "b"]);
+    assert.deepEqual(h.moved, ["c"], "only the one out of place moves");
+    assert.equal(h.container.children[0], kept, "identity kept");
+    assert.deepEqual([...h.entries.keys()], ["c", "a", "b"]);
   });
 
-  it("reposition-every-row places first and then every following row", () => {
-    const h = harness(["a", "b", "c"], "reposition-every-row", "after-pass");
-    h.options.items = items("b", "a", "c");
-    reconcileKeyed(h.options);
+  it("moves the others around the element with the focus", () => {
+    const h = harness(["a", "b", "c", "d"]);
+    page.activeElement = h.entries.get("c")!.item;
+    h.run("c", "b", "a", "d");
+    assert.deepEqual(domOrder(h.container), ["c", "b", "a", "d"]);
+    assert.ok(!h.moved.includes("c"));
+  });
 
-    assert.deepEqual(domOrder(h.container), ["b", "a", "c"]);
-    assert.deepEqual(h.events, [
-      "patch:b:old", "first:b",
-      "patch:a:old", "after:a:b",
-      "patch:c:old", "after:c:a",
-      "remove:",
-    ]);
+  it("builds a missing key once and puts it into its place", () => {
+    const h = harness(["a", "b"]);
+    h.run("n", "a", "m", "b");
+    assert.deepEqual(domOrder(h.container), ["n", "a", "m", "b"]);
+    assert.deepEqual(h.moved, ["n", "m"]);
+    assert.deepEqual(h.events, ["build:n", "patch:n:new", "patch:a:old", "build:m", "patch:m:new", "patch:b:old", "remove:"]);
   });
 
   it("removes stale keys before the pass, once, in entry order", () => {
-    const h = harness(["a", "b", "c"], "insert-new-after-previous", "before-pass");
-    h.options.items = items("b");
-    reconcileKeyed(h.options);
-
+    const h = harness(["a", "b", "c"], "before-pass");
+    h.run("b");
     assert.deepEqual(h.events, ["remove:a,c", "patch:b:old"]);
-    assert.deepEqual([...h.entries.keys()], ["b"]);
     assert.deepEqual(domOrder(h.container), ["b"]);
   });
 
-  it("removes stale keys after the pass, once, in entry order", () => {
-    const h = harness(["a", "b", "c"], "insert-new-after-previous", "after-pass");
-    h.options.items = items("b");
-    reconcileKeyed(h.options);
-
-    assert.deepEqual(h.events, ["patch:b:old", "remove:a,c"], "pass completes before removals");
+  it("removes stale keys after the pass, and moves nothing for them", () => {
+    const h = harness(["a", "b", "c"]);
+    h.run("b", "c");
+    assert.deepEqual(h.events, ["patch:b:old", "patch:c:old", "remove:a"], "pass completes before removals");
+    assert.deepEqual(h.moved, []);
   });
 
-  it("reports an empty stale list once when the item list is empty", () => {
-    const h = harness(["a", "b"], "insert-new-after-previous", "before-pass");
-    h.options.items = [];
-    reconcileKeyed(h.options);
-
+  it("reports an empty item list once", () => {
+    const h = harness(["a", "b"], "before-pass");
+    h.run();
     assert.deepEqual(h.events, ["remove:a,b"]);
     assert.equal(h.entries.size, 0);
     assert.equal(h.container.children.length, 0);

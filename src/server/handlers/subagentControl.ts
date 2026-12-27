@@ -5,12 +5,12 @@
 // through the shared `childCancelEffect` (a channel export, hence ctx). No
 // module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
 import type { ConnectionAccess } from "../connectionAccess.js";
 import { childCancelSendFailedNotice, resolveDirectedCounterpart } from "../../application/chatCommands.js";
 import type { CancelActivation } from "../../subagents/cancellation.js";
-import type { PanelIntent } from "../../wire/intentValidator.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectRuntimes } from "../projects.js";
 import type { ProjectRuntime } from "../projectTypes.js";
 
@@ -22,7 +22,7 @@ export const SUBAGENT_CONTROL_COMMANDS = [
 ] as const;
 
 export type SubagentControlCommand = (typeof SUBAGENT_CONTROL_COMMANDS)[number];
-type SubagentControlAuthorized = Extract<AuthorizedCommand, { command: SubagentControlCommand }>;
+type SubagentControlAuthorized = AuthorizedOf<SubagentControlCommand>;
 
 /** The connection facts this family reads. Reassigned closure variables are
  * functions, so the call site reads the live value. */
@@ -30,7 +30,7 @@ export type SubagentControlHandlersCtx = {
   readonly deps: {
     readonly projects: ProjectRuntimes;
   };
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   presentChild(
     runtime: ProjectRuntime,
     application: ChatApplication,
@@ -59,7 +59,7 @@ export function createSubagentControlHandlers(ctx: SubagentControlHandlersCtx): 
         const runtime = ctx.authorizedRuntime(authorized.target.projectId);
         const application = runtime.application();
         const chatId = authorized.target.chatId;
-        const messageId = (authorized.intent as Extract<PanelIntent, { command: "directed/open" }>).messageId;
+        const messageId = authorized.intent.messageId;
         if (application === undefined) return;
         const chat = application.registry.get(chatId)?.chat;
         if (chat === undefined) return;
@@ -77,7 +77,7 @@ export function createSubagentControlHandlers(ctx: SubagentControlHandlersCtx): 
         const runtime = ctx.authorizedRuntime(authorized.target.projectId);
         const application = runtime.application();
         const chatId = authorized.target.chatId;
-        const childId = (authorized.intent as Extract<PanelIntent, { command: "child/select" }>).childId;
+        const childId = authorized.intent.childId;
         if (application === undefined || application.registry.get(chatId) === undefined) return;
         if (childId !== undefined) ctx.presentChild(runtime, application, chatId, childId);
         else ctx.presentLiveChat(runtime, application, chatId);
@@ -91,7 +91,7 @@ export function createSubagentControlHandlers(ctx: SubagentControlHandlersCtx): 
         // second send path exists here.
         const application = ctx.deps.projects.get(authorized.target.projectId)?.application();
         const chatId = authorized.target.chatId;
-        const childId = (authorized.intent as Extract<PanelIntent, { command: "child/cancel-work" }>).childId;
+        const childId = authorized.intent.childId;
         const chat = application?.registry.get(chatId)?.chat;
         if (chat === undefined) return;
         switch (ctx.childCancelEffect(chat.cancelChildWork(childId))) {

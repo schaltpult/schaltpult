@@ -100,9 +100,3 @@ export function trackerKeyFor(requestId: string | number, scope?: RequestOwnerSc
     ? childRequestKey(requestId, { childId: scope.childId, idKind: scope.idKind })
     : rootRequestKey(requestId);
 }
-
-/** Test-only reachability probe: incremented at every call site of
- * the policy-application function. Production behavior unchanged; the
- * negative reachability test pins that elicitation/form/URL registration
- * paths never consult the policy. */
-export const policyApplicationProbe = { count: 0 };

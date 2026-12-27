@@ -91,7 +91,7 @@ restarted server process from the dying one (reset-all uses it).
 | `GET /main.js`, `/styles.css`, `/favicon.svg`, `/fonts/inter.woff2`, `/fonts/mono.woff2` | public | — | Static assets. |
 | `GET /api/session` | bootstrap | — | Checks the cookie only: `200 {"ok":true,"loginMethods":[...]}` or `401 {"error":"unauthorized","loginMethods":[...]}`. `loginMethods` is always present (`["password"]` when password sign-in is configured, `[]` otherwise). |
 | `POST /api/session` | bootstrap | Strict JSON `{"token":"<bootstrap token>"}`, body ≤ 4096 bytes. | Exchanges the one-time bootstrap token (printed in the startup URL fragment) for a session cookie: `200 {"ok":true}` + `Set-Cookie`. Invalid/used/revoked token → `401`. |
-| `POST /api/session/password` | bootstrap | Strict JSON `{"username","password"}` (content type validated), body ≤ 4096 bytes. Registered only when a credential is configured. | `200 {"ok":true}` + `Set-Cookie`; wrong credentials `401`; bad request `400`; throttled `429 {"error":"rate-limited","retryAfterMs":<n>}`. The throttle is keyed by the TCP peer address, never `X-Forwarded-For`. |
+| `POST /api/session/password` | bootstrap | Strict JSON `{"username","password"}` (content type validated), body ≤ 4096 bytes. Registered only when a credential is configured. | `200 {"ok":true}` + `Set-Cookie`; wrong credentials `401`; bad request `400`; throttled `429 {"error":"rate-limited","retryAfterMs":<n>}`. The throttle is keyed by the TCP peer address (IPv6: its /64 network), never `X-Forwarded-For`; more than two password checks at the same time answer `429` too. |
 | `POST /api/session/local` | bootstrap | Strict JSON `{"nonce":"<43 b64url>","proof":"<base64url>"}`, body ≤ 1024 bytes. | Same-user join through `server.json`: verifies the HMAC proof described in §1.5, sets a shared local session cookie, answers `200 {"ok":true,"proof":"<server proof>"}`; otherwise `401`. |
 | `POST /api/session/link` | session | — | A one-time token for another browser: `200 {"token":"<43 b64url>","expiresInMs":300000,"origins":[...]}`. `origins` are the addresses where other computers reach the server, empty on loopback. `POST /api/session` accepts it once until it expires, a logout or a restart. At most 8 are open; a new one replaces the oldest. |
 | `POST /api/logout` | session | — | Revokes every session and the bootstrap token, closes all sockets (`1008`), clears the cookie, `200 {"ok":true}`. |
@@ -105,7 +105,8 @@ restarted server process from the dying one (reset-all uses it).
 | `POST /api/tab/pagehide` | session | Strict JSON `{"projectId","token","tabId"?}`, body ≤ 256 bytes; `token` matches `^[A-Za-z0-9_-]{22}$`, `tabId` ≤ 64 chars. | Marks the named tab context resumable. Answers `204` for any well-formed body (known and unknown tokens alike — never an existence oracle); malformed → `400`. |
 
 `GET /api/projects/<id>/catalog|configuration|branch` answer `404` for an
-unknown or invalid id and never create a runtime.
+unknown or invalid id and `405` for any other method, and never create a
+runtime.
 
 ### 1.5 Local-key sign-in (`server.json`)
 
@@ -614,7 +615,7 @@ connection-scoped unless noted):
 | `chat/attach-paste-uri` | `attachment-refused {chatId, reason:"uri-only"}`. |
 | `chat/attach-remove` (old runtime) | `attachment-refused {chatId, reason:"old-runtime", ids:[id]}`. |
 | `files/read`, `files/list` | `files/refused {projectId, request, path?, reason}`. |
-| `captured/body`, `captured/resolve`, `captured/copy` (and malformed handles) | `captured/refused {projectId, chatId, childId?, toolCallId, reason, kind/field}`. |
+| `captured/body`, `captured/copy` (and malformed handles) | `captured/refused {projectId, chatId, childId?, toolCallId, reason, field}`. |
 | `captured/copy-result` (malformed) | `captured/copy-outcome {chatId, childId?, toolCallId, field, outcome:"failed"}`. |
 | `tab/clone` | `tab/clone-refused {reason}`. |
 | `tab/duplicate` (mint failure) | `tab/clone-result {outcome:"failed"}`. |
@@ -653,13 +654,13 @@ each client surface sends the subset it renders. Native-only command names
 listed in
 `NATIVE_ONLY_COMMANDS` (`agent-form/*`, `welcome/add-agent`,
 `welcome/change-folder`, `welcome/remove-confirm`, `welcome/remove-cancel`,
-`welcome/launcher-cancel`, `chat/attach`, `chat/save-markdown`,
+`welcome/launcher-cancel`, `chat/save-markdown`,
 `chat/edit-message`, `chat/new-chat`, `chat/popup-state`, `chat/open-inactivity-settings`,
-`chat/replacement-dismiss`, `chat/url-open`, `chat/auth-return`,
+`chat/url-open`, `chat/auth-return`,
 `tool/copy-raw`, `tool/review-diff`, `ui/composer-height`,
 `ui/display-mode`) are **not** accepted by the standalone authority; the
 browser shell consumes them locally or translates them before sending
-(`tool/review-diff` and `tool/copy-raw` become `captured/body`).
+(`tool/copy-raw` becomes `captured/body`).
 
 #### Connection, tab and discovery
 
@@ -671,7 +672,7 @@ browser shell consumes them locally or translates them before sending
 | `tab/release` | project | Detaches this connection from its tab context (the context survives), frees the lease and closes the socket (`1000 "Released"`); last command. |
 | `projects/feed-subscribe` / `projects/feed-unsubscribe` | connection | Toggle the cross-project feed; subscribe answers with a full `projects/feed` snapshot. |
 | `agents/browse` | connection | Makes this connection the Agents pane of `browse` (project id); browse-mode fence applies. |
-| `agents/toggle-expand`, `agents/refresh`, `agents/load-more`, `agents/retry`, `agents/copy-result`, `agents/forget-session`, `agents/open-session`, `agents/consent`, `agents/authenticate` | project | Agents-pane actions; row identity (`agentName`, `sessionId`, `cwd`, …) per `src/agentsView/intentValidator.ts`. |
+| `agents/toggle-expand`, `agents/refresh`, `agents/load-more`, `agents/retry`, `agents/copy-result`, `agents/forget-session`, `agents/delete-session`, `agents/open-session`, `agents/consent`, `agents/authenticate` | project | Agents-pane actions; row identity (`agentName`, `sessionId`, `cwd`, …) per `src/agentsView/intentValidator.ts`. |
 
 #### Launch, consent and config
 
@@ -697,7 +698,8 @@ browser shell consumes them locally or translates them before sending
 | `chat/draft` | chat | `text`; per-tab host-owned draft (the server owns the revision). |
 | `chat/attach-client-file`, `chat/attach-paste-image`, `chat/attach-paste-uri`, `chat/attach-remove` | chat | Upload/remove draft bytes (`bytesBase64`, `name`/`fileName`, `mimeType`/`mime`, `uri`, `attachmentId`). |
 | `chat/queue-remove`, `chat/queue-clear`, `chat/queue-resume`, `chat/queue-show` | chat | FIFO edits; `queue-show` takes `id` and answers connection-only with `queued-prompt-text`. |
-| `chat/queue-update {id, text?, sendAt?}`, `chat/queue-send {id}` | chat | Change or send now a scheduled row; at least one of `text` and `sendAt`. |
+| `chat/queue-update {id, text?, sendAt?}`, `chat/queue-send {id}` | chat | Change a scheduled row (at least one of `text` and `sendAt`), or send a scheduled row now; on ACP v2 `queue-send` also takes a queued row. |
+| `chat/limit-continue {sendAt?}`, `chat/limit-dismiss` | chat | Answer the offer after a usage limit. `sendAt` is needed when the offer has no `continueAt`. |
 | `chat/prompts` | chat | Earlier prompts search; answers connection-only with `chat-prompts`. |
 | `chat/list-files {path}` | chat | One directory below the chat's own, for completing `@path`; answers connection-only with `chat-files`. |
 | `chat/saved-prompts`, `chat/saved-prompt-set {name, text}`, `chat/saved-prompt-remove {name}` | chat | Read or change the named prompts of all projects; each answers connection-only with `saved-prompts`. |
@@ -761,9 +763,8 @@ browser shell consumes them locally or translates them before sending
 | --- | --- | --- |
 | `files/list` | files | Contained project directory listing (`path`, project-relative). |
 | `files/read` | files | Contained file read (`path`, optional `line`). |
-| `captured/body` | chat (authority-owned child) | Request a captured diff or raw body (`toolCallId`, exactly one of `diffIndex` or `field`, optional `childId`). |
-| `captured/resolve` | chat (authority-owned child) | Resolve a previously returned handle to body text (`token`, `toolCallId`, side, optional `childId`). |
-| `captured/copy` | chat (authority-owned child) | Ask the host to retain copy text for this page (`token`, `toolCallId`, side, optional `childId`). |
+| `captured/body` | chat (authority-owned child) | Request a captured raw body (`toolCallId`, `field: "input"\|"output"`, optional `childId`). |
+| `captured/copy` | chat (authority-owned child) | Ask the host to retain copy text for this page (`token`, `toolCallId`, `field`, optional `childId`). |
 | `captured/copy-result` | chat (authority-owned child) | The page's clipboard verdict (`toolCallId`, `field`, `outcome: "copied"\|"failed"\|"no-adapter"`, optional `childId`); never carries text. |
 
 #### Special
@@ -779,7 +780,7 @@ browser shell consumes them locally or translates them before sending
 All frames below are JSON objects with `t`. Field lists are summary; the
 canonical shapes are `src/wire/protocol.ts` and the referenced contract
 modules. Frames marked **native-only** are shared DTOs that the standalone
-server never sends (`replacement/catalog`, `replacement/dismiss`, `reveal`,
+server never sends (`reveal`,
 `close/confirm`, `remove/confirm-card`, `view add-form`). The client shell
 also delivers host-shaped frames locally without a server round-trip:
 `submission-state`, `attachments-unavailable`, `draft-recovered`,
@@ -881,9 +882,8 @@ also delivers host-shaped frames locally without a server round-trip:
 
 | Frame | Meaning |
 | --- | --- |
-| `captured/answer {projectId, chatId, childId?, toolCallId, token, available, truncated, kind:"diff", diffIndex, displayPath?}` or `{…, kind:"raw", field:"input"\|"output", available, truncated}` | Answer to `captured/body`; bounded facts + opaque handle, no body text. |
-| `captured/body {token, childId?, kind:"diff", oldText, newText}` or `{…, kind:"raw", text}` | Connection-only body release for `captured/resolve`. |
-| `captured/refused {projectId, chatId, childId?, toolCallId, reason, kind/field}` | Typed refusal (`missing`/`truncated`/`unavailable`/`stale`/`child-scope-unavailable`). |
+| `captured/answer {projectId, chatId, childId?, toolCallId, token, field:"input"\|"output"}` | Answer to `captured/body`; an opaque handle, no body text. |
+| `captured/refused {projectId, chatId, childId?, toolCallId, reason, field}` | Typed refusal (`missing`/`truncated`/`unavailable`/`stale`/`child-scope-unavailable`). |
 | `captured/copy-text {token, chatId, childId?, toolCallId, field, text}` | Connection-only host-retained raw body for the page clipboard bridge. |
 | `captured/copy-outcome {chatId, childId?, toolCallId, field, outcome:"copied"\|"missing"\|"no-adapter"\|"failed"}` | Host-confirmed copy verdict. |
 | `files/listing {projectId, path, entries}` | Directory listing; every path is project-relative, `/`-separated. |
@@ -934,8 +934,7 @@ also delivers host-shaped frames locally without a server round-trip:
 ### 5.9 Native-only shared frames
 
 These appear in `src/wire/protocol.ts` for the VS Code panel and are not
-emitted by the standalone server: `replacement/catalog`, `replacement/dismiss`,
-`reveal`, `close/confirm`, `remove/confirm-card`, `view add-form`,
+emitted by the standalone server: `reveal`, `close/confirm`, `remove/confirm-card`, `view add-form`,
 `open-location-result`, `url-open-result` (the server settles the URL card from
 the `chat/url-open-result` command instead).
 
@@ -1029,6 +1028,10 @@ minutes late) or `held: "restart"` means that the host does not send it by itsel
 `missingAttachments` on any row counts attachments that did not survive a
 restart. The deltas are `scheduled`, `schedule-changed`, `schedule-late` and
 `schedule-removed`.
+
+`limit {resetsAt?, continueAt?}` (epoch ms) is the offer to go on after a usage
+limit. The host keeps the text and decides the time; a taken offer becomes a
+scheduled row.
 
 ### 6.5 Interaction answers
 

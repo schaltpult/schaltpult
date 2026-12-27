@@ -5,6 +5,7 @@
 // pairs as submissionAcceptance.test.ts — no real children.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import {
   client,
   methods,
@@ -104,7 +105,7 @@ function createFixture(opts?: {
           });
           const app = client({ name: "queued-submission-test" }).onNotification(
             methods.client.session.update,
-            (ctx) => hooks.onUpdate(ctx.params),
+            (ctx) => deliverV1(hooks, ctx.params),
           );
           const conn: ClientConnection = app.connect(mock.app);
           return testV1Connection(conn);
@@ -313,7 +314,7 @@ describe("51-03 queued submission route (QUEUE-01)", () => {
     const chatId = await startedChat(f);
     const chat = chatOf(f, chatId);
     // Idle, but a waiting row exists before its drain microtask runs.
-    chat.enqueuePrompt("waiting head");
+    chat.enqueuePrompt({ text: "waiting head" });
     const second = accept(f, chatId, { actionId: "q2", text: "second" });
     const immediate = chat.queuedProjection();
     assert.equal(immediate.count, 2, "the idle submission joins the FIFO behind the waiting head");
@@ -477,7 +478,7 @@ describe("51-03 failed and uncertain settlements (FAIL-01, D-01, D-02)", () => {
     assert.equal(uncertain.settlements[0]!.outcome, "uncertain");
   });
 
-  it("a held queued delivery stays silent and keeps its accepted record", async () => {
+  it("an agent's error is a failure, even in the words the host uses for a chat that is not ready", async () => {
     const entered = deferred<void>();
     const release = deferred<void>();
     let call = 0;
@@ -500,11 +501,10 @@ describe("51-03 failed and uncertain settlements (FAIL-01, D-01, D-02)", () => {
     await first;
     await settle(4);
 
-    assert.deepEqual(f.settlements, [], "a hold is not a settlement");
-    assert.equal(chatOf(f, chatId).queuedProjection().count, 1, "the held item is still there");
-    assert.equal(f.service.acceptance().record(identity(chatId), "q1")?.outcome, "accepted");
-    assert.equal(noticeTexts(f, chatId).some((text) => text.includes("prompt failed")), false, "no failure notice on a hold");
-    assert.deepEqual(f.queuedChanges.some((projection) => deltaOf(projection) === "failed"), false);
+    assert.equal(f.settlements.length, 1);
+    assert.equal(f.settlements[0]!.actionId, "q1");
+    assert.equal(f.settlements[0]!.outcome, "failed");
+    assert.equal(chatOf(f, chatId).queuedProjection().count, 0, "the message does not go back into the queue");
     await f.service.closeConversation(chatId);
   });
 
@@ -577,7 +577,7 @@ describe("51-03 failed and uncertain settlements (FAIL-01, D-01, D-02)", () => {
       agentOverrides: { prompt: async () => { throw new RequestError(-32602, "agent refused"); } },
     });
     const plainChat = await startedChat(plain);
-    chatOf(plain, plainChat).enqueuePrompt("ownerless");
+    chatOf(plain, plainChat).enqueuePrompt({ text: "ownerless" });
     await settle();
     assert.equal(plain.queuedChanges.some((projection) => projection.items.some((item) => viewState(item) !== undefined)), false,
       "ownerless projections carry no delivering state");
@@ -737,7 +737,7 @@ describe("51-03 QUEUE-02/QUEUE-03 aggregate evidence", () => {
     await entered.promise;
     const captured = chat.turnIdentity();
     assert.equal(captured.status, "active");
-    chat.enqueuePrompt("T2");
+    chat.enqueuePrompt({ text: "T2" });
 
     assert.equal(await chat.cancelTurn(captured as { generation: number; turnToken: number }), true);
     await settle(2); // the cancel notification is a macrotask, not a microtask
@@ -773,7 +773,7 @@ describe("51-03 QUEUE-02/QUEUE-03 aggregate evidence", () => {
     // Idle window: T2 is queued, T1 is already settled. cancelTurn's checks
     // run synchronously at call time, so the queue is observed before the
     // drain microtask can shift the item.
-    chat.enqueuePrompt("T2");
+    chat.enqueuePrompt({ text: "T2" });
     const before = chat.queuedProjection().count;
     const pending = chat.cancelTurn(captured as { generation: number; turnToken: number });
     assert.equal(chat.queuedProjection().count, before, "the queue is unchanged");
@@ -807,7 +807,7 @@ describe("51-03 QUEUE-02/QUEUE-03 aggregate evidence", () => {
     await entered.promise;
     const captured = chat.turnIdentity();
     assert.equal(captured.status, "active");
-    chat.enqueuePrompt("T2");
+    chat.enqueuePrompt({ text: "T2" });
 
     release.resolve();
     await first;
@@ -874,7 +874,7 @@ describe("queue until ready", () => {
     assert.equal(chat.busyForSend(), true, "a connecting chat is busy for send");
     // The VS Code composer routes with the queue always available.
     assert.equal(routeChatSubmission(chat, { queueAvailable: true }), "queue");
-    chat.enqueuePrompt("early");
+    chat.enqueuePrompt({ text: "early" });
     for (let i = 0; i < 20; i += 1) await settle();
     assert.equal(f.requests.prompt.length, 0, "nothing is sent before the chat is ready");
 

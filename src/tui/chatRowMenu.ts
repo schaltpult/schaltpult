@@ -1,5 +1,6 @@
 // The context menu of a row of the chat list.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
 import type { MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
@@ -36,14 +37,14 @@ export function chatRowMenu(client: TuiClient, theme: Theme, host: RowMenuHost, 
   }
 
   const { askTitle } = createQuestions(theme, host.close);
-  const send = (command: string, extra: Readonly<Record<string, unknown>> = {}) => ({ run: () => { client.projectCommand(command, { chatId, ...extra }); } });
+  const send = (message: ClientCommand) => ({ run: () => { client.projectCommand(message); } });
   const does: Readonly<Record<CardActionId, () => Pick<MenuEntry, "run" | "ask">>> = {
-    rename: () => ({ ask: () => askTitle(card()?.title ?? "", title => { client.projectCommand("overview/rename", { chatId, title }); }) }),
-    "mark-unread": () => send("overview/mark-unread"),
-    pin: () => send("overview/pin", { pinned: card()?.pinned !== true }),
-    "cancel-turn": () => send("overview/cancel-turn"),
-    "restart-request": () => send("overview/restart-request"),
-    "stop-and-close": () => send("overview/close-request"),
+    rename: () => ({ ask: () => askTitle(card()?.title ?? "", title => { client.projectCommand({ command: "overview/rename", chatId, title }); }) }),
+    "mark-unread": () => send({ command: "overview/mark-unread", chatId }),
+    pin: () => send({ command: "overview/pin", chatId, pinned: card()?.pinned !== true }),
+    "cancel-turn": () => send({ command: "overview/cancel-turn", chatId }),
+    "restart-request": () => send({ command: "overview/restart-request", chatId }),
+    "stop-and-close": () => send({ command: "overview/close-request", chatId }),
     "new-with-agent": () => ({ run: () => { const agent = card()?.agentKey; if (agent !== undefined) host.startChat(agent); } }),
     "next-input": () => ({ run: host.nextInput }),
   };

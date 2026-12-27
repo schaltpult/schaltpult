@@ -3,6 +3,8 @@
 // after a lost connection the client asks for the answer it missed. Drawing
 // the rows and showing the answers is each client's own part.
 
+import { commandOf } from "../wire/clientCommands.js";
+import type { ClientCommand } from "../wire/clientCommands.js";
 import type { FailedWorkRowView, HostMessage } from "../wire/protocol.js";
 
 export type FailedIntent = "recover" | "discard" | "retry";
@@ -50,18 +52,19 @@ export type FailedWorkTracker = {
   snapshotArrived(chatId: string): void;
 };
 
-export function createFailedWorkTracker(post: (message: Record<string, unknown>) => void): FailedWorkTracker {
+export function createFailedWorkTracker(post: (message: ClientCommand) => void): FailedWorkTracker {
   const requests = new Map<string, Request>();
   return {
     begin(target, intent) {
       requests.set(target.recoveryId, { chatId: target.chatId, itemId: target.itemId, intent });
     },
     send(target, intent) {
-      post({
-        command: `failed/${intent}`, chatId: target.chatId, itemId: target.itemId, recoveryId: target.recoveryId,
+      // The host refuses what the row's own command does not carry.
+      post(commandOf(`failed/${intent}`, {
+        chatId: target.chatId, itemId: target.itemId, recoveryId: target.recoveryId,
         ...(target.resolution === undefined ? {} : { resolution: target.resolution }),
         ...(target.expectedRevision === undefined ? {} : { expectedRevision: target.expectedRevision }),
-      });
+      }));
     },
     forget(recoveryId) { requests.delete(recoveryId); },
     busy: itemId => [...requests.values()].some(request => request.itemId === itemId),

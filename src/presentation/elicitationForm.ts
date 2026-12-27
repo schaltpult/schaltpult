@@ -4,12 +4,14 @@
 // agent schema and re-validates every answer here before responding,
 // the webview mirrors the same descriptor shape it receives already mapped.
 
+import type { PartialFormValue, PartialFormValues } from "../application/partialForms.js";
 import type { ElicitationFieldView, ElicitationOptionView } from "../wire/protocol.js";
 import { isPlainObject } from "../util/guards.js";
-import { isSafePattern, PATTERN_CHECK_MAX_INPUT_CHARS } from "./patternSafety.js";
+import { fitsPattern, isSafePattern } from "./patternSafety.js";
 
 const MAX_FIELDS = 64;
 const MAX_OPTIONS = 100;
+const MAX_HELP = 4_000;
 
 /** Property names that could reach a prototype through a rebuilt
  * answer are never accepted as renderable fields. */
@@ -54,8 +56,9 @@ export function parseElicitationSchema(raw: unknown): ElicitationSchemaParse {
     if (fields.length >= MAX_FIELDS) continue;
     if (!isPlainObject(propRaw) || typeof propRaw.type !== "string") continue;
     const label = typeof propRaw.title === "string" && propRaw.title.length > 0 ? propRaw.title : name;
+    const help = typeof propRaw.description === "string" ? propRaw.description.trim().slice(0, MAX_HELP) : "";
     const field = mapField(name, label, propRaw);
-    if (field !== undefined) fields.push(field);
+    if (field !== undefined) fields.push(help === "" || help === label ? field : { ...field, help });
   }
   const declaredRequired = Array.isArray(raw.required)
     ? raw.required.filter((n): n is string => typeof n === "string")
@@ -171,8 +174,8 @@ function mapField(name: string, label: string, prop: Record<string, unknown>): E
 
 /** What a form shows first: the agent's defaults, then what this user already
  * entered. */
-export function initialFormValues(fields: readonly ElicitationFieldView[], entered: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
+export function initialFormValues(fields: readonly ElicitationFieldView[], entered: PartialFormValues | undefined): Record<string, PartialFormValue> {
+  const values: Record<string, PartialFormValue> = {};
   for (const field of fields) {
     if (field.defaultValue !== undefined) values[field.name] = field.defaultValue;
   }
@@ -204,7 +207,9 @@ export function validateFormAnswer(
       }
       continue;
     }
-    if (raw === null || raw === "") {
+    // Every choice taken back again, where the agent wants at least one: left blank.
+    const nothingChosen = field.control === "multi" && (field.minItems ?? 0) > 0 && Array.isArray(raw) && raw.length === 0;
+    if (raw === null || raw === "" || nothingChosen) {
       if (required.includes(field.name)) errors[field.name] = `${field.label} is required.`;
       continue;
     }
@@ -252,14 +257,7 @@ export function validateFormAnswer(
           errors[field.name] = "Enter a valid value.";
           break;
         }
-        if (field.pattern !== undefined && raw.length <= PATTERN_CHECK_MAX_INPUT_CHARS) {
-          try {
-            // Agent-supplied pattern — already vetted at parse time;
-            // re-check here so this path stays safe for any caller. Full
-            // input, no truncation.
-            if (isSafePattern(field.pattern) && !new RegExp(field.pattern).test(raw)) { errors[field.name] = "Enter a valid value."; break; }
-          } catch { /* agent-supplied invalid pattern — unconstrained */ }
-        }
+        if (field.pattern !== undefined && !fitsPattern(field.pattern, raw)) { errors[field.name] = "Enter a valid value."; break; }
         out[field.name] = raw;
         break;
       }
@@ -273,4 +271,38 @@ export function validateFormAnswer(
  * "You are sending:" review. */
 export function isTwoStepForm(fields: ElicitationFieldView[]): boolean {
   return fields.length >= 4 && fields.some((f) => f.control !== "checkbox" && f.control !== "select");
+}
+
+/** One question: a choice, and the field for an answer of one's own to it. */
+export type QuestionPage = { readonly label: string; readonly fields: readonly ElicitationFieldView[] };
+
+const isChoice = ({ control }: ElicitationFieldView): boolean => control === "select" || control === "multi";
+const MAX_TAB = 24;
+
+/** A form that asks several questions, one page for each. Undefined for any
+ * other form: its fields belong together. */
+export function questionPages(fields: readonly ElicitationFieldView[]): readonly QuestionPage[] | undefined {
+  const groups: ElicitationFieldView[][] = [];
+  for (const field of fields) {
+    const group = groups[groups.length - 1];
+    if (isChoice(field)) groups.push([field]);
+    // Agents name it after its question: `question_0` and `question_0_custom`.
+    else if (group?.length === 1 && field.control === "text" && !field.required && field.name.startsWith(group[0]!.name)) group.push(field);
+    else return undefined;
+  }
+  if (groups.length < 2) return undefined;
+  return groups.map((group, at) => {
+    const { label, help } = group[0]!;
+    // One of the two is the question, the other one its short name.
+    const short = help !== undefined && help.length < label.length ? help : label;
+    return { label: short.length <= MAX_TAB ? short : `Question ${at + 1}`, fields: group };
+  });
+}
+
+/** Does the page have an answer? */
+export function pageAnswered(page: QuestionPage, values: PartialFormValues): boolean {
+  return page.fields.some(({ name }) => {
+    const value = Object.hasOwn(values, name) ? values[name] : undefined;
+    return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== "";
+  });
 }

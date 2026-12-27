@@ -21,27 +21,8 @@
 // flight. `removing` therefore keeps the plan optional; "in flight without a
 // phase" is unrepresentable.
 
-import type { AgentRemovalScope } from "./authority/types.js";
+import type { AgentRemovalPlan } from "../wire/standaloneFrames.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
-
-/**
- * The removal plan a user confirms. Only the target entry's
- * revision and the current affected project/chat set are stated — never a
- * count computed from the agent name alone.
- */
-export type AgentRemovalPlan = {
-  name: string;
-  scope: AgentRemovalScope;
-  /** Present only for a project-scope (override) removal. */
-  projectId?: string;
-  entryRevision: string;
-  /** Content revision of the resolving management snapshot. */
-  revision: string;
-  /** Sorted project ids, each with sorted live chat ids. */
-  affected: Array<{ projectId: string; chatIds: string[] }>;
-  /** The layer that becomes effective after the removal. */
-  reveals: "global" | "none";
-};
 
 export type PendingRemoval = {
   plan: AgentRemovalPlan;

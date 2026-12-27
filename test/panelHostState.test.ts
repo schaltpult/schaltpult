@@ -46,7 +46,8 @@ function toolItem(toolCallId: string): ToolItem {
 function node(childId: string, state: { historical: boolean; requestOnly?: boolean; items?: TimelineItem[] }): HostStateChildNode {
   return {
     childId,
-    snapshot: () => ({ items: state.items ?? [], historical: state.historical }),
+    historical: () => state.historical,
+    snapshot: () => ({ items: state.items ?? [] }),
     requestOnly: () => (state.requestOnly === true ? { generation: 1, rootSessionId: "s", ancestorChain: [], requestIds: [] } : undefined),
   };
 }

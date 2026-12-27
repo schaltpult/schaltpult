@@ -3,16 +3,16 @@
 // check the old receive path made before dispatching, so unknown tags and
 // extra keys pass through unchanged. The caller owns JSON parsing and the
 // non-object close: null and primitives still close the socket there.
-import type { HostMessage } from "../wire/protocol.js";
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import { isPlainObject } from "../util/guards.js";
 
 export type DecodedFrame =
-  | { readonly kind: "frame"; readonly frame: HostMessage }
+  | { readonly kind: "frame"; readonly frame: ServerFrame }
   | { readonly kind: "ignored" };
 
 /** Shallow only: the union's field rules are documentation, never a runtime
  * validator. Handlers keep their own field checks. */
-function hasStringTag(value: Record<string, unknown>): value is HostMessage {
+function hasStringTag(value: Record<string, unknown>): value is ServerFrame {
   return typeof value.t === "string";
 }
 

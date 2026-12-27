@@ -6,6 +6,7 @@
 // `await chat.dispose()` on every path (mocha-hang rule).
 
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
+import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { client, methods, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
@@ -57,7 +58,7 @@ function fixture() {
     createConnection: (_child, h) => {
       hooks = h;
       const conn = client({ name: "queue-e2e" })
-        .onNotification(methods.client.session.update, ctx => h.onUpdate(ctx.params))
+        .onNotification(methods.client.session.update, ctx => deliverV1(h, ctx.params))
         .connect(mock.app);
       return testV1Connection(conn);
     },
@@ -81,8 +82,8 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       await f.chat.start();
       const turn1 = f.chat.prompt("turn one");
       await waitFor(() => f.mock.received.prompt.length === 1);
-      f.chat.enqueuePrompt("q1");
-      f.chat.enqueuePrompt("q2");
+      f.chat.enqueuePrompt({ text: "q1" });
+      f.chat.enqueuePrompt({ text: "q2" });
       assert.equal(f.chat.queuedProjection().count, 2, "two items queued host-side");
       assert.equal(f.userRows().length, 1, "echo only for the LIVE prompt so far");
 
@@ -126,7 +127,7 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       const turn1 = f.chat.prompt("turn one");
       await waitFor(() => f.mock.received.prompt.length === 1);
       const before = f.userRows().length;
-      f.chat.enqueuePrompt("held back");
+      f.chat.enqueuePrompt({ text: "held back" });
       await ticks(6);
       assert.equal(f.userRows().length, before, "delivery-time echo only — nothing on accept");
       const allItems = f.ops.flatMap((e) => (e.op.kind === "append" ? [e.op.item as { type?: string; text?: string }] : []));
@@ -172,7 +173,7 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       // (cancelled — the mandate case) and compare the delivered rows.
       const turn2 = f.chat.prompt("turn two");
       await waitFor(() => f.responses.length === 2, "session/prompt arrived for turn two");
-      f.chat.enqueuePrompt("attach send", [imageDraft]);
+      f.chat.enqueuePrompt({ text: "attach send", attachments: [imageDraft] });
       f.responses[1]!.resolve({ stopReason: "cancelled" });
       await turn2;
       // Wait on the DELIVERED ECHO (delivery-time echo rule), not just the

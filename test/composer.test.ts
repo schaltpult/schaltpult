@@ -441,6 +441,8 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
   const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
   const HTML_URI = `<meta charset="utf-8"><img src="data:image/png;base64,${PNG_B64}">`;
 
+  const NOT_READY = "Files were not attached because the composer is not ready.";
+
   const flush = async (): Promise<void> => {
     await new Promise<void>((res) => setTimeout(res, 0));
     await new Promise<void>((res) => setTimeout(res, 0));
@@ -517,7 +519,7 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     }
   });
 
-  it("arrayBuffer fulfillment and rejection after recovery cause no emission or note", async () => {
+  it("arrayBuffer fulfillment and rejection after recovery emit nothing and say so", async () => {
     for (const mode of ["resolve", "reject"] as const) {
       const r = ready();
       let settleRead: ((v: ArrayBuffer) => void) | undefined;
@@ -536,7 +538,9 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
       if (mode === "resolve") settleRead!(new ArrayBuffer(8));
       else failRead!(new Error("read failed"));
       await flush();
-      assertInert(r);
+      assert.equal(note(r).textContent, NOT_READY, mode);
+      assert.equal(pasteIntents(r).length, 0, "no image intent");
+      assert.equal(inputEl(r).value, "kept draft");
     }
   });
 
@@ -576,7 +580,7 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     }
   });
 
-  it("an attach file read started before recovery emits nothing on resolution", async () => {
+  it("an attach file read started before recovery emits nothing on resolution and says so", async () => {
     const r = renderer(false);
     chat(r, { draft: "kept draft" });
     const fi = r.root.find((e) => e.dataset.role === "composer-file-input")!;
@@ -591,7 +595,19 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     resolveRead!(new ArrayBuffer(8));
     await flush();
     assert.equal(attachIntents(r).length, 0, "no attach intent after recovery");
-    assert.equal(r.root.find((e) => e.dataset.role === "composer-file-note")!.textContent, "");
+    assert.equal(r.root.find((e) => e.dataset.role === "composer-file-note")!.textContent, NOT_READY);
+  });
+
+  it("the draft follows when a pasted file:// line leaves the box again", () => {
+    const r = ready();
+    const el = inputEl(r);
+    // The browser inserts the line before the handler has read it.
+    el.value = "look:\nfile:///home/u/pics/cat.png";
+    el.dispatch("input");
+    paste(r, { items: [{ kind: "string", type: "text/uri-list", getAsString: (cb: (s: string) => void) => cb("file:///home/u/pics/cat.png") }] });
+    assert.equal(uriIntents(r).length, 1);
+    assert.equal(el.value, "look:");
+    assert.equal(r.sent.filter((m) => m.command === "chat/draft").at(-1)?.text, "look:");
   });
 
   it("a refused attach pick resets the file input and announces the refusal once", async () => {
@@ -612,29 +628,23 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
     }
   });
 
-  it("a stale read after the composer is disposed or replaced never mutates that surface", async () => {
-    for (const transition of ["dispose", "owner"] as const) {
-      const r = renderer(false);
-      chat(r, { draft: "kept draft" });
-      const oldNote = note(r);
-      let resolveRead: ((b: ArrayBuffer) => void) | undefined;
-      paste(r, {
-        items: [{
-          kind: "file", type: "image/png",
-          getAsFile: () => ({ name: "slow.png", arrayBuffer: () => new Promise<ArrayBuffer>((res) => { resolveRead = res; }) }),
-        }],
-      });
-      assert.ok(resolveRead, "read is pending");
-      if (transition === "dispose") {
-        r.receive({ t: "view", view: "show-chat", chatId: "d", cwd: "/ws", bannerTitle: "demo-agent", availableCommands: null, sessionOptions: { source: "none" } } as never);
-      } else {
-        r.receive({ t: "replacement/catalog", liveChatId: "c", catalog: [] } as never);
-      }
-      resolveRead!(new ArrayBuffer(8));
-      await flush();
-      assert.equal(pasteIntents(r).length, 0, `${transition}: no image intent`);
-      assert.equal(oldNote.textContent, "", `${transition}: stale callback wrote no note`);
-    }
+  it("a stale read after the composer is disposed never mutates that surface", async () => {
+    const r = renderer(false);
+    chat(r, { draft: "kept draft" });
+    const oldNote = note(r);
+    let resolveRead: ((b: ArrayBuffer) => void) | undefined;
+    paste(r, {
+      items: [{
+        kind: "file", type: "image/png",
+        getAsFile: () => ({ name: "slow.png", arrayBuffer: () => new Promise<ArrayBuffer>((res) => { resolveRead = res; }) }),
+      }],
+    });
+    assert.ok(resolveRead, "read is pending");
+    r.receive({ t: "view", view: "show-chat", chatId: "d", cwd: "/ws", bannerTitle: "demo-agent", availableCommands: null, sessionOptions: { source: "none" } } as never);
+    resolveRead!(new ArrayBuffer(8));
+    await flush();
+    assert.equal(pasteIntents(r).length, 0, "no image intent");
+    assert.equal(oldNote.textContent, "", "stale callback wrote no note");
   });
 
   it("clearing recovery allows a fresh paste and attach pick", async () => {
@@ -688,7 +698,7 @@ describe("09-05: Attach → hidden local file input (D9-10)", () => {
     return r.root.find((e) => e.dataset.role === "composer-attach");
   }
 
-  it("mounts a hidden multiple file input; Attach clicks it and never emits chat/attach", () => {
+  it("mounts a hidden multiple file input; Attach clicks it", () => {
     const r = renderer(false);
     chat(r);
     r.receive({ t: "chat-attachments", chatId: "c", supported: true, attachments: [] } as never);
@@ -701,7 +711,6 @@ describe("09-05: Attach → hidden local file input (D9-10)", () => {
     fi.addEventListener("click", () => { clicks += 1; });
     attach(r)!.click();
     assert.equal(clicks, 1, "Attach drives the file input's native picker");
-    assert.equal(r.sent.filter((m) => m.command === "chat/attach").length, 0, "no host dialog intent (D9-10)");
   });
 
   it("change with two files emits one chat/attach-client-file per file and clears the value", async () => {
@@ -906,7 +915,7 @@ describe("09-05: Attach → hidden local file input (D9-10)", () => {
     resolveRead!(new ArrayBuffer(8));
     await settle();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-client-file").length, 0,
-      "no divergent input channel while a replacement overlay owns the composer");
+      "no divergent input channel while the load overlay is up");
   });
 });
 

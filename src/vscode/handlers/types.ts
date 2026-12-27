@@ -4,22 +4,10 @@
 // into one `INTENT_HANDLERS` map whose `satisfies` clause proves every intent is
 // handled.
 
-import type { IntentCommand, PanelIntent } from "../../wire/intentValidator.js";
-
-// Extract<PanelIntent, { command: K }> would yield `never` for a grouped union
-// member (its command is a union, not the single literal); this keeps the
-// whole member for every key the member covers.
-export type IntentFor<K extends IntentCommand> =
-  PanelIntent extends infer P
-    ? P extends { command: infer C }
-      ? K extends C
-        ? P
-        : never
-      : never
-    : never;
+import type { IntentCommand, PanelIntentOf } from "../../wire/intentValidator.js";
 
 export type IntentHandler<K extends IntentCommand> =
-  (intent: IntentFor<K>) => unknown;
+  (intent: PanelIntentOf<K>) => unknown;
 
 /** The handlers of one family: exactly the commands of its tuple, no more, no fewer. */
 export type FamilyHandlers<C extends readonly IntentCommand[]> = {

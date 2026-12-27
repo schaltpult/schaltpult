@@ -79,10 +79,21 @@ interface OptionPickerInstance {
   /** Nav-order values of the last render (Current pin excluded). */
   nav: PickerValue[];
   popup: PopupState;
+  /** The focus comes from a rebuild, not from the user: the list stays closed. */
+  returning: boolean;
 }
 
 const mounted = new WeakMap<HTMLElement, OptionPickerInstance>();
 let pickerCounter = 0;
+
+/** Give a rebuilt picker the focus its predecessor had, without opening its list. */
+export function returnFocusToPicker(root: HTMLElement): void {
+  const inst = mounted.get(root);
+  if (inst === undefined) return;
+  inst.returning = true;
+  inst.input.focus();
+  inst.returning = false;
+}
 
 /** Effective committed value: an advertised pending pick wins, else the
  * advertised host value, else undefined (the agent reports a value it does
@@ -396,6 +407,7 @@ export function createOptionPicker(opts: OptionPickerOptions): { root: HTMLEleme
     activeValue: null,
     nav: [],
     popup,
+    returning: false,
   };
   mounted.set(root, inst);
 
@@ -411,7 +423,7 @@ export function createOptionPicker(opts: OptionPickerOptions): { root: HTMLEleme
   }
 
   input.addEventListener("focus", () => {
-    openFromInput();
+    if (!inst.returning) openFromInput();
   });
   // Reopen after a pick or Escape; a click that also focuses has opened it
   // already (focus fires first) and must not toggle it closed.

@@ -6,10 +6,9 @@
 // everything else pins already-landed behavior.
 
 import assert from "node:assert/strict";
+import { createV1TimelineReducer, createV1ChildNode } from "../support/v1Updates.js";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import { createTimelineReducer } from "../../src/timeline/reducer.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
-import { createChildNode } from "../../src/subagents/childNode.js";
 import { validatePanelIntent, type PanelHostState } from "../../src/wire/intentValidator.js";
 import { CHILD_PERMITTED_OPERATIONS } from "../../src/subagents/restrictedActions.js";
 import { renderer } from "../support/fakeDom.js";
@@ -25,7 +24,7 @@ import { noopLog } from "../../src/util/log.js";
 const log = noopLog;
 
 const child = (childId: string, childSessionId: string, lifetime = 1) =>
-  createChildNode({ rootChatId: "chat-1", childId, childSessionId, lifetime, ports: { log } });
+  createV1ChildNode({ rootChatId: "chat-1", childId, childSessionId, lifetime, ports: { log } });
 
 const usageWith = (used: number, cost?: { amount: number; currency: string }): SessionUpdate =>
   ({
@@ -205,7 +204,6 @@ describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
       ["tool/open-location", { chatId: "root-1", toolCallId: "tc-1", locationIndex: 0 }],
       ["tool/review-diff", { chatId: "root-1", toolCallId: "tc-1", diffIndex: 0 }],
       ["tool/copy-raw", { chatId: "root-1", toolCallId: "tc-1", field: "input" }],
-      ["chat/attach", { chatId: "root-1" }],
       ["chat/attach-client-file", { chatId: "root-1" }],
       ["chat/attach-paste-image", { chatId: "root-1" }],
       ["chat/send", { chatId: "root-1", text: "forge" }],
@@ -227,7 +225,7 @@ describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
       { sessionUpdate: "agent_message_chunk", messageId: "m3", content: { type: "image", data: "not-base64!!", mimeType: "image/png" } },
       { sessionUpdate: "agent_message_chunk", messageId: "m4", content: { type: "text", text: "<svg onload=alert(1)>" } },
     ];
-    const root = createTimelineReducer("root-1", { log });
+    const root = createV1TimelineReducer("root-1", { log });
     for (const u of shared) root.apply(u);
     const node = child("c1", "child-s1");
     for (const u of shared) node.apply(u);

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "mocha";
 import { createHistoryStore } from "../src/chat/historyStore.js";
-import { reconcileCompleteSweep } from "../src/server/discoveryReconcile.js";
+import { reconcileCompleteSweep } from "../src/discovery/discoveryReconcile.js";
 import { startUploadServer, type UploadServer } from "./support/uploadServerHarness.js";
 import { memoryState } from "./support/memoryState.js";
 
@@ -106,7 +106,10 @@ describe("discoveryReconcile: the one safe prune (57-04, HIST-03)", function () 
       assert.equal(stores.history.entryFor(AGENT, project.canonicalDir, "local-only"), undefined, "the complete sweep pruned the local entry");
       assert.ok(stores.history.entryFor(AGENT, "/elsewhere", "other-cwd"), "a foreign cwd survives");
 
-      // A second project with a sweep that errors on page two.
+      // A second project with a sweep that errors on page two. One server at
+      // a time uses the state directory.
+      await server.dispose();
+      server = undefined;
       failing = await startUploadServer({
         root,
         agentScript: join(process.cwd(), "test/support/discoveryFailureAgent.ts"),

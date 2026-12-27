@@ -149,7 +149,7 @@ describe("echo agent through the real v2 client", () => {
     const h = await openChat(rec.port);
     try {
       const text = "hello there, this is a longer echo text";
-      h.chat.enqueuePrompt(text);
+      h.chat.enqueuePrompt({ text });
       // A new session opens with the command list, so the echo is the second agent row.
       await waitFor(() => rowsOf(h.chat, "agent").length === 2 && isIdle(h.chat), "the echoed turn");
       const agent = rowsOf(h.chat, "agent")[1];
@@ -162,7 +162,7 @@ describe("echo agent through the real v2 client", () => {
         `the agent row opened with a prefix of the text, got ${JSON.stringify(opening)}`,
       );
       // A word that merely starts like the keyword is echoed unchanged, on the same session.
-      h.chat.enqueuePrompt("errors happen");
+      h.chat.enqueuePrompt({ text: "errors happen" });
       await waitFor(() => rowsOf(h.chat, "agent").length === 3 && isIdle(h.chat), "the second turn");
       assert.equal(rowsOf(h.chat, "agent")[2].text, "errors happen");
       assert.deepEqual(rec.raised, []);
@@ -175,7 +175,7 @@ describe("echo agent through the real v2 client", () => {
     const rec = messageRecorder();
     const h = await openChat(rec.port);
     try {
-      h.chat.enqueuePrompt("error: disk full");
+      h.chat.enqueuePrompt({ text: "error: disk full" });
       await waitFor(() => rec.raised.some((record) => record.code === "agent.error"), "the error record");
       const errors = () => rec.raised.filter((record) => record.code === "agent.error");
       assert.equal(errors()[0].opts?.detail, "disk full");
@@ -187,7 +187,7 @@ describe("echo agent through the real v2 client", () => {
       assert.deepEqual(rowsOf(h.chat, "agent").map((row) => isCommandList(row.text)), [true]);
       assert.deepEqual(errors()[0].opts?.anchor, { kind: "timeline", rowId: notice.id });
       // A bare `error` has no typed text and sends the fixed sentence.
-      h.chat.enqueuePrompt("error");
+      h.chat.enqueuePrompt({ text: "error" });
       await waitFor(() => errors().length === 2 && isIdle(h.chat), "the bare error record");
       assert.equal(errors()[1].opts?.detail, DEFAULT_DETAIL);
     } finally {
@@ -199,7 +199,7 @@ describe("echo agent through the real v2 client", () => {
     const rec = messageRecorder();
     const h = await openChat(rec.port);
     try {
-      h.chat.enqueuePrompt("refuse: bad input");
+      h.chat.enqueuePrompt({ text: "refuse: bad input" });
       await waitFor(
         () => rec.raised.some((record) => record.code === "agent.rejected-request") && isIdle(h.chat),
         "the refusal record",
@@ -217,7 +217,7 @@ describe("echo agent through the real v2 client", () => {
     const rec = messageRecorder();
     const h = await openChat(rec.port);
     try {
-      h.chat.enqueuePrompt("help");
+      h.chat.enqueuePrompt({ text: "help" });
       // As the first prompt it is also the opening list: exactly one, not two.
       await waitFor(() => rowsOf(h.chat, "agent").length === 1 && isIdle(h.chat), "the help reply");
       const reply = rowsOf(h.chat, "agent")[0].text;
@@ -235,9 +235,9 @@ describe("echo agent through the real v2 client", () => {
     const h = await openChat(rec.port);
     try {
       const notices = () => rec.raised.filter((record) => record.code === "agent.notice");
-      h.chat.enqueuePrompt("notice: build finished");
+      h.chat.enqueuePrompt({ text: "notice: build finished" });
       await waitFor(() => notices().length === 1 && isIdle(h.chat), "the info notice");
-      h.chat.enqueuePrompt("warn: disk almost full");
+      h.chat.enqueuePrompt({ text: "warn: disk almost full" });
       await waitFor(() => notices().length === 2 && isIdle(h.chat), "the warning notice");
       assert.deepEqual(
         notices().map((record) => [record.opts?.severity, record.params]),
@@ -250,9 +250,9 @@ describe("echo agent through the real v2 client", () => {
       assert.deepEqual(rowsOf(h.chat, "agent").map((row) => isCommandList(row.text)), [true]);
       assert.deepEqual(rowsOf(h.chat, "notice"), []);
 
-      h.chat.enqueuePrompt("stop: max_tokens");
+      h.chat.enqueuePrompt({ text: "stop: max_tokens" });
       await waitFor(() => rec.raised.some((record) => record.code === "stop.max-tokens") && isIdle(h.chat), "the stop record");
-      h.chat.enqueuePrompt("stop: paused for review");
+      h.chat.enqueuePrompt({ text: "stop: paused for review" });
       await waitFor(() => rec.raised.some((record) => record.code === "stop.unknown") && isIdle(h.chat), "the unknown stop record");
       assert.deepEqual(
         rowsOf(h.chat, "notice").map((row) => [row.text, row.tone]),
@@ -275,11 +275,11 @@ describe("echo agent through the real v2 client", () => {
     try {
       // The list comes first, then the reply to the prompt.
       const turns = () => rowsOf(h.chat, "agent").map((row) => (isCommandList(row.text) ? "<commands>" : row.text));
-      h.chat.enqueuePrompt("first message");
+      h.chat.enqueuePrompt({ text: "first message" });
       await waitFor(() => rowsOf(h.chat, "agent").length === 2 && isIdle(h.chat), "the opening turn");
       assert.deepEqual(turns(), ["<commands>", "first message"]);
       // Every later turn goes straight to its reply.
-      h.chat.enqueuePrompt("second message");
+      h.chat.enqueuePrompt({ text: "second message" });
       await waitFor(() => rowsOf(h.chat, "agent").length === 3 && isIdle(h.chat), "the second turn");
       assert.deepEqual(turns(), ["<commands>", "first message", "second message"]);
       assert.deepEqual(rec.raised, []);

@@ -73,6 +73,8 @@ The first line names the project, its git branch and its directory. Below it, th
 A pane at the right shows what the open chat is doing. Sections without content are left out.
 
 - **Context**: how full the context window is and what the chat has cost, with a warning from 80 % on.
+- **Plan usage**: how much of each usage limit of your account is used and when it resets, for agents that report it.
+- **Queued**: messages that wait to be sent, with their buttons. They are then not shown above the message box too.
 - **Plan**: the agent's latest plan and how many steps are done. Click it to go to the plan in the conversation.
 - **Running**: subagents and background work. Click one to open the subagent or go to the tool, and **Stop** to end it where the agent offers that.
 
@@ -115,7 +117,7 @@ You work in one project at a time, but the chat list covers every project with a
 | <Kbd>Alt+M</Kbd> | What you can do with the selected chat, agent or session, like a right click |
 | <Kbd>/</Kbd>, <Kbd>@</Kbd> | Complete an agent command, a project file |
 | <Kbd>F12</Kbd>, <Kbd>Alt+K</Kbd> | Find a text in this chat, also in folded tools and thoughts |
-| <Kbd>F10</Kbd>, <Kbd>Alt+I</Kbd> | Show or hide [This chat](#this-chat): context use, plan and running work |
+| <Kbd>F10</Kbd>, <Kbd>Alt+I</Kbd> | Show or hide [This chat](#this-chat): context use, plan, running work and queued messages |
 | <Kbd>Esc</Kbd> twice | Stop the turn |
 | <Kbd>Ctrl+C</Kbd> twice | Quit |
 
@@ -160,11 +162,14 @@ Right-click a row for a menu at the pointer:
 - **Save as Markdown…** writes the conversation to a new file.
 - **Options.** Model, mode and the agent's other options are in the menu, and so is automatic approval for this chat.
 - **Fork and rewind.** Where the agent offers it, fork the whole chat, fork at one message, or go back before one of your messages (ACP v2 agents only). Going back asks first and puts the message back into the box. Changed files stay as they are.
+- **After a usage limit** that the agent reports, a line above the message box says when it resets, and **Continue …** in the menu sends a message then. **Continue by itself after a usage limit…** does it without asking, for this chat only: after short limits (up to 24 hours) or after any. After three limits in a row it asks again.
 - **Rename, sign in, restart, stop and close** are in the menu too. Closing asks first when work or unsent text would be lost.
 
 ## Questions from the agent
 
 Permission requests, forms, links and problems appear above the message box. They never take the keyboard from what you are typing: press <Kbd>Tab</Kbd> to answer. For a moment after a question appears it ignores <Kbd>Enter</Kbd> and clicks, so that a key meant for something else does not approve a command.
+
+A form with several questions shows one at a time, with all of them named on top: `*` marks a required one, `✓` an answered one and `!` one to correct. <Kbd>Left</Kbd> and <Kbd>Right</Kbd> or **Next question** go to another one. **Send** and **Decline** count for all of them.
 
 A long request is never cut silently; the panel says how many lines are hidden. Control characters in a command or address are written out, such as `\u001b`.
 
@@ -198,7 +203,7 @@ The line below the message box shows the model and the other options of the chat
 
 ## Status in your terminal
 
-Terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501) are told whether an agent in any project works, a chat needs your answer, or nothing runs. Only counts are sent, never titles or questions.
+Terminals that support the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501) are told whether an agent in any project works, a question, permission request or sign-in waits for you, a turn has ended or failed since you were last there, or nothing runs. Only counts are sent, never titles or questions.
 
 The title of the terminal begins with the number of chats that wait for you, as in `(2) Schaltpult`.
 

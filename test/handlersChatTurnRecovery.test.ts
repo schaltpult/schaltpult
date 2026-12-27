@@ -1,11 +1,12 @@
 // 8E2 (R-1): chat turn/health/recovery handler unit tests through a fake ctx,
 // including the 8C recovery confirmations and the restart lease.
 
+import { writable } from "./support/writable.js";
 import assert from "node:assert/strict";
 import { createViewContext } from "../src/application/viewContext.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConversationRecovery } from "../src/host/conversationRecovery.js";
-import { createTabContextStore, type ConsentPurpose } from "../src/server/tabContext.js";
+import { createTabContextStore, type ConsentPurpose, type TabContext } from "../src/server/tabContext.js";
 import { noRecoveryConfirmations, type RecoveryConfirmations } from "../src/server/confirmationState.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
 import { createFakeProject, createFakeProjects, type FakeLaunchOutcome, type FakeRoot } from "./support/fakeRootChannel.js";
@@ -34,6 +35,7 @@ type FixtureOptions = {
 };
 
 type Fixture = {
+  context: TabContext;
   handlers: ChatTurnRecoveryHandlers;
   frames: unknown[];
   posts: unknown[];
@@ -71,6 +73,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
   const state: ChatTurnRecoveryHandlersCtx["state"] = {
     recoveryConfirmations: noRecoveryConfirmations(),
     restartRefusalPosted: false,
+    launchingChatId: undefined,
     lease: options.lease ?? "active",
     view: options.view ?? "welcome",
     focusedChatId: options.focusedChatId ?? "",
@@ -125,11 +128,17 @@ function fixture(options: FixtureOptions = {}): Fixture {
       else loadOverlays.delete(chatId);
     },
     presentLiveChat: (_runtime, _application, chatId) => {
-      state.view = "show-chat";
-      state.focusedChatId = chatId;
+      writable(state).view = "show-chat";
+      writable(state).focusedChatId = chatId;
       presented.push(chatId);
     },
     requestReconnectConsent: async () => false,
+    recordLaunchOutcome: (launch, outcome) => {
+      if (state.context?.launch !== launch) return false;
+      if (state.lease === "active") { state.context.launch = undefined; return false; }
+      launch.outcome = outcome;
+      return true;
+    },
     activationPorts: () => ({
       catalog: () => options.catalog ?? [],
       createHostDeps: () => { throw new Error("unused"); },
@@ -156,6 +165,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     confirmations: () => state.recoveryConfirmations,
     refusalPosted: () => state.restartRefusalPosted,
     lease: () => state.lease,
+    context: tabContext,
     setLease: next => { state.lease = next; },
     setRefusalPosted: next => { state.restartRefusalPosted = next; },
     view: () => state.view,
@@ -277,6 +287,27 @@ describe("8E2 chatTurnRecovery handlers", () => {
     assert.equal(restored.draft, "unsent, edited\nnew text");
     assert.equal(fx.viewContext.displayStore.draftOf("chat-2"), "unsent, edited\nnew text");
     assert.equal(fx.viewContext.displayStore.draftOf("chat-1"), "");
+  });
+
+  it("a tab that is away while its new session starts learns the outcome, and the draft moves along", async () => {
+    for (const launch of [{ kind: "started", chatId: "chat-2" }, { kind: "consent-required" }] as const) {
+      const fx = fixture({
+        roots: [{ chatId: "chat-1", binding: { state: "failed-open", reason: "error", intent: { kind: "reconnect-restore" } } }],
+        catalog: [ENTRY],
+        launch,
+      });
+      fx.viewContext.displayStore.setDraft("chat-1", "unsent");
+      fx.handlers.handle({ command: "recovery/new-session", target: CHAT }, {});
+      fx.handlers.handle({ command: "recovery/new-session-confirm", target: CHAT }, {});
+      fx.context.surface = { kind: "chat", chatId: "chat-2" };
+      const sent = fx.frames.length;
+      fx.setLease("disconnected");
+      await fx.flush();
+      assert.equal(fx.frames.length, sent, "nothing is sent to a closed connection");
+      assert.equal(fx.context.launch?.sourceChatId, "chat-1");
+      assert.equal(fx.context.launch?.outcome?.kind, launch.kind === "started" ? "started" : "failed");
+      assert.equal(fx.viewContext.displayStore.draftOf(launch.kind === "started" ? "chat-2" : "chat-1"), "unsent");
+    }
   });
 
   it("recovery/retry raises and lifts the load overlay and re-presents the chat", async () => {

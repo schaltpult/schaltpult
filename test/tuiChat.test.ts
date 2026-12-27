@@ -84,6 +84,7 @@ describe("terminal client: chats", function () {
     say(terminal, "later please");
     await terminal.waitForText("1 queued");
     terminal.press(KEYS.f5);
+    await terminal.click("Write & read");
     await terminal.waitForText("Queued messages");
     await terminal.click("Queued messages");
     await terminal.waitForText("Remove: later please");
@@ -92,6 +93,82 @@ describe("terminal client: chats", function () {
     await terminal.waitForNoText("1 queued");
     await terminal.waitForText("first turn done");
     assert.doesNotMatch(await terminal.text(), /Answer to: later please/);
+  });
+
+  it("lists what waits in the sidebar instead of above the message box, with its buttons", async () => {
+    const terminal = await open({ columns: 160 });
+    await start(terminal, "Scripted");
+    say(terminal, "cancel-inserted");
+    await terminal.waitForText("Working |");
+    for (const [at, text] of ["first later", "second later", "third later"].entries()) {
+      say(terminal, text);
+      await terminal.waitForText(`${at + 1} queued`);
+    }
+    terminal.press("\x1bi");
+    await terminal.waitForText(/Queued +3 queued/);
+    const screen = await terminal.waitForNoText("3 queued  Clear all");
+    assert.equal(screen.split("first later").length, 2, screen);
+    // By click: the last "Remove" is the third message's.
+    await terminal.click("Remove");
+    await terminal.waitForNoText("third later");
+    // By keyboard: past both lists, then "Clear all", the first message, its "Remove".
+    for (const key of [KEYS.tab, KEYS.tab, KEYS.tab, KEYS.down, KEYS.down, "\x1b[C", KEYS.enter]) terminal.press(key);
+    await terminal.waitForNoText("first later");
+    await terminal.waitForText(/Queued +1 queued/);
+    terminal.press("\x1bi");
+    await terminal.waitForText("1 queued  Clear all");
+  });
+
+  it("has the buttons of the queue above the message box, for the mouse and the keyboard", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "cancel-inserted");
+    await terminal.waitForText("Working |");
+    for (const [at, text] of ["first later", "second later", "third later"].entries()) {
+      say(terminal, text);
+      await terminal.waitForText(`${at + 1} queued`);
+    }
+    await terminal.waitForText(/3 queued +Clear all/);
+    await terminal.waitForText(/first later +Send now +Remove/);
+    await terminal.click("Remove"); // the last one
+    await terminal.waitForNoText("third later");
+    // "Clear all", the first message's "Send now", its "Remove".
+    for (const key of [KEYS.tab, "\x1b[C", "\x1b[C", KEYS.enter]) terminal.press(key);
+    await terminal.waitForNoText("first later");
+    assert.match(await terminal.text(), /1 queued/);
+    terminal.resize(40, 40);
+    await terminal.waitForText("1 queued  Manage");
+    assert.doesNotMatch(await terminal.text(), /second later +Send now/);
+    await terminal.click("Manage");
+    await terminal.waitForText("Remove: second later");
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Remove: second later");
+    terminal.press(KEYS.escape); // from the queue back to the message box
+    terminal.type("typed again");
+    await terminal.waitForText("typed again");
+  });
+
+  it("shows where a message sent into a running turn is, and sends a queued one now", async () => {
+    const terminal = await open();
+    await start(terminal, "Scripted");
+    say(terminal, "cancel-inserted");
+    await terminal.waitForText("Working until stopped");
+    const now = (text: string): void => { terminal.type(text); terminal.press(KEYS.altS); };
+    now("first");
+    await terminal.waitForText("[Sent, waiting for the agent] first");
+    await terminal.waitForText(/^Sending…/m);
+    now("second");
+    const screen = await terminal.waitForText("[Sends next] second");
+    assert.match(screen, /^Sending…/m, "the first message still waits");
+    assert.match(screen, /\[Sent, waiting for the agent\] first/);
+    say(terminal, "third");
+    await terminal.waitForText("1 queued");
+    terminal.press(KEYS.f5);
+    await terminal.click("Write & read");
+    await terminal.click("Queued messages");
+    await terminal.click("Send now: third");
+    await terminal.waitForText("[Sends next] third");
+    assert.doesNotMatch(await terminal.text(), /1 queued/);
   });
 
   it("stops the turn on the second Esc only", async () => {
@@ -306,6 +383,7 @@ describe("terminal client: chats", function () {
     say(terminal, "hello");
     await terminal.waitForText("Smoke stream 2.");
     terminal.press(KEYS.f5);
+    terminal.type("model");
     await terminal.waitForText(/Model….*Model One/);
     terminal.press(KEYS.enter);
     await terminal.waitForText("Esc: back");
@@ -314,7 +392,13 @@ describe("terminal client: chats", function () {
     terminal.press(KEYS.enter);
     await terminal.waitForNoText("Esc: back");
     terminal.press(KEYS.f5);
+    terminal.type("model");
     await terminal.waitForText(/Model….*Model Two/);
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Letters: filter");
+    terminal.press(KEYS.f5);
+    await terminal.click("This chat");
+    await terminal.waitForText("Stop and close this chat");
     await terminal.click("Stop and close this chat");
     await terminal.waitForText("No chats in this project");
   });
@@ -336,6 +420,7 @@ describe("terminal client: chats", function () {
     terminal.press(KEYS.enter);
     await terminal.waitForNoText("Letters: filter");
     terminal.press(KEYS.f5);
+    terminal.type("model");
     await terminal.waitForText(/Model….*Model Two/);
     terminal.press(KEYS.escape);
     await terminal.waitForNoText("Letters: filter");
@@ -381,6 +466,18 @@ describe("terminal client: chats", function () {
     await terminal.waitForNoText("Session options");
     say(terminal, "/options");
     await terminal.waitForText("Session options");
+  });
+
+  it("offers /options before the agent names any, and says how options arrive", async () => {
+    const terminal = await open();
+    await start(terminal, "Smoke");
+    terminal.type("/opt");
+    await terminal.waitForText(/\/options +Model and other options/);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("Session options");
+    await terminal.waitForText("The agent has not named any options. Some agents do so after the first message.");
+    terminal.press(KEYS.escape);
+    await terminal.waitForNoText("Session options");
   });
 
   it("switches an on/off option without a list of values", async () => {
@@ -439,6 +536,7 @@ describe("terminal client: chats", function () {
     say(terminal, "cancel-inserted");
     await terminal.waitForText("Working |");
     terminal.press(KEYS.f5);
+    await terminal.click("This chat");
     await terminal.waitForText("Stop and close this chat");
     await terminal.click("Stop and close this chat");
     await terminal.waitForText("a turn is still running");

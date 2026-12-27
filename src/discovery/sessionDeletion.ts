@@ -1,0 +1,157 @@
+// Deletes one saved session at its agent: a short-lived connection of its own,
+// because the listing's is closed once every page is read. The same gates,
+// spawn and connect seams as the listing; never a chat's connection.
+//
+// A deletion cannot be undone, so the outcome says exactly what is known: after
+// the request was sent, only the agent's answer proves what happened to it.
+
+import type { InitializeResult } from "../connection/initializeTypes.js";
+import type { AgentDefinition, CrashInfo, SpawnedAgent } from "../connection/spawnTypes.js";
+import { retireOwned } from "../host/ownedRetirement.js";
+import { negotiateProtocol } from "../protocol/negotiate.js";
+import type { AcpPeer } from "../protocol/peer.js";
+import { errorMessage } from "../util/errorMessage.js";
+import { isRequestError, isSessionNotFound } from "../util/errors.js";
+import { prefixLog } from "../util/log.js";
+import { secretRedactor } from "../util/secretRedactor.js";
+import { ANSWER_TIMEOUT_MS, NOT_ANSWERED, NOT_STARTED, START_TIMEOUT_MS } from "./agentTimeouts.js";
+import type { DiscoveryDeps } from "./discoveryListing.js";
+
+export type SessionDeletionOutcome =
+  | { status: "deleted" }
+  /** Nothing was sent. */
+  | { status: "not-allowed" }
+  | { status: "unsupported" }
+  | { status: "auth-required" }
+  /** Not deleted: the agent refused, or the request never left. */
+  | { status: "failed"; detail: string }
+  /** Sent, but no answer came. The session may be gone. */
+  | { status: "unconfirmed"; detail: string };
+
+export type SessionDeletionDeps = Omit<DiscoveryDeps, "onEvent">;
+
+export type SessionDeletion = {
+  /** A second call for a session whose deletion runs joins it. */
+  run(request: { agentName: string; cwd: string; sessionId: string }, agentDefinition: AgentDefinition): Promise<SessionDeletionOutcome>;
+  dispose(): Promise<void>;
+};
+
+class Ended extends Error {}
+
+export function createSessionDeletion(deps: SessionDeletionDeps): SessionDeletion {
+  const running = new Map<string, Promise<SessionDeletionOutcome>>();
+  const ends = new Set<(reason: string) => void>();
+  const terminations = new Set<Promise<void>>();
+  let disposed = false;
+
+  async function remove(
+    { agentName, cwd, sessionId }: { agentName: string; cwd: string; sessionId: string },
+    agentDefinition: AgentDefinition,
+  ): Promise<SessionDeletionOutcome> {
+    if (disposed || !deps.isTrusted() || !deps.hasConsent(agentName, agentDefinition)) return { status: "not-allowed" };
+    const log = prefixLog(deps.log, `sessionDeletion[${agentName}]`);
+    const redact = secretRedactor(agentDefinition);
+    const abort = new AbortController();
+    let end!: (reason: string) => void;
+    const ended = new Promise<never>((_resolve, reject) => { end = reason => reject(new Ended(reason)); });
+    // It can settle while nothing waits for it.
+    ended.catch(() => {});
+    ends.add(end);
+    let current: { process: SpawnedAgent; connection?: { peer: AcpPeer; close(): void } } | undefined;
+    let sent = false;
+
+    const retire = (attempt: typeof current): Promise<void> => {
+      if (attempt === undefined) return Promise.resolve();
+      if (current === attempt) current = undefined;
+      return retireOwned("discovery", {
+        publish: () => {},
+        revoke: () => {},
+        abort: () => {},
+        optionalClose: async () => {},
+        closeTransport() {
+          try { attempt.connection?.close(); } catch { /* already closed */ }
+        },
+        kill: () => attempt.process.kill(),
+        exited: attempt.process.exited,
+        track(termination) {
+          terminations.add(termination);
+          const settled = (): void => { terminations.delete(termination); };
+          void termination.then(settled, settled);
+        },
+        log,
+      });
+    };
+
+    let timer = setTimeout(() => end(NOT_STARTED), deps.startTimeoutMs ?? START_TIMEOUT_MS);
+    try {
+      const negotiation = negotiateProtocol({
+        protocol: agentDefinition.protocol,
+        agentName,
+        definition: agentDefinition,
+        ...(deps.versionCache === undefined ? {} : { cache: deps.versionCache }),
+        attempt(_version, negotiated) {
+          if (abort.signal.aborted) throw new Ended("Stopped.");
+          const process = deps.spawnAgent(agentDefinition, cwd);
+          const attempt: NonNullable<typeof current> = { process };
+          current = attempt;
+          const died = (info?: Partial<CrashInfo>): void => {
+            // The discarded v2 attempt of an `auto` definition ends on purpose.
+            if (current !== attempt) return;
+            const stderr = redact(info?.stderr ?? "").trim().slice(-500);
+            end(`The agent stopped.${stderr === "" ? "" : ` ${stderr}`}`);
+          };
+          process.onStderrLine(line => log.debug(redact(line)));
+          if (process.onExitComplete !== undefined) process.onExitComplete(died);
+          else process.exited.then(died, () => died());
+          // A process that never started has no exit to complete.
+          process.exited.catch(error => { if (current === attempt) end(redact(errorMessage(error))); });
+          const connection = deps.connect(process.child, agentName, negotiated);
+          attempt.connection = connection;
+          return {
+            initialize: (): Promise<InitializeResult> => deps.initialize(agentName, connection.peer, negotiated),
+            discard: () => retire(attempt),
+          };
+        },
+        log,
+      });
+      const { init } = await Promise.race([negotiation, ended]);
+      const peer = current?.connection?.peer;
+      if (peer?.deleteSession === undefined || !init.capabilities.sessionDelete) return { status: "unsupported" };
+      clearTimeout(timer);
+      timer = setTimeout(() => end(NOT_ANSWERED), deps.answerTimeoutMs ?? ANSWER_TIMEOUT_MS);
+      sent = true;
+      await Promise.race([peer.deleteSession(sessionId, abort.signal), ended]);
+      log.info("the agent deleted a session");
+      return { status: "deleted" };
+    } catch (error) {
+      // Not by prose: "login session has expired" is no proof, and local data goes.
+      if (sent && isSessionNotFound(error, sessionId)) return { status: "deleted" };
+      const detail = redact(errorMessage(error));
+      log.error(`${sent ? "deletion" : "start"} failed: ${detail}`);
+      if (deps.isAuthIntent(error)) return { status: "auth-required" };
+      return { status: sent && !isRequestError(error) ? "unconfirmed" : "failed", detail };
+    } finally {
+      clearTimeout(timer);
+      ends.delete(end);
+      abort.abort();
+      void retire(current);
+    }
+  }
+
+  return {
+    run(request, agentDefinition) {
+      const key = `${request.agentName}\0${request.sessionId}`;
+      const joined = running.get(key);
+      if (joined !== undefined) return joined;
+      const deletion = remove(request, agentDefinition).finally(() => { running.delete(key); });
+      running.set(key, deletion);
+      return deletion;
+    },
+    async dispose() {
+      disposed = true;
+      for (const end of [...ends]) end("Stopped.");
+      await Promise.allSettled([...running.values()]);
+      await Promise.allSettled([...terminations]);
+    },
+  };
+}

@@ -162,7 +162,7 @@ describe("standalone channel", () => {
           && (value.snapshot as { rev?: number }).rev !== 1);
         const snapshot = frame.snapshot as { rev: number; rows: Array<Record<string, unknown>>; permittedActions: string[] };
         assert.equal(typeof snapshot.rev, "number");
-        assert.deepEqual(snapshot.permittedActions, ["toggle-expand", "refresh", "copy-session-id", "forget-session", "load-more", "open-session", "consent", "authenticate", "retry", "add"]);
+        assert.deepEqual(snapshot.permittedActions, ["toggle-expand", "refresh", "copy-session-id", "forget-session", "delete-session", "load-more", "open-session", "consent", "authenticate", "retry", "add"]);
         assert.ok(snapshot.rows.length >= 1, "the configured catalog contributes at least one agent row");
         assert.deepEqual(snapshot.rows.map(row => row.id), ["agent:demo-agent"]);
         assert.equal(snapshot.rows[0].type, "agent");

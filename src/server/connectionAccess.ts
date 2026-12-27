@@ -7,7 +7,7 @@ import { clearFieldFailures } from "../messages/optionFailures.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
 import type { MessageCenter } from "../messages/messageCenter.js";
 import type { ViewChannelDeps } from "./channelDeps.js";
-import type { ConnectionState } from "./connectionState.js";
+import type { ConnectionState, Shown } from "./connectionState.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import type { TabContext } from "./tabContext.js";
 import type { Log } from "../util/log.js";
@@ -55,11 +55,41 @@ export function createConnectionAccess(ctx: ConnectionAccessCtx) {
     return viewport.kind === "present" ? { anchorItemId: viewport.anchorItemId, pinned: viewport.pinned } : {};
   }
 
-  /** The tab context records the root this tab presents, so
-   * a resume (or an ended surface) can restore it and a resync can be judged
-   * against it. */
   function setSurface(surface: TabContext["surface"]): void {
     if (conn.context !== undefined) conn.context.surface = surface;
+  }
+
+  /** The one transition of what this connection presents: the view, the
+   * selection of the view context, and the surface a resume restores. */
+  function show(next: Exclude<Shown, { kind: "consent" | "starting" }>): void {
+    conn.shown = next;
+    // The context of a displaced connection belongs to its successor.
+    if (conn.lease !== "active") return;
+    if (next.kind === "launcher" || next.kind === "stopped") {
+      conn.viewContext.select({ kind: next.kind });
+      // This tab saw the end, or was just told: a later resume restores the
+      // stopped surface quietly instead of claiming it ended while away.
+      setSurface(next.kind === "launcher" ? next : { ...next, seen: true });
+      return;
+    }
+    const { chatId } = next;
+    const child = next.kind === "child" ? { childId: next.childId } : {};
+    const title = conn.rootsPresentation?.titleOf(chatId);
+    conn.viewContext.select({ kind: "chat", chatId, ...child });
+    conn.seenChats.add(chatId);
+    setSurface({ kind: "chat", chatId, ...(title !== undefined ? { title } : {}), ...child });
+  }
+
+  /** A consent card or a start covers the view; the selection stays. The
+   * surface of a card holds what an answer needs. */
+  function cover(kind: "consent" | "starting", surface?: TabContext["surface"]): void {
+    conn.shown = { kind, behind: conn.focusedChatId };
+    if (surface !== undefined) setSurface(surface);
+  }
+
+  /** The card is answered once, also while the answer is still at work. */
+  function consumeConsent(): void {
+    setSurface({ kind: "launcher" });
   }
 
   /** Fire-and-forget policy in one place. The dispatch guard only
@@ -114,7 +144,7 @@ export function createConnectionAccess(ctx: ConnectionAccessCtx) {
   }
 
   return {
-    authorizedRuntime, displayedChildIdFor, messageSinkOf, viewportExtras, setSurface, runSafely,
+    authorizedRuntime, displayedChildIdFor, messageSinkOf, viewportExtras, show, cover, consumeConsent, runSafely,
     statusSinkFor, actingSinkFor, clearDeliveryStatus, clearPresentedFieldFailures, pendingRuntime, entryOf,
     centerOf,
   };

@@ -5,6 +5,7 @@ import type { AgentDefinition } from "../../connection/spawnTypes.js";
 import { MAX_INACTIVITY_WARNING_SECONDS } from "../../host/turnWatchdog.js";
 import { parsePartialFormValues } from "../../application/partialForms.js";
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
+import { MAX_TOOL_CALL_ID_LENGTH } from "../../domain/acpProjection.js";
 import { validateSettingValue } from "../settings.js";
 import { isSettingsKey, settingAllowsScope, type SettingsKey } from "../../domain/settingsCatalog.js";
 import {
@@ -13,23 +14,8 @@ import {
   MAX_HIDDEN_OPTIONS,
   MAX_HIDDEN_OPTION_LENGTH,
 } from "../../discovery/agentDefinitionParse.js";
-import type {
-  AgentDefinitionRemovePayload,
-  AgentDefinitionSavePayload,
-  AgentRemovalConfirmPayload,
-  AgentRemovalPlanPayload,
-  AuthorityFacts,
-  CapturedBodyPayload,
-  CapturedCopyResultPayload,
-  CapturedHandlePayload,
-  FilesListPayload,
-  FilesReadPayload,
-  PartialFormPayload,
-  PermissionRuleRemovePayload,
-  SettingsRemovePayload,
-  SettingsSavePayload,
-  UrlOpenResultPayload,
-} from "./types.js";
+import type { AuthorityFacts, CommandPayloads } from "./types.js";
+import { browserKeysOf } from "../../wire/browserCommands.js";
 import { isPlainObject } from "../../util/guards.js";
 
 /** Explicit bounds for configuration payloads. */
@@ -37,74 +23,16 @@ export const MAX_AGENT_DEFINITION_BYTES = 64 * 1024;
 export const MAX_ARGS = 256;
 export const MAX_ENV_KEYS = 128;
 export const MAX_NAME_LENGTH = 256;
-export const CONFIGURATION_KEYS: readonly string[] = ["command", "projectId", "tabId", "scope", "name", "agentDefinition", "expectedRevision"];
 export const AGENT_DEFINITION_KEYS: readonly string[] = ["command", "args", "env", "displayName", "protocol", "hiddenOptions"];
-export const REMOVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "scope", "name", "expectedRevision"];
-export const REMOVAL_PLAN_KEYS: readonly string[] = ["command", "projectId", "tabId", "name", "scope"];
-export const REMOVAL_CONFIRM_KEYS: readonly string[] = ["command", "projectId", "tabId", "name"];
-export const REMOVAL_CANCEL_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-export const URL_OPEN_RESULT_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "childId", "interactionId", "generation", "outcome", "reason"];
-export const PARTIAL_FORM_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "childId", "interactionId", "values"];
-/** Identity plus one bounded anchor; never a value or path. */
-export const CHILD_VIEWPORT_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "childId", "anchorItemId", "pinned"];
 /** The chat/anchor anchor bound, reused so both reports share one ceiling. */
 export const MAX_ANCHOR_ITEM_ID = 256;
 export const MAX_URL_RESULT_REASON = 200;
-/** Documented upper bound for the inactivity threshold (24 h). */
-export const SETTINGS_READ_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-export const SETTINGS_SAVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "scope", "key", "value", "expectedRevision"];
-export const SETTINGS_REMOVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "scope", "key", "expectedRevision"];
-export const PERMISSION_RULE_REMOVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "id"];
-export const CHAT_AUTO_APPROVE_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "enabled"];
-export const MESSAGE_DISMISS_KEYS: readonly string[] = ["command", "projectId", "tabId", "key", "episode"];
-export const MESSAGE_ACTION_KEYS: readonly string[] = ["command", "projectId", "tabId", "key", "actionId"];
-export const CHAT_DISMISS_HEALTH_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "generation", "turnToken"];
-export const TRAFFIC_READ_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-export const TRAFFIC_ENABLE_KEYS: readonly string[] = ["command", "projectId", "tabId", "acknowledge"];
-export const TRAFFIC_MUTATE_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-export const REPORT_READ_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-/** Retry carries only identity — never a method id, prompt or
- * text. `checkKeys` refuses every other key. */
-export const AUTH_RETRY_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId"];
-export const AUTH_PRESENTATION_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId"];
-/** Recovery intents carry only identity and the optional
- * runtime generation — never text, an agent name, an agent definition or a turn token. */
-export const RECOVERY_IDENTITY_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "generation"];
-/** The ack carries only identity and the displayed revision.
- * An optional child id scopes it to the displayed child. */
-export const ROOTS_ACK_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "revision", "childId"];
-/** Duplication names only the project it copies from. */
-export const TAB_DUPLICATE_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-/** `browse` is a wish, not the project claim that binds a connection: the
- * server may not have opened that project yet. */
-export const AGENTS_BROWSE_KEYS: readonly string[] = ["command", "tabId", "browse"];
-/** The project feed belongs to the connection and names no project. */
-export const PROJECT_FEED_KEYS: readonly string[] = ["command", "tabId"];
-/** A release names only the project it leaves. */
-export const TAB_RELEASE_KEYS: readonly string[] = ["command", "projectId", "tabId"];
-/** Consumption names only the ticket — never a project. */
-export const TAB_CLONE_KEYS: readonly string[] = ["command", "tabId", "ticket"];
 /** The exact shape a minted ticket can have. */
 export const CLONE_TICKET_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
-/** A resync names only its root. */
-export const CHAT_RESYNC_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId"];
-/** A receipt names an existing chat and a bounded action id —
- * never text, a draft, a descriptor or an outcome claim. */
-export const RECEIPT_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "actionId"];
-/** Failed-work recovery names only identity and an explicit
- * resolution — never a destination tab, draft text or attachments. */
-export const FAILED_WORK_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "itemId", "recoveryId", "resolution", "expectedRevision"];
 /** The exact shape an item or recovery id can have. */
 export const FAILED_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
 export const MAX_FAILED_CHAT_ID = 256;
-/** Files payloads carry a bounded relative path and optional line. */
-export const FILES_READ_KEYS: readonly string[] = ["command", "projectId", "tabId", "path", "line"];
-export const FILES_LIST_KEYS: readonly string[] = ["command", "projectId", "tabId", "path"];
-export const CAPTURED_BODY_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "childId", "toolCallId", "diffIndex", "field"];
-export const CAPTURED_HANDLE_KEYS: readonly string[] = [...CAPTURED_BODY_KEYS, "token"];
-export const CAPTURED_COPY_RESULT_KEYS: readonly string[] = ["command", "projectId", "tabId", "chatId", "childId", "toolCallId", "field", "outcome"];
 export const MAX_CAPTURED_TOKEN = 256;
-export const MAX_TOOL_CALL_ID = 256;
 export const MAX_FILE_WIRE_PATH = 1_024;
 /** The one line ceiling stored locations are also sanitized to. */
 export const MAX_FILE_LINE = 10_000_000;
@@ -113,9 +41,11 @@ export function invalidAgentDefinitionSave(reason: string): { ok: false; reason:
   return { ok: false, reason };
 }
 
-export function checkKeys(envelope: Record<string, unknown>, allowed: readonly string[], command: string): string | undefined {
+/** The reason to refuse an envelope with a key its command does not declare. */
+export function checkKeys(envelope: Record<string, unknown>, command: Parameters<typeof browserKeysOf>[0], ...also: string[]): string | undefined {
+  const allowed = browserKeysOf(command);
   for (const key of Object.keys(envelope)) {
-    if (!allowed.includes(key)) return `${command} has unknown key "${key}"`;
+    if (!allowed.includes(key) && !also.includes(key)) return `${command} has unknown key "${key}"`;
   }
   return undefined;
 }
@@ -130,8 +60,8 @@ export function checkName(value: unknown, command: string): { ok: true; name: st
 
 export function validateAgentDefinitionRemovePayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: AgentDefinitionRemovePayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, REMOVE_KEYS, "configuration/agent-definition-remove");
+): PayloadResult<CommandPayloads["configuration/agent-definition-remove"]> {
+  const keys = checkKeys(envelope, "configuration/agent-definition-remove");
   if (keys !== undefined) return invalidAgentDefinitionSave(keys);
   if (envelope.scope !== "project") {
     return invalidAgentDefinitionSave("configuration/agent-definition-remove removes a project override only");
@@ -149,8 +79,8 @@ export function validateAgentDefinitionRemovePayload(
  * happens with zero filesystem calls. */
 export function validateFilesReadPayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: FilesReadPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, FILES_READ_KEYS, "files/read");
+): PayloadResult<CommandPayloads["files/read"]> {
+  const keys = checkKeys(envelope, "files/read");
   if (keys !== undefined) return { ok: false, reason: keys };
   const path = envelope.path;
   if (typeof path !== "string" || path.length > MAX_FILE_WIRE_PATH) {
@@ -167,8 +97,8 @@ export function validateFilesReadPayload(
 
 export function validateFilesListPayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: FilesListPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, FILES_LIST_KEYS, "files/list");
+): PayloadResult<CommandPayloads["files/list"]> {
+  const keys = checkKeys(envelope, "files/list");
   if (keys !== undefined) return { ok: false, reason: keys };
   const path = envelope.path;
   if (typeof path !== "string" || path.length > MAX_FILE_WIRE_PATH) {
@@ -199,84 +129,53 @@ export function capturedChildClaim(
   return { ok: true, childId: raw };
 }
 
-export function validateCapturedBodyPayload(
+type CapturedCommand = "captured/body" | "captured/copy" | "captured/copy-result";
+
+/** The part every captured command shares: strict keys, then one raw field of one tool call. */
+function capturedField(
   envelope: Record<string, unknown>,
-): { ok: true; payload: CapturedBodyPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, CAPTURED_BODY_KEYS, "captured/body");
+  command: CapturedCommand,
+): PayloadResult<{ toolCallId: string; field: "input" | "output" }> {
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
-  const toolCallId = envelope.toolCallId;
-  if (typeof toolCallId !== "string" || toolCallId.trim() === "" || toolCallId.length > MAX_TOOL_CALL_ID) {
-    return { ok: false, reason: "captured/body needs a bounded non-empty tool call id" };
+  const { toolCallId, field } = envelope;
+  if (typeof toolCallId !== "string" || toolCallId.trim() === "" || toolCallId.length > MAX_TOOL_CALL_ID_LENGTH) {
+    return { ok: false, reason: `${command} needs a bounded non-empty tool call id` };
   }
-  const hasDiff = envelope.diffIndex !== undefined;
-  const hasField = envelope.field !== undefined;
-  if (hasDiff === hasField) {
-    return { ok: false, reason: "captured/body needs exactly one of diffIndex or field" };
-  }
-  if (hasDiff) {
-    const diffIndex = envelope.diffIndex;
-    if (typeof diffIndex !== "number" || !Number.isInteger(diffIndex) || diffIndex < 0) {
-      return { ok: false, reason: "captured/body diffIndex must be a non-negative integer" };
-    }
-    return { ok: true, payload: { toolCallId, diffIndex } };
-  }
-  const field = envelope.field;
-  if (field !== "input" && field !== "output") {
-    return { ok: false, reason: "captured/body field must be input or output" };
-  }
+  if (field !== "input" && field !== "output") return { ok: false, reason: `${command} field must be input or output` };
   return { ok: true, payload: { toolCallId, field } };
 }
 
-/** Strict handle shape. A token is a bounded opaque capability name,
- * never body text; the side selector is reused from captured/body. */
-export function validateCapturedHandlePayload(
-  envelope: Record<string, unknown>,
-  command: string,
-): { ok: true; payload: CapturedHandlePayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, CAPTURED_HANDLE_KEYS, command);
-  if (keys !== undefined) return { ok: false, reason: keys };
-  const token = envelope.token;
-  if (typeof token !== "string" || token.length === 0 || token.length > MAX_CAPTURED_TOKEN) {
-    return { ok: false, reason: `${command} needs a bounded opaque handle` };
-  }
-  const sideEnvelope: Record<string, unknown> = { ...envelope, command: "captured/body" };
-  delete sideEnvelope.token;
-  const side = validateCapturedBodyPayload(sideEnvelope);
-  if (!side.ok) return side;
-  return {
-    ok: true,
-    payload: "diffIndex" in side.payload
-      ? { token, toolCallId: side.payload.toolCallId, diffIndex: side.payload.diffIndex }
-      : { token, toolCallId: side.payload.toolCallId, field: side.payload.field },
-  };
+export function validateCapturedBodyPayload(envelope: Record<string, unknown>): PayloadResult<CommandPayloads["captured/body"]> {
+  return capturedField(envelope, "captured/body");
 }
 
-/** The page's verdict is a literal, not a claim. Any extra
- * key — text in particular — is refused before dispatch. */
-export function validateCapturedCopyResultPayload(
-  envelope: Record<string, unknown>,
-): { ok: true; payload: CapturedCopyResultPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, CAPTURED_COPY_RESULT_KEYS, "captured/copy-result");
-  if (keys !== undefined) return { ok: false, reason: keys };
-  const toolCallId = envelope.toolCallId;
-  if (typeof toolCallId !== "string" || toolCallId.trim() === "" || toolCallId.length > MAX_TOOL_CALL_ID) {
-    return { ok: false, reason: "captured/copy-result needs a bounded non-empty tool call id" };
+/** A token is a bounded opaque name, never body text. */
+export function validateCapturedHandlePayload(envelope: Record<string, unknown>): PayloadResult<CommandPayloads["captured/copy"]> {
+  const field = capturedField(envelope, "captured/copy");
+  if (!field.ok) return field;
+  const { token } = envelope;
+  if (typeof token !== "string" || token.length === 0 || token.length > MAX_CAPTURED_TOKEN) {
+    return { ok: false, reason: "captured/copy needs a bounded opaque handle" };
   }
-  const field = envelope.field;
-  if (field !== "input" && field !== "output") {
-    return { ok: false, reason: "captured/copy-result field must be input or output" };
-  }
-  const outcome = envelope.outcome;
+  return { ok: true, payload: { token, ...field.payload } };
+}
+
+/** The page says only what its clipboard write did. */
+export function validateCapturedCopyResultPayload(envelope: Record<string, unknown>): PayloadResult<CommandPayloads["captured/copy-result"]> {
+  const field = capturedField(envelope, "captured/copy-result");
+  if (!field.ok) return field;
+  const { outcome } = envelope;
   if (outcome !== "copied" && outcome !== "failed" && outcome !== "no-adapter") {
     return { ok: false, reason: "captured/copy-result outcome must be copied, failed or no-adapter" };
   }
-  return { ok: true, payload: { toolCallId, field, outcome } };
+  return { ok: true, payload: { ...field.payload, outcome } };
 }
 
 export function validateRemovalPlanPayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: AgentRemovalPlanPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, REMOVAL_PLAN_KEYS, "configuration/agent-remove-plan");
+): PayloadResult<CommandPayloads["configuration/agent-remove-plan"]> {
+  const keys = checkKeys(envelope, "configuration/agent-remove-plan");
   if (keys !== undefined) return invalidAgentDefinitionSave(keys);
   if (envelope.scope !== "global" && envelope.scope !== "project") {
     return invalidAgentDefinitionSave("configuration/agent-remove-plan needs scope global or project");
@@ -288,8 +187,8 @@ export function validateRemovalPlanPayload(
 
 export function validateRemovalConfirmPayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: AgentRemovalConfirmPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, REMOVAL_CONFIRM_KEYS, "configuration/agent-remove-confirm");
+): PayloadResult<CommandPayloads["configuration/agent-remove-confirm"]> {
+  const keys = checkKeys(envelope, "configuration/agent-remove-confirm");
   if (keys !== undefined) return invalidAgentDefinitionSave(keys);
   const name = checkName(envelope.name, "configuration/agent-remove-confirm");
   if (!name.ok) return invalidAgentDefinitionSave(name.reason);
@@ -330,9 +229,9 @@ export function checkExpectedRevision(value: unknown, command: string): string |
 /** Strict settings-save payload (unknown keys refused). */
 export function validateSettingsSavePayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: SettingsSavePayload } | { ok: false; reason: string } {
+): PayloadResult<CommandPayloads["settings/save"]> {
   const command = "settings/save";
-  const keys = checkKeys(envelope, SETTINGS_SAVE_KEYS, command);
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
   const scope = envelope.scope;
   if (scope !== "global" && scope !== "project") return { ok: false, reason: `${command} needs scope global or project` };
@@ -349,9 +248,9 @@ export function validateSettingsSavePayload(
 
 /** A rule is named by the digest the host listed it under. */
 export function validatePermissionRuleRemovePayload(
-  envelope: Record<string, unknown>, command: string,
-): { ok: true; payload: PermissionRuleRemovePayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, PERMISSION_RULE_REMOVE_KEYS, command);
+  envelope: Record<string, unknown>, command: "settings/permission-rule-remove",
+): PayloadResult<CommandPayloads["settings/permission-rule-remove"]> {
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
   const { id } = envelope;
   return typeof id === "string" && /^[0-9a-f]{64}$/.test(id) ? { ok: true, payload: { id } } : { ok: false, reason: `${command} without a rule id` };
@@ -360,9 +259,9 @@ export function validatePermissionRuleRemovePayload(
 /** Strict settings-remove payload (unknown keys refused). */
 export function validateSettingsRemovePayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: SettingsRemovePayload } | { ok: false; reason: string } {
+): PayloadResult<CommandPayloads["settings/remove"]> {
   const command = "settings/remove";
-  const keys = checkKeys(envelope, SETTINGS_REMOVE_KEYS, command);
+  const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
   const scope = envelope.scope;
   if (scope !== "global" && scope !== "project") return { ok: false, reason: `${command} needs scope global or project` };
@@ -383,8 +282,8 @@ export function validateSettingsRemovePayload(
  */
 export function validateUrlOpenResultPayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: UrlOpenResultPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, URL_OPEN_RESULT_KEYS, "chat/url-open-result");
+): PayloadResult<CommandPayloads["chat/url-open-result"]> {
+  const keys = checkKeys(envelope, "chat/url-open-result");
   if (keys !== undefined) return { ok: false, reason: keys };
   const outcome = envelope.outcome;
   if (outcome !== "opened" && outcome !== "blocked" && outcome !== "failed") {
@@ -405,8 +304,8 @@ export function validateUrlOpenResultPayload(
 /** One connection's bounded partial form values. */
 export function validatePartialFormPayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: PartialFormPayload } | { ok: false; reason: string } {
-  const keys = checkKeys(envelope, PARTIAL_FORM_KEYS, "chat/partial-form");
+): PayloadResult<CommandPayloads["chat/partial-form"]> {
+  const keys = checkKeys(envelope, "chat/partial-form");
   if (keys !== undefined) return { ok: false, reason: keys };
   const interactionId = envelope.interactionId;
   if (typeof interactionId !== "string" || interactionId.length === 0 || interactionId.length > MAX_NAME_LENGTH) {
@@ -424,10 +323,9 @@ export function validatePartialFormPayload(
  */
 export function validateAgentDefinitionSavePayload(
   envelope: Record<string, unknown>,
-): { ok: true; payload: AgentDefinitionSavePayload } | { ok: false; reason: string } {
-  for (const key of Object.keys(envelope)) {
-    if (!CONFIGURATION_KEYS.includes(key)) return invalidAgentDefinitionSave(`configuration/agent-definition-save has unknown key "${key}"`);
-  }
+): PayloadResult<CommandPayloads["configuration/agent-definition-save"]> {
+  const keys = checkKeys(envelope, "configuration/agent-definition-save");
+  if (keys !== undefined) return invalidAgentDefinitionSave(keys);
   const scope = envelope.scope;
   if (scope !== "project" && scope !== "global") return invalidAgentDefinitionSave("configuration/agent-definition-save needs scope project or global");
   const name = envelope.name;

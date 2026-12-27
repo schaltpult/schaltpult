@@ -9,7 +9,7 @@ import {
   parseElicitationSchema,
   validateFormAnswer,
 } from "../src/presentation/elicitationForm.js";
-import { isSafePattern } from "../src/presentation/patternSafety.js";
+import { fitsPattern, isSafePattern, longestCheckedText } from "../src/presentation/patternSafety.js";
 import { renderer, textOf, type Element } from "./support/fakeDom.js";
 import { flushTwice, loadHostPanel, startChat } from "./support/panelHostHarness.js";
 import type { MockAgent } from "./mocks/agent.js";
@@ -116,6 +116,96 @@ describe("elicitation form", () => {
     assert.ok(elapsed < 50, `host validation returned in ${elapsed}ms`);
     assert.equal(validateFormAnswer(parsed.fields, [], { lower: "ABC" }).ok, false, "ordinary pattern still rejects");
     assert.equal(validateFormAnswer(parsed.fields, [], { zip: "12-34" }).ok, false, "ordinary pattern still rejects");
+  });
+
+  it("reads Unicode classes and code points as JSON Schema does", () => {
+    const name = "^\\p{Lu}\\p{L}*$";
+    assert.equal(isSafePattern(name), true);
+    assert.equal(fitsPattern(name, "Österreich"), true);
+    assert.equal(fitsPattern(name, "österreich"), false);
+    assert.equal(fitsPattern("^.$", "\u{1f600}"), true, "one character, not two halves");
+    assert.equal(fitsPattern("^\\u{1f600}+$", "\u{1f600}\u{1f600}"), true);
+    assert.equal(fitsPattern("^[\\w-]+\\-x$", "a-x"), true, "valid only without Unicode mode");
+    for (const pattern of ["^\\p{L}*\\p{Lu}*x$", "^\\p{L}*[a-z]*x$", "^(\\p{L}+)+$", "\\u{1f600}*\\u{1f600}*x", "\u{1f600}*\u{1f600}*x"]) {
+      assert.equal(isSafePattern(pattern), false, pattern);
+    }
+  });
+
+  it("compares repeated parts across the borders of groups", () => {
+    for (const pattern of ["(a*)(a*)(a*)b", "^(?:a+)(a+)$", "(?<x>a*)a*b", "a*(b|a*)a*c", "((a*))((a*))b", "a*(b*)a*c", "a*b?a*c", "a*(?=a)a*b", "a*(?=a*b)", "(\\w+)([a-z]+)!",
+      "([\\u0400-\\u04ff]*)([\\u0410-\\u042f]*)x", "\\x61*\\x61*b", "(a*)()(a*)b"]) {
+      assert.equal(isSafePattern(pattern), false, pattern);
+    }
+  });
+
+  it("keeps ordinary patterns, and those stay fast on the longest text that is checked", () => {
+    const ordinary: [pattern: string, matching: string][] = [
+      ["^\\d{4}-\\d{2}-\\d{2}$", "2026-12-25"],
+      ["^(\\d{4})-(\\d{2})-(\\d{2})$", "2026-12-25"],
+      ["^(0[1-9]|[12]\\d|3[01])\\.(0[1-9]|1[0-2])\\.(\\d{4})$", "25.12.2026"],
+      ["^([01]\\d|2[0-3]):[0-5]\\d$", "23:59"],
+      ["^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$", "a.b+c@example.org"],
+      ["^([\\w.+-]+)@([\\w-]+\\.[\\w.-]+)$", "a.b+c@example.org"],
+      ["^[^@\\s]+@[^@\\s]+$", "a@example.org"],
+      ["^\\d+\\.\\d+\\.\\d+$", "1.20.3"],
+      ["^v?(\\d+)\\.(\\d+)\\.(\\d+)$", "v1.20.3"],
+      ["^(v)?(\\d+)\\.(\\d+)$", "v1.20"],
+      ["^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "123e4567-e89b-12d3-a456-426614174000"],
+      ["^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4})(-[0-9a-fA-F]{4})(-[0-9a-fA-F]{4})-[0-9a-fA-F]{12}$", "123e4567-e89b-12d3-a456-426614174000"],
+      ["^[A-Za-z_][A-Za-z0-9_]*$", "_name1"],
+      ["^([A-Z]+)-(\\d+)$", "ABC-123"],
+      ["^([a-z]+)(\\d+)$", "node22"],
+      ["^#?([0-9a-f]{6})$", "#a0b1c2"],
+      ["^[+-]?(\\d+)$", "-12"],
+      ["^https?://\\S+$", "https://example.org/x"],
+      ["^\\s*(\\S+)\\s*$", " word "],
+      ["^(\\w+)=(.*)$", "key=some value"],
+      ["^(?=.*[A-Z])(?=.*\\d).{8,}$", "Password1"],
+    ];
+    const long = ["a", "1", "A", " ", ".", "-", "a.", "a@", "a-", "1.", "a1"].flatMap(part => ["", "a@", "a=", "https://"].map(head => (head + part.repeat(10_000)).slice(0, 9_999) + "\n"));
+    for (const [pattern, matching] of ordinary) {
+      assert.equal(isSafePattern(pattern), true, pattern);
+      const expression = new RegExp(pattern);
+      assert.ok(expression.test(matching), `${pattern} matches ${matching}`);
+      for (const text of long) {
+        const started = performance.now();
+        expression.test(text);
+        const elapsed = performance.now() - started;
+        assert.ok(elapsed < 1_000, `${pattern} took ${Math.round(elapsed)} ms on ${JSON.stringify(text.slice(0, 12))}`);
+      }
+    }
+  });
+
+  it("runs a pattern only on texts short enough for its repeats that compete for the same characters", () => {
+    // Without the limit each of these takes seconds or longer on such a text.
+    const text = "a".repeat(2_000);
+    for (const pattern of [".*a.*a.*a.*b", "(a*)a(a*)a(a*)b", "^.*a.*a.*a.*b", "^(?:.*|x)a(?:.*|x)a.*a.*b", "[ab]*?a[ab]*?a[ab]*?a[ab]*?c", "a{0,5000}aa{0,5000}aa{0,5000}aa{0,5000}b",
+      "^(?=.*a.*a.*a.*b)", "^.*(?<=b.*a.*a.*a.*)", "\\141*a\\141*a\\141*a\\141*b"]) {
+      const longest = longestCheckedText(pattern);
+      assert.ok(longest < 300, `${pattern} is run on ${longest} characters`);
+      assert.equal(fitsPattern(pattern, text), true, `${pattern}: a longer text counts as unconstrained`);
+      const field = { name: "x", label: "X", control: "text" as const, required: false, pattern };
+      assert.equal(validateFormAnswer([field], [], { x: text }).ok, true, pattern);
+    }
+    for (const pattern of [".*a".repeat(12) + "b", "^" + "a?a".repeat(40) + "b", "^" + "(?:a|a)".repeat(36) + "b"]) {
+      assert.equal(isSafePattern(pattern), false, `${pattern}: slow on short texts too`);
+    }
+    assert.equal(fitsPattern(".*a.*a.*a.*b", "aaaa"), false, "a short text is still checked");
+  });
+
+  it("still checks harmless patterns at realistic lengths", () => {
+    for (const [pattern, length] of [
+      ["^(.+)@(.+)\\.(.+)$", 150],
+      ["[^@\\s]+@[^@\\s]+\\.[^@\\s]+", 150],
+      ["^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$", 1_000],
+      ["^https?://[^/]+/.*$", 10_000],
+      ["^\\d+\\.\\d+\\.\\d+$", 10_000],
+      ["^[a-z]+/[a-z]+/[a-z]+/[a-z]+/[a-z]+$", 10_000],
+      ["^(?=.*[A-Z])(?=.*[a-z])(?=.*\\d).{8,}$", 10_000],
+    ] as const) {
+      const longest = longestCheckedText(pattern);
+      assert.ok(longest >= length, `${pattern} is checked up to ${longest} characters`);
+    }
   });
 
   it("WR-03/IN-06: risky agent patterns are dropped at parse; safe patterns test the full input past 4k", () => {
@@ -695,7 +785,9 @@ describe("url card", () => {
     assert.ok(decline && !decline.disabled && cancel && !cancel.disabled, "decline/cancel remain usable");
     openAgain.click();
     assert.equal(r.sent.filter((m) => m.command === "chat/url-open").length, 2, "retry posts again");
-    decline.click();
+    r.receive({ t: "url-open-result", chatId: "c", interactionId: "i1", ok: false, reason: "no handler" });
+    assert.equal(urlCard(r)!.querySelectorAll("button").find((b) => b.textContent === "Open in browser")!.disabled, false, "the same failure again re-enables it too");
+    urlCard(r)!.querySelectorAll("button").find((b) => b.textContent === "Decline")!.click();
     assert.deepEqual(
       r.sent.filter((m) => m.command === "chat/elicitation-answer"),
       [{ command: "chat/elicitation-answer", chatId: "c", interactionId: "i1", action: "decline" }],

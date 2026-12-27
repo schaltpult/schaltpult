@@ -2,8 +2,9 @@
 // explicit ctx carries the connection facts they read and write; the shared
 // connection state stays in `ConnectionState` (`ctx.conn`).
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import { hiddenOptionsForAgent } from "../discovery/catalog.js";
-import { accountFactOf, forkFactOf } from "../presentation/chatSemantics.js";
+import { accountFactsOf, forkFactOf } from "../presentation/chatSemantics.js";
 import { backgroundFactOf } from "../presentation/backgroundText.js";
 import { projectPanelHostState, rowChildIdsByChat } from "../application/panelHostState.js";
 import { parentKeyOf, projectChildRows } from "../agentOverview/childRows.js";
@@ -36,7 +37,7 @@ export type ConnectionProjectionsCtx = {
   readonly recoveryCtl: ReturnType<typeof createConversationRecovery>;
   consentPending(): ConsentPending | undefined;
   post(message: HostMessage): void;
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
 } & Pick<ConnectionAccess, "pendingRuntime" | "entryOf">;
 
 export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
@@ -229,7 +230,7 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
     if (header === null) return null;
     const background = backgroundOf(chatId);
     const state = entryOf(chatId)?.chat.state();
-    return { ...header, ...(background.backgroundText.length > 0 ? background : {}), ...forkFactOf(state), ...accountFactOf(state) };
+    return { ...header, ...(background.backgroundText.length > 0 ? background : {}), ...forkFactOf(state), ...accountFactsOf(state) };
   }
 
   /** The host-owned messages this tab shows, whole: on bind (also a reconnect,

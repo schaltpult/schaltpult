@@ -24,6 +24,18 @@ describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", (
     });
   }
 
+  it("a collapse shows at once, while the agent still ends its listing", async () => {
+    const h = createHarness();
+    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    const hold = h.holdRelease("op1");
+    const before = h.posts.length;
+    const pending = h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    await tick();
+    assert.equal(h.posts.length, before + 1);
+    hold.open();
+    await pending;
+  });
+
   it("refresh then dispose (close or unbind) during the release starts no operation", async () => {
     const h = createHarness();
     await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);

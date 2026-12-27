@@ -13,7 +13,7 @@ import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import type { WorkingDirResult } from "../src/util/workingDir.js";
 import type { AgentLiteralFormValues } from "../src/discovery/agentConfig.js";
-import type { RemovalHandle } from "../src/webview/agentManagementController.js";
+import type { RemovalHandle } from "../src/vscode/agentManagementController.js";
 import { createPanelAgentManagement } from "../src/vscode/panelAgentManagement.js";
 import { applyFlowTransition, initialPanelFlow, visibleViewOf, type PanelFlowState } from "../src/wire/panelState.js";
 
@@ -284,7 +284,7 @@ function loadPanel(
     const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
     delete require.cache[panelCommandsPath as keyof typeof require.cache];
     panelModule = require(panelPath);
-    const consentStore = { has: () => true, grant: () => {}, flush: () => Promise.resolve() } as ConsentStore;
+    const consentStore = { has: () => true, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() } as ConsentStore;
     handle = panelModule.createPanel(context, {
       registry: reg.registry,
       ...fixturePanelService({
@@ -421,6 +421,29 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
       h.infos.includes('Removed "myagent" from user settings.'),
       "the hidden panel reports the removal natively",
     );
+  });
+
+  it("a chat that does not stop keeps the agent definition, and the other chats still close", async () => {
+    const events: string[] = [];
+    const reg = fakeRegistry(events);
+    const removal = fakeRemoval(events);
+    const h = loadPanel(reg, { removeAgent: removal.removeAgent, panelVisible: () => true });
+    const x1 = await startChat(h, "myagent");
+    const x2 = await startChat(h, "myagent");
+    const close = reg.registry.close;
+    reg.registry.close = async (chatId) => {
+      await close(chatId);
+      if (chatId === x1) throw new Error("still running");
+    };
+
+    await h.panel.requestRemoveAgent("myagent");
+    await h.receive({ command: "welcome/remove-confirm", agentName: "myagent" });
+    await h.flush();
+
+    assert.ok(events.includes(`close:${x2}`), "the second chat closes too");
+    assert.deepEqual(removal.writes, [], "the definition stays");
+    assert.equal(barMessage(h, "agents.remove-failed")?.text, 'Removing "myagent" failed: 1 chat did not stop.');
+    assert.ok(barMessage(h, "chat.stop-close-failed"), "the failed chat is named");
   });
 
   it("zero live chats still confirms before the delete, with the plain message (D-08)", async () => {
@@ -634,7 +657,6 @@ describe("panel agent-management removal wiring", () => {
     focusedId: string;
     flow?: PanelFlowState["flow"];
     panelVisible?: boolean;
-    closeError?: Error;
   }) {
     const agents = options.agents ?? Object.fromEntries(options.entries.map((chatId) => [chatId, chatId.startsWith("x") ? "agent-x" : "agent-y"]));
     const entries = new Map<string, Entry>(options.entries.map((chatId) => [chatId, {
@@ -647,29 +669,15 @@ describe("panel agent-management removal wiring", () => {
     let focusedId: string | undefined = options.focusedId;
     const posts: Record<string, unknown>[] = [];
     const calls: string[] = [];
-    const panelInitiatedClose = new Set<string>();
     const dispose = (chatId: string) => {
       entries.delete(chatId);
       if (focusedId === chatId) focusedId = undefined;
       calls.push(`close:${chatId}`);
-      if (options.closeError !== undefined) throw options.closeError;
     };
     const registry = {
       all: () => [...entries.values()],
       get: (chatId: string) => entries.get(chatId),
-      close: async (chatId: string) => dispose(chatId),
       focused: () => (focusedId === undefined ? undefined : entries.get(focusedId)),
-    };
-    const order = () => [...entries.keys()];
-    const neighborAfter = (chatId: string) => {
-      const ids = order();
-      const at = ids.indexOf(chatId);
-      return at < 0 ? undefined : ids[at + 1] ?? ids[at - 1];
-    };
-    const coordinator = {
-      neighborAfter,
-      retire: () => undefined,
-      settleCloseConfirmation: () => undefined,
     };
     const deliver = (transition: Parameters<typeof applyFlowTransition>[1]) => {
       const out = applyFlowTransition(flow, transition);
@@ -689,12 +697,11 @@ describe("panel agent-management removal wiring", () => {
         confirm: { confirm: async () => true },
         log: createRecordingLog().log,
         telemetry: undefined,
-        setTurnInProgress: () => undefined,
       },
-      coordinator: coordinator as never,
-      display: { setAttachments: () => undefined },
-      opRouter: { forget: () => false },
-      panelInitiatedClose,
+      retireChats: async (chatIds: readonly string[]) => {
+        chatIds.forEach(dispose);
+        return { failed: [] };
+      },
       notices: { notify: () => undefined } as never,
       getFlow: () => flow,
       panelVisible: () => options.panelVisible ?? false,
@@ -723,7 +730,6 @@ describe("panel agent-management removal wiring", () => {
       mgmt,
       calls,
       posts,
-      panelInitiatedClose,
       flow: () => flow,
       focusCalls: () => calls.filter((call) => call.startsWith("focus:")),
       refreshes: () => refreshes,
@@ -776,9 +782,4 @@ describe("panel agent-management removal wiring", () => {
     assert.equal(other.posts.length, 0);
   });
 
-  it("panelInitiatedClose.delete runs in finally when teardown throws", async () => {
-    const h = makeHarness({ entries: ["x1"], focusedId: "x1", closeError: new Error("teardown failed") });
-    await assert.rejects(() => h.mgmt.requestRemoveAgent("agent-x"), /teardown failed/);
-    assert.equal(h.panelInitiatedClose.has("x1"), false);
-  });
 });

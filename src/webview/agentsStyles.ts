@@ -69,7 +69,7 @@ export const AGENTS_RULES = `
 .agents-inline-action, .agents-inline-cancel { all: unset; display: inline-flex; align-items: center; min-height: var(--ui-control-height); padding: 0 var(--ui-space-lg); cursor: pointer; font-size: 12px; font-weight: 600; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); }
 .agents-inline-action:focus-visible, .agents-inline-cancel:focus-visible { outline: 1px solid var(--ui-focus); }
 .agents-inline[data-kind="consent"] .agents-inline-action { background: var(--ui-accent); color: var(--ui-text-on-accent); border-color: var(--ui-accent); }
-.agents-inline[data-kind="forget"] .agents-inline-action { color: var(--ui-error); }
+.agents-inline:is([data-kind="forget"], [data-kind="delete"]) .agents-inline-action { color: var(--ui-error); }
 .row-status { flex: none; font-size: 12px; overflow-wrap: anywhere; }
 .row-status[data-tone="info"] { color: var(--ui-text-muted); }
 .row-status[data-tone="error"] { color: var(--ui-error); }

@@ -50,7 +50,7 @@ const baseCapabilities = (): PeerCapabilities => ({
   sessionDelete: false,
   sessionTitle: false,
   sessionFork: false,
-  sessionOptions: false, authStatus: false, authLogout: false,
+  sessionOptions: false, authStatus: false, authLogout: false, quota: false,
   additionalDirectories: true,
   mcpStdio: true,
   mcpHttp: true,
@@ -410,7 +410,7 @@ describe("connection lifecycle characterisation (N-6)", () => {
     it("stops handling a crash when a pending request's teardown response disposes the chat", async () => {
       const f = make();
       await f.chat.start();
-      f.hooks[0]!.trackAgentRequest("req-1", {
+      f.hooks[0]!.openRequest("req-1", {
         responder: { respond: () => { void f.chat.dispose(); }, respondWithError: () => {} },
         cancelledResult: { outcome: { outcome: "cancelled" } },
       });

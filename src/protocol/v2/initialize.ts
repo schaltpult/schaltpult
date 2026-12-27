@@ -112,6 +112,7 @@ export function mapV2Capabilities(raw: unknown, authMethods?: unknown): PeerCapa
     sessionFork: session !== undefined && isObject(session.fork),
     sessionOptions: session !== undefined && isObject(session.options),
     authStatus: isObject(caps.auth) && isObject(caps.auth.status),
+    quota: isObject(caps.quota),
     // A non-empty list commits the agent to auth/login and auth/logout.
     authLogout: Array.isArray(authMethods) && authMethods.length > 0,
     additionalDirectories: session !== undefined && isObject(session.additionalDirectories),

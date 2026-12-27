@@ -1,6 +1,6 @@
 // Protocol-neutral `elicitation/create` tail: after the version-specific
 // handler has validated the wire params and resolved the owner scope, this
-// parses the mode payload, registers the card and tracks the request. Both the
+// parses the mode payload and opens the request with its card. Both the
 // v1 connection and the v2 handlers call it.
 
 import type { AgentRequestPort } from "../connection/agentRequestTypes.js";
@@ -9,10 +9,7 @@ import type { RequestIdKind, RequestOwnerScope } from "../subagents/interactions
 import type { UrlWarning } from "../wire/protocol.js";
 
 /** The host ports the elicitation tail needs. */
-export type ElicitationRequestHooks = Pick<
-  AgentRequestPort,
-  "registerInteraction" | "trackAgentRequest" | "dismissInteraction"
->;
+export type ElicitationRequestHooks = Pick<AgentRequestPort, "openRequest">;
 
 export type ElicitationChild = {
   childId: string;
@@ -43,44 +40,44 @@ export function createElicitationRequest<R extends { action: string }>(
   const elicitationId = typeof request.params.elicitationId === "string"
     ? request.params.elicitationId.slice(0, 256)
     : undefined;
-  try {
-    hooks.registerInteraction({
-      kind: "elicitation",
-      requestId: String(request.requestId),
-      wireRequestId: request.requestId ?? String(request.requestId),
-      ...(request.child !== undefined ? { child: request.child } : {}),
-      mode: request.mode,
-      message: request.message,
-      ...(parsed !== undefined
-        ? {
-            fields: parsed.fields,
-            required: parsed.required,
-            unsupportedRequired: parsed.unsupportedRequired,
-            ...(parsed.unconstructableReason !== undefined
-              ? { unconstructable: parsed.unconstructableReason }
-              : {}),
-          }
-        : {}),
-      ...(urlView !== undefined ? urlView : {}),
-      ...(elicitationId !== undefined ? { elicitationId } : {}),
-    });
-  } catch {
-    // A card that cannot be constructed settles this request cancelled.
-    return Promise.resolve({ action: "cancel" } as R);
-  }
-  // Custom/unknown mode strings stay tracked (must not crash the handler);
-  // their visible fallback is the permission card.
+  // Unknown mode strings stay open too (they must not crash the handler); their
+  // visible fallback is the permission card.
   return new Promise<R>((resolve) => {
-    hooks.trackAgentRequest<R>(String(request.requestId), {
-      responder: {
-        respond: (response) => resolve(response),
-        respondWithError: () => resolve({ action: "cancel" } as R),
-      },
-      cancelledResult: { action: "cancel" } as R,
-      signal: request.signal,
-      onAbort: "cancelled",
-      onDismiss: (id) => hooks.dismissInteraction(id, request.scope),
-    }, request.scope);
+    const cancelledResult = { action: "cancel" } as R;
+    try {
+      hooks.openRequest<R>(String(request.requestId), {
+        card: {
+          kind: "elicitation",
+          requestId: String(request.requestId),
+          wireRequestId: request.requestId ?? String(request.requestId),
+          ...(request.child !== undefined ? { child: request.child } : {}),
+          mode: request.mode,
+          message: request.message,
+          ...(parsed !== undefined
+            ? {
+                fields: parsed.fields,
+                required: parsed.required,
+                unsupportedRequired: parsed.unsupportedRequired,
+                ...(parsed.unconstructableReason !== undefined
+                  ? { unconstructable: parsed.unconstructableReason }
+                  : {}),
+              }
+            : {}),
+          ...(urlView !== undefined ? urlView : {}),
+          ...(elicitationId !== undefined ? { elicitationId } : {}),
+        },
+        responder: {
+          respond: resolve,
+          respondWithError: () => resolve(cancelledResult),
+        },
+        cancelledResult,
+        signal: request.signal,
+        onAbort: "cancelled",
+      }, request.scope);
+    } catch {
+      // A card that cannot be constructed settles this request cancelled.
+      resolve(cancelledResult);
+    }
   });
 }
 

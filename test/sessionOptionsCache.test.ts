@@ -5,12 +5,13 @@
 
 import assert from "node:assert/strict";
 import type { GenerationOwner } from "../src/chat/chatTypes.js";
-import type { SessionOptionsView, SlashCommandView } from "../src/domain/acpProjection.js";
+import { configOptionViewsV2, type SessionOptionsView, type SlashCommandView } from "../src/domain/acpProjection.js";
 import { set as setPatch } from "../src/protocol/normalized.js";
 import { createRequestTracker } from "../src/chat/requestTracker.js";
 import { createSessionOptionsState } from "../src/chat/sessionOptionsCache.js";
 import { createSessionRouter } from "../src/subagents/router.js";
 import { noopLog } from "../src/util/log.js";
+import { deferred } from "./support/deferred.js";
 import { fakePeer } from "./support/fakePeer.js";
 
 const v1Options = (currentValue = "x"): SessionOptionsView => ({
@@ -53,7 +54,6 @@ function makeOwner(version: 1 | 2, sessionId: string | undefined): GenerationOwn
     interactions: [],
     answered: [],
     answeredElicitations: [],
-    cancelRequested: new Set<string>(),
     router: createSessionRouter(() => sessionId),
   };
   if (sessionId !== undefined) owner.sessionId = sessionId;
@@ -175,6 +175,45 @@ describe("session options cache (8D3)", () => {
     assert.equal(h.cache.pendingOptionPicks().get("model"), "y", "capture alone does not drop the pick");
     h.cache.pendingOptionPicks().clear();
     assert.equal(h.cache.pendingOptionPicks().size, 0, "the setup path clears captured picks explicitly");
+  });
+
+  describe("while a new session gets its picks", () => {
+    const setup = { configOptions: [{
+      id: "model", name: "Model", type: "select", currentValue: "x",
+      options: [{ value: "x", name: "Small" }, { value: "y", name: "Large" }],
+    }] };
+    const value = (h: Harness) => configs(h.cache.sessionOptions())?.options[0]?.currentValue;
+
+    it("a refusal keeps what the agent reported meanwhile", async () => {
+      const gate = deferred<void>();
+      const h = makeHarness({ setConfigOption: async () => { await gate.promise; throw new Error("no"); } });
+      await h.cache.setOption("model", "x");
+      h.owner.sessionId = "s1";
+      const adopted = h.cache.adoptNewSession(h.owner, setup, {
+        takesInitialOptions: false, signal: new AbortController().signal, abandonIfSuperseded: () => {}, drainPending: () => {},
+      });
+      h.cache.applyOptionsOp({ kind: "options", configOptions: configs(v1Options("y"))!.options });
+      gate.resolve();
+      await adopted;
+      assert.equal(value(h), "y");
+    });
+
+    it("a change the user made is still sent when the first message is given up", async () => {
+      const gate = deferred<void>();
+      const h = makeHarness({ setConfigOption: async () => { await gate.promise; return {}; } });
+      await h.cache.setOption("model", "y");
+      h.owner.sessionId = "s1";
+      const adopted = h.cache.adoptNewSession(h.owner, setup, {
+        takesInitialOptions: false, signal: new AbortController().signal,
+        abandonIfSuperseded: () => { throw new Error("given up"); }, drainPending: () => {},
+      });
+      const newer = h.cache.setOption("model", "x");
+      gate.resolve();
+      await assert.rejects(adopted!, /given up/);
+      assert.deepEqual(await newer, { ok: true });
+      assert.deepEqual(h.records.configCalls, ["model=y", "model=x"]);
+      assert.equal(value(h), "x");
+    });
   });
 
   it("folds a sessionless pick into an existing view locally", async () => {
@@ -319,7 +358,7 @@ describe("session options cache (8D3)", () => {
     assert.equal(modes.records.metas, 1);
 
     const v2 = makeHarness({ version: 2, view: v1Options() });
-    v2.cache.applyV2OptionsUpdate({ kind: "options", configOptions: setPatch([v2Select("code")]), currentModeId: { kind: "keep" } });
+    v2.cache.applyOptionsOp({ kind: "options", configOptions: configOptionViewsV2([v2Select("code")]) });
     assert.equal(v2.records.metas, 1);
     assert.deepEqual(v2.records.persisted, [v2.cache.sessionOptions()]);
     assert.equal(configs(v2.records.persisted[0])?.options[0]?.currentValue, "code");
@@ -347,35 +386,13 @@ describe("session options cache (8D3)", () => {
   it("projects configOptions updates and keeps legacy mode patches from forking the view", () => {
     const h = makeHarness({ version: 2 });
     h.cache.setSessionOptions(v1Options());
-    assert.equal(
-      h.cache.applyV2OptionsUpdate({
-        kind: "options",
-        configOptions: setPatch([v2Select("code")]),
-        currentModeId: { kind: "keep" },
-      }),
-      true,
-    );
+    h.cache.applyOptionsOp({ kind: "options", configOptions: configOptionViewsV2([v2Select("code")]) });
     const view = h.cache.sessionOptions();
     assert.ok(view?.source === "configOptions");
     assert.equal(view.options[0]?.currentValue, "code");
 
     const before = h.cache.sessionOptions();
-    assert.equal(
-      h.cache.applyV2OptionsUpdate({
-        kind: "options",
-        configOptions: { kind: "keep" },
-        currentModeId: setPatch("legacy"),
-      }),
-      true,
-    );
+    h.cache.applyOptionsOp({ kind: "options", currentModeId: "legacy" });
     assert.deepEqual(h.cache.sessionOptions(), before, "configOptions stay authoritative over mode patches");
-    assert.equal(
-      h.cache.applyV2OptionsUpdate({
-        kind: "options",
-        configOptions: { kind: "keep" },
-        currentModeId: { kind: "keep" },
-      }),
-      false,
-    );
   });
 });

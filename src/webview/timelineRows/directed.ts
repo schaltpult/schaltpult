@@ -2,8 +2,9 @@
 // reads only what its parameters carry.
 
 import { h } from "../dom.js";
+import { createHtmlBody } from "../htmlBody.js";
 import { fieldsOf } from "../../util/guards.js";
-import type { DecorateCodeBlocks, Item, TimelineEnv } from "../timelineView.js";
+import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timelineView.js";
 
 /** One directed inter-session message —
  * host-built label verbatim via textContent, host-sanitized markdown html
@@ -11,7 +12,7 @@ import type { DecorateCodeBlocks, Item, TimelineEnv } from "../timelineView.js";
  * builder adds no string formatting of its own). A linked item's label
  * line is a native button; the click carries row identity ONLY (chatId +
  * messageId) — the host resolves the counterpart at click time. */
-export function buildDirectedRow(item: Item, env: TimelineEnv, refreshed: boolean, decorateCodeBlocks: DecorateCodeBlocks, directedRows: Map<string, (next: Item) => void>): HTMLElement {
+export function buildDirectedRow(item: Item, env: TimelineEnv, decorateCodeBlocks: DecorateCodeBlocks): RowHandle {
   const id = typeof item.id === "string" ? item.id : "";
   const messageId = typeof item.messageId === "string" ? item.messageId : "";
   const row = h("div", "row directed");
@@ -20,7 +21,7 @@ export function buildDirectedRow(item: Item, env: TimelineEnv, refreshed: boolea
   let label: HTMLElement = h("div", "directed-label");
   let labelIsButton = false;
   row.append(label, body);
-  let lastHtml = "";
+  const showHtml = createHtmlBody(body, added => decorateCodeBlocks(added, env.copyText));
   const linkOf = (next: Item): { linkable: boolean; linkTitle: string } => {
     const link = fieldsOf(next.link);
     return {
@@ -51,16 +52,8 @@ export function buildDirectedRow(item: Item, env: TimelineEnv, refreshed: boolea
     label.textContent = String(next.label ?? "");
     if (!linkable && linkTitle !== "") label.setAttribute("title", linkTitle); // host string, verbatim
     else label.removeAttribute("title");
-    const html = String(next.html ?? "");
-    // Re-assign only on a real change — a metadata-only upsert leaves the
-    // body node (and its parsed content) untouched.
-    if (html !== lastHtml) {
-      lastHtml = html;
-      body.innerHTML = html;
-      if (refreshed) decorateCodeBlocks(body, env.copyText);
-    }
+    showHtml(String(next.html ?? ""));
   };
   render(item);
-  directedRows.set(id, render);
-  return row;
+  return { el: row, update: render };
 }

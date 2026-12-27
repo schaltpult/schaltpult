@@ -2,10 +2,11 @@
 // child shell: drop the mounted timeline, anchor reporter, jump control, child
 // strip and recovery banner. The shells keep their own extra steps around it.
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import type { createChildStrip } from "./childStrip.js";
 import { createFindBar } from "./findBar.js";
-import type { InteractionCapabilities } from "./interactionForms.js";
+import type { InteractionCapabilities } from "./capabilities.js";
 import { createReviewPanel, type ReviewPanelEnv } from "./reviewPanel.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 
@@ -27,7 +28,7 @@ export function mountReviewPanel(
     viewState: ChatViewState;
     capabilities: InteractionCapabilities;
     viewPrefs: ViewPreferences;
-    emit(command: string, extra?: Record<string, unknown>): void;
+    readonly emit: EmitCommand;
   },
   at: { middle: HTMLElement; timeline: HTMLElement; scope: string; directory: string | undefined; restoreFocus(): void; comments?: ReviewPanelEnv["comments"] },
 ): void {
@@ -42,7 +43,6 @@ export function mountReviewPanel(
     ...(at.comments === undefined ? {} : { comments: at.comments }),
     row: {
       chatId, scope: () => at.scope, prefs: viewPrefs,
-      presentation: capabilities.presentation,
       hostDiffReview: capabilities.hostDiffReview,
       emit: intent => {
         if (intent.t === "review-diff") ctx.emit("tool/review-diff", { chatId: chatId(), toolCallId: intent.toolCallId, diffIndex: intent.diffIndex });

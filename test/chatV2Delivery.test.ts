@@ -5,6 +5,7 @@
 // so every row here is the production one.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -402,7 +403,7 @@ describe("v1 prompt delivery stays as shipped (V9)", function () {
             }),
           });
           const app = v1Client({ name: "v9-v1" })
-            .onNotification(v1Methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params));
+            .onNotification(v1Methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params));
           return testV1Connection(app.connect(agent.app));
         },
         initialize: (peer) => peer.initialize(),

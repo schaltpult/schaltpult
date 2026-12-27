@@ -42,6 +42,29 @@ async function isMarked(page: Page, selector: string): Promise<boolean> {
     (document.querySelector(sel) as unknown as { __p25mark?: boolean } | null)?.__p25mark === true, selector);
 }
 
+test("a streamed answer keeps a selection in the text above its end", async ({ browser }) => {
+  const ctx = await browser.newContext();
+  const r = await openRenderer(ctx);
+  try {
+    await r.showChat();
+    const code = "<pre><code class=\"language-ts\">const a = 1;</code></pre>";
+    await pushAppend(r, { type: "agent", id: "a1", html: `<p>First words.</p>\n${code}\n<p>Gro</p>`, forkAction: "branch" });
+    await r.page.evaluate(() => {
+      const text = document.querySelector('[data-id="a1"] p')!.firstChild!;
+      getSelection()!.setBaseAndExtent(text, 0, text, 5);
+    });
+    await pushPatch(r, "a1", { type: "agent", id: "a1", html: `<p>First words.</p>\n${code}\n<p>Growing</p>\n<p>More</p>`, forkAction: "branch" });
+    const row = r.page.locator('[data-id="a1"]');
+    await expect(row.locator("p")).toHaveText(["First words.", "Growing", "More"]);
+    await expect(row.locator("pre")).toHaveCount(1);
+    expect(await r.page.evaluate(() => getSelection()!.toString())).toBe("First");
+    expect(await row.evaluate((el) => el.lastElementChild!.className), "the actions stay last").toBe("row-actions");
+    await pushPatch(r, "a1", { type: "agent", id: "a1", html: "<p>Replaced</p>" }, 3);
+    await expect(row).toHaveText("Replaced");
+    assertNoErrors(r);
+  } finally { await ctx.close(); }
+});
+
 test.describe("plan row (FIX-01)", () => {
   test("renders one row with one entry line per host entry, status glyph + label, priority tooltip only", async ({ browser }) => {
     const ctx = await browser.newContext();

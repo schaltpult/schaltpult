@@ -4,11 +4,11 @@
 // constructor, same ports), and rev streams are independent per child.
 
 import assert from "node:assert/strict";
+import { createV1TimelineReducer, createV1ChildNode, messageOps, messageChunkOps } from "../support/v1Updates.js";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import { createTimelineReducer } from "../../src/timeline/reducer.js";
 import type { TimelineItem, TimelineOp } from "../../src/timeline/types.js";
 import { normalizeV2Update } from "../../src/protocol/v2/normalize.js";
-import { childWorkStateView, createChildNode } from "../../src/subagents/childNode.js";
+import { childWorkStateView } from "../../src/subagents/childNode.js";
 import { noopLog, type Log } from "../../src/util/log.js";
 import { createRecordingLog } from "../support/recordingLog.js";
 
@@ -17,7 +17,7 @@ const log = noopLog;
 type EmittedOp = { childId: string; rev: number; op: TimelineOp };
 
 function child(childId: string, childSessionId: string, lifetime = 1, emitted: EmittedOp[] = [], logPort: Log = log) {
-  return createChildNode({
+  return createV1ChildNode({
     rootChatId: "chat-1",
     childId,
     childSessionId,
@@ -62,7 +62,7 @@ const SEQUENCE: SessionUpdate[] = [
 
 describe("subagents/childNode (19-01, CHILD-01)", () => {
   it("parity table: the same update sequence yields identical item shapes in a child node and a root-style reducer", () => {
-    const root = createTimelineReducer("chat-1", { log });
+    const root = createV1TimelineReducer("chat-1", { log });
     for (const u of SEQUENCE) root.apply(u);
     const rootItems: TimelineItem[] = root.snapshot();
 
@@ -106,7 +106,6 @@ describe("subagents/childNode (19-01, CHILD-01)", () => {
 
 // --- 19-04 additions -----------------------------------------------------------
 
-import { adaptSubagentUpdate } from "../../src/protocol/subagentWire.js";
 
 const SET = <T,>(value: T) => ({ kind: "set" as const, value });
 const CLEAR = { kind: "clear" as const };
@@ -118,22 +117,22 @@ describe("subagents/childNode directories & titles (19-04)", () => {
     const node = child("c1", "child-s1");
     const invalid: string[] = [];
     // unreported → parent's effective values
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: { kind: "keep" }, additionalDirectories: { kind: "keep" } }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs(), { cwd: "/parent/root", additionalDirectories: ["/parent/extra"] });
     // concrete cwd → own value; additionalDirectories still inherited (independent)
-    node.applyDirectories({ cwd: SET("/child/own"), additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: SET("/child/own"), additionalDirectories: { kind: "keep" } }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs(), { cwd: "/child/own", additionalDirectories: ["/parent/extra"] });
     // null cwd → back to inheritance
-    node.applyDirectories({ cwd: CLEAR, additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: CLEAR, additionalDirectories: { kind: "keep" } }, () => parent, (f) => invalid.push(f));
     assert.equal(node.effectiveDirs().cwd, "/parent/root");
     // empty array → explicit none (not inheritance)
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: SET([]) }, () => parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: { kind: "keep" }, additionalDirectories: SET([]) }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs().additionalDirectories, []);
     // null → back to inheritance again
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: CLEAR }, () => parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: { kind: "keep" }, additionalDirectories: CLEAR }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(node.effectiveDirs().additionalDirectories, ["/parent/extra"]);
     // invalid (non-absolute, defensively re-validated) → diagnostic, effective unchanged
-    node.applyDirectories({ cwd: SET("relative/path"), additionalDirectories: { kind: "unchanged" } }, () => parent, (f) => invalid.push(f));
+    node.applyDirectories({ cwd: SET("relative/path"), additionalDirectories: { kind: "keep" } }, () => parent, (f) => invalid.push(f));
     assert.deepEqual(invalid, ["cwd"]);
     assert.equal(node.effectiveDirs().cwd, "/parent/root");
   });
@@ -141,7 +140,7 @@ describe("subagents/childNode directories & titles (19-04)", () => {
   it("a later parent directory change reaches an inheriting child, never an own value", () => {
     const node = child("c1", "child-s1");
     let live: { cwd: string; additionalDirectories: string[] } = { cwd: "/old", additionalDirectories: ["/x"] };
-    node.applyDirectories({ cwd: { kind: "unchanged" }, additionalDirectories: SET(["/own"]) }, () => live, () => {});
+    node.applyDirectories({ cwd: { kind: "keep" }, additionalDirectories: SET(["/own"]) }, () => live, () => {});
     const before = node.snapshot();
     live = { cwd: "/new", additionalDirectories: [] };
     assert.deepEqual(node.effectiveDirs(), { cwd: "/new", additionalDirectories: ["/own"] });
@@ -151,9 +150,9 @@ describe("subagents/childNode directories & titles (19-04)", () => {
 
   it("CHILD-05: tool receipt contexts snapshot the effective cwd and are retarget-proof", () => {
     const node = child("c1", "child-s1");
-    node.applyDirectories({ cwd: SET("/e1"), additionalDirectories: { kind: "unchanged" } }, () => parent, () => {});
+    node.applyDirectories({ cwd: SET("/e1"), additionalDirectories: { kind: "keep" } }, () => parent, () => {});
     node.apply({ sessionUpdate: "tool_call", toolCallId: "t-1", title: "T", kind: "execute", status: "in_progress", content: [] });
-    node.applyDirectories({ cwd: SET("/e2"), additionalDirectories: { kind: "unchanged" } }, () => parent, () => {});
+    node.applyDirectories({ cwd: SET("/e2"), additionalDirectories: { kind: "keep" } }, () => parent, () => {});
     node.apply({ sessionUpdate: "tool_call", toolCallId: "t-2", title: "T2", kind: "execute", status: "in_progress", content: [] });
     assert.deepEqual(node.receiptContext("t-1"), { cwd: "/e1", additionalDirectories: ["/parent/extra"] });
     assert.deepEqual(node.receiptContext("t-2"), { cwd: "/e2", additionalDirectories: ["/parent/extra"] });
@@ -217,6 +216,27 @@ describe("subagents/childNode usage patches (v2)", () => {
   });
 });
 
+describe("subagents/childNode options and commands (v2)", () => {
+  it("reads the v2 option list, and keeps skills out of the slash commands", () => {
+    const node = child("c1", "child-s1");
+    for (const update of [
+      {
+        sessionUpdate: "config_option_update",
+        configOptions: [{ configId: "model", name: "Model", type: "select", currentValue: "a", options: [{ value: "a", name: "A" }] }],
+      },
+      {
+        sessionUpdate: "available_commands_update",
+        availableCommands: [{ type: "command", name: "web", description: "Search" }, { type: "skill", name: "review", description: "Review" }],
+      },
+    ]) for (const item of normalizeV2Update(update)) node.apply(item);
+    assert.deepEqual(node.optionsRecord(), {
+      source: "configOptions",
+      options: [{ id: "model", name: "Model", currentValue: "a", values: [{ value: "a", label: "A" }] }],
+    });
+    assert.deepEqual(node.commandsRecord(), [{ name: "web", description: "Search" }]);
+  });
+});
+
 describe("subagents/childNode review-fix regressions", () => {
   const parentDirs = { cwd: "/parent/root", additionalDirectories: ["/parent/extra"] };
 
@@ -239,13 +259,13 @@ describe("subagents/childNode review-fix regressions", () => {
 
   it("WR-03: a reducer-rejected tool-call frame leaves no receipt entry; the later accepted frame snapshots its own context", () => {
     const node = child("c1", "child-s1");
-    node.applyDirectories({ cwd: SET("/at-reject"), additionalDirectories: { kind: "unchanged" } }, () => parentDirs, () => {});
+    node.applyDirectories({ cwd: SET("/at-reject"), additionalDirectories: { kind: "keep" } }, () => parentDirs, () => {});
     // tool_call_update for an unknown id: the reducer drops the frame (null
     // envelope) — no receipt may be created for t-1.
     node.apply({ sessionUpdate: "tool_call_update", toolCallId: "t-1", status: "completed", content: [] });
     assert.equal(node.receiptContext("t-1"), undefined, "rejected frame must not freeze a receipt context");
     // A later ACCEPTED frame with the same id snapshots the context at its own receipt time.
-    node.applyDirectories({ cwd: SET("/at-accept"), additionalDirectories: { kind: "unchanged" } }, () => parentDirs, () => {});
+    node.applyDirectories({ cwd: SET("/at-accept"), additionalDirectories: { kind: "keep" } }, () => parentDirs, () => {});
     node.apply({
       sessionUpdate: "tool_call", toolCallId: "t-1", title: "T", kind: "execute",
       status: "in_progress", content: [],
@@ -286,6 +306,16 @@ describe("subagents/childNode thought finalization (W-02)", () => {
     assert.equal(typeof (thoughtOf(disposed) as { endedAt?: number }).endedAt, "number");
   });
 
+  it("a stopped child ends its open compaction, any other idle leaves it", () => {
+    const node = child("c5", "child-s5");
+    const status = () => node.snapshot().items.flatMap((entry) => entry.type === "compaction" ? [entry.status] : []);
+    node.apply({ sessionUpdate: "compaction_update", compactionId: "k", status: "in_progress" });
+    node.setWorkState({ kind: "idle", stopReason: "end_turn", outcome: "normal" });
+    assert.deepEqual(status(), ["in_progress"]);
+    node.setWorkState({ kind: "idle", stopReason: "cancelled", outcome: "normal" });
+    assert.deepEqual(status(), ["cancelled"]);
+  });
+
   it("a child idle does not rewrite a running tool row (N-01)", () => {
     const node = child("c4", "child-s4");
     node.apply(toolCall);
@@ -298,16 +328,11 @@ describe("subagents/childNode thought finalization (W-02)", () => {
 
 // --- 31-04 (POST-01): every child producer feeds the ONE op path ---------------
 
-import {
-  adaptSessionMessage,
-  adaptSessionMessageChunk,
-  type SessionMessageWire,
-} from "../../src/protocol/subagentWire.js";
 
 const dmUpsert = (fields: Record<string, unknown>, messageId = "m1") =>
-  adaptSessionMessage({ sessionUpdate: "session_message", messageId, ...fields } as SessionMessageWire);
+  messageOps({ sessionUpdate: "session_message", messageId, ...fields });
 const dmChunk = (messageId: string, text: string) =>
-  adaptSessionMessageChunk({
+  messageChunkOps({
     sessionUpdate: "session_message_chunk",
     messageId,
     content: { type: "text", text },
@@ -403,5 +428,25 @@ describe("subagents/childNode op emission (31-04, POST-01)", () => {
     for (let i = 1; i < ops.length; i++) {
       assert.ok(ops[i]!.rev > ops[i - 1]!.rev, `op ${i} rev ${ops[i]!.rev} must exceed ${ops[i - 1]!.rev}`);
     }
+  });
+
+  it("renders a message once for all chunks that arrived together, and a snapshot is never behind", () => {
+    const emitted: EmittedOp[] = [];
+    let run: (() => void) | undefined;
+    const node = createV1ChildNode({
+      rootChatId: "chat-1", childId: "c1", childSessionId: "child-s1", lifetime: 1,
+      ports: {
+        log, onOp: (e) => emitted.push(e),
+        presentationPorts: { schedule: next => { run = next; }, cancel: () => { run = undefined; } },
+      },
+    });
+    for (let i = 0; i < 50; i++) assert.equal(node.apply(agentChunk("m1", `${i} `)), true);
+    assert.deepEqual(emitted.map(e => e.op.kind), ["append"]);
+    run!();
+    assert.deepEqual(emitted.map(e => e.op.kind), ["append", "patch"]);
+    node.apply(agentChunk("m1", "end"));
+    const shown = node.snapshot();
+    assert.equal(shown.rev, emitted.at(-1)!.rev, "the copy names the revision it holds");
+    assert.match((shown.items[0] as { html: string }).html, /49 end/);
   });
 });

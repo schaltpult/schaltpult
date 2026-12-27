@@ -40,7 +40,7 @@ async function geometry(page: Page): Promise<Geometry> {
     return {
       region: rect("#chat-region"),
       row: rect("#app .row.md:not(.thought)"),
-      composer: rect("#app .composer[data-presentation='refreshed']"),
+      composer: rect("#app .composer"),
     };
   });
 }
@@ -95,7 +95,7 @@ test("the chat head shares the composer gutters and cards match its width across
         return {
           title: rect(document.querySelector("#chat-region-title")!).left,
           actionsRight: Math.max(...visible.map(b => rect(b).right)),
-          composer: rect(document.querySelector("#app .composer[data-presentation='refreshed']")!).toJSON(),
+          composer: rect(document.querySelector("#app .composer")!).toJSON(),
           tool: rect(document.querySelector("#app .row.tool")!).toJSON(),
           thought: rect(document.querySelector("#app .row.thought")!).toJSON(),
           toolRun: rect(document.querySelector("#app .tool-run")!).toJSON(),

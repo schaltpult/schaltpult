@@ -6,6 +6,7 @@ import { createUnsentStore, MAX_UNSENT_CHARS, MAX_UNSENT_ENTRIES, UNSENT_STORAGE
 import { createUnsentWork } from "../src/application/unsentWork.js";
 import type { ChatRegistry } from "../src/chat/chatRegistry.js";
 import type { UnsentRow } from "../src/chat/promptQueue.js";
+import { createRecordingLog } from "./support/recordingLog.js";
 
 function memory() {
   const values = new Map<string, unknown>();
@@ -78,6 +79,22 @@ describe("unsent messages: the store", () => {
     store.giveBack("big", [entry({ sessionId: "big", draft: "y".repeat(MAX_UNSENT_CHARS) })]);
     await store.flush();
     assert.deepEqual(entries().map(({ sessionId }) => sessionId), ["big"]);
+  });
+
+  it("an entry that does not fit leaves the older ones their room, and is named once without its text", async () => {
+    const { state, entries } = memory();
+    let now = 1;
+    const recorded = createRecordingLog();
+    const store = createUnsentStore(state, { enabled: () => true, now: () => now++, log: recorded.log });
+    store.giveBack("old", [entry({ sessionId: "old", draft: "older draft" })]);
+    for (const last of ["y", "z"]) {
+      store.put("big", [entry({ sessionId: "big", rows: Array.from({ length: 11 }, () => ({ text: last.repeat(100_000) })) })]);
+      await store.flush();
+    }
+    assert.deepEqual(entries().map(({ sessionId }) => sessionId), ["old"]);
+    assert.equal(recorded.lines("warn").length, 1);
+    assert.match(recorded.lines("warn")[0]!, /1100000 characters of a, session big, are not saved/);
+    assert.ok(!recorded.lines().join().includes("yyy"));
   });
 
   it("ignores a damaged document", () => {

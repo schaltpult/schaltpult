@@ -1,6 +1,7 @@
 // F35: a rejected session/cancel notification must be caught and logged
 // (redacted) instead of becoming an unhandled rejection.
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import type { ChildProcess } from "node:child_process";
 import { client, methods, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
@@ -29,7 +30,7 @@ describe("chat session/cancel rejection handling", () => {
       spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
       createConnection: (_child, hooks: ChatHooks) => {
         const conn = client({ name: "cancel-reject" })
-          .onNotification(methods.client.session.update, ctx => hooks.onUpdate(ctx.params))
+          .onNotification(methods.client.session.update, ctx => deliverV1(hooks, ctx.params))
           .connect(mock.app);
         const base = testV1Connection(conn);
         return { ...base, peer: { ...base.peer, cancel: () => Promise.reject(new Error(`cancel failed ${secret}`)) } };

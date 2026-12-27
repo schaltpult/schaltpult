@@ -82,6 +82,7 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     : options.caps ?? { sessionList: true, loadSession: true, sessionResume: false };
 
   const discovery = {
+    withoutDeleted: <Row>(_agentName: string, _generation: number, rows: readonly Row[]): Row[] => [...rows],
     async start(_agentName: string, startOptions?: { onChange?(state: DiscoveryOperationState): void }) {
       const operationId = `op${started.length + 1}`;
       started.push(operationId);

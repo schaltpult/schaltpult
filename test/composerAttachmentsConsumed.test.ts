@@ -1,6 +1,7 @@
 // F14: the VS Code composer consumes only the resolved attachment ids on every
 // send route (direct, queue, next); unconsumed chips stay attached.
 
+import type { Submission } from "../src/chat/submission.js";
 import assert from "node:assert/strict";
 import type { ComposerHandlerCtx } from "../src/vscode/handlers/composer.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
@@ -22,7 +23,7 @@ const createComposerHandlers = (() => {
 })();
 
 function draft(id: string): AttachmentDraft {
-  return { id, name: `${id}.txt`, fsPath: `/w/${id}.txt`, uri: `file:///w/${id}.txt` };
+  return { id, name: `${id}.txt`, size: 1, kind: "file", bytes: new Uint8Array(1) };
 }
 
 function harness(options: { busy?: boolean; protocolVersion?: number; inFlight?: boolean; attachments?: AttachmentDraft[] } = {}) {
@@ -37,10 +38,10 @@ function harness(options: { busy?: boolean; protocolVersion?: number; inFlight?:
     busyForSend: () => busy,
     protocolVersion: () => protocolVersion,
     requestInFlight: () => inFlight,
-    enqueuePrompt: (text: string, list: readonly AttachmentDraft[]) => {
+    enqueuePrompt: ({ text, attachments: list = [] }: Submission) => {
       enqueued.push({ route: "queue", text, ids: list.map((a) => a.id) });
     },
-    enqueueNextPrompt: (text: string, list: readonly AttachmentDraft[]) => {
+    enqueueNextPrompt: ({ text, attachments: list = [] }: Submission) => {
       enqueued.push({ route: "next", text, ids: list.map((a) => a.id) });
     },
   };
@@ -63,7 +64,6 @@ function harness(options: { busy?: boolean; protocolVersion?: number; inFlight?:
     },
     statusSink: { clear: () => true, raise: () => undefined },
     STATUS_ID: "panel",
-    attachmentNotices: new Map(),
     attachmentLedger: { nextPickerRejection: () => 0, remember: () => {}, rememberNotAdded: () => {}, clear: () => {} },
     post: () => {},
     postAttachments: () => { attachmentPosts += 1; },

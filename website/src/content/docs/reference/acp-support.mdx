@@ -36,10 +36,11 @@ Every feature also needs the agent to implement it. **Yes** means Schaltpult imp
 | Chat | Background task list | Yes | Yes | ACP v2: indicator and list with Stop where offered, card counts and a close warning. |
 | Chat | Usage and cost | Yes | Yes | Shown where the agent reports them. |
 | Chat | Session compaction | No | No | Compaction updates are not rendered. |
-| Chat | Draft features | No | No | Agent skills, prompt suggestions, token usage, quotas, session archive/status, custom providers, MCP over ACP and proxy chains are not implemented. |
+| Chat | Draft features | No | No | Agent skills, prompt suggestions, token usage, session archive/status, custom providers, MCP over ACP and proxy chains are not implemented. |
 | Auth | Authentication methods | Yes | Yes | Agent-type and terminal-type methods; malformed descriptors are dropped. |
 | Auth | Terminal sign-in | Yes | Partial | VS Code runs the configured command in a terminal, showing added arguments and environment variables for approval first when there are any, then reconnects on exit 0. The web app shows manual instructions to copy, and offers Reconnect when the agent lists no usable method. |
 | Auth | Account status and sign-out | Yes | Yes | `auth/status` and updates; the View menu shows the account and offers sign-in or sign-out (sign-out asks first). |
+| Auth | Usage limits (draft) | Yes | Yes | `quota/status` and updates: **Plan usage** in the sidebar of the web app and the terminal client, and one warning in the chat when a limit is nearly reached. After the error `-32003` the chat offers to continue when the limit has reset. |
 | Auth | Sign-in card before a failure | Yes | Yes | Offered when the agent reports you are signed out; no method starts by itself, and cancelling the card keeps the chat. |
 | Auth | Retry after sign-in | Yes | Yes | One guarded retry of a retained establishment; never a prompt replay. |
 | Auth | Credentials and account privacy | Yes | Yes | Sign-in environment values and account details stay out of logs; account details are removed from captured traffic. |

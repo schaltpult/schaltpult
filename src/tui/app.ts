@@ -9,7 +9,8 @@ import type { OverviewSnapshot } from "../agentOverview/contract.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { signInLocally, type LocalServerRecord } from "../util/localServer.js";
 import { createDisplayModeStore, DISPLAY_MODE_FIELD } from "../wire/displayModes.js";
-import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
+import { nextMode, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
+import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { hasWork, quitQuestion } from "./runningWork.js";
 import { browserLink, waitForRestart, checkSession, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
 import type { BrowserLink } from "./browserPage.js";
@@ -30,19 +31,20 @@ import { editText } from "./messageFile.js";
 import { ownPromptList, promptList } from "./promptList.js";
 import { openViewSettings, type LastPlace, type ViewSettingsStore } from "./viewSettings.js";
 import { messageText } from "../messages/catalog.js";
-import { programStatus, statusCards } from "./programStatus.js";
+import { createFinishedTurns, programStatus, statusCards, type StatusView } from "./programStatus.js";
 import { LinesView, type Pickable } from "./views/linesView.js";
 import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import { notePlace, REVIEW_NOTE_COPY, type ReviewNotes } from "../presentation/reviewNotes.js";
 import { AGENT_MANAGEMENT_COPY } from "../presentation/agentManagement.js";
 import { agentForm } from "./agentDefinitions.js";
 import { chosenLines, noteLines, shownFile, type ShownFile } from "./changesPage.js";
-import { FileView } from "./views/fileView.js";
-import { createPrompts } from "./prompts.js";
+import { createFileView } from "./views/fileView.js";
+import { createQueuePages } from "./queuePages.js";
+import { createPrompts, stopQuestion, type Prompts } from "./prompts.js";
 import { type ResetResult, createTuiClient, type Project, type TuiClient } from "./client.js";
 import { linksInEveryTerminal } from "./terminalLink.js";
 import { createTerminalClipboard } from "./terminalClipboard.js";
-import { createKeymap, type KeyAction, type Keymap } from "./keymap.js";
+import { createKeymap, liveKeymap, pressedKey, type KeyAction, type KeyChanges, type Keymap } from "./keymap.js";
 import type { KeyValueStore } from "../client/ports.js";
 import { createMemoryStore, createServerLink, nodeTimers, type ServerLink } from "./nodePorts.js";
 import { parseLoginLink, type Target } from "./options.js";
@@ -61,6 +63,7 @@ import { ComposerView } from "./views/composerView.js";
 import type { SidebarAction } from "./views/sidebarView.js";
 import { SettingsLine } from "./views/settingsLine.js";
 import { ListView } from "./views/listView.js";
+import { TwoPaneMenu, type TwoPanePane } from "./views/twoPaneMenu.js";
 import { PromptPanel } from "./views/promptPanel.js";
 import { PromptView } from "./views/prompt.js";
 import { TextBlock } from "./views/textBlock.js";
@@ -70,6 +73,8 @@ const MIN_ROWS = 10;
 const DOCKED_COLUMNS = 90;
 /** The chat list, a readable conversation and "This chat". */
 const SIDEBAR_COLUMNS = 140;
+/** The grouped menu has room for the group list beside the entries. */
+const TWO_PANE_COLUMNS = 72;
 /** Holds the longest label of a context menu. */
 const CONTEXT_MENU_WIDTH = 48;
 /** A button goes down; not a wheel turn, a move or a release. */
@@ -110,8 +115,10 @@ export type AppOptions = {
   openBrowser?(url: string): void;
   /** Show a file of this computer in the user's editor; resolves when it ends. */
   editFile?(path: string): Promise<void>;
-  /** Open the file with the user's keys and colours. */
-  editSettings?(): Promise<void>;
+  /** Open the file with the user's keys and colours; the keys in it afterwards. */
+  editSettings?(): Promise<{ readonly keys: Keymap; readonly notice?: string }>;
+  /** Save new keys; throws a sentence when that is not possible. */
+  changeKeys?(changes: KeyChanges): Keymap;
   /** A sentence about that file for the start. */
   notice?: string;
   /** The image in the clipboard as PNG; absent without a desktop, where the terminal is asked for it. */
@@ -161,22 +168,33 @@ export function reopenChatWhenUsable(
 
 export function createApp(options: AppOptions): App {
   linksInEveryTerminal();
-  const { terminal, theme, target, keys = createKeymap() } = options;
+  const { terminal, theme, target } = options;
+  let keymap = options.keys ?? createKeymap();
+  const keys = liveKeymap(() => keymap);
   /** Its directories are ours: the server was started or joined here. */
   const local = target.kind === "own";
   /** We started the server, so it ends with us. */
   let own = false;
   let terminalFocused = true;
+  /** Not every terminal reports its focus. */
+  let focusKnown = false;
+  const finishedTurns = createFinishedTurns();
   const terminalClipboard = createTerminalClipboard({ write: data => terminal.write(data), limit: MAX_CLIENT_IMAGE_BYTES, tooLarge: "the image is larger than 8 MB" });
   tapInput(terminal, (input, dispatch) => { for (const data of terminalClipboard.input(input)) receive(data, () => dispatch(data)); });
   function receive(data: string, dispatch: () => void): void {
-    if (data === "\x1b[I") terminalFocused = true;
-    else if (data === "\x1b[O") terminalFocused = false;
+    const focus = data === "\x1b[I" ? true : data === "\x1b[O" ? false : undefined;
+    if (focus !== undefined) {
+      terminalFocused = focus;
+      focusKnown = true;
+    }
     // Decided before the key acts: the Enter that opens a chat did not read it.
     const reading = readsChat(data);
     const contextMenu = MOUSE_PRESS.test(data) && menu?.pages[menu.pages.length - 1]?.at !== undefined ? menu : undefined;
     pressedInside = false;
     dispatch();
+    const seen = Object.values(finishedTurns.count()).some(count => count > 0) && (focus === true || MOUSE_PRESS.test(data) || (parseKey(data) !== undefined && !isKeyRelease(data)));
+    if (seen) finishedTurns.seen();
+    if (focus !== undefined || seen) render();
     // A press beside a context menu closes it, and still does what it does there.
     if (contextMenu !== undefined && !pressedInside && menu === contextMenu) { closeOverlay(); settleFocus(); render(); }
     if (reading) chat?.client.interacted();
@@ -192,12 +210,22 @@ export function createApp(options: AppOptions): App {
   };
 
   let reported = "";
-  /** The number of waiting chats in the title of the terminal. */
+  /** The number of chats with a question or a sign-in in the title of the terminal. */
   let titled = 0;
+  function statusView({ client, prompts }: { client: TuiClient; prompts: Prompts }): StatusView | undefined {
+    const { currentChatId: chatId, childSelection } = client.feed.model.session;
+    if (chatId === undefined || (client.feed.surface() !== "chat" && client.feed.surface() !== "child")) return undefined;
+    return {
+      chatId, ...(childSelection === null ? {} : { childId: childSelection.childId }),
+      watched: focusKnown && terminalFocused && overlay === undefined && !tooSmall(),
+      answered: prompts.answered(),
+    };
+  }
   /** pi-tui sends it only to terminals that know the protocol, and clears it on exit. */
   function reportStatus(): void {
-    const status = programStatus(chat === undefined ? [] : statusCards(groupsOf(chat.client)));
-    const waiting = chat === undefined ? 0 : groupsOf(chat.client).waiting;
+    const groups = chat === undefined ? undefined : groupsOf(chat.client);
+    const status = programStatus(groups === undefined ? [] : statusCards(groups, statusView(chat!)), finishedTurns.count());
+    const waiting = groups === undefined ? 0 : statusCards(groups).filter(card => card.asks || card.signIn).length;
     if (waiting !== titled) {
       titled = waiting;
       terminal.setTitle(waiting === 0 ? "Schaltpult" : `(${waiting}) Schaltpult`);
@@ -214,11 +242,10 @@ export function createApp(options: AppOptions): App {
   /** Set while the own server is starting, so that quitting waits for it. */
   let serverStart: Promise<OwnServer> | undefined;
   let link: ServerLink | undefined;
-  let chat: { client: TuiClient; screen: ChatScreen; composer: ComposerView; panel: PromptPanel } | undefined;
-  let overlay: { kind: "help" | "chats" | "agents" | "menu" | "find" | "dialog" | "file" | "sidebar"; handle: OverlayHandle } | undefined;
+  let chat: { client: TuiClient; screen: ChatScreen; composer: ComposerView; panel: PromptPanel; prompts: Prompts } | undefined;
+  let overlay: { kind: "help" | "chats" | "agents" | "menu" | "find" | "dialog" | "file" | "sidebar"; handle: OverlayHandle; dialog?: Dialog; /** The chat it asks to stop. */ stops?: string } | undefined;
   /** The last mouse press was on the open list window. */
   let pressedInside = false;
-  /** The open menu page and the ones below it. */
   /** The menu pages Esc goes back to from a question or file. */
   let under: readonly MenuPage[] | undefined;
   let kept: KeptTexts | undefined;
@@ -236,7 +263,7 @@ export function createApp(options: AppOptions): App {
   /** The chat of the last time, until its project shows it. */
   const reopen: { chatId: string | undefined } = { chatId: undefined };
   let finder: ListView | undefined;
-  let menu: { pages: readonly MenuPage[]; list: ListView } | undefined;
+  let menu: { pages: readonly MenuPage[]; view: ListView | TwoPaneMenu } | undefined;
   let goBack: (() => void) | undefined;
   let armed: { what: "quit" | "stop"; until: number } | undefined;
   let hint = "";
@@ -429,7 +456,9 @@ export function createApp(options: AppOptions): App {
     const [first] = events;
     const elsewhere = first!.projectId === chat?.client.project.projectId ? "" : " in another project";
     const text = events.length === 1 ? `${CHAT_EVENT_TEXT[first!.kind]}${elsewhere}` : `${events.length} chats have news`;
-    terminal.write(`\x07\x1b]9;Schaltpult: ${text}\x07`);
+    // Such a terminal shows the end of a turn itself; many show a bell as a call for the user.
+    const silent = knowsProgramStatus(terminal) && events.every(({ kind }) => kind === "finished" || kind === "failed");
+    terminal.write(`${silent ? "" : "\x07"}\x1b]9;Schaltpult: ${text}\x07`);
   }
 
   function showProjects(at: ServerLink, projects: readonly ListedProject[], problem?: string): void {
@@ -576,7 +605,10 @@ export function createApp(options: AppOptions): App {
         if (overview !== undefined && (overview !== watched || groups !== watchedGroups)) {
           watched = overview;
           watchedGroups = groups;
-          notify(watcher.observe(watchedChats(groupsOf(client))));
+          const chats = watchedChats(groupsOf(client));
+          const events = watcher.observe(chats);
+          finishedTurns.note(events, chats);
+          notify(events);
         }
         if (overview !== undefined && !settled) {
           settled = true;
@@ -587,6 +619,7 @@ export function createApp(options: AppOptions): App {
         chat.screen.update(change);
         if (overview !== undefined) rememberPlace(at, client);
         refreshMenu();
+        askStop(client);
         settleFocus();
         render();
       },
@@ -627,7 +660,7 @@ export function createApp(options: AppOptions): App {
     const composer = new ComposerView({
       theme, keys, tui, feed: client.feed,
       command: client.command,
-      ownCommands: () => sessionSettings(client).length === 0 ? [] : [...(modelPage(client, theme) === undefined ? [] : [{
+      ownCommands: () => [...(modelPage(client, theme) === undefined ? [] : [{
         name: "model", description: "Choose the model", run: (query: string) => { openMenu([modelPage(client, theme)!], query); render(); },
       }]), {
         name: "options", description: "Model and other options of this chat", run: query => { openMenu([settingsPage(client, theme)], query); render(); },
@@ -665,6 +698,8 @@ export function createApp(options: AppOptions): App {
       settings: new SettingsLine(theme, () => sessionSettings(client), id => {
         const page = settingPage(client, theme, id);
         if (page !== undefined) openMenu([page]);
+      }, () => {
+        openMenu([settingsPage(client, theme)]);
       }),
       listDocked: wide,
       listHeight: () => overlay?.kind === "chats" ? Math.max(3, terminal.rows - 6) : Math.max(1, terminal.rows - 3 - PROJECT_LINE_HEIGHT),
@@ -718,12 +753,13 @@ export function createApp(options: AppOptions): App {
       scrollbars,
       displayMode,
       onCopy: copy,
+      onOpenSession: childId => openConversation(client, childId),
       requestRender: render,
       leaving: () => chat?.client !== client,
     });
     const { place } = agentPaneOf(at);
     if (place !== undefined) chatScreen.agents.restore(place);
-    chat = { client, screen: chatScreen, composer, panel };
+    chat = { client, screen: chatScreen, composer, panel, prompts };
     goBack = undefined;
     show(chatScreen.root, wide() && target?.chatId === undefined ? chatScreen.list : null);
     client.start();
@@ -799,11 +835,11 @@ export function createApp(options: AppOptions): App {
   }
 
   /** A list in a window of its own. */
-  function openList(kind: "agents" | "menu" | "find", hintText: string, list: ListView, place?: ScreenPlace | "drop-down"): void {
+  function openList(kind: "agents" | "menu" | "find", hintText: string, list: ListView | TwoPaneMenu, place?: ScreenPlace | "drop-down", width: "80%" | "90%" = "80%"): void {
     overlay = { kind, handle: tui.showOverlay(new BoxedOverlay(theme, hintText, list, () => { pressedInside = true; }), {
       maxHeight: "90%", visible: () => !tooSmall(),
       ...(typeof place === "object" ? { width: Math.min(CONTEXT_MENU_WIDTH, terminal.columns), col: place.x, row: place.y } : {
-        width: "80%", ...(place === undefined ? {} : { anchor: "top-left" as const, offsetY: PROJECT_LINE_HEIGHT }),
+        width, ...(place === undefined ? {} : { anchor: "top-left" as const, offsetY: PROJECT_LINE_HEIGHT }),
       }),
     }) };
   }
@@ -847,12 +883,68 @@ export function createApp(options: AppOptions): App {
     const page = pages[pages.length - 1]!;
     const all = (): readonly MenuEntry[] => (page.all ?? page.entries)();
     closeOverlay();
+    const activate = (entry: MenuEntry, stay?: (thenSelect: string) => void): void => {
+      if (entry.open !== undefined) openMenu([...pages, entry.open()]);
+      else if (entry.ask !== undefined) openDialog(entry.ask(), pages);
+      else if (entry.stays === true) {
+        entry.run?.();
+        if (entry.thenSelect !== undefined && stay !== undefined) {
+          stay(entry.thenSelect);
+          refreshMenu();
+        }
+      } else {
+        closeOverlay();
+        under = pages;
+        entry.run?.();
+        if (overlay === undefined) under = undefined;
+        settleFocus();
+      }
+      render();
+    };
+    const toggleEntry = (entry: MenuEntry | undefined): void => {
+      entry?.toggle?.();
+      render();
+    };
+    const menuPage = (): MenuPage => pages[pages.length - 1]!;
+    if (pages.length === 1 && page.panes !== undefined && page.panes() !== undefined && terminal.columns >= TWO_PANE_COLUMNS && page.at === undefined && page.dropDown !== true) {
+      const paneRows = (): readonly TwoPanePane[] => (menuPage().panes?.() ?? []).map(pane => {
+        const mark = pane.mark();
+        return { id: pane.id, label: pane.label, ...(mark === undefined ? {} : { mark }), rows: menuRows(pane.entries()) };
+      });
+      const paneEntry = (paneId: string, id: string): MenuEntry | undefined =>
+        menuPage().panes?.()?.find(pane => pane.id === paneId)?.entries().find(entry => entry.id === id);
+      const twoPane = new TwoPaneMenu({
+        theme, title: page.title, scrollbars,
+        height: () => Math.max(4, terminal.rows - 6),
+        panes: paneRows,
+        onOpenPane: (paneId, id) => { const entry = paneEntry(paneId, id); if (entry !== undefined) activate(entry); },
+        onTogglePane: (paneId, id) => toggleEntry(paneEntry(paneId, id)),
+        onMenuPane: (paneId, id, at) => {
+          const next = paneEntry(paneId, id)?.menu?.();
+          if (next !== undefined) openMenu([...pages, { ...next, at }]);
+          render();
+        },
+        searchRows: () => menuRows(all()),
+        onSearchOpen: id => { const entry = all().find(candidate => candidate.id === id); if (entry !== undefined) activate(entry); },
+        onSearchToggle: id => toggleEntry(all().find(candidate => candidate.id === id)),
+        onSearchMenu: (id, at) => {
+          const next = all().find(candidate => candidate.id === id)?.menu?.();
+          if (next !== undefined) openMenu([...pages, { ...next, at }]);
+          render();
+        },
+      });
+      menu = { pages, view: twoPane };
+      openList("menu", "Up/Down: group  Tab: entries  Enter: open  Esc: close  Letters: filter", twoPane, undefined, "90%");
+      refreshMenu();
+      if (query !== "") twoPane.search(query);
+      return;
+    }
     const list = new ListView({
       theme, scrollbars, title: page.title, empty: page.empty ?? "", filter: page.all === undefined ? true : { all: () => menuRows(all()) },
       ...(page.note === undefined ? {} : { note: width => noteLines(page.note!(), theme, width) }),
-      onToggle: id => { all().find(entry => entry.id === id)?.toggle?.(); render(); },
+      onToggle: id => toggleEntry(all().find(candidate => candidate.id === id)),
       onMenu(id, at) {
-        const next = all().find(entry => entry.id === id)?.menu?.();
+        const next = all().find(candidate => candidate.id === id)?.menu?.();
         if (next !== undefined) openMenu([...pages, { ...next, at }]);
         render();
       },
@@ -860,30 +952,31 @@ export function createApp(options: AppOptions): App {
       onOpen: id => {
         const entry = all().find(candidate => candidate.id === id);
         if (entry === undefined) return;
-        if (entry.open !== undefined) openMenu([...pages, entry.open()]);
-        else if (entry.ask !== undefined) openDialog(entry.ask(), pages);
-        else if (entry.stays === true) {
-          entry.run?.();
-          if (entry.thenSelect !== undefined) {
-            list.restore({ ...list.place(), selected: entry.thenSelect, detached: false, query: "" });
-            refreshMenu();
-          }
-        }
-        else { closeOverlay(); under = pages; entry.run?.(); if (overlay === undefined) under = undefined; settleFocus(); }
-        render();
+        activate(entry, thenSelect => { list.restore({ ...list.place(), selected: thenSelect, detached: false, query: "" }); });
       },
     });
-    menu = { pages, list };
+    menu = { pages, view: list };
     openList("menu", `Enter: choose  Esc: ${pages.length > 1 ? "back" : "close"}  ${page.keys ?? "Letters: filter"}`, list, page.at ?? (page.dropDown === true ? "drop-down" : undefined));
     refreshMenu();
     if (query !== "") list.search(query);
+  }
+
+  /** Show the question of a stop, or take it away once it is settled. */
+  function askStop(client: TuiClient): void {
+    const decision = client.stopDecision();
+    if (decision === undefined) {
+      if (overlay?.stops !== undefined) closeOverlay();
+    } else if (overlay?.stops !== decision.chatId) {
+      openDialog(() => stopQuestion(client, decision), []);
+      overlay!.stops = decision.chatId;
+    }
   }
 
   function openDialog(model: Dialog, pages: readonly MenuPage[]): void {
     closeOverlay();
     under = pages;
     const panel = new PromptPanel({ theme, model, now: nodeTimers.now, maxHeight: () => Math.max(4, terminal.rows - 6) });
-    overlay = { kind: "dialog", handle: tui.showOverlay(new BoxedOverlay(theme, "", panel), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
+    overlay = { kind: "dialog", dialog: model, handle: tui.showOverlay(new BoxedOverlay(theme, "", panel), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
   }
 
   function copy(text: string): void {
@@ -933,7 +1026,7 @@ export function createApp(options: AppOptions): App {
     if (wasOpen) return;
     if (screen.sidebarContent() === undefined) return tell("Open a chat first.");
     if (terminal.columns < SIDEBAR_COLUMNS) {
-      overlay = { kind: "sidebar", handle: tui.showOverlay(new BoxedOverlay(theme, `${SIDEBAR_COPY.title}  Enter: go to it  s: stop  Esc: close`, screen.sidebar), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
+      overlay = { kind: "sidebar", handle: tui.showOverlay(new BoxedOverlay(theme, `${SIDEBAR_COPY.title}  Enter: go to it  Left/Right: button  s: stop  Esc: close`, screen.sidebar), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
       return;
     }
     if (screen.sidebarDocked()) {
@@ -946,16 +1039,29 @@ export function createApp(options: AppOptions): App {
     if (!screen.sidebarDocked()) view?.set({ sidebar: "shown" });
   }
 
+  /** A subagent of the open chat, or its root conversation. */
+  function openConversation(client: TuiClient, childId: string | undefined): void {
+    const { currentChatId } = client.feed.model.session;
+    tui.setFocus(null);
+    if (childId === undefined) client.openChat(currentChatId); else client.openChild(currentChatId, childId);
+    settleFocus(currentChatId);
+  }
+
   function followSidebar(client: TuiClient, action: SidebarAction): void {
     if (action.kind === "stop") { client.command("tool/cancel-item", { toolRowId: action.rowId }); return; }
-    closeOverlay();
-    const { currentChatId } = client.feed.model.session;
-    if (action.kind === "child") {
-      tui.setFocus(null);
-      client.openChild(currentChatId, action.childId);
-      settleFocus(currentChatId);
+    if (action.kind === "queue") {
+      const { run: what } = action;
+      if ("edit" in what || "manage" in what) {
+        const { queuePage, scheduledPage } = createQueuePages(client, theme, menuHost(client, chat!.composer));
+        openMenu([queuePage(), ...("edit" in what ? [scheduledPage(what.edit)] : [])]);
+      } else {
+        const { command, ...fields } = what;
+        client.command(command, fields as never);
+      }
       return;
     }
+    closeOverlay();
+    if (action.kind === "child") { openConversation(client, action.childId); return; }
     settleFocus();
     if (chat?.screen.goTo(action.rowId) !== true) tell(SIDEBAR_COPY.gone);
   }
@@ -1073,6 +1179,11 @@ export function createApp(options: AppOptions): App {
     };
   }
 
+  function setDisplayMode(kind: DisplayModeKind, mode: VisibilityMode): void {
+    modes.cycle(kind, mode);
+    chat?.screen.modesChanged();
+  }
+
   function menuHost(client: TuiClient, composer: ComposerView): MenuHost {
     const { canonicalDir } = client.project;
     /** For the chat displayed now. The server takes files only for the chat on
@@ -1084,11 +1195,12 @@ export function createApp(options: AppOptions): App {
           tell("Not attached: you left the chat while the file was read.", LONG_HINT_MS);
           return;
         }
-        client.command("chat/attach-client-file", { chatId, bytesBase64: bytes.toString("base64"), name });
+        client.command("chat/attach-client-file", { bytesBase64: bytes.toString("base64"), name });
       };
     };
     return {
       close: () => { closeOverlay(); settleFocus(); },
+      back: () => { menuBack(); },
       waiting: () => groupsOf(client).waiting,
       startChat(agentKey, projectId = client.project.projectId) {
         if (projectId === client.project.projectId) client.startChat(agentKey);
@@ -1101,10 +1213,7 @@ export function createApp(options: AppOptions): App {
       tell: text => tell(text, LONG_HINT_MS),
       copy,
       displayMode,
-      setDisplayMode(kind, mode) {
-        modes.cycle(kind, mode);
-        chat?.screen.modesChanged();
-      },
+      setDisplayMode,
       attachPath: path => {
         const attach = attachHere();
         void readForAttachment(path, canonicalDir).then(file => attach(file.name, file.bytes)).catch((error: unknown) => tell(`Not attached: ${cleanLine(errorMessage(error))}`, LONG_HINT_MS));
@@ -1149,7 +1258,14 @@ export function createApp(options: AppOptions): App {
         client.refresh();
       },
       themeRefused: () => themes.refused(),
-      ...(options.editSettings === undefined ? {} : { editSettings: () => run(() => inEditor(options.editSettings!)) }),
+      ...(options.editSettings === undefined ? {} : {
+        editSettings: () => run(() => inEditor(async () => {
+          const { keys: read, notice } = await options.editSettings!();
+          keymap = read;
+          if (notice !== undefined) tell(notice, LONG_HINT_MS);
+        })),
+      }),
+      ...(options.changeKeys === undefined ? {} : { changeKeys: (changes: KeyChanges) => { keymap = options.changeKeys!(changes); } }),
     };
   }
 
@@ -1159,8 +1275,9 @@ export function createApp(options: AppOptions): App {
       if ("refused" in file) { tell(cleanLine(file.refused), LONG_HINT_MS); return; }
       // Only a server on this computer has the file where the editor looks.
       const edit = target.kind === "own" ? options.editFile : undefined;
-      const view = new FileView(theme, file.text, () => Math.max(3, terminal.rows - 6), scrollbars, data => {
-        if (data === "e" && edit !== undefined) run(() => inEditor(() => edit(join(client.project.canonicalDir, path))));
+      const view = createFileView({
+        theme, text: file.text, height: () => Math.max(3, terminal.rows - 6), scrollbars,
+        onKey: data => { if (data === "e" && edit !== undefined) run(() => inEditor(() => edit(join(client.project.canonicalDir, path)))); },
       });
       under = pages;
       const title = `${cleanLine(path)}  ${edit === undefined ? "" : "e: open in the editor  "}Esc: back`;
@@ -1255,7 +1372,10 @@ export function createApp(options: AppOptions): App {
 
   function refreshMenu(): void {
     const page = menu?.pages[menu.pages.length - 1];
-    if (page !== undefined) menu!.list.setRows(menuRows(page.entries()), page.current?.());
+    if (menu !== undefined && page !== undefined) {
+      if (menu.view instanceof TwoPaneMenu) menu.view.refresh();
+      else menu.view.setRows(menuRows(page.entries()), page.current?.());
+    }
     finder?.setRows(chat?.screen.find("") ?? []);
   }
 
@@ -1278,7 +1398,9 @@ export function createApp(options: AppOptions): App {
       return rows.flatMap(([names, text]) => wrapTextWithAnsi(text, width - keyWidth)
         .map((line, index) => `${index === 0 ? theme.bold(names.padEnd(keyWidth)) : " ".repeat(keyWidth)}${line}`));
     };
-    overlay = { kind: "help", handle: tui.showOverlay(new BoxedOverlay(theme, "Keys", new TextBlock(lines)), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
+    // The frame takes two rows of the 90 %.
+    const view = new LinesView({ theme, scrollbars, lines, height: () => Math.max(3, Math.floor(terminal.rows * 0.9) - 2), onKey() {} });
+    overlay = { kind: "help", handle: tui.showOverlay(new BoxedOverlay(theme, options.changeKeys === undefined || chat === undefined ? "Keys" : `Keys  (change them: ${keys.name("menu")}, Keys)`, view), { width: "80%", maxHeight: "90%", visible: () => !tooSmall() }) };
   }
 
   function closeOverlay(): boolean {
@@ -1286,18 +1408,21 @@ export function createApp(options: AppOptions): App {
     const { finding } = tui;
     if (finding) tui.toggleFind();
     if (overlay === undefined) return finding;
-    const { handle } = overlay;
+    const { handle, stops } = overlay;
     overlay = undefined;
     menu = undefined;
     finder = undefined;
     under = undefined;
     handle.hide();
+    // Leaving the question unanswered keeps the chat.
+    if (stops !== undefined && chat?.client.stopDecision()?.chatId === stops) chat.client.answerStop(false);
     return true;
   }
 
   // --- Keys --------------------------------------------------------------
 
-  const listFocused = (): boolean => chat?.screen.list.focused === true || chat?.screen.agents.focused === true || chat?.screen.sidebar.focused === true;
+  const listFocused = (): boolean => chat?.screen.list.focused === true || chat?.screen.agents.focused === true || chat?.screen.sidebar.focused === true
+    || (chat?.screen.queue.focused === true && chat.screen.queue.open());
 
   /** Is this key the application's, and not the focused component's? */
   function perform(action: KeyAction, data: string): boolean {
@@ -1351,8 +1476,8 @@ export function createApp(options: AppOptions): App {
       }
       case "rowMenu": {
         const { currentChatId: chatId } = client.feed.model.session;
-        const list = overlay?.kind === "menu" ? menu?.list : [screen.list, screen.agents].find(candidate => candidate.focused);
-        if (list !== undefined) list.openRowMenu();
+        const view = overlay?.kind === "menu" ? menu?.view : [screen.list, screen.agents].find(candidate => candidate.focused);
+        if (view !== undefined) view.openRowMenu();
         else if (overlay === undefined && chatId !== undefined) screen.chatMenu(chatId);
         return true;
       }
@@ -1368,11 +1493,23 @@ export function createApp(options: AppOptions): App {
       case "details":
         tell(screen.toggleDetails() ? "Details are shown." : "Details are hidden.");
         return true;
+      case "toolDisplay":
+      case "reasoningDisplay": {
+        const kind = action === "toolDisplay" ? "tool" : "reasoning";
+        const mode = nextMode(displayMode(kind));
+        setDisplayMode(kind, mode);
+        refreshMenu();
+        tell(`${MODE_SUBJECT[kind]}: ${MODE_LABEL[mode]}`);
+        return true;
+      }
       case "projects": openProjectMenu(client); return true;
       default:
     }
     const covered = overlay !== undefined || tui.finding;
-    if (covered || completing) return action === "focus" && covered;
+    if (covered || completing) {
+      if (action === "focus" && overlay?.kind === "menu" && menu?.view instanceof TwoPaneMenu) return false;
+      return action === "focus" && covered;
+    }
     switch (action) {
       case "sendOther": composer.sendOther(); return true;
       case "previousMessage": jump(screen, -1); return true;
@@ -1389,6 +1526,7 @@ export function createApp(options: AppOptions): App {
         const stops: Component[] = [
           ...(client.feed.surface() === "chat" ? [composer] : []),
           ...(panelOpen() ? [panel] : []),
+          ...(screen.queue.open() ? [screen.queue] : []),
           ...(wide() ? [screen.list] : []),
           ...(wide() && view?.current().agentsHidden !== true ? [screen.agents] : []),
           ...(screen.sidebarDocked() ? [screen.sidebar] : []),
@@ -1435,6 +1573,14 @@ export function createApp(options: AppOptions): App {
   tui.addInputListener(data => {
     if (isKeyRelease(data)) return undefined;
     const action = keys.action(data);
+    const press = overlay?.dialog?.().press;
+    const key = press === undefined ? undefined : pressedKey(data);
+    // Ctrl+C still quits, except where it is the answer already.
+    if (press !== undefined && key !== undefined && action !== "quit") {
+      if (key.id === "escape") close(); else press(key);
+      render();
+      return { consume: true };
+    }
     if (switching && chat === undefined && action !== "quit") return { consume: true };
     if (action !== "quit" && action !== "close") { armed = undefined; hint = ""; }
     if (action === undefined || !perform(action, data)) return undefined;
@@ -1611,6 +1757,11 @@ export function createApp(options: AppOptions): App {
     quit,
   };
 }
+
+/** pi-tui asks the terminal, takes the answer out of the input and keeps it to
+ * itself. Without that field the bell stays. */
+const knowsProgramStatus = (terminal: Terminal): boolean =>
+  (terminal as { readonly programStatusSupported?: unknown }).programStatusSupported === true;
 
 /** See every input chunk before pi-tui, which keeps focus reports to itself. */
 function tapInput(terminal: Terminal, tap: (data: string, dispatch: (data: string) => void) => void): void {

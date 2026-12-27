@@ -192,6 +192,23 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     await f.chat.dispose();
   });
 
+  it("B03: an expired login during restoration offers sign-in and prunes nothing", async () => {
+    const f = makeFixture({
+      initialize: RESUME_ONLY,
+      resumeSession: () => {
+        // The words also match the prose of a gone session.
+        throw new RequestError(-32000, "Your login session has expired. Please log in again.");
+      },
+    });
+    await f.chat.start();
+    await f.chat.prompt("first turn");
+    await f.chat.reconnect();
+    assert.deepStrictEqual(f.gone, [], "the history entry and the unsent text stay");
+    assert.equal(f.rpcErrors.length, 1, "the auth error was routed");
+    assert.strictEqual(f.chat.state().sessionId, "s1", "the session stays bound for the retry");
+    await f.chat.dispose();
+  });
+
   it("B03: close during restoration aborts and neutralizes the late response — no throw, no new session", async () => {
     const f = makeFixture({
       initialize: RESUME_ONLY,

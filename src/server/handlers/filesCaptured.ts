@@ -5,14 +5,15 @@
 // notices come from refusalAnswers through the `refusals` port and
 // `displayedChildIdFor` from ConnectionAccess. No module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import * as os from "node:os";
 import path from "node:path";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import { cancelToolItem, locateToolLocation } from "../../application/chatCommands.js";
-import type { CapturedBodyOwner, CapturedBodyStore, CapturedBodyText } from "../../host/capturedBodyStore.js";
+import type { CapturedBodyOwner, CapturedBodyStore } from "../../host/capturedBodyStore.js";
 import type { Failure } from "../../messages/failure.js";
 import { filesRefusedFailure } from "../../messages/refusalMessages.js";
-import { capturedDiffRequest, capturedRawRequest, type CapturedRefusalReason } from "../../application/toolBodies.js";
+import { capturedRawRequest, type CapturedRefusalReason } from "../../application/toolBodies.js";
 import type { ProjectFilesIo } from "../../files/projectFiles.js";
 import { listProjectDirectory, readProjectFile } from "../../files/projectFiles.js";
 import type { ProjectRuntimes } from "../projects.js";
@@ -29,7 +30,6 @@ export const FILES_CAPTURED_COMMANDS = [
   "files/read",
   "files/list",
   "captured/body",
-  "captured/resolve",
   "captured/copy",
   "captured/copy-result",
   "tool/open-location",
@@ -37,11 +37,9 @@ export const FILES_CAPTURED_COMMANDS = [
 ] as const;
 
 export type FilesCapturedCommand = (typeof FILES_CAPTURED_COMMANDS)[number];
-type FilesCapturedAuthorized = Extract<AuthorizedCommand, { command: FilesCapturedCommand }>;
+type FilesCapturedAuthorized = AuthorizedOf<FilesCapturedCommand>;
 
-export type CapturedSide =
-  | { kind: "diff"; diffIndex: number }
-  | { kind: "raw"; field: "input" | "output" };
+export type CapturedField = "input" | "output";
 
 /** The refusal/captured notice helpers posted through refusalAnswers. */
 export type FilesCapturedRefusals = {
@@ -50,11 +48,11 @@ export type FilesCapturedRefusals = {
     projectId: string,
     chatId: string,
     toolCallId: string,
-    side: CapturedSide,
+    field: CapturedField,
     reason: CapturedRefusalReason,
   ): void;
-  /** A new request for one side retires that side's refusal and copy-failure messages. */
-  capturedRetry(projectId: string, chatId: string, toolCallId: string, side: CapturedSide): void;
+  /** A new request for one field retires that field's failure message. */
+  capturedRetry(projectId: string, chatId: string, toolCallId: string, field: CapturedField): void;
   /** The copy verdict's bar entry (4F): a non-copied outcome is one chat message. */
   capturedCopyOutcome(
     projectId: string,
@@ -74,7 +72,7 @@ export type FilesCapturedHandlersCtx = {
   };
   readonly capturedStore: CapturedBodyStore;
   readonly tabId: string;
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly post: (message: HostMessage) => void;
   readonly log: Log;
   readonly refusals: FilesCapturedRefusals;
@@ -155,9 +153,9 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
     return { item: undefined, childScoped };
   }
 
-  function capturedOwner(chatId: string, toolCallId: string, side: CapturedSide): CapturedBodyOwner {
+  function capturedOwner(chatId: string, toolCallId: string, field: CapturedField): CapturedBodyOwner {
     const childId = ctx.displayedChildIdFor(chatId);
-    return { tabId, chatId, toolCallId, side, ...(childId !== undefined ? { childId } : {}) };
+    return { tabId, chatId, toolCallId, field, ...(childId !== undefined ? { childId } : {}) };
   }
 
   function handle(authorized: FilesCapturedAuthorized): unknown {
@@ -231,38 +229,24 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
         // a gate or client snapshot is never sufficient authority.
         const projectId = authorized.target.projectId;
         const chatId = authorized.target.chatId;
-        const toolCallId = authorized.payload.toolCallId;
-        const side: CapturedSide = "diffIndex" in authorized.payload
-          ? { kind: "diff", diffIndex: authorized.payload.diffIndex }
-          : { kind: "raw", field: authorized.payload.field };
-        ctx.refusals.capturedRetry(projectId, chatId, toolCallId, side);
+        const { toolCallId, field } = authorized.payload;
+        ctx.refusals.capturedRetry(projectId, chatId, toolCallId, field);
         const { item, childScoped } = liveToolItem(projectId, chatId, toolCallId);
         if (childScoped) {
-          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, side, "child-scope-unavailable");
+          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, field, "child-scope-unavailable");
           return;
         }
         if (item === undefined) {
-          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, side, "missing");
+          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, field, "missing");
           return;
         }
-        const outcome = side.kind === "diff"
-          ? capturedDiffRequest(item, side.diffIndex)
-          : capturedRawRequest(item, side.field);
+        const outcome = capturedRawRequest(item, field);
         if (!outcome.ok) {
-          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, side, outcome.reason);
+          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, field, outcome.reason);
           return;
         }
-        // Mint only after every refusal rule has passed. Each side is its own
-        // field: `oldText: null` is a new file, `""` is a present empty side.
-        const body: CapturedBodyText = outcome.kind === "diff"
-          ? {
-              kind: "diff",
-              oldText: outcome.oldText,
-              newText: outcome.newText,
-              ...(outcome.patchText !== undefined ? { patchText: outcome.patchText } : {}),
-            }
-          : { kind: "raw", text: outcome.text };
-        const token = ctx.capturedStore.mint(capturedOwner(chatId, toolCallId, side), body);
+        // Mint only after every refusal rule has passed.
+        const token = ctx.capturedStore.mint(capturedOwner(chatId, toolCallId, field), outcome.text);
         const answerChildId = ctx.displayedChildIdFor(chatId);
         ctx.post({
           t: "captured/answer",
@@ -271,54 +255,29 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
           ...(answerChildId !== undefined ? { childId: answerChildId } : {}),
           toolCallId,
           token,
-          ...(side.kind === "diff"
-            ? {
-                kind: "diff" as const,
-                diffIndex: side.diffIndex,
-                available: true,
-                truncated: false,
-                displayPath: outcome.kind === "diff" ? outcome.path : "",
-              }
-            : {
-                kind: "raw" as const,
-                field: side.field,
-                available: true,
-                truncated: false,
-              }),
+          field,
         });
         return;
       }
-      case "captured/resolve":
       case "captured/copy": {
         // Possession of a handle is insufficient. Recheck
         // live chat membership, the live item and the exact owner tuple.
         const projectId = authorized.target.projectId;
         const chatId = authorized.target.chatId;
-        const { token, toolCallId } = authorized.payload;
-        const side: CapturedSide = "diffIndex" in authorized.payload
-          ? { kind: "diff", diffIndex: authorized.payload.diffIndex }
-          : { kind: "raw", field: authorized.payload.field };
+        const { token, toolCallId, field } = authorized.payload;
         const { item, childScoped } = liveToolItem(projectId, chatId, toolCallId);
         const resolved = item === undefined ? undefined
-          : ctx.capturedStore.resolve(token, capturedOwner(chatId, toolCallId, side));
+          : ctx.capturedStore.resolve(token, capturedOwner(chatId, toolCallId, field));
         if (childScoped || item === undefined || resolved === undefined || !resolved.ok) {
-          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, side,
+          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, field,
             childScoped ? "child-scope-unavailable" : item === undefined ? "missing" : "stale");
           return;
         }
         const bodyChildId = ctx.displayedChildIdFor(chatId);
-        if (authorized.command === "captured/resolve") {
-          ctx.post({ t: "captured/body", token, ...(bodyChildId !== undefined ? { childId: bodyChildId } : {}), ...resolved.body });
-          return;
-        }
-        if (side.kind !== "raw" || resolved.body.kind !== "raw") {
-          ctx.refusals.capturedRefusal(projectId, chatId, toolCallId, side, "unavailable");
-          return;
-        }
         // The clipboard lives in the page. Release the retained
         // body to the owning socket and let the page report its verdict; the
         // server never claims a copy and holds no clipboard port.
-        ctx.post({ t: "captured/copy-text", token, chatId, ...(bodyChildId !== undefined ? { childId: bodyChildId } : {}), toolCallId, field: side.field, text: resolved.body.text });
+        ctx.post({ t: "captured/copy-text", token, chatId, ...(bodyChildId !== undefined ? { childId: bodyChildId } : {}), toolCallId, field, text: resolved.text });
         return;
       }
       case "captured/copy-result": {

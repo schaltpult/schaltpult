@@ -4,7 +4,7 @@ import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { makeTreeFixture, waitFor } from "./support/sessionTreeHarness.js";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { loadHostPanel, startChat, waitFor as waitForHost, flushTwice } from "./support/panelHostHarness.js";
+import { attachFiles, loadHostPanel, startChat, waitFor as waitForHost, flushTwice } from "./support/panelHostHarness.js";
 import { renderer } from "./support/fakeDom.js";
 import type { Element as FakeElement } from "./support/fakeDom.js";
 
@@ -498,9 +498,7 @@ describe("child navigation e2e (21-03, INSP-01/02, AC-05/07)", () => {
     ({ sessionUpdate: "agent_message_chunk", messageId: `cm-${t}`, content: { type: "text", text: t } });
 
   it("selecting an announced child opens its transcript at ZERO new protocol frames; root draft/anchor/attachments survive the round trip", async () => {
-    const h = loadHostPanel(undefined, undefined, {
-      pickAttachments: () => Promise.resolve([{ fsPath: "/w/notes.txt", size: 12 }]),
-    });
+    const h = loadHostPanel();
     const chatId = await startChat(h);
     const tools = h.toolsFor(chatId);
     await h.receive({ command: "chat/send", chatId, text: "root turn" }); // settles idle
@@ -511,7 +509,7 @@ describe("child navigation e2e (21-03, INSP-01/02, AC-05/07)", () => {
     // Root UI state to survive: draft, pinned anchor, one attachment chip.
     await h.receive({ command: "chat/draft", chatId, text: "unsent root draft" });
     await h.receive({ command: "chat/anchor", chatId, pinned: true });
-    await h.receive({ command: "chat/attach", chatId });
+    await attachFiles(h, chatId, "notes.txt");
     await waitForHost(() => (postsLast(h.posts,(p) => p.t === "chat-attachments") as { attachments?: unknown[] })?.attachments?.length === 1);
     const rootSnapshot = (h.registry.get(chatId)!.chat as never as { snapshot(): { rev: number } }).snapshot();
     const framesBefore = h.rpcCount();

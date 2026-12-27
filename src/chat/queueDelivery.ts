@@ -2,26 +2,24 @@
 // chat-lifetime FIFO, the in-flight delivery state cell and the drain/settle
 // branch table; promptDelivery supplies the late-bound prompt thunk.
 
-import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { AttachmentSendError, type AttachmentNotice } from "../attachments/blockBuilder.js";
+import { AttachmentSendError } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import { PromptTooLargeError } from "../attachments/promptBudget.js";
-import { MAY_HAVE_RUN_REASON, NOT_SENT_CANCELLED_REASON } from "../domain/failedWorkReasons.js";
+import { createPromptSchedule } from "./promptSchedule.js";
+import { NOT_SENT_CANCELLED_REASON } from "../domain/failedWorkReasons.js";
+import { promptFailureReason } from "./promptFailureReason.js";
 import type { ChatAggregateDeps, GenerationOwner, PromptSendOptions } from "./chatTypes.js";
 import {
   beginDelivery,
   clearCancelFor,
   clearDeliveryCancel,
-  clearDeferredRestore,
   clearHandoff,
-  deferredRestoreOf,
   deliveryCancelOf,
   deliveryRowOf,
   markCancelledRestored,
   markDeliverySent,
   promptSent as deliveryPromptSent,
   resetDeliveryRestore,
-  restoredFlagOf,
   type DeliveryCancelHandle,
 } from "./chatDeliveryState.js";
 import { createDeliveryCell } from "./deliveryCell.js";
@@ -31,19 +29,21 @@ import {
   createPromptQueue,
   type QueuedPromptItem,
   type QueuedPromptProjection,
-  type QueuedPromptSettlement,
-  type QueuedPromptSettled,
+  type RestoredRow,
   type UnsentRow,
 } from "./promptQueue.js";
+import type { Submission, SubmissionOwner } from "./submission.js";
 import { establishmentError, mayCreateSession, type SessionBinding } from "../connection/sessionBinding.js";
-import { chatDebug, chatNow, redactDetail } from "./chatDebug.js";
-import { classifyPromptFailure } from "../util/errors.js";
+import { chatDebug, redactDetail } from "./chatDebug.js";
+import type { AutoContinue } from "../wire/protocol.js";
+import { classifyPromptFailure, type ReachedLimit } from "../util/errors.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { RecordSpec } from "./agentMessages.js";
 import type { TurnState } from "../domain/turn.js";
 
 /** Every non-delivery fact the queue controller reads. */
 export type QueueDeliveryCtx = {
+  readonly chatId: string;
   readonly deps: ChatAggregateDeps;
   owns(owner: GenerationOwner): boolean;
   /** `session/rewind` is under way: nothing may be sent until it ends. */
@@ -58,6 +58,7 @@ export type QueueDeliveryCtx = {
   protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
   nextQueueId(): string;
   emitRecord(record: RecordSpec): void;
+  limitName(limit: ReachedLimit): string | undefined;
   promptFailureSpec(error: unknown, localDetail: string, protocol: ProtocolVersion | undefined): RecordSpec;
 };
 
@@ -67,7 +68,7 @@ export type QueueDeliveryOptions = {
     text: string,
     attachments?: readonly AttachmentDraft[],
     options?: PromptSendOptions,
-  ) => Promise<AttachmentNotice[] | undefined>;
+  ) => Promise<void>;
 };
 
 export type QueueClosedNotice =
@@ -75,38 +76,27 @@ export type QueueClosedNotice =
   | { readonly key: "queue.cleared-next"; readonly count: number };
 
 export type QueueDelivery = {
-  enqueuePrompt(
-    text: string,
-    attachments?: readonly AttachmentDraft[],
-    actionId?: string,
-    idempotencyKey?: string,
-  ): QueuedPromptProjection;
-  enqueueNextPrompt(
-    text: string,
-    attachments?: readonly AttachmentDraft[],
-    options?: {
-      actionId?: string;
-      idempotencyKey?: string;
-      onSettled?: QueuedPromptSettled;
-      settleAfterAcceptance?: true;
-    },
-  ): QueuedPromptProjection;
+  enqueuePrompt(submission: Submission): QueuedPromptProjection;
+  enqueueNextPrompt(submission: Submission): QueuedPromptProjection;
   removeQueued(id: string): boolean;
   clearQueued(includeNext?: boolean): void;
   queuedPromptText(id: string): { found: true; text: string } | { found: false };
   queueProjectionNow(): QueuedPromptProjection;
+  /** Queued and next rows; scheduled ones block nothing. */
   waitingCount(): number;
   queuePaused(): boolean;
-  schedulePrompt(
-    text: string,
-    attachments: readonly AttachmentDraft[] | undefined,
-    sendAt: number,
-    actionId?: string,
-    idempotencyKey?: string,
-  ): QueuedPromptProjection;
+  schedulePrompt(submission: Submission, sendAt: number): QueuedPromptProjection;
   updateScheduled(id: string, change: { text?: string; sendAt?: number }): boolean;
-  sendScheduled(id: string): boolean;
-  restoreUnsent(rows: readonly (UnsentRow & { actionId?: string; idempotencyKey?: string })[]): void;
+  sendWaiting(id: string): boolean;
+  /** The agent stopped at a usage limit: hold the queue and offer to go on
+   * later with `message`. */
+  noteUsageLimit(limit: ReachedLimit, message: Submission): void;
+  setAutoContinue(mode: AutoContinue | undefined): void;
+  /** The agent finished a turn, or the user wrote: the limits before no longer count. */
+  noteTurnDone(): void;
+  continueAfterLimit(sendAt?: number): boolean;
+  dismissLimit(): boolean;
+  restoreUnsent(rows: readonly RestoredRow[]): void;
   unsentRows(): UnsentRow[];
   /** A message on its way that the agent was not given yet. */
   noteUnsent(message: UnsentMessage): void;
@@ -123,20 +113,12 @@ export type QueueDelivery = {
   settleInFlightDelivery(): Promise<void>;
   notePromptSent(owner: GenerationOwner): void;
   heldPromptCancelOf(owner: GenerationOwner | undefined): boolean;
-  waitingLength(): number;
   beginDirectHandoff(item: QueuedPromptItem, cancelHandle?: DeliveryCancelHandle): void;
   markDirectSent(item: QueuedPromptItem): void;
   clearDirectHandoff(item: QueuedPromptItem): void;
 };
 
 type UnsentMessage = Pick<QueuedPromptItem, "text" | "attachments" | "missingAttachments" | "sendAt">;
-
-/** A scheduled message this much past its time is held instead of sent: the
- * computer slept, or the chat was not ready. */
-export const SCHEDULE_LATE_MS = 15 * 60_000;
-/** The longest wait between two looks at the clock. A timer does not run while
- * the computer sleeps, and the clock can be changed. */
-const SCHEDULE_CHECK_MS = 30_000;
 
 /** The user cancelled this delivery before the agent inserted it. */
 export class PromptCancelledError extends Error {
@@ -145,6 +127,10 @@ export class PromptCancelledError extends Error {
     this.name = "PromptCancelledError";
   }
 }
+
+/** The chat cannot take a prompt now. The message was not sent; a queued one
+ * goes back to its place. */
+export class PromptHeldError extends Error {}
 
 export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliveryOptions): QueueDelivery {
   const { prompt } = options;
@@ -175,7 +161,13 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
   /** The one wire-safe projection of the current delivery + queue. */
   function queueProjectionNow(): QueuedPromptProjection {
     const row = deliveryRowOf(deliveryCell.get());
-    return queue.projection(row?.item, row?.state ?? "delivering", canCancelDelivering(ctx.current()));
+    const limit = schedule.limit();
+    const autoContinue = schedule.autoContinue();
+    return {
+      ...queue.projection(row?.item, row?.state ?? "delivering", canCancelDelivering(ctx.current())),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(autoContinue !== undefined ? { autoContinue } : {}),
+    };
   }
   function notifyQueuedChange(): void {
     ctx.deps.onQueuedChange?.(queueProjectionNow());
@@ -202,130 +194,65 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     });
   }
 
-  // --- Scheduled rows --------------------------------------------------------
-
-  let cancelWake: (() => void) | undefined;
-  function wakeAfter(ms: number, run: () => void): () => void {
-    if (ctx.deps.wakeAfter !== undefined) return ctx.deps.wakeAfter(ms, run);
-    const timer = setTimeout(run, ms);
-    timer.unref?.();
-    return () => clearTimeout(timer);
-  }
-  /** Look at the clock: send what is due, hold what is too late, sleep until the next. */
-  function checkSchedule(): void {
-    cancelWake?.();
-    cancelWake = undefined;
-    if (ctx.isDisposed()) return;
-    const now = chatNow(ctx.deps);
-    const owner = ctx.current();
-    const sendable = owner?.connection !== undefined && ctx.lifecycle().phase === "ready"
-      && establishmentError(ctx.binding()) === undefined;
-    for (const item of queue.scheduledItems()) {
-      if (item.held !== undefined || item.sendAt! > now) continue;
-      if (now - item.sendAt! > SCHEDULE_LATE_MS) {
-        queue.holdLate(item.id);
-        notifyQueuedChange();
-      } else if (sendable) {
-        const due = queue.takeScheduled(item.id)!;
-        deliveryCell.set(resetDeliveryRestore(deliveryCell.get()));
-        queue.append(due);
-        notifyQueuedChange();
-        scheduleQueueDrain(owner);
-      }
-    }
-    armSchedule();
-  }
-  function armSchedule(): void {
-    cancelWake?.();
-    cancelWake = undefined;
-    if (ctx.isDisposed()) return;
-    const next = queue.scheduledItems().find((item) => item.held === undefined);
-    if (next === undefined) return;
-    const left = next.sendAt! - chatNow(ctx.deps);
-    // An overdue row waits for a ready chat; look again soon.
-    cancelWake = wakeAfter(left <= 0 ? 1_000 : Math.min(left, SCHEDULE_CHECK_MS), checkSchedule);
-  }
-  function schedulePrompt(
-    text: string,
-    attachments: readonly AttachmentDraft[] | undefined,
-    sendAt: number,
-    actionId?: string,
-    idempotencyKey?: string,
-  ): QueuedPromptProjection {
-    queue.schedule(text, attachments ?? [], sendAt, actionId, idempotencyKey);
-    notifyQueuedChange();
-    armSchedule();
+  const schedule = createPromptSchedule({
+    chatId: ctx.chatId,
+    deps: ctx.deps,
+    queue,
+    isDisposed: ctx.isDisposed,
+    sendable: () => ctx.current()?.connection !== undefined && ctx.lifecycle().phase === "ready"
+      && establishmentError(ctx.binding()) === undefined,
+    limitName: (limit) => ctx.limitName(limit),
+    changed: notifyQueuedChange,
+    dueRow: (item) => {
+      deliveryCell.set(resetDeliveryRestore(deliveryCell.get()));
+      if (item.continuation === true) {
+        queue.unshift(item);
+        queue.resume();
+      } else queue.append(item);
+      notifyQueuedChange();
+      const owner = ctx.current();
+      if (owner !== undefined) scheduleQueueDrain(owner);
+    },
+  });
+  function schedulePrompt(submission: Submission, sendAt: number): QueuedPromptProjection {
+    schedule.add(submission, sendAt);
     return queueProjectionNow();
   }
-  function updateScheduled(id: string, change: { text?: string; sendAt?: number }): boolean {
-    const item = queue.updateScheduled(id, change);
-    if (item === undefined) return false;
-    if (change.text !== undefined && item.actionId !== undefined) ctx.deps.onQueuedItemEdited?.(item.actionId, item.text);
-    notifyQueuedChange();
-    armSchedule();
-    return true;
-  }
-  function sendScheduled(id: string): boolean {
-    const item = queue.takeScheduled(id);
-    if (item === undefined) return false;
-    deliveryCell.set(resetDeliveryRestore(deliveryCell.get()));
+  function sendWaiting(id: string): boolean {
     const owner = ctx.current();
     const v2 = owner !== undefined && ctx.protocolVersionOf(owner) === 2;
+    // A queued row overtakes the others only where the agent takes messages
+    // during a turn; elsewhere it would only be queued again, at the end.
+    const item = queue.takeScheduled(id) ?? (v2 && ctx.lifecycle().phase === "ready" ? queue.takeQueued(id) : undefined);
+    if (item === undefined) return false;
+    if (item.continuation === true) queue.resume();
+    deliveryCell.set(resetDeliveryRestore(deliveryCell.get()));
     if (owner !== undefined && mayDispatch(owner) && (v2 || ctx.turn().phase === "idle")) {
-      dispatch(owner, item, v2 ? "next" : "queued", "scheduled prompt");
+      dispatch(owner, item, v2 ? "next" : "queued", "send-now prompt");
     } else {
       if (v2) queue.appendNext(item);
       else queue.append(item);
       notifyQueuedChange();
       if (owner !== undefined) scheduleQueueDrain(owner);
     }
-    armSchedule();
+    schedule.arm();
     return true;
   }
-  function restoreUnsent(rows: readonly (UnsentRow & { actionId?: string; idempotencyKey?: string })[]): void {
+  function restoreUnsent(rows: readonly RestoredRow[]): void {
     if (rows.length === 0) return;
     queue.restore(rows);
     notifyQueuedChange();
   }
-  /** prompt() guard-throws are HOLD conditions,
-   * not delivery failures — kept beside the guard stack at the head of
-   * prompt() so the strings cannot drift. Everything after the guards is a
-   * fail-drop (the existing failure path drops that one item). */
-  const HOLD_PROMPT_ERRORS = new Set([
-    "chat is not ready",
-    "chat disposed or not started",
-    "a turn is already in progress",
-    "a first send is already in progress",
-  ]);
-  /** / gap: an owner-carrying queued item left the FIFO without a
-   * delivery (Remove, Clear, stop, teardown). Its acceptance record must leave
-   * `accepted`, but the approved queue contract treats that as a drop — one
-   * clear/remove notice, never a `Failed to send` row. Ownerless items have no
-   * record. */
-  function notifyItemSettled(
-    item: QueuedPromptItem,
-    outcome: QueuedPromptSettlement,
-    detail?: { reason?: string; failureKind?: string },
-  ): void {
-    if (item.onSettled === undefined) return;
+  function settleItem(item: QueuedPromptItem, ...settlement: Parameters<SubmissionOwner["settled"]>): void {
     try {
-      item.onSettled(outcome, detail);
+      item.owner?.settled(...settlement);
     } catch (error) {
-      ctx.deps.log.error(`chatAggregate: queued item settlement callback failed: ${errorMessage(error)}`);
+      ctx.deps.log.error(`chatAggregate: the settlement of a queued message failed: ${errorMessage(error)}`);
     }
   }
+  /** Rows that left without a delivery: a withdrawal, never a failure. */
   function settleDroppedQueued(dropped: readonly QueuedPromptItem[]): void {
-    for (const item of dropped) {
-      if (item.actionId !== undefined) {
-        try {
-          ctx.deps.onQueuedItemDropped?.(item.actionId);
-        } catch (error) {
-          // The item already left the FIFO: a failed settlement leaves its acceptance record behind.
-          ctx.deps.log.error(`chatAggregate: dropped queued item settlement failed: ${errorMessage(error)}`);
-        }
-      }
-      notifyItemSettled(item, "dropped");
-    }
+    for (const item of dropped) settleItem(item, "dropped");
   }
   /** User Stop keeps the queued rows on both protocols and pauses the FIFO
    * when any remain. The in-flight/held prompt still settles as today. */
@@ -354,238 +281,99 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     readonly firstPrompt: boolean;
     readonly kind: "queued" | "next";
   };
-  /** The withdrawn exit: the user withdrew the queued row before insertion. */
-  function settleWithdrawn(
-    owner: GenerationOwner,
-    head: QueuedPromptItem,
-    clearDelivering: () => void,
-  ): void {
-    // The user withdrew this queued row before insertion: it disappears
-    // without a failed-work row, exactly like a queued removal.
-    queue.noteRemoved();
-    clearDelivering();
-    settleDroppedQueued([head]);
-    scheduleQueueDrain(owner);
-  }
-
-  /** The hold exit: a guard-throw re-inserts the item without a settlement. */
-  function settleHold(
-    head: QueuedPromptItem,
-    attemptKind: "queued" | "next",
-    clearDelivering: () => void,
-  ): void {
-    // A hold is not a settlement — no port call, no
-    // notice, and the item loses its handoff marker on re-insert.
-    clearDelivering();
-    if (ctx.isDisposed()) {
-      // A closed chat can never deliver this item — settle it
-      // rather than re-queue it into a queue nothing drains.
-      settleDroppedQueued([head]);
-      return;
-    }
-    if (attemptKind === "next") queue.unshiftNext(head);
-    else queue.unshift(head);
-    notifyQueuedChange();
-  }
-
-  /** The owner-carrying exit: one failed/sent record under the acceptance id. */
-  function settleOwnerCarrying(
-    error: unknown,
-    owner: GenerationOwner,
-    head: QueuedPromptItem,
-    actionId: string | undefined,
-    v2: boolean,
-    clearDelivering: () => void,
-  ): void {
-    // An owner-carrying attempt (or a retried next row) has exactly
-    // one record — the failed-work row. No transcript notice row and no
-    // native draft restore; the acceptance owner is the only consumer.
-    clearDelivering();
-    const classification = classifyPromptFailure(error);
-    if (classification.outcome === "cancelled") {
-      if (v2) {
-        // V9 (D6b): `-32800` means the agent never inserted this
-        // submission (Stop, close). It is a failed row, not a sent one.
-        queue.noteSettled("failed");
-        notifyQueuedChange();
-        if (actionId !== undefined) {
-          ctx.deps.onQueuedDeliverySettled?.({
-            actionId,
-            outcome: "failed",
-            reason: NOT_SENT_CANCELLED_REASON,
-          });
-        }
-        notifyItemSettled(head, "failed", { reason: NOT_SENT_CANCELLED_REASON });
-      } else {
-        if (actionId !== undefined) ctx.deps.onQueuedDeliverySettled?.({ actionId, outcome: "sent" });
-        notifyItemSettled(head, "sent");
-      }
-    } else {
-      queue.noteSettled(classification.outcome);
+  /** A failed message with an owner: exactly one record, the owner's. */
+  function settleOwned(error: unknown, head: QueuedPromptItem, v2: boolean): void {
+    const failure = classifyPromptFailure(error);
+    if (failure.outcome === "cancelled") {
+      // On v1 the cancelled turn had the message. On v2 `-32800` means that the
+      // agent never inserted it: a failure.
+      if (!v2) return settleItem(head, "sent");
+      queue.noteSettled("failed");
       notifyQueuedChange();
-      // V9 (D6c): a v2 response that never arrived leaves insertion
-      // unknown; an answer that was not -32800 keeps today's reason.
-      const reason = v2 && classification.outcome === "uncertain" && !(error instanceof RequestError)
-        ? MAY_HAVE_RUN_REASON
-        : errorMessage(error);
-      if (actionId !== undefined) {
-        ctx.deps.onQueuedDeliverySettled?.({
-          actionId,
-          outcome: classification.outcome,
-          reason,
-          ...(classification.outcome === "failed" ? { failureKind: classification.failureKind } : {}),
-        });
+      return settleItem(head, "failed", { reason: NOT_SENT_CANCELLED_REASON });
+    }
+    queue.noteSettled(failure.outcome);
+    notifyQueuedChange();
+    settleItem(head, failure.outcome, {
+      // A v2 answer that never arrived leaves the insertion unknown.
+      reason: promptFailureReason(error, { v2, redact: text => redactDetail(ctx.deps.redact, text) }),
+      ...(failure.outcome === "failed" ? { failureKind: failure.failureKind } : {}),
+    });
+  }
+
+  /** A failed message without an owner: the chat says it in a row. */
+  function reportUnowned(error: unknown, owner: GenerationOwner, head: QueuedPromptItem, v2: boolean): void {
+    // The composer gave the draft up when the message was queued.
+    const handBack = (reason: string): void => {
+      ctx.deps.onQueuedDeliveryFailure?.({ text: head.text, attachments: head.attachments, reason });
+    };
+    if (v2 && classifyPromptFailure(error).outcome === "cancelled") {
+      // The first of the cancelled messages comes back as the draft; the
+      // others only get their row.
+      if (ctx.owns(owner) && !deliveryCell.get().restored) {
+        deliveryCell.set(markCancelledRestored(deliveryCell.get()));
+        handBack(NOT_SENT_CANCELLED_REASON);
       }
-      notifyItemSettled(head, classification.outcome, {
-        reason,
-        ...(classification.outcome === "failed" ? { failureKind: classification.failureKind } : {}),
-      });
+      ctx.emitRecord({ code: "prompt.failed", params: { detail: NOT_SENT_CANCELLED_REASON } });
+    } else if (error instanceof PromptTooLargeError) {
+      if (ctx.owns(owner)) handBack(error.message);
+      ctx.emitRecord({ code: "prompt.failed", params: { detail: error.message } });
+    } else if (error instanceof AttachmentSendError) {
+      // The chips are gone since the message was queued: the row names each one.
+      const failures = error.failures.map(({ name, reason }) => `${name} (${reason})`).join(", ");
+      ctx.emitRecord({ code: "prompt.failed", params: { detail: `attachments could not be read: ${failures}` } });
+    } else {
+      ctx.emitRecord(ctx.promptFailureSpec(error, redactDetail(ctx.deps.redact, errorMessage(error)), v2 ? 2 : 1));
     }
-    scheduleQueueDrain(owner);
   }
 
-  /** The v2 restore exit: an ownerless v2 cancellation restores one draft. */
-  function settleV2Restore(
-    owner: GenerationOwner,
-    head: QueuedPromptItem,
-    clearDelivering: () => void,
-  ): void {
-    // V9 (D6b, VS Code): no failed-work owner — restore the first
-    // cancelled held prompt's draft and notice the rest.
-    // The sent row is this delivery's own handoff marker; without an
-    // acceptance owner no later settlement will remove it.
-    clearDelivering();
-    if (ctx.owns(owner) && !restoredFlagOf(deliveryCell.get())) {
-      deliveryCell.set(markCancelledRestored(deliveryCell.get()));
-      ctx.deps.onQueuedDeliveryFailure?.({
-        text: head.text,
-        attachments: head.attachments,
-        reason: NOT_SENT_CANCELLED_REASON,
-      });
-    }
-    ctx.emitRecord({ code: "prompt.failed", params: { detail: NOT_SENT_CANCELLED_REASON } });
-    notifyItemSettled(head, "failed", { reason: NOT_SENT_CANCELLED_REASON });
-    scheduleQueueDrain(owner);
-  }
-
-  /** The too-large exit: hand back draft/chips, record and fail-drop. */
-  function settleTooLarge(
-    error: PromptTooLargeError,
-    owner: GenerationOwner,
-    head: QueuedPromptItem,
-    clearDelivering: () => void,
-  ): void {
-    // The item was already dequeued and its draft/chips cleared
-    // at accept — hand both back so the failure is recoverable, then
-    // fail-drop (no unshift: an oversized frame cannot succeed on retry).
-    clearDelivering();
-    if (ctx.owns(owner)) {
-      ctx.deps.onQueuedDeliveryFailure?.({
-        text: head.text,
-        attachments: head.attachments,
-        reason: error.message,
-      });
-    }
-    ctx.emitRecord({ code: "prompt.failed", params: { detail: error.message } });
-    notifyItemSettled(head, "failed", { reason: error.message });
-    scheduleQueueDrain(owner);
-  }
-
-  /** The fail-drop exit: every other failure records and advances the queue. */
-  function settleFailDrop(
-    error: unknown,
-    owner: GenerationOwner,
-    head: QueuedPromptItem,
-    v2: boolean,
-    clearDelivering: () => void,
-  ): void {
-    // Per-attachment failures keep their detail —
-    // the queued item's chips were already cleared at queue accept,
-    // so the notice is the only surface left (drop stays, CONTEXT).
-    const failure: RecordSpec = error instanceof AttachmentSendError
-      ? { code: "prompt.failed", params: { detail: `attachments could not be read: ${error.failures.map((fl) => `${fl.name} (${fl.reason})`).join(", ")}` } }
-      : ctx.promptFailureSpec(error, redactDetail(ctx.deps.redact, errorMessage(error)), v2 ? 2 : 1);
-    // Fail-drop: prompt()'s catch already withdrew the echo; the notice
-    // mirrors chatService.submitPrompt's host row (queued deliveries
-    // never touch the panel prompt-error draft-restore).
-    clearDelivering();
-    ctx.emitRecord(failure);
-    notifyItemSettled(head, "failed", { reason: errorMessage(error) });
-    scheduleQueueDrain(owner);
-  }
-
-  /** The failure branch of a queued delivery's prompt(): every path ends in a
-   * drain except holds and cancels, exactly as the inline catch did. */
+  /** A queued delivery that did not reach the agent, or failed there. */
   function settleQueuedFailure(
     error: unknown,
-    attempt: QueuedDeliveryAttempt,
-    actionId: string | undefined,
+    { owner, item: head, protocol, kind }: QueuedDeliveryAttempt,
     userCancelled: boolean,
     clearDelivering: () => void,
   ): void {
-    const { owner, item: head, protocol, kind: attemptKind } = attempt;
-    const v2 = protocol === "v2";
-    if (
-      attemptKind === "queued"
-      && userCancelled
-      && (error instanceof PromptCancelledError || classifyPromptFailure(error).outcome === "cancelled")
-    ) {
-      settleWithdrawn(owner, head, clearDelivering);
-      return;
+    if (kind === "queued" && userCancelled
+      && (error instanceof PromptCancelledError || classifyPromptFailure(error).outcome === "cancelled")) {
+      // The user withdrew this row before insertion: the same as removing it.
+      queue.noteRemoved();
+      clearDelivering();
+      settleDroppedQueued([head]);
+    } else if (error instanceof PromptHeldError) {
+      clearDelivering();
+      // Nothing drains the queue of a closed chat any more.
+      if (ctx.isDisposed()) return settleDroppedQueued([head]);
+      if (kind === "next") queue.unshiftNext(head);
+      else queue.unshift(head);
+      notifyQueuedChange();
+      return; // the drain that finds the chat ready sends it
+    } else {
+      clearDelivering();
+      if (head.owner !== undefined) settleOwned(error, head, protocol === "v2");
+      else reportUnowned(error, owner, head, protocol === "v2");
     }
-    if (error instanceof Error && HOLD_PROMPT_ERRORS.has(error.message)) {
-      settleHold(head, attemptKind, clearDelivering);
-      return;
-    }
-    if (actionId !== undefined || head.onSettled !== undefined) {
-      settleOwnerCarrying(error, owner, head, actionId, v2, clearDelivering);
-      return;
-    }
-    if (v2 && classifyPromptFailure(error).outcome === "cancelled") {
-      settleV2Restore(owner, head, clearDelivering);
-      return;
-    }
-    if (error instanceof PromptTooLargeError) {
-      settleTooLarge(error, owner, head, clearDelivering);
-      return;
-    }
-    settleFailDrop(error, owner, head, v2, clearDelivering);
+    scheduleQueueDrain(owner);
   }
 
   /** The success tail of a queued delivery: callbacks run outside the delivery try. */
   function settleQueuedDelivered(
     owner: GenerationOwner,
     head: QueuedPromptItem,
-    actionId: string | undefined,
     firstPrompt: boolean,
     clearDelivering: () => void,
   ): void {
-    const deferred = deferredRestoreOf(deliveryCell.get());
-    if (deferred !== undefined) {
-      deliveryCell.set(clearDeferredRestore(deliveryCell.get()));
-      if (ctx.owns(owner)) {
-        ctx.deps.onQueuedDeliveryFailure?.({
-          text: deferred.text,
-          attachments: deferred.attachments,
-          reason: NOT_SENT_CANCELLED_REASON,
-        });
-      }
-    }
     try {
       const sessionId = owner.sessionId; // may have just been created by this delivery
       if (ctx.owns(owner) && sessionId !== undefined) {
         ctx.deps.onQueuedDelivery?.({ text: head.text, firstPrompt, sessionId });
       }
-      // Settle under the acceptance owner regardless of
-      // ownership — a delivery that completed during teardown still settles.
-      if (actionId !== undefined) {
-        ctx.deps.onQueuedDeliverySettled?.({ actionId, outcome: "sent" });
-      }
-      notifyItemSettled(head, "sent");
     } catch (error) {
       // The prompt was delivered: post-success callbacks are deliberately best-effort.
       ctx.deps.log.warn(`chatAggregate: queued delivery callback failed: ${errorMessage(error)}`);
     }
+    // Whoever owns the chat now: a delivery that ended during teardown still settles.
+    settleItem(head, "sent");
     try {
       clearDelivering();
     } catch (error) {
@@ -596,7 +384,6 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
 
   function settleQueuedDelivery(attempt: QueuedDeliveryAttempt): Promise<void> {
     const { owner, item: head, protocol, firstPrompt } = attempt;
-    const actionId = head.actionId;
     const v2 = protocol === "v2";
     // A held-prompt cancel is a silent drop: no failed-work row for this head.
     let userCancelled = false;
@@ -643,11 +430,11 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
       } catch (error) {
         // Before the branches: a held row goes back into the queue.
         settleUnsent(head);
-        settleQueuedFailure(error, attempt, actionId, userCancelled, clearDelivering);
+        settleQueuedFailure(error, attempt, userCancelled, clearDelivering);
         return;
       }
       if (delivered) {
-        settleQueuedDelivered(owner, head, actionId, firstPrompt, clearDelivering);
+        settleQueuedDelivered(owner, head, firstPrompt, clearDelivering);
       }
       // The next item attempts immediately on fail-drop (idle, no
       // operation) or waits for this delivery's own settle otherwise.
@@ -731,19 +518,16 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
   /** The promptSent turn event clears the v1 handoff row
    * (v2 keeps it through insertion); it is the one transition applyTurn owns. */
   function notePromptSent(owner: GenerationOwner): void {
+    schedule.dismissLimit(); // a new message overtakes the offer
     deliveryCell.transition((state) => deliveryPromptSent(state, ctx.protocolVersionOf(owner)));
   }
 
-  function enqueuePrompt(
-    text: string,
-    attachments?: readonly AttachmentDraft[],
-    actionId?: string,
-    idempotencyKey?: string,
-  ): QueuedPromptProjection {
+  function enqueuePrompt(submission: Submission): QueuedPromptProjection {
     // A fresh submission starts a new held-batch: its first cancelled row
     // may restore the draft again (D6b).
     deliveryCell.set(resetDeliveryRestore(deliveryCell.get()));
-    queue.enqueue(text, attachments ?? [], actionId, idempotencyKey);
+    queue.enqueue(submission);
+    schedule.noteTurnDone();
     notifyQueuedChange();
     const current = ctx.current();
     if (current !== undefined) chatDebug(ctx.deps, current.identity, `prompt queued (depth=${queue.length()}, chat=${ctx.lifecycle().phase}, turn=${ctx.turn().phase})`);
@@ -751,25 +535,10 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     return queueProjectionNow();
   }
 
-  function enqueueNextPrompt(
-    text: string,
-    attachments?: readonly AttachmentDraft[],
-    options?: {
-      actionId?: string;
-      idempotencyKey?: string;
-      onSettled?: QueuedPromptSettled;
-      settleAfterAcceptance?: true;
-    },
-  ): QueuedPromptProjection {
+  function enqueueNextPrompt(submission: Submission): QueuedPromptProjection {
     deliveryCell.set(resetDeliveryRestore(deliveryCell.get()));
-    queue.enqueueNext(
-      text,
-      attachments ?? [],
-      options?.actionId,
-      options?.idempotencyKey,
-      options?.onSettled,
-      options?.settleAfterAcceptance,
-    );
+    queue.enqueueNext(submission);
+    schedule.noteTurnDone();
     notifyQueuedChange();
     const current = ctx.current();
     if (current !== undefined) {
@@ -788,7 +557,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     const entry = queue.removeEntry(id);
     if (entry !== undefined) {
       notifyQueuedChange();
-      if (entry.kind === "scheduled") armSchedule();
+      if (entry.kind === "scheduled") schedule.arm();
       settleDroppedQueued([entry.item]);
       return true;
     }
@@ -839,8 +608,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     announce(notice: QueueClosedNotice): void;
     cancel: boolean;
   }): void {
-    cancelWake?.();
-    cancelWake = undefined;
+    schedule.stop();
     const scheduled = queue.discardScheduled();
     if (queue.waitingLength() === 0 && scheduled.length === 0) return;
     const queued = queue.items();
@@ -865,8 +633,13 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     waitingCount,
     queuePaused: () => queue.paused(),
     schedulePrompt,
-    updateScheduled,
-    sendScheduled,
+    updateScheduled: schedule.updateScheduled,
+    sendWaiting,
+    noteUsageLimit: schedule.noteUsageLimit,
+    continueAfterLimit: schedule.continueAfterLimit,
+    dismissLimit: schedule.dismissLimit,
+    setAutoContinue: schedule.setAutoContinue,
+    noteTurnDone: schedule.noteTurnDone,
     restoreUnsent,
     unsentRows,
     noteUnsent,
@@ -880,7 +653,6 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     settleInFlightDelivery,
     notePromptSent,
     heldPromptCancelOf,
-    waitingLength: () => queue.waitingLength(),
     beginDirectHandoff,
     markDirectSent,
     clearDirectHandoff,

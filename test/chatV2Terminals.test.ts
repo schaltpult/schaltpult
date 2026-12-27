@@ -146,7 +146,7 @@ describe("v2 display terminals and item cancel (V6)", () => {
       { sessionId: f.agent.received.toolCancel[0]!.sessionId, toolCallId: f.agent.received.toolCancel[0]!.toolCallId },
       { sessionId: "v2-session-1", toolCallId: "tool-held" },
     );
-    await until(() => toolByTitle(f, "Hold a tool call")?.status === "cancel-requested");
+    await until(() => toolByTitle(f, "Hold a tool call")?.status === "cancelled");
     assert.equal(toolByTitle(f, "Hold a tool call")!.canCancel, undefined);
 
     const refused = await f.chat.cancelItem(item.id);

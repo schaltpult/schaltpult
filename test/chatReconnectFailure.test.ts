@@ -104,7 +104,7 @@ function makeFixture(): Fixture {
       initialize: (connectionPeer: AcpPeer): Promise<InitializeResult> => {
         if (lastPlan === "init-reject") return Promise.reject(new Error("initialize boom"));
         if (lastPlan === "exit-during-init") {
-          hooks.at(-1)!.trackAgentRequest("req-1", {
+          hooks.at(-1)!.openRequest("req-1", {
             responder: {
               respond: (value: unknown) => { settledRequests.push(value); },
               respondWithError: (error: unknown) => { settledRequests.push(error); },
@@ -165,7 +165,7 @@ describe("N-6 failed reconnect keeps the chat recoverable", () => {
       assert.equal(optionsBefore?.source, "modes");
       f.spawns[0]!.emitCrash({ code: 1, signal: null, stderr: "crash" });
       await until(() => f.chat.state().lifecycle.phase === "crashed");
-      f.chat.enqueuePrompt("held", []);
+      f.chat.enqueuePrompt({ text: "held" });
       await settle();
       assert.equal(f.chat.queuedProjection().count, 1);
 
@@ -219,7 +219,7 @@ describe("N-6 failed reconnect keeps the chat recoverable", () => {
       await started(f);
       f.spawns[0]!.emitCrash({ code: 1, signal: null, stderr: "crash" });
       await until(() => f.chat.state().lifecycle.phase === "crashed");
-      f.chat.enqueuePrompt("held", []);
+      f.chat.enqueuePrompt({ text: "held" });
       await settle();
 
       f.plan("init-reject");

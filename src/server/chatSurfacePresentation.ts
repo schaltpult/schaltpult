@@ -16,8 +16,8 @@ import { clearResync } from "./confirmationState.js";
 import type { ConnectionState, ChatOpMessage, OpDelivery } from "./connectionState.js";
 import type { ChatApplication } from "../application/chatApplication.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
+import type { PresentationStart } from "./presentationStart.js";
 
-import type { Log } from "../util/log.js";
 export type ChatSurfacePresentationCtx = {
   /** The facts this connection shares with its handler modules (N-2). */
   readonly conn: ConnectionState;
@@ -25,12 +25,6 @@ export type ChatSurfacePresentationCtx = {
   readonly presenter: ReturnType<typeof createChatViewPresenter>;
   readonly seenOpenInFlight: Set<string>;
   post(message: HostMessage): void;
-  log: Log;
-  bindProject(projectId: string): { resumed: boolean } | undefined;
-  postMessagesSnapshot(): void;
-  disposeChildDelivery(): void;
-  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
-  ensureAuthSubscribed(runtime: ProjectRuntime): void;
   draftOfChat(chatId: string): { kind: "absent"; revision: number } | { kind: "present"; text: string; revision: number };
   headerOf(chatId: string): ChatHeaderView | null;
   cachedOptionsFor(runtime: ProjectRuntime | undefined, chatId: string): SessionOptionsView | undefined;
@@ -47,58 +41,59 @@ export type ChatSurfacePresentationCtx = {
   postRestart(chatId: string): void;
   postAttachments(chatId: string): void;
   postTurnHealthNow(chatId: string): void;
-} & Pick<ConnectionAccess, "clearPresentedFieldFailures" | "setSurface" | "viewportExtras" | "pendingRuntime">;
+} & Pick<ConnectionAccess, "viewportExtras" | "pendingRuntime"> & Pick<PresentationStart, "beginPresentation">;
 
 export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
   const {
-    conn, deliveries, presenter, seenOpenInFlight, post, log, clearPresentedFieldFailures, bindProject,
-    postMessagesSnapshot, disposeChildDelivery, ensureFactsSubscribed, ensureAuthSubscribed, setSurface,
+    conn, deliveries, presenter, seenOpenInFlight, post, beginPresentation,
     draftOfChat, viewportExtras, headerOf, cachedOptionsFor, cachedCommandsFor, hiddenOptionsOf, favoritesFor, openInFlight,
     openLabelOf, postInteractions, postAuthCard, publishRoots, pendingRuntime, postFailedWork, postRecovery,
     postRestart, postAttachments, postTurnHealthNow,
   } = ctx;
 
-  /** Shared bind, subscription and fresh-delivery install for a presented or
-   * resumed root. Live-only field-failure clearing stays with the caller. */
-  function beginPresentation(runtime: ProjectRuntime, application: ChatApplication, chatId: string) {
-    const wasBound = conn.boundProjectId !== undefined;
-    bindProject(runtime.projectId);
-    if (wasBound) postMessagesSnapshot();
-    conn.receivesProjectBroadcasts = true;
-    disposeChildDelivery();
-    conn.displayedChild = undefined;
-    ensureFactsSubscribed(runtime, application);
-    ensureAuthSubscribed(runtime);
-    if (conn.focusedChatId !== "" && conn.focusedChatId !== chatId) deliveries.delete(conn.focusedChatId);
-    conn.view = "show-chat";
-    conn.focusedChatId = chatId;
+  /** A fresh delivery for the chat just shown; its ops hold until the snapshot is installed. */
+  function openDelivery(chatId: string): OpDelivery {
     conn.recoveryConfirmations = clearResync(conn.recoveryConfirmations);
-    conn.viewContext.select({ kind: "chat", chatId });
-    const surfaceTitle = conn.rootsPresentation?.titleOf(chatId);
-    setSurface({ kind: "chat", chatId, ...(surfaceTitle !== undefined ? { title: surfaceTitle } : {}) });
-    conn.seenChats.add(chatId);
     const delivery = createSnapshotDelivery<ChatOpMessage>(op => post(op), op => op.rev);
     deliveries.set(chatId, delivery);
     delivery.begin();
-    return { delivery, facts: application.facts.chat(chatId) };
+    return delivery;
+  }
+
+  /** What follows the view in every presentation of a chat: transcript, turn,
+   * requests, sign-in card and the meta frames. */
+  function postChatContent(
+    runtime: ProjectRuntime,
+    application: ChatApplication,
+    chatId: string,
+    delivery: OpDelivery,
+    viewport?: ReturnType<ConnectionAccess["viewportExtras"]>,
+  ): void {
+    const snapshot = application.facts.snapshot(chatId);
+    presenter.postSnapshot(
+      delivery,
+      m => post(m),
+      () => {},
+      chatId,
+      { rev: snapshot?.rev ?? 0, items: snapshot?.items ?? [] },
+      conn.rootsPresentation?.firstUnseen(chatId)?.itemId ?? null,
+      undefined,
+      viewport,
+    );
+    const state = application.facts.chat(chatId)?.state;
+    if (state) presenter.replayTurn(chatId, state, headerOf(chatId)?.stateWord ?? null, () => {}, m => post(m));
+    postInteractions(chatId);
+    // A full card replacement, so a reload never shows a stale sign-in state.
+    postAuthCard(chatId, runtime.auth()?.describe(chatId));
+    postMetaTail(chatId);
   }
 
   /** Present one existing live chat of this project to this
    * connection — fresh delivery, snapshot, turn replay and interaction gates. */
   function presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string, startId?: string): void {
-    // A displaced closure never presents or re-subscribes; its
-    // in-flight continuations must not touch the context its successor owns.
-    if (conn.lease !== "active") return;
-    // The connection's project binding is immovable. A presentation of
-    // another project is refused; it never rebinds the socket.
-    if (conn.boundProjectId !== undefined && conn.boundProjectId !== runtime.projectId) {
-      log.warn("channel: presentation refused — the connection is bound to another project");
-      return;
-    }
-    const previousChatId = conn.focusedChatId;
-    clearPresentedFieldFailures(runtime.projectId, previousChatId);
-    if (chatId !== previousChatId) clearPresentedFieldFailures(runtime.projectId, chatId);
-    const { delivery, facts } = beginPresentation(runtime, application, chatId);
+    if (!beginPresentation(runtime, application, { kind: "chat", chatId })) return;
+    const delivery = openDelivery(chatId);
+    const facts = application.facts.chat(chatId);
     // A switch restores this tab's retained draft verbatim;
     // the per-connection store is the only draft owner.
     application.service.claimDraft(chatId, conn.viewContext.displayStore);
@@ -130,24 +125,7 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
     // Remember that this connection's view says the overlay is up, so
     // the host-side settle can lift it even when the opener's socket is gone.
     if (openInFlight(chatId)) seenOpenInFlight.add(chatId);
-    const snapshot = application.facts.snapshot(chatId);
-    presenter.postSnapshot(
-      delivery,
-      m => post(m),
-      () => {},
-      chatId,
-      { rev: snapshot?.rev ?? 0, items: snapshot?.items ?? [] },
-      conn.rootsPresentation?.firstUnseen(chatId)?.itemId ?? null,
-    );
-    if (facts?.state) {
-      const stateWord = headerOf(chatId)?.stateWord ?? null;
-      presenter.replayTurn(chatId, facts.state, stateWord, () => {}, m => post(m));
-    }
-    postInteractions(chatId);
-    // A full card replacement so a reload/tab join never shows stale
-    // sign-in state.
-    postAuthCard(chatId, runtime.auth()?.describe(chatId));
-    postMetaTail(chatId);
+    postChatContent(runtime, application, chatId, delivery);
     publishRoots();
   }
 
@@ -156,29 +134,8 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
    * snapshot (carrying the saved viewport) plus the meta tail and one
    * `tab/restore` frame replace it in place. */
   function presentResumedChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void {
-    if (conn.boundProjectId !== undefined && conn.boundProjectId !== runtime.projectId) {
-      log.warn("channel: presentation refused — the connection is bound to another project");
-      return;
-    }
-    const { delivery, facts } = beginPresentation(runtime, application, chatId);
-    const snapshot = application.facts.snapshot(chatId);
-    presenter.postSnapshot(
-      delivery,
-      m => post(m),
-      () => {},
-      chatId,
-      { rev: snapshot?.rev ?? 0, items: snapshot?.items ?? [] },
-      conn.rootsPresentation?.firstUnseen(chatId)?.itemId ?? null,
-      undefined,
-      viewportExtras(chatId),
-    );
-    if (facts?.state) {
-      const stateWord = headerOf(chatId)?.stateWord ?? null;
-      presenter.replayTurn(chatId, facts.state, stateWord, () => {}, m => post(m));
-    }
-    postInteractions(chatId);
-    postAuthCard(chatId, runtime.auth()?.describe(chatId));
-    postMetaTail(chatId);
+    if (!beginPresentation(runtime, application, { kind: "chat", chatId }, { inPlace: true })) return;
+    postChatContent(runtime, application, chatId, openDelivery(chatId), viewportExtras(chatId));
     application.service.claimDraft(chatId, conn.viewContext.displayStore);
     // Only THIS context's viewContext is read — never another tab's.
     const draft = draftOfChat(chatId);

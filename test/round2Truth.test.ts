@@ -51,8 +51,8 @@ const showChat = (view: Mounted["view"], composerHeight?: number): void => {
 
 describe("R2-1 truthful small fixes (F3, F4)", () => {
   describe("composer height (F3)", () => {
-    it("refreshed: a locally saved 120px survives the host's default mirror", () => {
-      const { view, root } = mountChat({ capabilities: { presentation: "refreshed" }, state: { composerHeight: 120 } });
+    it("a locally saved 120px survives the host's default mirror", () => {
+      const { view, root } = mountChat({ capabilities: {}, state: { composerHeight: 120 } });
       showChat(view, 120);
       const input = inputOf(root);
       assert.equal(input.style.height, "120px", "the saved height mounts");
@@ -61,9 +61,9 @@ describe("R2-1 truthful small fixes (F3, F4)", () => {
       assert.equal(input.style.height, "120px", "a saved 120 is not auto-grow");
     });
 
-    it("refreshed: the local saved state decides — an unsaved host mirror never flips auto-grow", () => {
-      const { view, root } = mountChat({ capabilities: { presentation: "refreshed" } });
-      showChat(view, 250);
+    it("the host's default does not count as a size somebody chose: the box follows its content", () => {
+      const { view, root } = mountChat({ capabilities: {} });
+      showChat(view, 120);
       const input = inputOf(root);
       assert.equal(input.style.height, "52px", "auto-grow keeps the two-line floor");
       input.scrollHeight = 400;
@@ -71,17 +71,14 @@ describe("R2-1 truthful small fixes (F3, F4)", () => {
       assert.equal(input.style.height, "400px", "the field still follows its content");
     });
 
-    it("native: the host mirror still owns the height (120 and 250 both apply)", () => {
-      const saved = mountChat({});
-      showChat(saved.view, 120);
-      assert.equal(inputOf(saved.root).style.height, "120px", "the shipped default applies");
-      const resized = mountChat({});
-      showChat(resized.view, 250);
-      assert.equal(inputOf(resized.root).style.height, "250px", "a host resize applies");
-      const input = inputOf(resized.root);
+    it("a height the host kept (VS Code, reopened panel) applies and stays", () => {
+      const { view, root } = mountChat({ capabilities: {} });
+      showChat(view, 250);
+      const input = inputOf(root);
+      assert.equal(input.style.height, "250px", "the kept height applies");
       input.scrollHeight = 400;
       input.dispatch("input");
-      assert.equal(input.style.height, "250px", "the native mount never auto-grows");
+      assert.equal(input.style.height, "250px", "a chosen height is not auto-grow");
     });
   });
 
@@ -106,27 +103,20 @@ describe("R2-1 truthful small fixes (F3, F4)", () => {
       }
     }
 
-    it("refreshed + ready + null options renders no pill (the agent advertises none)", () => {
-      const bar = build({ presentation: "refreshed", sessionReady: true });
+    it("ready + null options renders no pill (the agent advertises none)", () => {
+      const bar = build({ sessionReady: true });
       assert.equal(bar.find((el) => el.classList.contains("acp-skeleton")), undefined, "no shimmer");
       assert.equal(bar.find((el) => el.classList.contains("pending-note")), undefined, "no pending note");
       assert.equal(bar.querySelectorAll("[data-role='options-opener']").length, 0, "no opener");
     });
 
-    it("refreshed + not ready keeps the pending pill", () => {
-      const bar = build({ presentation: "refreshed", sessionReady: false });
+    it("not ready keeps the pending pill", () => {
+      const bar = build({ sessionReady: false });
       const note = bar.find((el) => el.classList.contains("pending-note"));
       assert.ok(note, "the provisional chat keeps its pill");
       assert.ok(note!.classList.contains("acp-skeleton"));
       assert.equal(textOf(note!), "Session options — pending");
     });
 
-    it("native + ready still renders the shipped pending note text", () => {
-      const bar = build({ sessionReady: true });
-      const note = bar.find((el) => el.classList.contains("pending-note"));
-      assert.ok(note, "the native note is unchanged");
-      assert.equal(note!.classList.contains("acp-skeleton"), false);
-      assert.equal(textOf(note!), "Session options — pending");
-    });
   });
 });

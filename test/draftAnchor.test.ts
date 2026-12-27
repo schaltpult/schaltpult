@@ -99,7 +99,7 @@ describe("draft retention (UI-11)", () => {
       assert.deepEqual({ ...dom.sent.at(-1)! }, { command: "chat/draft", chatId: "c1", text: "abcdef" });
     });
 
-    it("the renderer truncates at the host's 100k cap (T-4-08)", () => {
+    it("the draft is cut at the host's 100k cap, the box keeps the text (T-4-08)", () => {
       const dom = renderer(false);
       view(dom, "c1");
       const input = composer(dom);
@@ -107,7 +107,7 @@ describe("draft retention (UI-11)", () => {
       input.dispatch("input");
       const sent = dom.sent.at(-1) as { command: string; text: string };
       assert.equal(sent.text.length, 100_000, "emitted draft is capped");
-      assert.equal(input.value.length, 100_000, "the composer itself is truncated");
+      assert.equal(input.value.length, 100_005, "the composer keeps the whole text");
     });
 
     it("an accepted send clears the composer and emits the empty draft", () => {

@@ -9,11 +9,10 @@ import { createSlashController, type SlashController } from "./slashController.j
 import {
   createAttachmentChips,
   type AttachmentChips,
-  type AttachmentNoticeView,
   type AttachmentView,
 } from "./attachmentChips.js";
 import { composerReason, isAwaitingReady, type ComposerReason } from "../presentation/composerReason.js";
-import { acceptsInput, alternateMode, createSubmission, enterMode, MESSAGE_CAP, type SubmissionState } from "../client/composerSubmission.js";
+import { acceptsInput, alternateMode, createSubmission, draftOf, enterMode, MESSAGE_CAP, tooLongText, wholeText, type Submission, type SubmissionState } from "../client/composerSubmission.js";
 import { withPart } from "../presentation/messageParts.js";
 import { createFilePopup, type FilePopup } from "./filePopup.js";
 import { icon } from "./icons.js";
@@ -23,7 +22,7 @@ import { createPasteHandler, fileSizeCap, isImageFile, toBase64 } from "./compos
 import type { SubmissionMode } from "../wire/protocol.js";
 import type { QueuedPromptsView } from "../client/chatModel.js";
 import { SEND_LATER_COPY } from "../presentation/sendLater.js";
-import { createSendLaterForm } from "./sendLaterForm.js";
+import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
 import { createComposerQueue, EMPTY_QUEUED_VIEW } from "./composerQueue.js";
 import { pressed } from "./shortcuts.js";
 
@@ -44,14 +43,14 @@ const ACTION_ICONS = {
 
 const COMPOSER_HELP_ESCAPE = "Esc stops the running agent turn.";
 const COMPOSER_HELP_TEXT = `Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands and @ for files. ${COMPOSER_HELP_ESCAPE}`;
+const NOT_READY_NOTE = "Files were not attached because the composer is not ready.";
+const TOO_LONG_HINT = "Shorten it to send it. Only the beginning is saved as a draft.";
 const STOP_HINT = "Stop agent turn (Esc)";
 
 const SEND_NOW_LABEL = "Send now";
 const QUEUE_LABEL = "Queue";
 const ADD_TO_QUEUE_LABEL = "Add to queue";
 
-
-export type ComposerOwner = "active-chat" | "replacement-selection";
 
 export interface ComposerState {
   turnPhase: string;
@@ -64,14 +63,11 @@ export interface ComposerState {
   /** The browser-only shared acceptance boundary and queue
    * copy. The native VSIX mount passes nothing, so its output stays shipped. */
   sharedQueue: boolean;
-  owner: ComposerOwner;
   bannerText: string;
   commands: SlashCommandLite[] | null;
   optionsOpen: boolean;
   /** Host-pushed chip DTOs — display-only, never renderer-local. */
   attachments: readonly AttachmentView[];
-  /** Host-pushed fallback notices (out-of-cwd / not-inlined / oversize). */
-  attachmentNotices: readonly AttachmentNoticeView[];
   /** null = capability not yet known (hidden, no note); false = degraded. */
   attachSupported: boolean | null;
   /** An image-kind draft sits in a promptImage=false chat. */
@@ -117,6 +113,9 @@ export interface ComposerIntents {
   /** A scheduled row: a new text or time, and send it now. */
   queueUpdate(id: string, change: { text?: string; sendAt?: number }): void;
   queueSend(id: string): void;
+  /** Go on after a usage limit, at the host's time or at `sendAt`; or drop the offer. */
+  limitContinue(sendAt?: number): void;
+  limitDismiss(): void;
   /** Ask for the files of a directory; false without a connection. */
   listFiles(path: string): boolean;
 }
@@ -170,6 +169,8 @@ export interface Composer {
   /** Add a text at the end, on lines of its own, and go there. False when
    * the message cannot change now or would be too long. */
   append(part: string): boolean;
+  /** Is there room for it? */
+  fits(part: string): boolean;
   /** Send this command of the agent; false when the box is not empty or not ready. */
   runCommand(name: string): boolean;
   /** Scroll to the first open question and focus it. */
@@ -195,21 +196,20 @@ export function createComposer(opts: {
   intents: ComposerIntents;
   /** The shared acceptance boundary and queue copy. */
   sharedQueue?: boolean;
-  /** Browser-only composer card, icon actions and
-   * auto-grow. Omitted for the native VSIX mount, whose composer stays
-   * byte-identical. */
-  presentation?: "refreshed";
   /** `initialHeight` is the user's saved
    * preference. Without it the field starts at its content height and grows on
    * input until the user resizes. */
   heightSaved?: boolean;
   /** The shell's live connection fact, read at activation. */
   connectionLive?: () => boolean;
+  /** Texts longer than the host's drafts, by chat; they outlive this view. */
+  longTexts?: Map<string, string>;
+  /** The chat's send and its answer; it outlives this view. */
+  submission?: Submission;
 }): Composer {
   const { chatId, intents } = opts;
   const instanceId = ++composerInstance;
   let disposed = false;
-  const refreshed = opts.presentation === "refreshed";
   let state: ComposerState = {
     turnPhase: "idle",
     cancelling: false,
@@ -219,23 +219,21 @@ export function createComposer(opts: {
     loadOverlayUp: false,
     recoveryBlocked: false,
     sharedQueue: opts.sharedQueue === true,
-    owner: "active-chat",
     bannerText: "",
     commands: null,
     optionsOpen: false,
     attachments: [],
-    attachmentNotices: [],
     attachSupported: null,
     imageUnsupported: false,
     sendNowOffered: false,
     sendNowDefault: false,
     queued: EMPTY_QUEUED_VIEW,
   };
-  /** Stage 4: the refreshed field follows its content until a user resize. */
-  let autoHeight = refreshed && opts.heightSaved !== true;
+  /** Stage 4: the field follows its content until a user resize. */
+  let autoHeight = opts.heightSaved !== true;
   let height = autoHeight ? COMPOSER_AUTO_MIN_PX : clampHeight(opts.initialHeight);
   /** The emitted send and its answer. A text-only slash command keeps the chips. */
-  const submission = createSubmission();
+  const submission = opts.submission ?? createSubmission();
   const submissionPending = (): boolean => submission.state() === "pending";
 
   /** The one current-state admission predicate for input
@@ -243,11 +241,11 @@ export function createComposer(opts: {
    * and deferred clipboard continuations are inert until the host clears it;
    * drafting itself stays enabled. Busy turns are deliberately absent. */
   function inputEligible(): boolean {
-    return !disposed && state.owner === "active-chat" && acceptsInput(state);
+    return !disposed && acceptsInput(state);
   }
 
   const root = h("div", "composer");
-  if (refreshed) root.dataset.presentation = "refreshed";
+  if (submission.state() === "unconfirmed") root.dataset.submission = "unconfirmed";
   // The queue preview strip — FIRST child of .composer, bounded at 96px
   // (raised only for an explicit expanded row) so it never displaces the
   // composer; rebuilt from the pushed projection on every update.
@@ -365,55 +363,33 @@ export function createComposer(opts: {
       reasonShown = text;
     }
   }
-  const btn = h("button", refreshed ? "acp-btn" : "btn-primary") as HTMLButtonElement;
+  const btn = h("button", "acp-btn") as HTMLButtonElement;
   btn.dataset.role = "composer-btn";
-  if (refreshed) btn.dataset.variant = "primary";
+  btn.dataset.variant = "primary";
   /** Stage 4: which action the label swap already rendered (no rebuild churn). */
   let renderedAction: "Send" | "Stop" | "Cancelling…" | null = null;
   function setActionLabel(label: "Send" | "Stop" | "Cancelling…"): void {
-    if (refreshed && label === renderedAction) return; // native rebuilds as shipped
+    if (label === renderedAction) return;
     renderedAction = label;
     btn.textContent = "";
-    if (refreshed) {
-      const [name, size] = ACTION_ICONS[label];
-      btn.dataset.action = label === "Send" ? "send" : label === "Stop" ? "stop" : "cancelling";
-      btn.setAttribute("aria-label", label);
-      // The label stays in the DOM as sr-only text so text locators keep working.
-      const text = h("span", "sr-only");
-      text.textContent = label;
-      btn.append(icon(name, size), text);
-      return;
-    }
-    const glyph = h("span", "composer-action-icon");
-    glyph.setAttribute("aria-hidden", "true");
-    const shape = label === "Send"
-      ? '<path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
-      : '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/>';
-    const viewBox = label === "Send" ? "5 0 14 24" : "6 0 12 24";
-    const width = label === "Send" ? 14 * 16 / 24 : 12 * 16 / 24;
-    glyph.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="16" viewBox="${viewBox}" focusable="false">${shape}</svg>`;
-    const text = h("span");
+    const [name, size] = ACTION_ICONS[label];
+    btn.dataset.action = label === "Send" ? "send" : label === "Stop" ? "stop" : "cancelling";
+    btn.setAttribute("aria-label", label);
+    // The label stays in the DOM as sr-only text so text locators keep working.
+    const text = h("span", "sr-only");
     text.textContent = label;
-    btn.append(glyph, text);
+    btn.append(icon(name, size), text);
   }
   setActionLabel("Send");
   btn.setAttribute("aria-describedby", reason.id);
-  const attachBtn = h("button", refreshed ? "composer-attach acp-icon-btn" : "composer-attach btn-primary") as HTMLButtonElement;
+  const attachBtn = h("button", "composer-attach acp-icon-btn") as HTMLButtonElement;
   attachBtn.dataset.role = "composer-attach";
   attachBtn.type = "button";
-  if (refreshed) {
-    attachBtn.append(icon("paperclip", 16));
-    const attachLabel = h("span", "sr-only");
-    attachLabel.textContent = "Attach";
-    attachBtn.append(attachLabel);
-    attachBtn.setAttribute("aria-label", "Attach");
-  } else {
-    attachBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="6.667" height="16" viewBox="7 0 10 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 6v11a4 4 0 0 1-8 0V5a3 3 0 0 1 6 0v11a2 2 0 0 1-4 0V6"/></svg>';
-    const attachLabel = h("span");
-    attachLabel.textContent = "Attach";
-    attachBtn.append(attachLabel);
-    attachBtn.setAttribute("aria-label", "Attach files");
-  }
+  attachBtn.append(icon("paperclip", 16));
+  const attachLabel = h("span", "sr-only");
+  attachLabel.textContent = "Attach";
+  attachBtn.append(attachLabel);
+  attachBtn.setAttribute("aria-label", "Attach");
   attachBtn.title = "Attach files to your next message";
   attachBtn.setAttribute("hidden", ""); // capability unknown until the host pushes support
   const attachNote = h("div", "sr-only");
@@ -457,9 +433,9 @@ export function createComposer(opts: {
   });
   // The alternate-mode send action is mounted only while the host offers it
   // (hidden leaves the composer layout unchanged).
-  const sendNowBtn = h("button", refreshed ? "acp-btn composer-send-now" : "composer-send-now btn-primary") as HTMLButtonElement;
+  const sendNowBtn = h("button", "acp-btn composer-send-now") as HTMLButtonElement;
   // Same accent as the Send button: it is the visible send action while busy.
-  if (refreshed) sendNowBtn.dataset.variant = "primary";
+  sendNowBtn.dataset.variant = "primary";
   sendNowBtn.type = "button";
   sendNowBtn.dataset.role = "composer-send-now";
   sendNowBtn.textContent = SEND_NOW_LABEL;
@@ -467,7 +443,7 @@ export function createComposer(opts: {
     if (disposed) return;
     send(alternateMode(state));
   });
-  const laterBtn = h("button", refreshed ? "composer-later acp-icon-btn" : "composer-later btn-primary") as HTMLButtonElement;
+  const laterBtn = h("button", "composer-later acp-icon-btn") as HTMLButtonElement;
   laterBtn.type = "button";
   laterBtn.dataset.role = "composer-later";
   laterBtn.title = SEND_LATER_COPY.action;
@@ -476,7 +452,10 @@ export function createComposer(opts: {
   laterBtn.append(icon("clock", 16));
   /** The open time form, between the message box and the buttons. */
   const laterSlot = h("div", "composer-later-slot");
+  /** The form whose message waits for the host's answer. */
+  let laterSent: SendLaterForm | undefined;
   function closeLater(): void {
+    laterSent = undefined;
     laterSlot.textContent = "";
     laterBtn.setAttribute("aria-expanded", "false");
   }
@@ -488,8 +467,15 @@ export function createComposer(opts: {
       confirm: SEND_LATER_COPY.confirm,
       submit({ at }) {
         if (input.value.trim() === "" && chips.ids().length === 0) return SEND_LATER_COPY.empty;
+        if (tooLong()) return tooLongText(input.value.length);
         if (!inputEligible() || submissionPending()) return "The message cannot be sent now.";
         send("queue", at);
+        if (submissionPending()) {
+          // A refusal must not lose the chosen time.
+          laterSent = form;
+          form.setBusy(true);
+          return undefined;
+        }
         closeLater();
         input.focus();
         return undefined;
@@ -507,24 +493,82 @@ export function createComposer(opts: {
   let keyHint: HTMLElement | null = null;
   let altKeyHint: HTMLElement[] | null = null;
   let altKeyHintText: HTMLElement | null = null;
-  if (refreshed) {
-    keyHint = h("div", "composer-key-hint");
-    keyHint.setAttribute("aria-hidden", "true");
-    const enter = h("kbd", "acp-kbd");
-    enter.textContent = "Enter";
-    const toSend = h("span");
-    toSend.textContent = "to send ·";
-    const shiftEnter = h("kbd", "acp-kbd");
-    shiftEnter.textContent = "Shift+Enter";
-    const forNewline = h("span");
-    forNewline.textContent = "for newline";
-    keyHint.append(enter, toSend, shiftEnter, forNewline);
-    const altEnter = h("kbd", "acp-kbd");
-    altEnter.textContent = "Alt+Enter";
-    const forAlternate = h("span");
-    altKeyHint = [altEnter, forAlternate];
-    altKeyHintText = forAlternate;
+  keyHint = h("div", "composer-key-hint");
+  keyHint.setAttribute("aria-hidden", "true");
+  const enter = h("kbd", "acp-kbd");
+  enter.textContent = "Enter";
+  const toSend = h("span");
+  toSend.textContent = "to send ·";
+  const shiftEnter = h("kbd", "acp-kbd");
+  shiftEnter.textContent = "Shift+Enter";
+  const forNewline = h("span");
+  forNewline.textContent = "for newline";
+  keyHint.append(enter, toSend, shiftEnter, forNewline);
+  const altEnter = h("kbd", "acp-kbd");
+  altEnter.textContent = "Alt+Enter";
+  const forAlternate = h("span");
+  altKeyHint = [altEnter, forAlternate];
+  altKeyHintText = forAlternate;
+  /** Mounted only while the text is too long. */
+  const lengthNote = h("div", "composer-length-note attachment-notice-error");
+  lengthNote.dataset.role = "composer-length-note";
+  lengthNote.id = `composer-length-${instanceId}`;
+  const tooLong = (): boolean => input.value.length > MESSAGE_CAP;
+
+  function showLength(): void {
+    const long = tooLong();
+    if (!long && lengthNote.parentElement !== root) return;
+    if (long) {
+      lengthNote.removeAttribute("role"); // not read out again at every key
+      lengthNote.textContent = `${tooLongText(input.value.length)} ${TOO_LONG_HINT}`;
+      if (lengthNote.parentElement === root) return;
+      root.insertBefore(lengthNote, laterSlot);
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", `${help.id} ${lengthNote.id}`);
+    } else {
+      lengthNote.remove();
+      input.removeAttribute("aria-invalid");
+      input.setAttribute("aria-describedby", help.id);
+    }
+    sendNowBtn.disabled = long;
+    if (renderedAction === "Send" && !submissionPending()) btn.disabled = sendDisabled();
   }
+
+  /** A send was refused for the length: read the note out. */
+  function announceLength(): void {
+    showLength();
+    lengthNote.remove();
+    lengthNote.setAttribute("role", "alert");
+    root.insertBefore(lengthNote, laterSlot);
+  }
+
+  function valueChanged(): void {
+    syncAutoHeight();
+    showLength();
+  }
+
+  /** What the host was told last; undefined after it set the text itself. */
+  let reported: string | undefined;
+  function reportDraft(text: string): void {
+    const draft = draftOf(text);
+    if (text.length > MESSAGE_CAP) {
+      opts.longTexts?.set(chatId, text);
+      // Typing behind the limit changes nothing for the host.
+      if (draft === reported) return;
+    } else {
+      opts.longTexts?.delete(chatId);
+    }
+    reported = draft;
+    intents.draft(draft);
+  }
+
+  /** The host's text, or the longer one it is the beginning of. */
+  function mirror(text: string): void {
+    input.value = wholeText(opts.longTexts?.get(chatId), text) ?? text;
+    userEdited = false;
+    reported = undefined;
+  }
+
   const chips = createAttachmentChips({
     chatId,
     // UI-SPEC: the chip strip is a subordinate band directly above the textarea.
@@ -545,7 +589,7 @@ export function createComposer(opts: {
       return parent ? { parent, ref: handle } : null;
     },
     intents: {
-      draft: (text) => { if (!disposed) { userEdited = true; intents.draft(text); } },
+      draft: (text) => { if (!disposed) { userEdited = true; reportDraft(text); } },
       // A slash completion is a send; the pending round trip
       // must not gain a second submission from that channel either.
       send: (text) => {
@@ -574,11 +618,17 @@ export function createComposer(opts: {
     if (input.style) input.style.height = `${height}px`;
   }
 
-  /** Stage 4: refreshed auto-grow — the field follows its content up to the cap.
+  /** Stage 4: auto-grow — the field follows its content up to the cap.
    *  The 0px probe is what makes `scrollHeight` report the content: with a bare
    *  `height: auto` the textarea's intrinsic rows mask a short value. */
   function syncAutoHeight(): void {
     if (!autoHeight || disposed) return;
+    if (tooLong()) {
+      // Such a text always fills the box; measuring it makes typing slow.
+      height = COMPOSER_MAX_PX;
+      if (input.style) input.style.height = `${height}px`;
+      return;
+    }
     if (input.style) input.style.height = "0px";
     const content = input.scrollHeight;
     height = Math.min(COMPOSER_MAX_PX, Math.max(COMPOSER_AUTO_MIN_PX, content));
@@ -645,9 +695,15 @@ export function createComposer(opts: {
     slash.clearHint();
     slash.setEmptyHint(false); // programmatic clear fires no input event
     refreshPlaceholder();
-    syncAutoHeight();
-    intents.draft("");
+    valueChanged();
+    reportDraft("");
     updateSendAction();
+  }
+
+  function beginSubmission(options?: { keepsAttachments?: boolean }): void {
+    laterSent = undefined;
+    submission.begin(options);
+    applyPendingSubmission();
   }
 
   /** The round trip owns the controls. */
@@ -679,7 +735,7 @@ export function createComposer(opts: {
       const hint = state.sendNowDefault ? "to queue" : "to send now";
       if (altKeyHintText.textContent !== hint) altKeyHintText.textContent = hint;
     }
-    if (refreshed && keyHint !== null && altKeyHint !== null) {
+    if (keyHint !== null && altKeyHint !== null) {
       if (state.sendNowOffered) keyHint.append(...altKeyHint);
       else for (const node of altKeyHint) node.remove();
     }
@@ -695,10 +751,8 @@ export function createComposer(opts: {
     const ids = chips.ids();
     const text = input.value;
     if (text.trim() === "" && ids.length === 0) return;
-    const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
-    submission.begin();
-    applyPendingSubmission();
-    emitSubmission(capped, ids, mode, sendAt);
+    beginSubmission();
+    emitSubmission(text, ids, mode, sendAt);
   }
 
   /** An input-less slash command sends its full name as a text-only prompt.
@@ -709,9 +763,8 @@ export function createComposer(opts: {
     if (state.sharedQueue) {
       input.value = text;
       userEdited = false;
-      submission.begin({ keepsAttachments: true });
-      applyPendingSubmission();
-      intents.draft(text);
+      beginSubmission({ keepsAttachments: true });
+      reportDraft(text);
       emitSubmission(text, undefined, enterMode(state));
       return;
     }
@@ -721,6 +774,7 @@ export function createComposer(opts: {
 
   function send(mode: SubmissionMode = enterMode(state), sendAt?: number): void {
     if (!inputEligible()) return; // Not ready, crashed, replaced or recovery-owned
+    if (tooLong()) return announceLength(); // never cut without a word
     // The busy-turn gate is GONE — Enter during a running/
     // waiting/cancelling turn still emits chat/send at the accepted-send
     // boundary; the HOST decides queue-vs-send (panel chat/send routing).
@@ -731,10 +785,8 @@ export function createComposer(opts: {
     const ids = chips.ids();
     const text = input.value;
     if (text.trim() === "" && ids.length === 0) return;
-    // Same cap as the draft validator — truncate so a huge paste still sends.
-    const capped = text.length > MESSAGE_CAP ? text.slice(0, MESSAGE_CAP) : text;
     clearCapturedSubmission();
-    emitSubmission(capped, ids, mode, sendAt);
+    emitSubmission(text, ids, mode, sendAt);
   }
 
   /** The host answered the pending send. `accepted` runs the
@@ -745,13 +797,28 @@ export function createComposer(opts: {
     const answer = submission.answer(next);
     if (answer === undefined) return;
     clearPendingSubmission();
+    settleLater(next);
     if (answer.clear) clearCapturedSubmission(answer.keepsAttachments);
     else if (next === "unconfirmed") root.dataset.submission = "unconfirmed";
     update(state); // re-derive the controls from the last host-pushed state
   }
 
+  /** The host answered a "Send later". */
+  function settleLater(next: SubmissionState): void {
+    const form = laterSent;
+    if (form === undefined) return;
+    if (next === "accepted") {
+      const focused = laterSlot.contains(document.activeElement);
+      closeLater();
+      if (focused) input.focus();
+      return;
+    }
+    form.setBusy(false);
+    if (next === "refused") laterSent = undefined;
+  }
+
   function stop(): void {
-    if (disposed || state.owner !== "active-chat") return;
+    if (disposed) return;
     if (state.cancelling) return; // no repeat cancellation
     intents.cancelTurn();
     update({ ...state, cancelling: true });
@@ -784,24 +851,30 @@ export function createComposer(opts: {
   const onInput = (): void => {
     if (disposed) return;
     userEdited = true;
-    // The host validator rejects >100k — truncate so the draft stays
-    // keepable instead of being dropped by the wire.
-    if (input.value.length > MESSAGE_CAP) input.value = input.value.slice(0, MESSAGE_CAP);
     slash.refreshFromInput();
     files.refresh();
-    syncAutoHeight();
+    valueChanged();
     updateSendAction();
-    intents.draft(input.value);
+    reportDraft(input.value);
   };
   const onClick = (): void => {
-    if (disposed || state.owner !== "active-chat") return;
+    if (disposed) return;
     if (submissionPending()) return; // The acceptance round trip is inert
     if (state.crashed) return;
     if (state.cancelling || state.turnPhase === "cancelRequested") return;
     if (state.turnPhase === "running" || state.turnPhase === "waiting") stop();
     else send();
   };
-  const onPaste = createPasteHandler({ input, pasteNote, intents, inputEligible, loadOverlayUp: () => state.loadOverlayUp });
+  /** The box stopped taking input while a file was read. */
+  function readRefused(note: HTMLElement): void {
+    if (!disposed) note.textContent = NOT_READY_NOTE;
+  }
+  const onPaste = createPasteHandler({
+    input, pasteNote, intents, inputEligible,
+    loadOverlayUp: () => state.loadOverlayUp,
+    readRefused: () => readRefused(pasteNote),
+    changed: () => onInput(),
+  });
   const onAttachClick = (): void => {
     if (!inputEligible()) return;
     // No busy-turn gate — Attach stays usable during a turn.
@@ -814,12 +887,11 @@ export function createComposer(opts: {
     const files: { name: string; size: number; type?: string; arrayBuffer(): Promise<ArrayBuffer> }[] = [];
     for (let i = 0; i < list.length; i++) files.push(list[i]!);
     fileInput.value = ""; // re-picking the same file re-fires change
-    // Same gate as Attach: no divergent input channel while a
-    // replacement overlay owns the composer, the chat crashed, or the session
-    // is not ready. Busy-turn gate removed.
+    // Same gate as Attach: no divergent input channel while the
+    // chat crashed or the session is not ready. Busy-turn gate removed.
     // Recovery joins the same predicate.
     if (!inputEligible() || state.loadOverlayUp) {
-      fileNote.textContent = "Files were not attached because the composer is not ready.";
+      fileNote.textContent = NOT_READY_NOTE;
       return;
     }
     const rejected: string[] = [];
@@ -841,14 +913,14 @@ export function createComposer(opts: {
         // The gate may have closed while arrayBuffer was pending
         // (busy-turn excluded).
         // Recovery is re-checked here too.
-        if (!inputEligible() || state.loadOverlayUp) return;
+        if (!inputEligible() || state.loadOverlayUp) return readRefused(fileNote);
         intents.attachClientFile({
           bytesBase64: toBase64(new Uint8Array(buffer)),
           name: file.name,
           ...(file.type !== undefined && file.type !== "" ? { mimeType: file.type } : {}),
         });
       }).catch(() => {
-        if (!inputEligible() || state.loadOverlayUp) return;
+        if (!inputEligible() || state.loadOverlayUp) return readRefused(fileNote);
         rejected.push(`${file.name} could not be read and was not added.`);
         fileNote.textContent = rejected.join(" ");
       });
@@ -877,6 +949,10 @@ export function createComposer(opts: {
       : "Message the agent…";
   }
 
+  const sendDisabled = (): boolean =>
+    state.crashed || isAwaitingReady(state) || state.recoveryBlocked ||
+    state.loadOverlayUp || tooLong();
+
   function update(next: ComposerState): void {
     if (disposed) return;
     state = next;
@@ -899,7 +975,7 @@ export function createComposer(opts: {
       btn.disabled = false;
     } else {
       actionLabel = "Send";
-      btn.disabled = state.crashed || waiting || state.recoveryBlocked;
+      btn.disabled = sendDisabled();
     }
     setActionLabel(actionLabel);
     // The visible state line is the pure host-fact projection.
@@ -922,7 +998,6 @@ export function createComposer(opts: {
     input.disabled = state.loadOverlayUp || waiting;
     if (waiting) input.setAttribute("title", "Waiting for the agent to become ready…");
     else input.removeAttribute?.("title");
-    if (state.owner !== "active-chat") btn.disabled = true;
     if (state.loadOverlayUp) btn.disabled = true;
     // Attach mirrors Send's hard gates but is HIDDEN — not
     // merely disabled — without usable attachment support. The busy-turn
@@ -930,8 +1005,7 @@ export function createComposer(opts: {
     // while a turn runs/cancels (chips ride the next queued item).
     laterBtn.disabled =
     attachBtn.disabled =
-      state.crashed || waiting || state.recoveryBlocked ||
-      state.owner !== "active-chat" || state.loadOverlayUp;
+      state.crashed || waiting || state.recoveryBlocked || state.loadOverlayUp;
     if (state.attachSupported === true) attachBtn.removeAttribute?.("hidden");
     else attachBtn.setAttribute("hidden", ""); // hidden, not disabled
     attachNote.textContent =
@@ -942,7 +1016,6 @@ export function createComposer(opts: {
     // promptImage=false chat — clears only when the chip goes or a send lands.
     imageNote.textContent = state.imageUnsupported ? IMAGE_UNSUPPORTED_NOTE : "";
     chips.update(state.attachments);
-    chips.notices(state.attachmentNotices);
     updateSendAction();
     queue.update(state.queued);
     refreshPlaceholder();
@@ -955,18 +1028,16 @@ export function createComposer(opts: {
   function onPromptError(draft: string): void {
     if (disposed) return;
     if (input.value.length === 0) {
-      input.value = draft; // recover the dropped text
-      userEdited = false;
+      mirror(draft); // recover the dropped text
     }
-    syncAutoHeight();
+    valueChanged();
     slash.onPromptError();
   }
 
   function setDraft(text: string): void {
     if (disposed) return;
-    input.value = text; // Verbatim restore, before user interaction
-    userEdited = false;
-    syncAutoHeight();
+    mirror(text); // Verbatim restore, before user interaction
+    valueChanged();
   }
 
   function carryOver(): ComposerCarryOver {
@@ -984,9 +1055,9 @@ export function createComposer(opts: {
       input.value = carried.edit;
       userEdited = true;
       refreshPlaceholder();
-      syncAutoHeight();
+      valueChanged();
       // The view was built before (or without) this edit: tell the host again.
-      if (carried.edit !== hostDraft) intents.draft(carried.edit);
+      if (draftOf(carried.edit) !== hostDraft) reportDraft(carried.edit);
     }
     if (!carried.focused) return;
     input.focus();
@@ -1000,12 +1071,11 @@ export function createComposer(opts: {
     // The composer's own text is newer than the host copy a restore tail
     // carries; mirroring it would discard an edit made during the restore.
     if (!authoritative && input.value.length > 0) return;
-    input.value = text;
-    userEdited = false;
+    mirror(text);
     refreshPlaceholder();
-    syncAutoHeight();
+    valueChanged();
     // A restore must not pull focus out of the control the user moved to.
-    if (document.activeElement === input) input.setSelectionRange(text.length, text.length);
+    if (document.activeElement === input) input.setSelectionRange(input.value.length, input.value.length);
   }
 
   function insertText(text: string): void {
@@ -1022,10 +1092,12 @@ export function createComposer(opts: {
     input.focus();
   }
 
+  const fits = (part: string): boolean => withPart(input.value, part).length <= MESSAGE_CAP;
+
   function append(part: string): boolean {
     if (disposed || submissionPending() || input.disabled) return false;
+    if (!fits(part)) return false;
     const text = withPart(input.value, part);
-    if (text.length > MESSAGE_CAP) return false;
     input.value = text;
     input.setSelectionRange(text.length, text.length);
     onInput();
@@ -1066,7 +1138,7 @@ export function createComposer(opts: {
   }
 
   update(state);
-  syncAutoHeight(); // Stage 4: the refreshed field starts at its content height
+  valueChanged(); // Stage 4: the field starts at its content height
 
   return {
     chatId,
@@ -1097,6 +1169,7 @@ export function createComposer(opts: {
     },
     insertText,
     append,
+    fits,
     runCommand,
     revealQuestion: activateOpenRequest,
     focus,

@@ -24,6 +24,8 @@ export type ViewSettings = DisplayModeChoice & {
   readonly scrollbars?: boolean;
   /** Absent: the terminal's own colours. */
   readonly theme?: ThemeId | undefined;
+  /** Absent: grouped by topic; "flat" is the one long list. */
+  readonly menuLayout?: "flat" | "hierarchical";
   /** Where the user was, for the next start. */
   readonly last?: LastPlace;
 };
@@ -43,7 +45,7 @@ function parseLast(raw: unknown): LastPlace | undefined {
 }
 
 function parse(raw: unknown): ViewSettings {
-  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, theme, last } = fieldsOf(raw);
+  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, theme, menuLayout, last } = fieldsOf(raw);
   const place = parseLast(last);
   return {
     ...parseDisplayModes(raw),
@@ -57,6 +59,7 @@ function parse(raw: unknown): ViewSettings {
     ...(parseOtherSubagents(otherSubagents) === DEFAULT_OTHER_SUBAGENTS ? {} : { otherSubagents: parseOtherSubagents(otherSubagents) }),
     ...(scrollbars === false ? { scrollbars } : {}),
     ...(isThemeId(theme) ? { theme } : {}),
+    ...(menuLayout === "flat" || menuLayout === "hierarchical" ? { menuLayout } : {}),
     ...(place === undefined ? {} : { last: place }),
   };
 }

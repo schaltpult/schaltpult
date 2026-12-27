@@ -1,5 +1,6 @@
 // "This chat", the second tab of the right column beside Files.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { CardSummary } from "../../agentOverview/contract.js";
 import { createChatFeed } from "../../client/chatFeed.js";
 import { chatSidebar, SIDEBAR_COPY, type SidebarTarget } from "../../client/chatSidebar.js";
@@ -29,7 +30,7 @@ export type ChatSidebarFeatureCtx = {
   /** Unfold a row of the conversation and go to it; false when it is not shown. */
   goToRow(rowId: string, terminalId?: string): boolean;
   closeDrawer(): void;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
 };
 
 export type ChatSidebarFeature = {
@@ -64,9 +65,23 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
   close.append(icon("x", 16));
   head.append(close);
   region.append(head, panel);
+  /** The forms of a queued message are above the message box; an open one shows itself there. */
+  const pressInQueue = (kind: "queue-edit" | "queue-show", id: string): void => {
+    [...document.querySelectorAll<HTMLElement>(`#app [data-role='queue-preview'] .${kind}`)].find(node => node.dataset.queueId === id)?.click();
+  };
   const view = createChatSidebarView(panel, {
+    onQueue: run => {
+      const { currentChatId: chatId } = session;
+      if (chatId === undefined) return;
+      if ("edit" in run) pressInQueue("queue-edit", run.edit);
+      else ctx.postToHost({ ...run, chatId });
+    },
+    onShowQueued: id => pressInQueue("queue-show", id),
     onOpen: open,
-    onStop: toolRowId => ctx.postToHost({ command: "tool/cancel-item", chatId: session.currentChatId, toolRowId }),
+    onStop: toolRowId => {
+      const { currentChatId: chatId } = session;
+      if (chatId !== undefined) ctx.postToHost({ command: "tool/cancel-item", chatId, toolRowId });
+    },
   });
 
   /** One pair of tabs, in the title bar of whichever pane is shown. */
@@ -115,7 +130,8 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
   function open(target: SidebarTarget): void {
     const covered = shell.rightCoversChat();
     if (target.kind === "child") {
-      ctx.postToHost({ command: "child/select", chatId: session.currentChatId, childId: target.childId });
+      const { currentChatId: chatId } = session;
+      if (chatId !== undefined) ctx.postToHost({ command: "child/select", chatId, childId: target.childId });
     } else if (!ctx.goToRow(target.rowId, target.terminalId)) {
       view.note(SIDEBAR_COPY.gone);
       return;
@@ -128,10 +144,12 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
   }
 
   function render(): void {
-    if (!shell.rightShows("chat")) return;
     const { currentChatId } = session;
-    const shown = currentChatId !== undefined && feed.model.session.currentChatId === currentChatId;
-    view.update(shown ? chatSidebar(feed, ctx.card(currentChatId), ctx.branch()) : undefined);
+    const shown = shell.rightShows("chat") && currentChatId !== undefined && feed.model.session.currentChatId === currentChatId;
+    const content = shown ? chatSidebar(feed, ctx.card(currentChatId), ctx.branch()) : undefined;
+    // Listed once: here, or above the message box otherwise.
+    document.body.toggleAttribute("data-queue-beside", content?.queue !== undefined && !shell.rightCoversChat());
+    if (shell.rightShows("chat")) view.update(content);
   }
 
   function refresh(): void {

@@ -6,16 +6,15 @@
 // retained. Rejections are visible returned strings, never silent drops.
 
 import {
-  MAX_ATTACHMENTS_PER_CHAT,
   heldByteTotal,
   mintAttachmentId,
   sanitizeBasename,
   type AttachmentDraft,
-  type ClientFileAttachmentDraft,
 } from "./attachmentDraft.js";
-import { sniffAudioMime, sniffImageMime } from "./sniff.js";
-import { attachmentKind, type AttachmentKind } from "./blockBuilder.js";
-import { MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES, MAX_CLIENT_FILE_TOTAL_BYTES } from "./limits.js";
+import { canonicalMime, sniffAudioMime, sniffImageMime } from "./sniff.js";
+import type { AttachmentKind } from "./attachmentDraft.js";
+import { attachmentKind } from "./blockBuilder.js";
+import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES, MAX_CLIENT_FILE_TOTAL_BYTES } from "./limits.js";
 
 
 /** The bytes path can only accept magic-byte-sniffable images
@@ -24,7 +23,8 @@ import { MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES, MAX_CLIENT_FILE_TOTAL_BY
 const SNIFFABLE_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 const SNIFFABLE_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
-export function resolveClientFileKind(name: string, declaredMime?: string): AttachmentKind {
+export function resolveClientFileKind(name: string, declared?: string): AttachmentKind {
+  const declaredMime = declared === undefined ? undefined : canonicalMime(declared);
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const sniffable =
     SNIFFABLE_IMAGE_EXT.has(ext) ||
@@ -41,7 +41,7 @@ export function resolveClientFileKind(name: string, declaredMime?: string): Atta
 export function appendClientFile(
   existing: readonly AttachmentDraft[],
   input: { bytes: Uint8Array; fileName?: string; declaredMime?: string },
-): { list: AttachmentDraft[]; accepted?: ClientFileAttachmentDraft; rejection?: string } {
+): { list: AttachmentDraft[]; accepted?: AttachmentDraft; rejection?: string } {
   if (existing.length >= MAX_ATTACHMENTS_PER_CHAT) {
     return {
       list: [...existing],
@@ -89,10 +89,10 @@ export function appendClientFile(
       };
     }
     mimeType = sniffed.mimeType;
-  } else if (input.declaredMime !== undefined && !input.declaredMime.startsWith("image/")) {
+  } else if (input.declaredMime !== undefined && !canonicalMime(input.declaredMime).startsWith("image/")) {
     mimeType = input.declaredMime;
   }
-  const accepted: ClientFileAttachmentDraft = {
+  const accepted: AttachmentDraft = {
     id: mintAttachmentId(),
     name,
     size: input.bytes.byteLength,

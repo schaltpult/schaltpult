@@ -7,10 +7,11 @@ import { projectOtherPending } from "../src/agentOverview/pendingStrip.js";
 import type { ProjectGroup } from "../src/agentOverview/projectFeed.js";
 import { createInputRound, waitingEntries, type WaitingEntry } from "../src/client/nextInput.js";
 import { createMemoryStore } from "../src/tui/nodePorts.js";
-import { statusCards, programStatus } from "../src/tui/programStatus.js";
+import type { WatchedChat } from "../src/presentation/chatEvents.js";
+import { createFinishedTurns, statusCards, programStatus, type StatusView } from "../src/tui/programStatus.js";
 
 const PROJECTS = ["a", "b", "c"];
-const waits = { childId: "kid", title: "Kid", needsInput: true, depth: 1 };
+const waits = { childId: "kid", title: "Kid", needsInput: true, asks: true as const, depth: 1 };
 
 /** Three projects; `states` by "project/chat". The open one has its own cards. */
 function modelOf(open: string, states: Record<string, CardPrimaryState>, kids: readonly string[] = []) {
@@ -77,5 +78,48 @@ describe("next needing input over projects", () => {
     assert.equal(programStatus(statusCards(modelOf("a", { "a/1": "ready", "b/1": "working" }))).state, "working");
     assert.equal(programStatus(statusCards(modelOf("a", { "a/1": "working", "c/1": "ready" }, ["c/1"]))).state, "blocked");
     assert.equal(programStatus(statusCards(modelOf("a", { "a/1": "ready", "b/1": "ready" }))).state, "idle");
+  });
+
+  it("tells the terminal of finished turns until the user is back", () => {
+    const turns = createFinishedTurns();
+    const chats = (primary: string) => [{ projectId: "p", projectName: "P", card: { chatId: "1", title: "One", primary } }] as unknown as WatchedChat[];
+    const finished = [{ projectId: "p", projectName: "P", chatId: "1", title: "One", kind: "finished" as const }];
+    turns.note(finished, chats("ready"));
+    assert.equal(programStatus([], turns.count()).state, "done");
+    assert.equal(programStatus([{ asks: false, signIn: false, working: true }], turns.count()).state, "working");
+    turns.note([], chats("working"));
+    turns.note([], chats("ready"));
+    assert.deepEqual(turns.count(), { finished: 0, failed: 0 }, "a turn that the user stopped after it is no news");
+    turns.note(finished, chats("ready"));
+    turns.seen();
+    assert.equal(programStatus([], turns.count()).state, "idle");
+    turns.note(finished.map(event => ({ ...event, kind: "failed" as const })), chats("crashed"));
+    assert.equal(programStatus([], turns.count()).state, "error");
+    turns.note([], chats("ready"));
+    assert.equal(programStatus([], turns.count()).state, "idle", "it was started again");
+  });
+
+  it("does not tell the terminal of a wait that nothing asks for, or that the user looks at", () => {
+    const state = (card: Record<string, unknown>, view?: StatusView) => {
+      const cards = [{ chatId: "1", title: "One", agentDisplayName: "Echo", primary: "needs-input", ...card }] as unknown as CardSummary[];
+      const model = buildAgentGroups({ open: { projectId: "a", name: "a", directory: "/a", cards }, feed: [], current: true, collapsed: new Set(), subagents: "waiting" });
+      return programStatus(statusCards(model, view)).state;
+    };
+    const asks = { pendingRequests: ["permission"] };
+    const seen = { chatId: "1", watched: true, answered: false };
+    assert.equal(state(asks), "blocked");
+    assert.equal(state({}), "working", "a turn that waits without a request");
+    assert.equal(state(asks, seen), "idle");
+    assert.equal(state(asks, { ...seen, watched: false }), "blocked");
+    assert.equal(state(asks, { ...seen, watched: false, answered: true }), "working", "answered, not confirmed yet");
+    assert.equal(state(asks, { ...seen, chatId: "2" }), "blocked");
+    assert.equal(state({ primary: "sign-in-required" }, { ...seen, watched: false, answered: true }), "blocked");
+    assert.equal(state({ primary: "sign-in-required" }, seen), "idle");
+    const kid = { primary: "working", children: [waits] };
+    assert.equal(state(kid), "blocked");
+    assert.equal(state({ ...kid, children: [{ ...waits, asks: undefined }] }), "working", "a subagent that waits without a request");
+    assert.equal(state({ ...kid, children: [{ ...waits, historical: true }] }), "working");
+    assert.equal(state(kid, { ...seen, childId: "kid" }), "working");
+    assert.equal(state(kid, { ...seen, childId: "other" }), "blocked");
   });
 });

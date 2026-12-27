@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { agentDefinitionEntryRevision, cloneAgentDefinition } from "../discovery/catalog.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
+import { createPublishedView, type ConfigFileChange } from "./configFileWatch.js";
 import {
   casDecision,
   commitAtomicWrite,
@@ -61,6 +62,9 @@ export type AgentDefinitionFile = {
   entries(): readonly AgentDefinitionFileEntry[];
   saveAgentDefinition(input: AgentDefinitionFileSaveInput): Promise<MutationResult>;
   removeAgentDefinition(input: AgentDefinitionFileRemoveInput): Promise<MutationResult>;
+  /** Read the file again after an edit by hand. A file that cannot be used
+   * leaves the last good definitions in `current()` and `entries()`. */
+  reread(): Promise<ConfigFileChange>;
 };
 
 type AgentDefinitionFileState =
@@ -80,6 +84,9 @@ function entriesRevision(entries: readonly AgentDefinitionFileEntry[]): string {
 export function createAgentDefinitionFile(options: { path: string; log: Log }): AgentDefinitionFile {
   let loading: Promise<AgentDefinitionFileState> | undefined;
   let resolvedState: AgentDefinitionFileState | undefined;
+  /** The definitions in use: those of the last readable file. */
+  let inUse: AgentDefinitionFileState & { state: "ready" } = { state: "ready", entries: [], diagnostics: [] };
+  const published = createPublishedView();
   const enqueue = createMutationQueue();
 
   async function readState(): Promise<AgentDefinitionFileState> {
@@ -123,15 +130,25 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
   function trackedLoad(): Promise<AgentDefinitionFileState> {
     return loaded().then(state => {
       // A mutation may already have replaced the startup snapshot.
-      if (resolvedState === undefined) resolvedState = state;
+      if (resolvedState === undefined) adopt(state);
       return state;
     });
+  }
+
+  function adopt(state: AgentDefinitionFileState): void {
+    resolvedState = state;
+    if (state.state === "ready") inUse = state;
+    published.start(revisionsInUse(), state.diagnostics);
+  }
+
+  function revisionsInUse(): Map<string, string> {
+    return new Map(Object.entries(validMap(inUse.entries)).map(([name, definition]) => [name, agentDefinitionEntryRevision(name, definition)]));
   }
 
   /** Re-read inside the FIFO so a hand edit is never overwritten. */
   async function refreshState(): Promise<AgentDefinitionFileState> {
     const state = await readState();
-    resolvedState = state;
+    adopt(state);
     return state;
   }
 
@@ -160,6 +177,11 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
       : undefined;
     const entryRevision = stored === undefined ? null : agentDefinitionEntryRevision(input.name, stored);
     const revision = entriesRevision(state.entries);
+    if (kind === "save" && index >= 0 && stored === undefined) {
+      // The user's own entry, with fields nothing here can show: it is not replaced.
+      options.log.warn(`agent definition file: refused write — "${input.name}" has an invalid entry`);
+      return reject("config-error", null, null, revision, `${options.path} already has an invalid entry "${input.name}"; correct or remove it there first`);
+    }
 
     const decision = casDecision<AgentDefinition>({
       kind,
@@ -204,6 +226,7 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
     );
     if (written !== null) return written;
     state.entries = next;
+    published.saved(name, stored === undefined ? undefined : agentDefinitionEntryRevision(name, stored));
     return {
       ok: true,
       scope: "global",
@@ -218,16 +241,23 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
       return publicSnapshot(resolvedState ?? await trackedLoad());
     },
     current() {
-      return resolvedState?.state === "ready" ? validMap(resolvedState.entries) : {};
+      return validMap(inUse.entries);
     },
     entries() {
-      return resolvedState?.state === "ready" ? resolvedState.entries : [];
+      return inUse.entries;
     },
     saveAgentDefinition(input) {
       return enqueue(() => mutate(input, "save"));
     },
     removeAgentDefinition(input) {
       return enqueue(() => mutate(input, "remove"));
+    },
+    reread() {
+      return enqueue(async () => {
+        await trackedLoad();
+        const state = await refreshState();
+        return published.take(revisionsInUse(), state.diagnostics);
+      });
     },
   };
 }

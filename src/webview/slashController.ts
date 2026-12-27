@@ -24,8 +24,10 @@ export interface SlashController {
   placeholderHint(): string | null;
   /** Keydown pre-handler; returns true when the event is consumed. */
   handleKeydown(e: KeyboardEvent): boolean;
-  /** Re-evaluate popup/hint from the current input value (input + meta pushes). */
+  /** Re-evaluate popup/hint from the value the user just typed. */
   refreshFromInput(): void;
+  /** The host pushed facts, the user typed nothing: a popup the user closed stays closed. */
+  refreshFromPush(): void;
   /** Visible non-popup outcome for an affirmatively empty command list. */
   setEmptyHint(active: boolean): void;
   /** Drop the completion hint placeholder (programmatic clear). */
@@ -57,6 +59,8 @@ export function createSlashController(opts: {
   let active = 0;
   let rows: SlashCommandLite[] = [];
   let hint: string | null = null;
+  /** A command was typed before the host sent any; its list opens when they come. */
+  let awaitingCommands = false;
   const instanceId = ++nextSlashId;
   let popup: HTMLElement | undefined;
   let emptyHint: HTMLElement | undefined;
@@ -117,6 +121,7 @@ export function createSlashController(opts: {
       desc.textContent = cmd.description;
       desc.title = cmd.description; // full text survives truncation
       row.append(name, desc);
+      row.addEventListener("mousedown", (event: Event) => event.preventDefault()); // the message keeps the focus
       row.addEventListener("click", () => { if (!disposed) complete(i); });
       list.appendChild(row);
     }
@@ -130,17 +135,17 @@ export function createSlashController(opts: {
     if (!el) return;
     if (!open) {
       open = true;
-      active = 0;
       intents.popupOpened();
     }
-    active = Math.min(active, Math.max(0, rows.length - 1));
     const state = stateFor(el);
     state.setOpen(true);
     state.setActive(rows.length > 0 ? `slash-opt-${instanceId}-${active}` : undefined);
     renderPopup();
+    if (rows.length > 0) popup?.children[active]?.scrollIntoView?.({ block: "nearest" });
   }
 
   function close(): void {
+    awaitingCommands = false;
     if (!open) return;
     open = false;
     rows = [];
@@ -153,6 +158,11 @@ export function createSlashController(opts: {
 
   /** Filter: input starts with "/" and carries no whitespace yet; case-insensitive substring on name. */
   function refreshFromInput(): void {
+    refresh(undefined);
+  }
+
+  /** `marked` stays marked wherever it moved to; else the best match is. */
+  function refresh(marked: string | undefined): void {
     if (disposed) return;
     const el = getInput() as (HTMLTextAreaElement & { value: string }) | undefined;
     if (!el) return;
@@ -161,6 +171,7 @@ export function createSlashController(opts: {
     if (!slashPrefix || commands.length === 0) {
       if (el.value.length === 0) hint = null; // hint consumed/cleared
       close();
+      awaitingCommands = slashPrefix;
       // Only when the host affirmatively pushed an empty list — an absent list
       // (not yet known) must not claim "no slash commands".
       renderEmptyHint(slashPrefix && (getCommands()?.length ?? -1) === 0);
@@ -170,7 +181,14 @@ export function createSlashController(opts: {
     renderEmptyHint(false);
     const query = el.value.slice(1).toLowerCase();
     rows = rankMatches(commands, query);
+    active = Math.max(0, rows.findIndex(row => row.name === marked));
     openOrRefresh();
+  }
+
+  function refreshFromPush(): void {
+    const value = getInput()?.value;
+    if (value === undefined) return;
+    if (open || awaitingCommands || !isSlashPrefix(value) || (getCommands()?.length ?? 0) === 0) refresh(open ? rows[active]?.name : undefined);
   }
 
   function setEmptyHint(active2: boolean): void {
@@ -243,6 +261,7 @@ export function createSlashController(opts: {
     placeholderHint: () => hint,
     handleKeydown,
     refreshFromInput,
+    refreshFromPush,
     setEmptyHint,
     clearHint: () => { hint = null; },
     onPromptError,

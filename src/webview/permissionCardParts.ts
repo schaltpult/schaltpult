@@ -1,5 +1,5 @@
-// Shared permission-card body builders: the heading/head (normal, refreshed
-// with icon, or none for the refreshed settled receipt), Open-file location
+// Shared permission-card body builders: the heading/head (none
+// for the settled receipt), Open-file location
 // buttons, raw-input summary, the no-options hint, the options row (pending
 // or settled), and the settled auto-approved badge plus provenance line.
 // Builders append into the given container so the DOM order stays identical
@@ -35,14 +35,14 @@ export type PermissionChoices =
   | { kind: "settled"; chosenOptionId?: string };
 
 export type PermissionBodyOptions = {
-  /** "none" skips the heading/head (the refreshed settled card draws its receipt instead). */
-  head: "normal" | "refreshed" | "none";
+  /** False: no heading (the settled card draws its receipt instead). */
+  head: boolean;
   openLocation?: boolean;
   onOpenLocation(index: number): void;
   choices: PermissionChoices;
   /** Only settled audit cards carry the auto-approved badge and provenance line. */
   autoApproval: "settled" | "none";
-  /** The settled refreshed card nests the fact rows under a collapsed Details. */
+  /** The settled card nests the fact rows under a collapsed Details. */
   factsInDetails?: boolean;
 };
 
@@ -139,27 +139,19 @@ export function appendPermissionBody(
   c: PermissionCardData,
   opts: PermissionBodyOptions,
 ): void {
-  if (opts.head !== "none") {
-    const refreshed = opts.head === "refreshed";
+  if (opts.head) {
     const heading = h("div", "card-title");
     heading.textContent = "Agent needs permission";
     card.appendChild(heading);
     // context: title/toolKind, locations, raw input
-    const head = h("div", refreshed ? "permission-head" : undefined);
-    if (refreshed) {
-      // The card reads like a tool row — kind icon, title, no raw
-      // protocol kind word ("other") leaking into the interface.
-      card.dataset.kind = String(c.toolKind ?? "other");
-      head.appendChild(icon(kindIconName(String(c.toolKind ?? "other")), 16));
-    }
+    const head = h("div", "permission-head");
+    // The card reads like a tool row — kind icon, title, no raw
+    // protocol kind word ("other") leaking into the interface.
+    card.dataset.kind = String(c.toolKind ?? "other");
+    head.appendChild(icon(kindIconName(String(c.toolKind ?? "other")), 16));
     const title = h("span", "mono");
     title.textContent = c.title;
     head.appendChild(title);
-    if (c.toolKind !== undefined && !refreshed) {
-      const kind = h("span", "meta");
-      kind.textContent = ` (${c.toolKind})`;
-      head.appendChild(kind);
-    }
     card.appendChild(head);
   }
 

@@ -16,6 +16,8 @@ import type { PanelViewName } from "../wire/intentValidator.js";
 import { consentViewFrame } from "../host/consentView.js";
 import { decideLaunch, missingAgentDefinitionNotice, reconnectConsentDecision } from "../application/chatCommands.js";
 import { openSessionOutcomeEffects } from "../sessionTree/openSession.js";
+import { errorMessage } from "../util/errorMessage.js";
+import { secretRedactor } from "../util/secretRedactor.js";
 
 export type PanelChatStartCtx = {
   readonly deps: PanelDeps;
@@ -122,7 +124,7 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
       case "stale":
         return;
       case "failed":
-        deps.log.debug(`panel: chat start failed: ${String(outcome.error)}`);
+        deps.log.debug(`panel: chat start failed: ${secretRedactor(entry.agentDefinition)(errorMessage(outcome.error))}`);
         presentFailedChat(outcome.chatId);
         return;
     }
@@ -207,8 +209,9 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
           ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
         }).noticeKey;
         if (key !== undefined) notices.notify(key);
+        const agentDefinition = deps.catalog().find(entry => entry.name === ref?.agentName)?.agentDefinition ?? {};
         deps.log.debug(
-          `panel: session reopen failed for ${ref?.sessionId ?? "(unknown)"}: ${String(outcome.error)}`,
+          `panel: session reopen failed for ${ref?.sessionId ?? "(unknown)"}: ${secretRedactor(agentDefinition)(errorMessage(outcome.error))}`,
         );
         // The service retired the failed chat; if it owned the view, fall
         // back to welcome (closed events usually get here first).

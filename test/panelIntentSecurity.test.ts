@@ -5,6 +5,7 @@
 // side effects: aggregate stop/dispose counts, posted host messages, consent
 // grants and context updates.
 
+import { MAX_TOOL_CALL_ID_LENGTH } from "../src/domain/acpProjection.js";
 import { completeChat } from "./support/fakeChat.js";
 import assert from "node:assert/strict";
 import * as path from "node:path";
@@ -15,7 +16,7 @@ import type { ChatRegistry } from "../src/chat/chatRegistry.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import type { WorkingDirResult } from "../src/util/workingDir.js";
-import type { RemovalHandle } from "../src/webview/agentManagementController.js";
+import type { RemovalHandle } from "../src/vscode/agentManagementController.js";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 import type { ToolItemGate } from "../src/wire/protocol.js";
 
@@ -102,6 +103,7 @@ function fakeChat(): FakeChat {
       chat.notices.push(text);
     },
     latestUsage: () => undefined,
+    promptCapabilities: () => null,
     sessionTitle: () => undefined,
     // 08-02: the restart controller's read-only identity observation.
     connectionIdentity: () => ({ chatId: "fake", generation: 1 }),
@@ -358,6 +360,7 @@ function loadPanel(
         grants.push({ name });
         consentGranted = true;
       },
+      revoke: () => {},
       flush: () => Promise.resolve(),
     } as ConsentStore;
     handle = panelModule.createPanel(context, {
@@ -464,15 +467,16 @@ describe("panel intent security", () => {
     const chatId = await startOneChat(h);
     const chat = h.registry.get(chatId)!.chat;
     chat.prompt = async () => {
-      throw new Error("a turn is already in progress");
+      throw new Error("a turn is already in progress, key ENV-SECRET");
     };
+    chat.redactText = text => text.replace("ENV-SECRET", "[redacted]");
 
     await h.receive({ command: "chat/send", chatId, text: "hello" });
 
     const err = h.posts.find((p) => p.t === "prompt-error") as
       { reason?: string; draft?: string } | undefined;
     assert.ok(err, "prompt rejection is surfaced to the renderer");
-    assert.equal(err!.reason, "a turn is already in progress");
+    assert.equal(err!.reason, "a turn is already in progress, key [redacted]");
     assert.equal(
       err!.draft,
       "hello",
@@ -500,11 +504,6 @@ describe("panel intent security", () => {
       "rejection is logged with the cap reason",
     );
   });
-
-  // 06.3-09: the select-agent overlay's only entry point (the strip's +
-  // chat/new intent) is gone with the strip; its in-overlay intent rejection
-  // is now covered by the view-gated validator arms (select-agent cases
-  // remain in COMMAND_LIST via chat/replacement-dismiss).
 
   describe("chat/cancel-turn ownership", () => {
     it("rejects welcome and consent view cancellation without starting or granting anything", async () => {
@@ -1038,11 +1037,6 @@ describe("panel intent security", () => {
       );
     });
   });
-
-  // 06.3-09: the two chat/new overlay tests (select-agent posting matrix and
-  // the config-change re-push) were removed with the strip — the overlay's
-  // only entry point (the strip's + control) no longer exists; New
-  // conversation routes through the unified launcher (overviewActions.start).
 });
 
 describe("R05 literal argv intent security (06.2-31)", () => {
@@ -1125,11 +1119,31 @@ describe("R05 literal argv intent security (06.2-31)", () => {
     const confirm = h.lastView("add-form") as { overrideConfirm?: { name: string } };
     assert.deepEqual(confirm.overrideConfirm, { name: "demo-agent" });
     await h.receive({ command: "agent-form/override-accept" });
+    await h.receive({ command: "agent-form/override-accept", values: { name: "demo-agent", displayName: "", command: "c", args: [42] } });
+    assert.equal(h.literalSaves.length, 0, "an accept without well-formed values writes nothing");
+    await h.receive({
+      command: "agent-form/override-accept",
+      values: { name: "demo-agent", displayName: "", command: "other", args: ["x y", '"z"'] },
+    });
     assert.deepEqual(
       h.literalSaves.map((v) => v.args),
       [["x y", '"z"']],
       "confirmed override performs exactly one literal write with the exact vector",
     );
+  });
+
+  it("override-cancel writes nothing and makes a later override-accept inert", async () => {
+    const h = loadPanel(fakeRegistry(), true);
+    h.panel.showAddForm();
+    const values = { name: "demo-agent", displayName: "", command: "other", args: [] };
+    await h.receive({ command: "agent-form/submit-argv", values });
+    const postsBefore = h.posts.length;
+    await h.receive({ command: "agent-form/override-cancel" });
+    await h.receive({ command: "agent-form/override-accept", values });
+    assert.equal(h.literalSaves.length, 0);
+    assert.equal(h.posts.length, postsBefore, "the form is not replaced");
+    await h.receive({ command: "agent-form/submit-argv", values: { ...values, name: "free" } });
+    assert.deepEqual(h.literalSaves.map((v) => v.name), ["free"], "Save still works");
   });
 
   it("editing an agent under its own name saves directly — form learns it is an edit", async () => {
@@ -1485,6 +1499,18 @@ describe("open-location & review diff intent security", () => {
       validatePanelIntent({ command: "tool/copy-raw", chatId: "other", toolCallId: "call_1", field: "input" }, state()).accepted,
       false, "foreign chatId",
     );
+  });
+
+  it("accepts a long tool call id up to the shared limit", () => {
+    for (const [length, accepted] of [[257, true], [MAX_TOOL_CALL_ID_LENGTH, true], [MAX_TOOL_CALL_ID_LENGTH + 1, false]] as const) {
+      const toolCallId = "x".repeat(length);
+      const stored = state({ toolItems: state().toolItems!.map(item => ({ ...item, toolCallId })) });
+      for (const payload of [
+        { command: "tool/open-location", chatId: "c", toolCallId, locationIndex: 0 },
+        { command: "tool/review-diff", chatId: "c", toolCallId, diffIndex: 0 },
+        { command: "tool/copy-raw", chatId: "c", toolCallId, field: "input" },
+      ]) assert.equal(validatePanelIntent(payload, stored).accepted, accepted, `${payload.command} ${length}`);
+    }
   });
 
   it("without stored tool items (older fixtures), the tool-row intents are rejected", () => {
@@ -1864,12 +1890,10 @@ describe("R07 exhaustive intent validator coverage", () => {
     "chat/dismiss-health": { chatId: "c" },
     "chat/cancel-load": { chatId: "c" },
     "chat/stop": { chatId: "c" },
-                "chat/replacement-dismiss": { chatId: "c" },
     "chat/reconnect": { chatId: "c" },
         "chat/close-stop": { chatId: "c" },
     "chat/close-keep": { chatId: "c" },
         "chat/draft": { chatId: "c", text: "" },
-        "chat/attach": { chatId: "c" },
         "chat/attach-paste-image": { chatId: "c", bytesBase64: "eA==", mime: "image/png" },
         "chat/attach-client-file": { chatId: "c", bytesBase64: "eA==", name: "a.txt" },
         "chat/attach-remove": { chatId: "c", attachmentId: "att-1" },
@@ -1893,7 +1917,8 @@ describe("R07 exhaustive intent validator coverage", () => {
     "chat/popup-state": { chatId: "c", open: true },
     "chat/open-inactivity-settings": { chatId: "c" },
     "agent-form/submit-argv": { values: { name: "a", displayName: "a", command: "a", args: [] } },
-    "agent-form/override-accept": {},
+    "agent-form/override-accept": { values: { name: "a", displayName: "a", command: "a", args: [] } },
+    "agent-form/override-cancel": {},
     "agent-form/back": {},
     "welcome/add-agent": {},
     "welcome/remove-confirm": { agentName: "demo-agent" },
@@ -1952,11 +1977,9 @@ describe("R07 exhaustive intent validator coverage", () => {
 
   it("ATT-01 attach intents accept only for the owning chat in the chat view with bounded ids", () => {
     const s = rich();
-    assert.equal(validatePanelIntent({ command: "chat/attach", chatId: "c" }, s).accepted, true);
-    assert.equal(validatePanelIntent({ command: "chat/attach", chatId: "other" }, s).accepted, false);
-    assert.equal(validatePanelIntent({ command: "chat/attach", chatId: "nope" }, s).accepted, false);
     const welcome = { ...rich(), view: "welcome" as const };
-    assert.equal(validatePanelIntent({ command: "chat/attach", chatId: "c" }, welcome).accepted, false);
+    assert.equal(validatePanelIntent({ command: "chat/attach-remove", chatId: "nope", attachmentId: "att-1" }, s).accepted, false);
+    assert.equal(validatePanelIntent({ command: "chat/attach-remove", chatId: "c", attachmentId: "att-1" }, welcome).accepted, false);
 
     assert.equal(
       validatePanelIntent({ command: "chat/attach-remove", chatId: "c", attachmentId: "att-1" }, s).accepted,

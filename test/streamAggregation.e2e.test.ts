@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import type { ChildProcess } from "node:child_process";
 import { client, methods, type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate";
@@ -38,9 +39,9 @@ function fixture(turns: SessionUpdate[][], overrides: MockAgentOverrides = {}, p
     spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}),
       onStderrLine(cb) { stderr = cb; }, onCrash(cb) { crash = cb; }, async kill() {}, forceKill() {} }),
     createConnection: (_, hooks) => {
-      deliver = hooks.onUpdate;
+      deliver = (params) => deliverV1(hooks, params);
       const conn = client({ name: "aggregation-test" }).onNotification(methods.client.session.update, ctx => {
-        seen.push(structuredClone(ctx.params.update)); hooks.onUpdate(ctx.params);
+        seen.push(structuredClone(ctx.params.update)); deliverV1(hooks, ctx.params);
       }).connect(mock.app);
       return testV1Connection(conn);
     },

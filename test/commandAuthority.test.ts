@@ -143,7 +143,7 @@ describe("command authority: refusals keep every effect counter at zero", () => 
 
   it("refuses an unknown command", () => {
     const fx = effects();
-    refused(validateCommandAuthority({ command: "chat/attach", projectId: "p1", chatId: "c1" }, makeFacts(), chatState()), "unknown command", fx);
+    refused(validateCommandAuthority({ command: "chat/no-such-command", projectId: "p1", chatId: "c1" }, makeFacts(), chatState()), "unknown command", fx);
   });
 
   it("refuses unknown keys on the envelope", () => {

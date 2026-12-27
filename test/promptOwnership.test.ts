@@ -4,6 +4,7 @@
 // (CR-03/WR-02) without any queueing.
 
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
+import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert";
 import {
   client,
@@ -22,7 +23,7 @@ import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../s
 import { PromptAbandonedError } from "../src/chat/promptDelivery.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
-import { createMockAgent, type MockAgent } from "./mocks/agent.js";
+import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgent } from "./mocks/agent.js";
 import { TEST_CLIENT_VERSION, testV1Peer } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
@@ -50,10 +51,10 @@ function makeFixture(mock = createMockAgent()): Fixture {
     spawnAgent: () => spawned,
     createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const app = client({ name: "ownership-test" })
-        .onNotification(methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params))
+        .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params))
         .onRequest(methods.client.session.requestPermission, (ctx) =>
           new Promise((resolve) => {
-            hooks.trackAgentRequest<RequestPermissionResponse>(String(ctx.requestId), {
+            hooks.openRequest<RequestPermissionResponse>(String(ctx.requestId), {
               responder: {
                 respond: (r) => { wireEvents.push("response"); resolve(r); },
                 respondWithError: (e) => {
@@ -332,19 +333,19 @@ describe("prompt ownership", () => {
 });
 
 // 09-04 Task 1: ownership/cancellation matrix with attachments present
-// (CHAT-06/CHAT-07, CON-10, UI-11). The default mock advertises no
-// promptCapabilities, so every attachment takes the link path — the matrix
-// exercises ownership, not block construction.
+// (CHAT-06/CHAT-07, CON-10, UI-11). The matrix exercises
+// ownership, not block construction.
 describe("prompt ownership — attachment matrix (09-04)", () => {
+  const takesTextFiles = { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { promptCapabilities: { embeddedContext: true } } };
   const drafts = (): AttachmentDraft[] => [
-    { id: "att-1", name: "a.txt", uri: "file:///x/a.txt", fsPath: "/x/a.txt" },
-    { id: "att-2", name: "b.png", uri: "file:///x/b.png", fsPath: "/x/b.png", mimeType: "image/png" },
+    { id: "att-1", name: "a.txt", size: 1, kind: "file", bytes: new Uint8Array([0x61]) },
+    { id: "att-2", name: "b.md", size: 1, kind: "file", bytes: new Uint8Array([0x62]) },
   ];
 
   it("dispose during an attachment-bearing send aborts the prompt RPC, neutralizes late results and never delivers partial attachments", async () => {
     const entered = deferred<void>();
     const prompt = deferred<PromptResponse>();
-    const mock = createMockAgent({ prompt: () => { entered.resolve(); return prompt.promise; } });
+    const mock = createMockAgent({ initialize: takesTextFiles, prompt: () => { entered.resolve(); return prompt.promise; } });
     const cancelledRequests: unknown[] = [];
     mock.app.onNotification(methods.protocol.cancelRequest, (raw: unknown) => raw,
       (ctx: { params: unknown }) => { cancelledRequests.push(ctx.params); });
@@ -371,8 +372,8 @@ describe("prompt ownership — attachment matrix (09-04)", () => {
       assert.strictEqual(mock.received.prompt.length, 1, "exactly one prompt frame");
       assert.deepStrictEqual((mock.received.prompt[0] as PromptRequest).prompt, [
         { type: "text", text: "with files" },
-        { type: "resource_link", uri: "file:///x/a.txt", name: "a.txt" },
-        { type: "resource_link", uri: "file:///x/b.png", name: "b.png" },
+        { type: "resource", resource: { uri: "attachment://att-1/a.txt", text: "a" } },
+        { type: "resource", resource: { uri: "attachment://att-2/b.md", text: "b" } },
       ], "the single frame carries the full block list");
       assert.strictEqual(f.chat.state().lifecycle.phase, "closed");
       assert.strictEqual(f.chat.state().turn.phase, "idle");
@@ -384,7 +385,7 @@ describe("prompt ownership — attachment matrix (09-04)", () => {
 
   it("duplicate Sends while a turn runs produce exactly one prompt frame with the full block list", async () => {
     const prompt = deferred<PromptResponse>();
-    const mock = createMockAgent({ prompt: () => prompt.promise });
+    const mock = createMockAgent({ initialize: takesTextFiles, prompt: () => prompt.promise });
     const f = makeFixture(mock);
     try {
       await f.chat.start();
@@ -405,7 +406,7 @@ describe("prompt ownership — attachment matrix (09-04)", () => {
 
   it("Stop-then-send: the send during cancelRequested rejects without queueing; one frame total", async () => {
     const prompt = deferred<PromptResponse>();
-    const mock = createMockAgent({ prompt: () => prompt.promise });
+    const mock = createMockAgent({ initialize: takesTextFiles, prompt: () => prompt.promise });
     const f = makeFixture(mock);
     try {
       await f.chat.start();

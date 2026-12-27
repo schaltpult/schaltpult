@@ -176,4 +176,27 @@ describe("empty surface feature (compiled module via shared fakeDom)", () => {
     assert.equal(chatEmpty.dataset.kind, "no-selection");
     assert.equal(chatEmpty.querySelectorAll("[data-role='chat-empty-recents']").length, 0);
   });
+
+  it("keeps the typed folder, its message and the focus when the surface is drawn again", () => {
+    const { empty, chatEmpty, setRecords, setSelection } = setup();
+    empty.render();
+    const input = (): Element => chatEmpty.querySelector("input")!;
+    input().value = "/work/half-ty";
+    input().focus();
+    chatEmpty.querySelector(".acp-empty-open-message")!.textContent = "Refused: nope";
+    let focused = 0;
+    const focus = input().focus.bind(input());
+    input().focus = () => { focused += 1; focus(); };
+    setRecords([{ id: "new", displayName: "New", canonicalDir: "/new", createdAt: "2024-01-01T00:00:00Z", lastOpenedAt: "2024-02-01T00:00:00Z", directory: "available" }]);
+    empty.render();
+    assert.ok(actionOf(chatEmpty, "chat-empty-recent"), "the late project list is shown");
+    assert.equal(input().value, "/work/half-ty");
+    assert.equal(focused, 1, "a browser drops the focus of a node that is taken out");
+    assert.equal(chatEmpty.querySelector(".acp-empty-open-message")!.textContent, "Refused: nope");
+    setSelection({ kind: "present", projectId: "p", canonicalDir: "/p" });
+    empty.render();
+    setSelection({ kind: "absent" });
+    empty.render();
+    assert.equal(input().value, "", "a selected project ends the form");
+  });
 });

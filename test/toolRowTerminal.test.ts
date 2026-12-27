@@ -19,7 +19,6 @@ interface EnvShape {
   scope(): string;
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
-  presentation?: "refreshed";
 }
 
 function load(ctx: Ctx): {
@@ -152,6 +151,27 @@ describe("tool row display terminal (V6)", () => {
     assert.equal(next, output, "the same pre node keeps its scroll/focus identity");
     assert.equal(output.textContent, "long\nmore\n");
     assert.ok(textOf(handle.root).includes("Earlier output truncated."));
+    handle.dispose();
+  });
+
+  it("follows running output only while the reader is at its end", () => {
+    const ctx = minimalContext();
+    const handle = load(ctx).mountToolRow(item(), rowEnv(ctx));
+    const output = findAll(handle.root, "tool-terminal-output")[0]!;
+    const grow = (height: number): void => {
+      output.scrollHeight = height;
+      handle.update(item({ terminals: [terminalView({ text: `${height}` })] }));
+    };
+    const scrollTo = (top: number): void => { output.scrollTop = top; output.dispatch("scroll"); };
+    output.clientHeight = 100;
+    grow(500);
+    assert.equal(output.scrollTop, 500);
+    scrollTo(120);
+    grow(600);
+    assert.equal(output.scrollTop, 120, "the reader stays");
+    scrollTo(500);
+    grow(700);
+    assert.equal(output.scrollTop, 700, "back at the end, it follows again");
     handle.dispose();
   });
 

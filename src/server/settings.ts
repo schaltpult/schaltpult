@@ -20,6 +20,7 @@ import {
   type SettingsKey,
 } from "../domain/settingsCatalog.js";
 import { LOG_LEVELS, normalizeLogLevel, type LogLevel } from "../util/log.js";
+import type { AutoApprovePermissions, SettingsLayerProjection, SettingsProjection, SettingsValueProjection } from "../wire/standaloneFrames.js";
 import {
   busySendModeDiagnostic,
   isBusySendMode,
@@ -35,7 +36,7 @@ import {
 export { SETTINGS_KEYS, isSettingsKey };
 export type { SettingsKey };
 
-export type AutoApprovePermissions = "ask" | "allowAll";
+export type { AutoApprovePermissions, SettingsProjection };
 
 export type { BusySendMode };
 
@@ -240,30 +241,6 @@ export function resolveEffectiveSettings(input: ResolveSettingsInput): Effective
   const definingInactivity = inactivityFromRaw(definingInactivityLayer?.stored);
   return { autoApprovePermissions, busySendMode, inactivityWarningSeconds, promptHistory, keepUnsent, logLevel, inactivity: definingInactivity };
 }
-
-/** One resolved layer for the wire (validated forms only — never raw stored). */
-export type SettingsLayerProjection<T> = {
-  value: T;
-  /** Content hash of this layer's stored entry — the CAS basis. */
-  revision: string;
-};
-
-export type SettingsValueProjection<T> = {
-  value: T;
-  scope: SettingsScope;
-  entryRevision: string | null;
-  layers: { global?: SettingsLayerProjection<T>; project?: SettingsLayerProjection<T> };
-};
-
-/** The effective-settings snapshot broadcast to bound tabs. */
-export type SettingsProjection = {
-  autoApprovePermissions: SettingsValueProjection<AutoApprovePermissions>;
-  busySendMode: SettingsValueProjection<BusySendMode>;
-  inactivityWarningSeconds: SettingsValueProjection<number>;
-  promptHistory: SettingsValueProjection<PromptHistoryMode>;
-  keepUnsent: SettingsValueProjection<KeepUnsentMode>;
-  logLevel: SettingsValueProjection<LogLevel>;
-};
 
 function projectValue<T>(resolved: ResolvedSetting<T>): SettingsValueProjection<T> {
   const layer = (input: SettingsLayer<T> | undefined): SettingsLayerProjection<T> | undefined =>

@@ -197,6 +197,38 @@ describe("always-allow rules", () => {
     assert.equal(allows(request), false, "removed in another window");
   });
 
+  it("a rule saved again in another window counts once the removal is written, and not before", async () => {
+    const request = { kind: "execute", rawInput: { command: "make" } };
+    const { draft, storage } = await ruleFor(request);
+    const withRule = storage.document;
+    let write = (): void => {};
+    let fail = false;
+    const rules = createPermissionRules({
+      load: storage.load,
+      save: async document => {
+        if (fail) throw new Error("disk full");
+        await new Promise<void>(resolve => { write = resolve; });
+        await storage.save(document);
+      },
+    }, createRecordingLog().log);
+    const allowed = (): boolean => rules.forChat("p", "claude").allows(draft);
+    const { id } = rules.list("p").rules[0]!;
+    fail = true;
+    assert.match((await rules.remove("p", id)).problem ?? "", /disk full/);
+    assert.equal(allowed(), false, "a removal that could not be written still counts here");
+    fail = false;
+    const removing = rules.remove("p", id);
+    await new Promise(resolve => setImmediate(resolve));
+    storage.document = withRule;
+    assert.equal(allowed(), false, "not written yet");
+    write();
+    await removing;
+    assert.equal(allowed(), false);
+    storage.document = withRule;
+    assert.equal(allowed(), true, "saved again in another window");
+    assert.equal(rules.list("p").rules.length, 1);
+  });
+
   it("has no rules and says so when the list cannot be read, and leaves it alone", async () => {
     const request = { kind: "execute", rawInput: { command: "make" } };
     const { draft, storage: good } = await ruleFor(request);

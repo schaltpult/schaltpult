@@ -2,9 +2,11 @@
 // bookkeeping out of main.ts. The moved bodies are the pre-split text; only
 // module-scope reads became `ctx.*`. No module-scope mutable state.
 
+import type { RecoveredWork } from "./stopFeature.js";
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { EscapeStack } from "../escapeStack.js";
-import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
+import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { DISCARDED_SENTENCE, ORIGIN_GONE, recoveredSentence, refusedSentence, RETRIED_SENTENCE } from "../../presentation/failedWorkCopy.js";
 import { createFailedWorkView, type DiscardTarget, type FailedWorkRow as FailedWorkRowView, type FailedWorkView, type RecoverTarget, type RetryTarget } from "../failedWorkView.js";
@@ -20,17 +22,17 @@ import type { ViewSessionState } from "../../client/viewSessionState.js";
 export type FailedWorkFeatureCtx = {
   readonly shell: ShellController;
   readonly escapeStack: EscapeStack;
-  readonly stoppedWork: HTMLElement;
-  
-  readonly session: Pick<ViewSessionState, "currentChatId">;stoppedChatId(): string | undefined;
+  recoveredText(): HTMLElement | null;
+  readonly session: Pick<ViewSessionState, "currentChatId">;
+  stoppedChatId(): string | undefined;
   lastOverviewSnapshot(): OverviewSnapshot | undefined;
   presentedComposer(): HTMLTextAreaElement | null;
   /** False when the connection could not carry the activation. */
   requestRootActivation(chatId: string): boolean;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   deliverLocal(message: Record<string, unknown>): void;
   connectionIsLive(): boolean;
-  renderRecovered(message: Record<string, unknown>): void;
+  renderRecovered(work: RecoveredWork): void;
 };
 
 type FailedWorkFrame = Extract<HostMessage, { t: "failed-work" | "failed-work-outcome" }>;
@@ -38,7 +40,7 @@ type FailedWorkFrame = Extract<HostMessage, { t: "failed-work" | "failed-work-ou
 export type FailedWorkFeature = {
   mount(): void;
   handleMessage(message: FailedWorkFrame): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  readonly frames: ShellFrames;
   /** The view's status-line announcer; the stop feature reaches it through
    * main's ctx forwarder. */
   announce(text: string): void;
@@ -94,7 +96,7 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
 
   function failedWorkFocusFallback(): HTMLElement | null {
     return ctx.presentedComposer()
-      ?? ctx.stoppedWork.querySelector<HTMLElement>("[data-role='stopped-text']")
+      ?? ctx.recoveredText()
       ?? document.getElementById("new-conversation");
   }
 
@@ -203,8 +205,8 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
         // The host already wrote this tab's draft; mirror it, never re-send.
         ctx.deliverLocal({ t: "draft-recovered", chatId, text, source: "recovery" });
       } else {
-        ctx.renderRecovered({ recordId: message.recordId, text });
-        ctx.stoppedWork.querySelector<HTMLTextAreaElement>("[data-role='stopped-text']")?.focus();
+        ctx.renderRecovered({ recordId: message.recordId ?? "", text });
+        ctx.recoveredText()?.focus();
       }
       if (present) {
         failedWorkView.applyOutcome({ kind: "recovered", itemId, destination, resolution: resolution as "direct" | "replace" | "append" });
@@ -334,7 +336,7 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
     resolveFailedPresentation(chatId);
   }
 
-  const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
+  const frames: ShellFrames = framesOf(
     "early",
     handleFailedWorkMessage,
     ["failed-work", "failed-work-outcome"],

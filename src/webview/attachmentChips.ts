@@ -27,13 +27,6 @@ export const PENDING_COPY_SENTENCE = "Pending on this copy — unavailable until
 export const SNAPSHOT_UNAVAILABLE_SENTENCE = messageText("attachment.snapshot-unavailable");
 export const RESTART_UNAVAILABLE_SENTENCE = messageText("attachment.restart-unavailable");
 
-/** Host-pushed per-attachment fallback notice (no paths). */
-export interface AttachmentNoticeView {
-  id: string;
-  name: string;
-  text: string;
-}
-
 // formatSize moved to the shared host module src/util/format.ts —
 // re-exported here so existing webview importers are unchanged.
 import { formatSize } from "../util/format.js";
@@ -45,8 +38,6 @@ export interface AttachmentChips {
   update(attachments: readonly AttachmentView[]): void;
   /** Clear at the accepted-send boundary. */
   clear(): void;
-  /** Render the host-pushed fallback notices under the chip strip. */
-  notices(list: readonly AttachmentNoticeView[]): void;
   /** Current ids in host order — the send path's attachmentIds payload. */
   ids(): string[];
   dispose(): void;
@@ -65,7 +56,8 @@ export function createAttachmentChips(opts: {
   let disposed = false;
   let current: readonly AttachmentView[] = [];
   let mountedRow: HTMLElement | undefined;
-  let mountedNotices: HTMLElement | undefined;
+  /** The Remove buttons of the mounted row, in order. */
+  let removeButtons: { id: string; button: HTMLButtonElement }[] = [];
 
   const anchor = (): { parent: HTMLElement; ref: HTMLElement | null } | null => {
     const a = getAnchor();
@@ -94,9 +86,21 @@ function stateSentence(a: AttachmentView): string | undefined {
 const FILE_CHIP_GLYPH = "▤";
 const IMAGE_CHIP_GLYPH = "◈";
 
+  /** Every push builds the row again; the keyboard focus stays in it. */
   function render(): void {
+    const before = removeButtons;
+    const at = before.findIndex(({ button }) => button === document.activeElement);
+    build();
+    if (at < 0) return;
+    const same = removeButtons.find(({ id }) => id === before[at]!.id);
+    const next = same ?? removeButtons[Math.min(at, removeButtons.length - 1)];
+    (next?.button ?? getAttachButton())?.focus();
+  }
+
+  function build(): void {
     mountedRow?.remove();
     mountedRow = undefined;
+    removeButtons = [];
     if (disposed || current.length === 0) return;
     const row = h("div");
     mountedRow = row;
@@ -166,26 +170,11 @@ const IMAGE_CHIP_GLYPH = "◈";
         onRemove(a.id);
       });
       chip.appendChild(rm);
+      removeButtons.push({ id: a.id, button: rm });
       row.appendChild(chip);
     }
     const a = anchor();
     if (a) a.parent.insertBefore(row, a.ref);
-  }
-
-  function renderNotices(list: readonly AttachmentNoticeView[]): void {
-    mountedNotices?.remove();
-    mountedNotices = undefined;
-    if (disposed || list.length === 0) return;
-    const box = h("div");
-    mountedNotices = box;
-    box.dataset.role = "attachment-notices";
-    for (const n of list) {
-      const line = h("div", "attachment-notice");
-      line.textContent = n.text; // host copy, textContent only — never a path
-      box.appendChild(line);
-    }
-    const a = anchor();
-    if (a) a.parent.insertBefore(box, a.ref);
   }
 
   function update(attachments: readonly AttachmentView[]): void {
@@ -200,17 +189,12 @@ const IMAGE_CHIP_GLYPH = "◈";
       current = []; // accepted-send boundary — the host repushes on failure
       render();
     },
-    notices(list: readonly AttachmentNoticeView[]): void {
-      if (disposed) return;
-      renderNotices(list);
-    },
     ids: () => (disposed ? [] : current.map((a) => a.id)),
     dispose(): void {
       if (disposed) return;
       disposed = true;
       current = [];
       mountedRow?.remove();
-      mountedNotices?.remove();
       void chatId; // captured chat key — the remove intent stays chat-scoped
     },
   };

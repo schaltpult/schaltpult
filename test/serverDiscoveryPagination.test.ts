@@ -41,7 +41,7 @@ type Fixture = {
   states: DiscoveryOperationState[];
   completed: CompletedSweep[];
   initialized: Initialized[];
-  /** Marker file for the Nth catalog read (each start reads it once). */
+  /** Marker file of the Nth spawned agent. */
   marker(ordinal: number): string;
   /** Creates the slow-page release file. */
   release(): void;
@@ -71,21 +71,20 @@ function makeFixture(mode: string, opts: { consent?: boolean } = {}): Fixture {
   let catalogEnv: Record<string, string> = {};
   const marker = (ordinal: number): string => `${base}-${ordinal}.log`;
   const releasePath = `${base}-release`;
-  const agentDefinitionFor = (ordinal: number): AgentDefinition => ({
+  // Env is part of the launch identity: the agent picks its own marker number.
+  const agentDefinition = (): AgentDefinition => ({
     command: process.execPath,
     args: [...catalogArgs],
-    env: { DISCOVERY_MODE: mode, DISCOVERY_MARKER: marker(ordinal), DISCOVERY_RELEASE: releasePath, ...catalogEnv },
+    env: { DISCOVERY_MODE: mode, DISCOVERY_MARKER: `${base}-%n.log`, DISCOVERY_RELEASE: releasePath, ...catalogEnv },
   });
-  if (opts.consent !== false) consent.grant(AGENT, agentDefinitionFor(1));
+  if (opts.consent !== false) consent.grant(AGENT, agentDefinition());
   const ops = createDiscoveryOperations({
     projectId: PROJECT,
     canonicalDir: process.cwd(),
-    // Each catalog read yields a fresh marker path; follow-up actions read it
-    // only to compare the agent definition identity (command + args). The
-    // fixture's marker env changes per start, so treat every definition as the
-    // effective definition already consented for that start.
+    // A changed definition counts as consented.
     catalog: () => {
-      const definition = agentDefinitionFor(++starts);
+      starts += 1;
+      const definition = agentDefinition();
       if (opts.consent !== false) consent.grant(AGENT, definition);
       return [{ name: AGENT, agentDefinition: definition }];
     },

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
+import { createV1ChildNode } from "../support/v1Updates.js";
 import { join } from "node:path";
 import sinon from "sinon";
-import { createChildNode } from "../../src/subagents/childNode.js";
 import type { TimelineOp } from "../../src/timeline/types.js";
 import type { TimelineView, TimelineEnv } from "../../src/webview/timelineView.js";
 import { ViewPreferences } from "../../src/webview/viewPreferences.js";
@@ -32,7 +32,7 @@ describe("child reasoning elapsed clock normal boundaries", () => {
         emit: () => {}, onCrashSeen: () => {},
       });
       const ops: { rev: number; op: TimelineOp }[] = [];
-      const node = createChildNode({ rootChatId: "c", childId: "child", childSessionId: "s", lifetime: 1,
+      const node = createV1ChildNode({ rootChatId: "c", childId: "child", childSessionId: "s", lifetime: 1,
         ports: { log: noopLog, onOp: (e) => {
           ops.push(structuredClone(e));
           if (e.op.kind === "append") view.append({ ...e.op.item });
@@ -41,9 +41,10 @@ describe("child reasoning elapsed clock normal boundaries", () => {
         } },
       });
       const label = () => {
-        const value = el.find((row) => row.dataset.id === "thought-1")?.querySelector(".thought-elapsed");
-        assert.ok(value);
-        return value.textContent;
+        const row = el.find((node) => node.dataset.id === "thought-1");
+        assert.ok(row);
+        // A run shorter than one second shows no clock.
+        return row.querySelector(".thought-elapsed")?.textContent;
       };
       try {
         node.apply(thought("first"));
@@ -58,7 +59,7 @@ describe("child reasoning elapsed clock normal boundaries", () => {
         const finals = ops.filter((e) => e.op.kind === "patch" && e.op.id === final.id && e.op.patch.type === "thought" && e.op.patch.endedAt === final.endedAt);
         assert.equal(finals.length, 1, "normal boundary delivers finalization to mounted row");
         const frozen = label();
-        assert.equal(frozen, `${String(Math.floor(duration / 60000)).padStart(2, "0")}:${String(Math.floor(duration / 1000) % 60).padStart(2, "0")}`);
+        assert.equal(frozen, duration < 1000 ? undefined : `${String(Math.floor(duration / 60000)).padStart(2, "0")}:${String(Math.floor(duration / 1000) % 60).padStart(2, "0")}`);
         clock.tick(10000);
         assert.equal(label(), frozen);
         node.setWorkState({ kind: "idle", stopReason: "end_turn", outcome: "normal" });

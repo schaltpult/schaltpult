@@ -4,15 +4,15 @@
 // producing a new row instead of retargeting the earlier entity.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { Envelope, TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { CLEAR, KEEP, set, type NormalizedToolFields, type NormalizedUpdate } from "../src/protocol/normalized.js";
 
 const FIXED_NOW = 1_760_000_000_000;
-const make = () => createTimelineReducer("keyed", { now: () => FIXED_NOW });
+const make = () => createV1TimelineReducer("keyed", { now: () => FIXED_NOW });
 const text = (value: string) => ({ type: "text", text: value });
 const chunk = (role: "user" | "agent" | "thought", value: string, messageId?: string): NormalizedUpdate => ({
-  kind: "messageChunk",
+  kind: "messageChunk", keyed: true,
   role,
   ...(messageId !== undefined ? { messageId } : {}),
   append: text(value),

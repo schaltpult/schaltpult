@@ -3,7 +3,7 @@
 // cases pin the verdict and the exact frame measurement the channel shares
 // with the real prompt build.
 import assert from "node:assert/strict";
-import type { AttachmentDraft, FileAttachmentDraft } from "../src/attachments/attachmentDraft.js";
+import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { preflightUpload } from "../src/attachments/uploadPreflight.js";
 import { PROMPT_SESSION_ID_RESERVE_BYTES, promptFrameBytes } from "../src/attachments/promptBudget.js";
 
@@ -53,21 +53,4 @@ describe("preflightUpload (55-02)", () => {
     assert.equal(verdict.frameBytes, expected);
   });
 
-  it("refuses a draft that carries no host-held bytes", () => {
-    const draft: FileAttachmentDraft = {
-      id: "att-2",
-      name: "linked.txt",
-      uri: "file:///tmp/linked.txt",
-      fsPath: "/tmp/linked.txt",
-    };
-    const verdict = preflightUpload({
-      text: "read this",
-      drafts: [draft],
-      capabilities: ALL_CAPABILITIES,
-    });
-    assert.equal(verdict.ok, false);
-    if (verdict.ok) return;
-    assert.equal(verdict.refusal, "unrepresentable");
-    assert.equal(verdict.attachmentId, "att-2");
-  });
 });

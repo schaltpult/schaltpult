@@ -22,6 +22,7 @@ import {
   storedSetting,
   writeAtomicFile,
 } from "./agentDefinitionStoreSupport.js";
+import { createPublishedView, type ConfigFileChange } from "./configFileWatch.js";
 import type { Log } from "../util/log.js";
 import { isPlainObject } from "../util/guards.js";
 import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
@@ -88,6 +89,9 @@ export type SettingsStore = {
   current(): Readonly<Record<string, unknown>>;
   save(input: SettingsSaveInput): Promise<SettingsMutationResult>;
   remove(input: SettingsRemoveInput): Promise<SettingsMutationResult>;
+  /** Read the file again after an edit by hand. A file that cannot be used
+   * leaves the last good values in `current()`. */
+  reread(): Promise<ConfigFileChange>;
 };
 
 type ReadyState = {
@@ -129,6 +133,9 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
   const resolved = normalizeConfigDir(options.configDir);
   let loading: Promise<LoadedState> | undefined;
   let resolvedState: LoadedState | undefined;
+  /** The values in use: those of the last readable file. */
+  let inUse: ReadyState = { state: "ready", settings: {}, extras: {}, diagnostics: [] };
+  const published = createPublishedView();
   let loadLogged = false;
   const loggedDiagnostics = new Set<string>();
   const enqueue = createMutationQueue();
@@ -202,7 +209,7 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
   function trackedLoad(): Promise<LoadedState> {
     return loaded().then((state) => {
       // A mutation may already have replaced the startup snapshot.
-      if (resolvedState === undefined) resolvedState = state;
+      if (resolvedState === undefined) adopt(state);
       if (!loadLogged) {
         loadLogged = true;
         logDiagnostics(state.diagnostics);
@@ -211,11 +218,21 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
     });
   }
 
+  function adopt(state: LoadedState): void {
+    resolvedState = state;
+    if (state.state === "ready") inUse = state;
+    published.start(revisionsInUse(), state.diagnostics);
+  }
+
+  function revisionsInUse(): Map<string, string> {
+    return new Map(Object.keys(inUse.settings).map(key => [key, settingsEntryRevision(key, inUse.settings[key])]));
+  }
+
   /** Re-read inside the FIFO so a hand edit is never overwritten. */
   async function refreshState(): Promise<LoadedState> {
     const state = await readState();
     emitDiagnostics(state.diagnostics);
-    resolvedState = state;
+    adopt(state);
     return state;
   }
 
@@ -282,6 +299,7 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
     );
     if (written !== null) return written;
     state.settings = next;
+    published.saved(key, stored === undefined ? undefined : settingsEntryRevision(key, stored));
     return {
       ok: true,
       entryRevision: stored === undefined ? null : settingsEntryRevision(key, stored),
@@ -299,13 +317,20 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
       return { state: "ready", version: 1, settings: cloneSettings(state.settings), diagnostics: [...state.diagnostics] };
     },
     current() {
-      return resolvedState?.state === "ready" ? cloneSettings(resolvedState.settings) : {};
+      return cloneSettings(inUse.settings);
     },
     save(input) {
       return enqueue(() => mutate(input, "save"));
     },
     remove(input) {
       return enqueue(() => mutate(input, "remove"));
+    },
+    reread() {
+      return enqueue(async () => {
+        await trackedLoad();
+        const state = await refreshState();
+        return published.take(revisionsInUse(), state.diagnostics);
+      });
     },
   };
 }

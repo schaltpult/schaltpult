@@ -1,12 +1,13 @@
 // The menu of the displayed chat: everything that is used now and then and
 // would otherwise need its own key.
 
+import type { EmitChatCommand } from "../wire/clientCommands.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { isLivePhase } from "../client/chatModel.js";
 import { buildOptionsPanel, findCategoryOption, takesFavorites } from "../presentation/sessionOptions.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
-import { missingAttachmentsText, parseWhen, scheduledText, SEND_LATER_COPY } from "../presentation/sendLater.js";
-import type { QueuedPromptView } from "../wire/protocol.js";
+import { AUTO_CONTINUE, continueLabel, USAGE_LIMIT_COPY, usageLimitText } from "../presentation/usageLimit.js";
+import { SEND_LATER_COPY } from "../presentation/sendLater.js";
 import { FORK_COPY, REWIND_COPY } from "../presentation/rowActionCopy.js";
 import { WEB_RESET_COPY } from "../presentation/standaloneResetCopy.js";
 import { getOwnValue } from "../storage/dictionary.js";
@@ -30,7 +31,8 @@ import { historyPage } from "./agentRows.js";
 import type { TuiClient } from "./client.js";
 import type { KeptText } from "./keptText.js";
 import { cleanLine, cleanText } from "./sanitize.js";
-import type { Keymap } from "./keymap.js";
+import type { KeyChanges, Keymap } from "./keymap.js";
+import { KEYS_TITLE, keysPage } from "./keysPage.js";
 import type { Setting } from "./views/settingsLine.js";
 import type { Theme } from "./theme.js";
 import type { ViewSettings } from "./viewSettings.js";
@@ -39,6 +41,7 @@ import { FIND_COPY } from "../presentation/findInChat.js";
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { THEMES, type ThemeId } from "../presentation/themes.js";
+import { createQueuePages } from "./queuePages.js";
 import { createQuestions, words } from "./questions.js";
 import type { PromptModel } from "./views/promptPanel.js";
 
@@ -88,12 +91,23 @@ export type MenuPage = {
   all?(): readonly MenuEntry[];
   /** The entry in effect now. */
   current?(): string | undefined;
+  /** A root page shown in two panes: the left selects a group, the right shows its entries. */
+  panes?(): readonly MenuPane[] | undefined;
+};
+
+export type MenuPane = {
+  readonly id: string;
+  readonly label: string;
+  mark(): string | undefined;
+  entries(): readonly MenuEntry[];
 };
 
 /** What the menu needs from the application around the client. */
 export type MenuHost = {
   /** Close the open question or menu. */
   close(): void;
+  /** Go back from the open question to the menu page it came from. */
+  back(): void;
   attachPath(path: string): void;
   attachClipboard(): void;
   viewFile(path: string): void;
@@ -128,7 +142,7 @@ export type MenuHost = {
   jump(step: 1 | -1): void;
   /** Open the search box over the transcript. */
   findInChat(): void;
-  /** Show or hide the context use, plan and running work. */
+  /** Show or hide the context use, plan, running work and queued messages. */
   sidebar(): void;
   /** The list of the user's own messages in this chat. */
   ownMessages(): void;
@@ -153,7 +167,42 @@ export type MenuHost = {
   themeRefused(): boolean;
   /** Open the file with the user's keys and colours; absent without one. */
   editSettings?(): void;
+  /** Save new keys and use them; throws a sentence when that is not possible. */
+  changeKeys?(changes: KeyChanges): void;
 };
+
+type SearchLeaf = {
+  readonly key: readonly string[];
+  readonly path: readonly string[];
+  readonly entry: MenuEntry;
+};
+
+type MenuGroup = {
+  readonly id: string;
+  readonly label: string;
+  mark(): string | undefined;
+  entries(): readonly MenuEntry[];
+  /** Entries of chooser pages opened here, which the root filter also finds. */
+  deeper?(): readonly SearchLeaf[];
+};
+
+const GROUP_LABEL = {
+  chat: "This chat",
+  write: "Write & read",
+  project: "Project",
+  display: "Display",
+  server: "Server & agent setup",
+} as const;
+
+/** A row of another page as the root filter offers it: its path shows where it lives. */
+function searchEntry({ key, path, entry }: SearchLeaf): MenuEntry {
+  const { id, label, thenSelect: _thenSelect, level: _level, unlisted: _unlisted, ...rest } = entry;
+  return {
+    ...rest,
+    id: ["search", ...key, id].join("\u001f"),
+    label: [...path, label].join(" › "),
+  };
+}
 
 /** "Review changes" of the displayed chat. */
 export const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost): MenuPage => changesPage(client, theme, {
@@ -185,7 +234,7 @@ function optionPage(client: TuiClient, theme: Theme, id: string, title: string):
       } : {}),
       label: `${value.group === undefined ? "" : `${cleanLine(value.group)}: `}${cleanLine(value.label)}`,
       ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
-      run: () => { if (value.value !== picker()?.currentValue) pickOption(client, id, value.value); },
+      run: () => { if (value.value !== (client.feed.model.session.pendingPicks[id] ?? picker()?.currentValue)) pickOption(client, id, value.value); },
     })),
   };
 }
@@ -263,85 +312,12 @@ export function modelPage(client: TuiClient, theme: Theme): MenuPage | undefined
 
 export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuPage {
   const { feed } = client;
-  const command = (name: string, extra?: Readonly<Record<string, unknown>>) => () => client.command(name, extra);
-
-  function queuePage(): MenuPage {
-    return {
-      title: "Queued messages",
-      empty: "Nothing is queued.",
-      entries: () => {
-        const queue = feed.model.compose.queuedPrompts;
-        const waiting = queue.items.filter(item => item.state === undefined || item.state === "next" || item.cancelable === true);
-        const scheduled = queue.items.filter(item => item.state === "scheduled").map(item => ({
-          id: `item:${item.id}`, label: cleanLine(item.preview) || `${item.attachments} files`,
-          detail: [scheduledText(item, Date.now()), ...(item.missingAttachments === undefined ? [] : [missingAttachmentsText(item.missingAttachments)])].join(". "),
-          open: () => scheduledPage(item.id),
-        }));
-        if (waiting.length === 0) return scheduled;
-        return [
-          ...(queue.paused === true ? [{ id: "resume", label: "Send the queue", run: command("chat/queue-resume") }] : []),
-          {
-            id: "clear", label: queue.paused === true ? "Discard all" : "Clear all",
-            run: command("chat/queue-clear", queue.paused === true ? { includeNext: true } : {}),
-          },
-          ...waiting.map(item => ({
-            id: `item:${item.id}`, stays: true,
-            label: `Remove: ${cleanLine(item.preview) || `${item.attachments} files`}`,
-            ...(item.missingAttachments === undefined ? {} : { detail: missingAttachmentsText(item.missingAttachments) }),
-            run: command("chat/queue-remove", { id: item.id }),
-          })),
-          ...scheduled,
-        ];
-      },
-    };
-  }
-
-  function scheduledPage(id: string): MenuPage {
-    const row = (): QueuedPromptView | undefined => feed.model.compose.queuedPrompts.items.find(item => item.id === id && item.state === "scheduled");
-    return {
-      title: "Scheduled message",
-      empty: "This message is not scheduled any more.",
-      note: () => { const item = row(); return item === undefined ? "" : scheduledText(item, Date.now()); },
-      entries: () => row() === undefined ? [] : [
-        { id: "now", label: SEND_LATER_COPY.sendNow, run: command("chat/queue-send", { id }) },
-        { id: "time", label: "Change the time…", ask: () => askWhen("Change the time", SEND_LATER_COPY.save, at => command("chat/queue-update", { id, sendAt: at })()) },
-        { id: "text", label: "Change the text…", ask: () => changeText(id) },
-        { id: "remove", label: "Cancel it", run: command("chat/queue-remove", { id }) },
-      ],
-    };
-  }
-
-  function askWhen(title: string, action: string, submit: (at: number) => void): Dialog {
-    return askFor(`when:${title}`, title, SEND_LATER_COPY.when, "", action, value => {
-      const moment = parseWhen(Date.now(), value);
-      if ("problem" in moment) host.tell(`${title}: ${moment.problem}`);
-      else submit(moment.at);
-    }, [SEND_LATER_COPY.example, SEND_LATER_COPY.note]);
-  }
-
-  /** The list holds only the beginning of a text, so ask for all of it first. */
-  function changeText(id: string): Dialog {
-    let form: Dialog | undefined;
-    const save = (text: string): void => {
-      if (text.trim() === "") host.tell(SEND_LATER_COPY.empty);
-      else command("chat/queue-update", { id, text })();
-    };
-    void client.queuedText(id).then(text => {
-      const problem = text === undefined ? "This message is not scheduled any more."
-        : text.includes("\n") && host.editText === undefined ? "This message has several lines, and no editor can be started here. Cancel it and write it again." : undefined;
-      form = problem !== undefined || text === undefined
-        ? () => ({ key: `text-problem:${id}`, title: "Change the text", rows: [words(problem ?? ""), answer("Close")] })
-        : text.includes("\n")
-          ? () => ({ key: `text-lines:${id}`, title: "Change the text", rows: [words(cleanText(text)), answer("Change it in your editor", () => host.editText?.(text, save)), answer("Cancel")] })
-          : askFor(`text:${id}`, "Change the text", SEND_LATER_COPY.text, text, SEND_LATER_COPY.save, save);
-      client.refresh();
-    });
-    return () => form?.() ?? { key: `text-wait:${id}`, title: "Change the text", rows: [words("Loading…"), answer("Cancel")] };
-  }
+  const command: EmitChatCommand<() => boolean> = (name, ...fields) => () => client.command(name, ...fields);
 
   // --- Questions -------------------------------------------------------------
 
   const { answer, askFor, askTitle } = createQuestions(theme, host.close);
+  const { queuePage, askWhen } = createQueuePages(client, theme, host);
 
   function reset(): Dialog {
     const paragraphs = WEB_RESET_COPY.body.split("\n").filter(line => line !== "");
@@ -429,7 +405,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
             words(cleanText(message.text)),
             ...(message.detail === undefined ? [] : [words(cleanText(message.detail))]),
             ...(message.owner === "host" ? message.actions ?? [] : []).map(action =>
-              answer(cleanLine(action.label), () => client.projectCommand("message/action", { key: message.key, actionId: action.id }))),
+              answer(cleanLine(action.label), () => client.projectCommand({ command: "message/action", key: message.key, actionId: action.id }))),
             ...(message.dismissible ? [answer("Dismiss", () => client.dismiss(message))] : []),
             answer("Close"),
           ],
@@ -560,14 +536,15 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     return {
       title: "This terminal client",
       entries: () => {
-        const { quiet = false, askProject = false, otherSubagents, scrollbars = true } = host.view();
+        const { quiet = false, askProject = false, otherSubagents, scrollbars = true, menuLayout } = host.view();
         return [
           { id: "theme", label: "Theme…", mark: THEMES.find(entry => entry.id === host.view().theme)?.label ?? "terminal", open: themePage },
           toggle("notify", "Bell and notification when an agent finishes or needs you, while this terminal is in the background", !quiet, { quiet: !quiet }),
           toggle("reopen", "Start with the project and chat of the last time", !askProject, { askProject: !askProject }),
           toggle("other-subagents", "List all active subagents of other projects, not only those that wait for you", otherSubagents === "all", { otherSubagents: otherSubagents === "all" ? "waiting" : "all" }),
           toggle("scrollbars", "Show scrollbars where there is more than fits", scrollbars, { scrollbars: !scrollbars }),
-          ...(host.editSettings === undefined ? [] : [{ id: "settings", label: "Edit your keys and colours…", detail: "They count from the next start of this client", run: host.editSettings }]),
+          toggle("menu-layout", "Group the menu by topic", menuLayout !== "flat", { menuLayout: menuLayout === "flat" ? "hierarchical" : "flat" }),
+          ...(host.editSettings === undefined ? [] : [{ id: "settings", label: "Edit your keys and colours…", detail: "Colours count from the next start of this client", run: host.editSettings }]),
         ];
       },
     };
@@ -619,7 +596,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const { childSelection } = feed.model.session;
     if (child === undefined || childSelection === null) return [];
     const { chatId, childId } = childSelection;
-    const stopIt = (): void => { client.projectCommand("child/cancel-work", { chatId, childId }); };
+    const stopIt = (): void => { client.projectCommand({ command: "child/cancel-work", chatId, childId }); };
     const { cancelConfirmation: question } = child;
     return [
       ...child.breadcrumb.slice(0, -1).map((crumb, index) => ({
@@ -639,100 +616,514 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     ];
   }
 
-  function chatEntries(): MenuEntry[] {
-    if (feed.surface() !== "chat") return [];
-    const { session, compose, interactions } = feed.model;
-    const working = isLivePhase(session.turnPhase) || session.turnPhase === "waiting";
-    const restartable = isLivePhase(session.turnPhase);
-    const header = feed.header();
-    const account = header?.account;
+  const isChat = (): boolean => feed.surface() === "chat";
+  const working = (): boolean => {
+    if (!isChat()) return false;
+    const { turnPhase } = feed.model.session;
+    return isLivePhase(turnPhase) || turnPhase === "waiting";
+  };
+  const restartable = (): boolean => isChat() && isLivePhase(feed.model.session.turnPhase);
+  const queuedDescription = (): string => {
+    if (!isChat()) return "";
+    const { compose } = feed.model;
     const scheduled = compose.queuedPrompts.items.filter(item => item.state === "scheduled").length;
-    const queued = [queuedBadgeLabel(compose.queuedPrompts.count), scheduled === 0 ? undefined : `${scheduled} scheduled`].filter(part => part !== undefined).join(", ");
+    return [queuedBadgeLabel(compose.queuedPrompts.count), scheduled === 0 ? undefined : `${scheduled} scheduled`]
+      .filter(part => part !== undefined).join(", ");
+  };
+
+  const optionSummary = (): string | undefined => {
+    const settings = sessionSettings(client);
+    return settings.length === 0 ? undefined : settings.map(({ value }) => value).join(" · ");
+  };
+
+  function sessionOptionsEntry(): MenuEntry {
+    const mark = optionSummary();
+    return {
+      id: "options", label: "Session options…",
+      ...(mark === undefined ? {} : { mark }),
+      open: () => settingsPage(client, theme),
+    };
+  }
+
+  function autoApproveEntry(): MenuEntry {
+    const { interactions } = feed.model;
+    return {
+      id: "auto-approve", label: "Allow every permission request in this chat",
+      mark: interactions.autoApprove ? theme.warning("on") : "off",
+      run: command("chat/auto-approve-toggle", { enabled: !interactions.autoApprove }),
+    };
+  }
+
+  function autoContinueEntry(): MenuEntry {
+    const current = (): string => feed.model.compose.queuedPrompts.autoContinue ?? "off";
+    return {
+      id: "auto-continue", label: `${AUTO_CONTINUE.label}…`,
+      mark: AUTO_CONTINUE.choices.find(({ mode }) => mode === current())!.label,
+      open: () => ({
+        title: AUTO_CONTINUE.label, note: () => AUTO_CONTINUE.about, current,
+        entries: () => AUTO_CONTINUE.choices.map(({ mode, label, detail }) => ({ id: mode, label, detail, run: command("chat/limit-auto", { mode }) })),
+      }),
+    };
+  }
+
+  const sendLaterEntries = (): MenuEntry[] => isChat() ? [{
+    id: "send-later", label: `${SEND_LATER_COPY.action}…`,
+    ask: () => askWhen(SEND_LATER_COPY.action, SEND_LATER_COPY.confirm, host.sendLater),
+  }] : [];
+
+  function attachEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const { compose } = feed.model;
+    if (compose.attachSupported !== true) return [];
     const files = compose.attachments.length;
-    const { currentChatId: chatId } = session;
+    return [{ id: "attach", label: "Attach files…", ...(files === 0 ? {} : { mark: String(files) }), open: attachmentsPage }];
+  }
+
+  /** The agent stopped at a usage limit: go on after the reset, or not. */
+  function limitEntries(): MenuEntry[] {
+    const limit = isChat() ? feed.model.compose.queuedPrompts.limit : undefined;
+    if (limit === undefined) return [];
+    const label = continueLabel(limit, Date.now());
+    return [
+      limit.continueAt === undefined
+        ? { id: "limit-continue", label, ask: () => askWhen(USAGE_LIMIT_COPY.confirm, USAGE_LIMIT_COPY.confirm, at => command("chat/limit-continue", { sendAt: at })()) }
+        : { id: "limit-continue", label, detail: usageLimitText(limit, Date.now()), run: command("chat/limit-continue") },
+      { id: "limit-dismiss", label: "Do not continue after the usage limit", run: command("chat/limit-dismiss") },
+    ];
+  }
+
+  function queueEntries(): MenuEntry[] {
+    const queued = queuedDescription();
+    return queued === "" ? [] : [{ id: "queue", label: "Queued messages…", mark: queued, open: queuePage }];
+  }
+
+  function backgroundEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const header = feed.header();
+    return (header?.backgroundItems?.length ?? 0) === 0 ? [] : [{
+      id: "background", label: "Background work…", mark: cleanLine(header?.backgroundText ?? ""), open: backgroundPage,
+    }];
+  }
+
+  function turnEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const { session } = feed.model;
+    return [
+      ...(working() ? [{ id: "stop-turn", label: "Stop this turn", run: command("chat/cancel-turn", session.turnIdentity ?? {}) }] : []),
+      ...(restartable() ? [{ id: "restart", label: "Restart the agent…", run: command("recovery/restart-request") }] : []),
+    ];
+  }
+
+  function reconnectEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const { session } = feed.model;
+    return session.crashed && session.crashSeen ? [{ id: "reconnect", label: "Reconnect the agent", run: command("chat/reconnect") }] : [];
+  }
+
+  function forkEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const header = feed.header();
+    return [
+      ...(header?.forkOffered === true ? [{ id: "fork", label: "Fork this chat", run: command("chat/fork") }] : []),
+      ...(offersRows() ? [{ id: "rows", label: "Fork or go back at a message…", open: rowsPage }] : []),
+    ];
+  }
+
+  function accountEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const account = feed.header()?.account;
+    return [
+      ...(account?.signIn ? [{ id: "sign-in", label: "Sign in to the agent…", mark: cleanLine(account.text), run: command("chat/auth-sign-in") }] : []),
+      ...(account?.signOut ? [{ id: "sign-out", label: "Sign out of the agent", mark: cleanLine(account.text), run: command("chat/auth-sign-out") }] : []),
+    ];
+  }
+
+  const searchPromptsEntries = (): MenuEntry[] => isChat() ? [{
+    id: "search-prompts", label: PROMPT_SEARCH_COPY.action, mark: host.keys.name("earlierMessages"), run: host.searchPrompts,
+  }] : [];
+
+  const savedPromptsEntries = (): MenuEntry[] => isChat() ? [{
+    id: "saved-prompts", label: SAVED_PROMPTS_COPY.action, open: promptsPage,
+  }] : [];
+
+  function quoteEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    return feed.transcript.items().some(item => item.type === "agent") ? [{
+      id: "quote", label: `${QUOTE_COPY.action}…`,
+      open: () => quotePage(feed.transcript.items, text => append(quoted(text))),
+    }] : [];
+  }
+
+  function editorEntries(): MenuEntry[] {
+    return isChat() && host.writeInEditor !== undefined ? [{
+      id: "editor", label: "Write in your editor…", mark: host.keys.name("writeInEditor"), run: host.writeInEditor,
+    }] : [];
+  }
+
+  function pinEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const { currentChatId: chatId } = feed.model.session;
     const card = client.cards().find(entry => entry.chatId === chatId && entry.permittedActions.includes("pin"));
     const markable = card !== undefined && !card.unread && card.permittedActions.includes("mark-unread");
     return [
-      ...contextEntries(),
-      ...optionEntries(client, theme),
-      {
-        id: "auto-approve", label: "Allow every permission request in this chat",
-        mark: interactions.autoApprove ? theme.warning("on") : "off",
-        run: command("chat/auto-approve-toggle", { enabled: !interactions.autoApprove }),
-      },
-      ...(compose.attachSupported === true ? [{ id: "attach", label: "Attach files…", ...(files === 0 ? {} : { mark: String(files) }), open: attachmentsPage }] : []),
-      { id: "send-later", label: `${SEND_LATER_COPY.action}…`, ask: () => askWhen(SEND_LATER_COPY.action, SEND_LATER_COPY.confirm, host.sendLater) },
-      ...(queued === "" ? [] : [{ id: "queue", label: "Queued messages…", mark: queued, open: queuePage }]),
-      ...((header?.backgroundItems?.length ?? 0) === 0 ? [] : [{ id: "background", label: "Background work…", mark: cleanLine(header?.backgroundText ?? ""), open: backgroundPage }]),
-      ...(working ? [
-        { id: "stop-turn", label: "Stop this turn", run: command("chat/cancel-turn", session.turnIdentity ?? {}) },
-      ] : []),
-      ...(restartable ? [
-        { id: "restart", label: "Restart the agent…", run: command("recovery/restart-request") },
-      ] : []),
-      ...(session.crashed && session.crashSeen ? [{ id: "reconnect", label: "Reconnect the agent", run: command("chat/reconnect") }] : []),
-      ...(header?.forkOffered === true ? [{ id: "fork", label: "Fork this chat", run: command("chat/fork") }] : []),
-      ...(offersRows() ? [{ id: "rows", label: "Fork or go back at a message…", open: rowsPage }] : []),
-      ...(account?.signIn ? [{ id: "sign-in", label: "Sign in to the agent…", mark: cleanLine(account.text), run: command("chat/auth-sign-in") }] : []),
-      ...(account?.signOut ? [{ id: "sign-out", label: "Sign out of the agent", mark: cleanLine(account.text), run: command("chat/auth-sign-out") }] : []),
-      { id: "search-prompts", label: PROMPT_SEARCH_COPY.action, mark: host.keys.name("earlierMessages"), run: host.searchPrompts },
-      { id: "saved-prompts", label: SAVED_PROMPTS_COPY.action, open: promptsPage },
-      ...(feed.transcript.items().some(item => item.type === "agent") ? [{ id: "quote", label: `${QUOTE_COPY.action}…`, open: () => quotePage(feed.transcript.items, text => append(quoted(text))) }] : []),
-      ...(host.writeInEditor === undefined ? [] : [{ id: "editor", label: "Write in your editor…", mark: host.keys.name("writeInEditor"), run: host.writeInEditor }]),
       ...(card === undefined ? [] : [{
         id: "pin", label: card.pinned === true ? "Unpin this chat" : "Pin this chat to the top",
-        run: () => client.projectCommand("overview/pin", { chatId, pinned: card.pinned !== true }),
+        run: () => client.projectCommand({ command: "overview/pin", chatId, pinned: card.pinned !== true }),
       }]),
-      ...(markable ? [{ id: "mark-unread", label: "Mark this chat as unread", run: () => client.projectCommand("overview/mark-unread", { chatId }) }] : []),
+      ...(markable ? [{ id: "mark-unread", label: "Mark this chat as unread", run: () => client.projectCommand({ command: "overview/mark-unread", chatId }) }] : []),
+    ];
+  }
+
+  function renameCloseEntries(): MenuEntry[] {
+    if (!isChat()) return [];
+    const header = feed.header();
+    const { currentChatId: chatId } = feed.model.session;
+    return [
       {
         id: "rename", label: "Rename this chat…",
-        ask: () => askTitle(header?.title ?? "", title => { client.projectCommand("overview/rename", { chatId, title }); }),
+        ask: () => askTitle(header?.title ?? "", title => { client.projectCommand({ command: "overview/rename", chatId, title }); }),
       },
       { id: "close", label: "Stop and close this chat…", run: command("chat/stop") },
     ];
   }
 
-  return {
-    title: "Menu",
-    entries: () => {
-      const review = feed.transcript.items().length === 0 ? undefined : chatReview(client);
+  function sidebarEntries(): MenuEntry[] {
+    return feed.surface() === "chat" || feed.surface() === "child"
+      ? [{ id: "sidebar", label: "Sidebar: context, plan, running and queued work", mark: host.keys.name("sidebar"), run: host.sidebar }]
+      : [];
+  }
+
+  const currentReview = () => feed.transcript.items().length === 0 ? undefined : chatReview(client);
+
+  function reviewEntries(): MenuEntry[] {
+    const review = currentReview();
+    return review === undefined || review.files.length === 0 ? [] : [{
+      id: "review", label: `${REVIEW_COPY.action}…`, mark: reviewSummary(review), open: () => chatChanges(client, theme, host),
+    }];
+  }
+
+  const copyEntries = (): MenuEntry[] => feed.transcript.items().length === 0 ? [] : [{
+    id: "copy", label: "Copy from this chat…", open: () => copyPage(feed.transcript.items, host.copy),
+  }];
+
+  const messageActionEntries = (): MenuEntry[] => !hasMessages(feed.transcript.items()) ? [] : [
+    { id: "save-markdown", label: SAVE_MARKDOWN_COPY.action, ask: saveMarkdown },
+    { id: "find", label: FIND_COPY.action, mark: host.keys.name("findInChat"), run: host.findInChat },
+    { id: "previous", label: "Go to your message before", mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
+    { id: "next", label: "Go to your next message", mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
+    { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },
+  ];
+
+  const displayEntries = (): MenuEntry[] => DISPLAY_MODE_KINDS.map(kind => ({
+    id: `display:${kind}`, label: `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`,
+    mark: MODE_LABEL[host.displayMode(kind)], open: () => displayPage(kind),
+  }));
+
+  const historyEntries = (): MenuEntry[] => [{ id: "history", label: "Saved sessions…", open: () => historyPage(client, theme, host) }];
+  const filesEntries = (): MenuEntry[] => [{ id: "files", label: "Project files…", open: () => filesPage("") }];
+
+  function nextInputEntries(): MenuEntry[] {
+    const waiting = host.waiting();
+    return waiting === 0 ? [] : [{ id: "next-input", label: "Go to the next chat that needs input", mark: String(waiting), run: host.nextInput }];
+  }
+
+  const messageListEntries = (): MenuEntry[] => [{ id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage }];
+
+  function keptEntries(): MenuEntry[] {
+    const count = host.keptTexts().length;
+    return count === 0 ? [] : [{ id: "kept", label: "Unsent texts…", mark: String(count), open: keptPage }];
+  }
+
+  const browserEntries = (): MenuEntry[] => [{
+    id: "browser", label: "Continue in the browser…",
+    ask: () => browserDialog(theme, host.browserLink(), { copy: host.copy, close: host.close, refresh: client.refresh }),
+  }];
+
+  const keepServerEntries = (): MenuEntry[] => host.keepServer === undefined ? [] : [{ id: "keep-server", label: KEEP_SERVER, run: host.keepServer }];
+
+  function stopServerEntries(): MenuEntry[] {
+    const stop = host.stopServer;
+    if (stop === undefined) return [];
+    return [{
+      id: "stop-server", label: "Stop the server and quit…",
+      ask: (): Dialog => () => ({
+        key: "stop-server", title: "Stop the server?",
+        rows: [
+          words("Running turns stop in every project, and every browser and terminal loses its connection. Saved sessions stay."),
+          answer("Keep it"), answer("Stop the server and quit", stop),
+        ],
+      }),
+    }];
+  }
+
+  const { changeKeys } = host;
+  const keysEntries = (): MenuEntry[] => changeKeys === undefined ? [] : [
+    { id: "keys", label: `${KEYS_TITLE}: show and change…`, open: () => keysPage(theme, { ...host, changeKeys }) },
+  ];
+
+  const clientEntries = (): MenuEntry[] => [{ id: "client", label: "This terminal client…", open: clientPage }];
+  const agentEntries = (): MenuEntry[] => [{
+    id: "agent-definitions", label: `${AGENT_MANAGEMENT_COPY.title}…`,
+    open: () => agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }),
+  }];
+  const permissionRuleEntries = (): MenuEntry[] => [{
+    id: "permission-rules", label: `${PERMISSION_RULE_COPY.title}…`,
+    open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }),
+  }];
+  const sentMessagesEntries = (): MenuEntry[] => [{ id: "sent-messages", label: "Saving messages…", open: sentMessagesPage }];
+  const resetEntries = (): MenuEntry[] => [{ id: "reset", label: "Reset settings and state…", ask: reset }];
+
+  function optionSearchLeaves(): SearchLeaf[] {
+    if (!isChat()) return [];
+    const path = [GROUP_LABEL.chat, "Session options…"];
+    const key = ["chat", "options"];
+    return sessionSettings(client).flatMap(({ id, name, value, changing, flip }): SearchLeaf[] => {
+      const page = flip === undefined ? optionPage(client, theme, id, name) : undefined;
       return [
-      ...childEntries(),
-      ...chatEntries(),
-      ...(feed.surface() !== "chat" && feed.surface() !== "child" ? [] : [{ id: "sidebar", label: "Sidebar: context, plan and running work", mark: host.keys.name("sidebar"), run: host.sidebar }]),
-      ...(review === undefined || review.files.length === 0 ? [] : [{ id: "review", label: `${REVIEW_COPY.action}…`, mark: reviewSummary(review), open: () => chatChanges(client, theme, host) }]),
-      ...(feed.transcript.items().length === 0 ? [] : [{ id: "copy", label: "Copy from this chat…", open: () => copyPage(feed.transcript.items, host.copy) }]),
-      ...(!hasMessages(feed.transcript.items()) ? [] : [
-        { id: "save-markdown", label: SAVE_MARKDOWN_COPY.action, ask: saveMarkdown },
-        { id: "find", label: FIND_COPY.action, mark: host.keys.name("findInChat"), run: host.findInChat },
-        { id: "previous", label: "Go to your message before", mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
-        { id: "next", label: "Go to your next message", mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
-        { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },
-      ]),
-      ...DISPLAY_MODE_KINDS.map(kind => ({ id: `display:${kind}`, label: `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`, mark: MODE_LABEL[host.displayMode(kind)], open: () => displayPage(kind) })),
-      { id: "history", label: "Saved sessions…", open: () => historyPage(client, theme, host) },
-      { id: "files", label: "Project files…", open: () => filesPage("") },
-      ...(host.waiting() === 0 ? [] : [{ id: "next-input", label: "Go to the next chat that needs input", mark: String(host.waiting()), run: host.nextInput }]),
-      { id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage },
-      ...(host.keptTexts().length === 0 ? [] : [{ id: "kept", label: "Unsent texts…", mark: String(host.keptTexts().length), open: keptPage }]),
-      { id: "browser", label: "Continue in the browser…", ask: () => browserDialog(theme, host.browserLink(), { copy: host.copy, close: host.close, refresh: client.refresh }) },
-      ...(host.keepServer === undefined ? [] : [{ id: "keep-server", label: KEEP_SERVER, run: host.keepServer }]),
-      ...(host.stopServer === undefined ? [] : [{
-        id: "stop-server", label: "Stop the server and quit…",
-        ask: (): Dialog => () => ({
-          key: "stop-server", title: "Stop the server?",
-          rows: [
-            words("Running turns stop in every project, and every browser and terminal loses its connection. Saved sessions stay."),
-            answer("Keep it"), answer("Stop the server and quit", host.stopServer),
-          ],
-        }),
-      }]),
-      { id: "client", label: "This terminal client…", open: clientPage },
-      { id: "agent-definitions", label: `${AGENT_MANAGEMENT_COPY.title}…`, open: () => agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }) },
-      { id: "permission-rules", label: `${PERMISSION_RULE_COPY.title}…`, open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }) },
-      { id: "sent-messages", label: "Saving messages…", open: sentMessagesPage },
-      { id: "reset", label: "Reset settings and state…", ask: reset },
+        {
+          key: [...key, id], path,
+          entry: flip === undefined
+            ? { id: `option:${id}`, label: `${name}…`, mark: `${value}${changing ? theme.dim(" (changing)") : ""}`, open: () => optionPage(client, theme, id, name) }
+            : { id: `option:${id}`, label: name, mark: value, stays: true, run: flip },
+        },
+        ...(page === undefined ? [] : page.entries().map((entry): SearchLeaf => ({
+          key: [...key, id, entry.id], path: [...path, name], entry,
+        }))),
       ];
+    });
+  }
+
+  const displaySearchLeaves = (): SearchLeaf[] => DISPLAY_MODE_KINDS.flatMap(kind => {
+    const label = `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`;
+    return displayPage(kind).entries().map((entry): SearchLeaf => ({
+      key: ["display", kind, entry.id], path: [GROUP_LABEL.display, label], entry,
+    }));
+  });
+
+  function clientSearchLeaves(): SearchLeaf[] {
+    const base = [GROUP_LABEL.display, "This terminal client…"];
+    return clientPage().entries().flatMap((entry): SearchLeaf[] => [
+      { key: ["display", "client", entry.id], path: base, entry },
+      ...(entry.id === "theme" ? themePage().entries().map((themeEntry): SearchLeaf => ({
+        key: ["display", "client", "theme", themeEntry.id], path: [...base, "Theme…"], entry: themeEntry,
+      })) : []),
+    ]);
+  }
+
+  let filesSearchPage: MenuPage | undefined;
+  let promptsSearchPage: MenuPage | undefined;
+  let permissionSearchPage: MenuPage | undefined;
+  let agentSearchPage: MenuPage | undefined;
+
+  const pageLeaves = (page: MenuPage, key: readonly string[], path: readonly string[]): SearchLeaf[] =>
+    (page.all?.() ?? page.entries())
+      .filter(entry => entry.id !== "wait")
+      .map(entry => ({ key: [...key, entry.id], path, entry }));
+
+  const queueSearchLeaves = (): SearchLeaf[] => pageLeaves(queuePage(), ["write", "queue"], [GROUP_LABEL.write, "Queued messages…"]);
+  const attachmentsSearchLeaves = (): SearchLeaf[] =>
+    isChat() && feed.model.compose.attachSupported === true
+      ? pageLeaves(attachmentsPage(), ["write", "attach"], [GROUP_LABEL.write, "Attach files…"])
+      : [];
+  const keptSearchLeaves = (): SearchLeaf[] => pageLeaves(keptPage(), ["write", "kept"], [GROUP_LABEL.write, "Unsent texts…"]);
+  const promptsSearchLeaves = (): SearchLeaf[] =>
+    // Without a chat there is nothing to put a prompt into, and no list to ask for.
+    isChat() ? pageLeaves(promptsSearchPage ??= promptsPage(), ["write", "prompts"], [GROUP_LABEL.write, "Saved prompts…"]) : [];
+  const filesSearchLeaves = (): SearchLeaf[] =>
+    pageLeaves(filesSearchPage ??= filesPage(""), ["project", "files"], [GROUP_LABEL.project, "Project files…"]);
+  const messagesSearchLeaves = (): SearchLeaf[] => pageLeaves(messagesPage(), ["project", "messages"], [GROUP_LABEL.project, "Messages…"]);
+  const backgroundSearchLeaves = (): SearchLeaf[] =>
+    pageLeaves(backgroundPage(), ["chat", "background"], [GROUP_LABEL.chat, "Background work…"]);
+  const permissionSearchLeaves = (): SearchLeaf[] =>
+    pageLeaves(permissionSearchPage ??= permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }),
+      ["server", "permissions"], [GROUP_LABEL.server, `${PERMISSION_RULE_COPY.title}…`]);
+  const agentSearchLeaves = (): SearchLeaf[] =>
+    pageLeaves(agentSearchPage ??= agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }),
+      ["server", "agents"], [GROUP_LABEL.server, `${AGENT_MANAGEMENT_COPY.title}…`]);
+  const sentMessagesSearchLeaves = (): SearchLeaf[] =>
+    pageLeaves(sentMessagesPage(), ["server", "sent-messages"], [GROUP_LABEL.server, "Saving messages…"]);
+
+  const groups = (): readonly MenuGroup[] => [
+    {
+      id: "chat", label: GROUP_LABEL.chat,
+      mark: () => working() ? "Working" : undefined,
+      entries: () => [
+        ...childEntries(),
+        ...(isChat() ? [
+          sessionOptionsEntry(),
+          autoApproveEntry(),
+          autoContinueEntry(),
+          ...turnEntries(),
+          ...backgroundEntries(),
+          ...forkEntries(),
+          ...accountEntries(),
+          ...pinEntries(),
+          ...renameCloseEntries(),
+        ] : []),
+      ],
+      deeper: () => [...optionSearchLeaves(), ...backgroundSearchLeaves()],
     },
+    {
+      id: "write", label: GROUP_LABEL.write,
+      mark: () => queuedDescription() || undefined,
+      entries: () => [
+        ...limitEntries(),
+        ...attachEntries(),
+        ...sendLaterEntries(),
+        ...queueEntries(),
+        ...editorEntries(),
+        ...quoteEntries(),
+        ...copyEntries(),
+        ...messageActionEntries(),
+        ...searchPromptsEntries(),
+        ...savedPromptsEntries(),
+        ...keptEntries(),
+      ],
+      deeper: () => [
+        ...queueSearchLeaves(),
+        ...attachmentsSearchLeaves(),
+        ...keptSearchLeaves(),
+        ...promptsSearchLeaves(),
+      ],
+    },
+    {
+      id: "project", label: GROUP_LABEL.project,
+      mark: () => {
+        const review = currentReview();
+        const waiting = host.waiting();
+        return [
+          ...(review === undefined || review.files.length === 0 ? [] : [reviewSummary(review)]),
+          ...(waiting === 0 ? [] : [`${waiting} waiting`]),
+        ].join(" · ") || undefined;
+      },
+      entries: () => [
+        ...reviewEntries(),
+        ...historyEntries(),
+        ...filesEntries(),
+        ...nextInputEntries(),
+        ...messageListEntries(),
+      ],
+      deeper: () => [
+        ...filesSearchLeaves(),
+        ...messagesSearchLeaves(),
+      ],
+    },
+    {
+      id: "display", label: GROUP_LABEL.display,
+      mark: () => undefined,
+      entries: () => [
+        ...sidebarEntries(),
+        ...displayEntries(),
+        ...clientEntries(),
+        ...keysEntries(),
+      ],
+      deeper: () => [
+        ...displaySearchLeaves(),
+        ...clientSearchLeaves(),
+      ],
+    },
+    {
+      id: "server", label: GROUP_LABEL.server,
+      mark: () => undefined,
+      entries: () => [
+        ...browserEntries(),
+        ...keepServerEntries(),
+        ...stopServerEntries(),
+        ...agentEntries(),
+        ...permissionRuleEntries(),
+        ...sentMessagesEntries(),
+        ...resetEntries(),
+      ],
+      deeper: () => [
+        ...permissionSearchLeaves(),
+        ...agentSearchLeaves(),
+        ...sentMessagesSearchLeaves(),
+      ],
+    },
+  ];
+
+  const hierarchical = (): boolean => host.view().menuLayout !== "flat";
+
+  const attentionEntries = (): MenuEntry[] => [...contextEntries(), ...reconnectEntries()];
+
+  const flatEntries = (): MenuEntry[] => [
+    ...childEntries(),
+    ...contextEntries(),
+    ...(isChat() ? [
+      ...optionEntries(client, theme),
+      autoApproveEntry(),
+      autoContinueEntry(),
+      ...attachEntries(),
+      ...sendLaterEntries(),
+      ...queueEntries(),
+      ...backgroundEntries(),
+      ...turnEntries(),
+      ...reconnectEntries(),
+      ...forkEntries(),
+      ...searchPromptsEntries(),
+      ...savedPromptsEntries(),
+      ...quoteEntries(),
+      ...editorEntries(),
+      ...pinEntries(),
+      ...renameCloseEntries(),
+    ] : []),
+    ...sidebarEntries(),
+    ...reviewEntries(),
+    ...copyEntries(),
+    ...messageActionEntries(),
+    ...displayEntries(),
+    ...historyEntries(),
+    ...filesEntries(),
+    ...nextInputEntries(),
+    ...messageListEntries(),
+    ...keptEntries(),
+    ...browserEntries(),
+    ...keepServerEntries(),
+    ...stopServerEntries(),
+    ...keysEntries(),
+    ...clientEntries(),
+    ...agentEntries(),
+    ...permissionRuleEntries(),
+    ...sentMessagesEntries(),
+    ...resetEntries(),
+  ];
+
+  const panes = (): readonly MenuPane[] => {
+    const attention = attentionEntries();
+    return [
+      ...(attention.length === 0 ? [] : [{
+        id: "attention", label: "Needs attention", mark: () => String(attention.length), entries: () => attention,
+      }]),
+      ...groups().filter(group => group.entries().length > 0).map(group => ({
+        id: group.id, label: group.label, mark: group.mark, entries: group.entries,
+      })),
+    ];
   };
+
+  const rootEntries = (): MenuEntry[] => {
+    if (!hierarchical()) return flatEntries();
+    return [
+      ...attentionEntries(),
+      ...groups().filter(group => group.entries().length > 0).map((group): MenuEntry => {
+        const mark = group.mark();
+        return {
+          id: `group:${group.id}`, label: group.label,
+          ...(mark === undefined ? {} : { mark }),
+          open: (): MenuPage => ({ title: group.label, entries: () => group.entries() }),
+        };
+      }),
+    ];
+  };
+
+  const searchEntries = (): MenuEntry[] => [
+    ...groups().flatMap(group => group.entries().map((entry): MenuEntry =>
+      searchEntry({ key: [group.id], path: [group.label], entry }))),
+    ...groups().flatMap(group => (group.deeper?.() ?? []).map(searchEntry)),
+  ];
+
+  const allMenuEntries = (): readonly MenuEntry[] => hierarchical()
+    ? [...rootEntries(), ...searchEntries()]
+    : flatEntries();
+
+  return { title: "Menu", entries: rootEntries, all: allMenuEntries, panes: () => hierarchical() ? panes() : undefined };
 }

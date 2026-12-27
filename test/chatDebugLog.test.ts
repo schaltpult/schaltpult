@@ -3,6 +3,7 @@
 // `[chat=<id> generation=<n>]` prefix, with an injected clock and never any
 // message content.
 import assert from "node:assert/strict";
+import { v1Update } from "./support/v1Updates.js";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import { createTurnLog } from "../src/chat/chatDebug.js";
@@ -112,7 +113,7 @@ describe("chat debug lifecycle logging (v1)", () => {
   it("a queued prompt logs queued, dequeued and delivery=queued", async () => {
     const f = fixture();
     await f.chat.start();
-    f.chat.enqueuePrompt(SECRET_TEXT);
+    f.chat.enqueuePrompt({ text: SECRET_TEXT });
     for (let i = 0; i < 10; i += 1) await settle();
     assertSequence(f.debug(), [
       /prompt queued \(depth=1, chat=ready, turn=idle\)/,
@@ -242,15 +243,15 @@ describe("chat debug turn trace", () => {
     const turn = createTurnLog({ log: rec.log, now: () => clock });
     return { turn, lines: () => rec.lines().map((line) => line.replace(/^.*chatAggregate: /, "")), at: (ms: number) => { clock = ms; } };
   }
-  const tool = (over: Record<string, unknown>) => ({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "SECRET-TITLE", rawInput: "SECRET-INPUT", ...over });
+  const tool = (over: Record<string, unknown>) => v1Update({ sessionUpdate: "tool_call_update", toolCallId: "t1", title: "SECRET-TITLE", rawInput: "SECRET-INPUT", ...over });
 
   it("logs the first response once, each tool call once, and the totals on turn ended", () => {
     const t = trace();
     t.turn.start();
-    t.turn.observe(ident, "s", false, { sessionUpdate: "user_message_chunk", content: {} });
+    t.turn.observe(ident, "s", false, v1Update({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "x" } }));
     t.at(30);
-    t.turn.observe(ident, "s", false, { sessionUpdate: "agent_message_chunk", content: {} });
-    t.turn.observe(ident, "s", false, { sessionUpdate: "agent_message_chunk", content: {} });
+    t.turn.observe(ident, "s", false, v1Update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "x" } }));
+    t.turn.observe(ident, "s", false, v1Update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "x" } }));
     t.turn.observe(ident, "s", false, tool({ sessionUpdate: "tool_call", kind: "read", status: "pending" }));
     t.turn.observe(ident, "s", false, tool({ status: "in_progress" }));
     t.at(50);

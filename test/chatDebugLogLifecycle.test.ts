@@ -94,11 +94,11 @@ describe("chat debug logging: turn resets and settles", () => {
     await f.chat.start();
     const hooks = f.hooks();
     const responses: unknown[] = [];
-    hooks.trackAgentRequest("elicit-1", {
+    hooks.openRequest<unknown>("elicit-1", {
+      card: { kind: "elicitation", requestId: "elicit-1", mode: "form", message: "pick", fields: [], required: [] },
       responder: { respond: (r: unknown) => { responses.push(r); }, respondWithError: () => {} },
       cancelledResult: { action: "cancel" },
     });
-    hooks.registerInteraction({ kind: "elicitation", requestId: "elicit-1", mode: "form", message: "pick", fields: [], required: [] });
     const card = f.chat.pendingInteractions().find((c) => c.kind === "elicitation");
     assert.ok(card !== undefined);
     assert.equal(f.chat.resolveInteraction(card.interactionId, { action: "accept", content: { name: "DISTINCTIVE-SUBMITTED-VALUE" } }), true);
@@ -115,11 +115,11 @@ describe("chat debug logging: turn resets and settles", () => {
     const f = fixture();
     await f.chat.start();
     const hooks = f.hooks();
-    hooks.trackAgentRequest("elicit-2", {
+    hooks.openRequest<unknown>("elicit-2", {
+      card: { kind: "elicitation", requestId: "elicit-2", mode: "form", message: "pick", fields: [], required: [] },
       responder: { respond: () => {}, respondWithError: () => {} },
       cancelledResult: { action: "cancel" },
     });
-    hooks.registerInteraction({ kind: "elicitation", requestId: "elicit-2", mode: "form", message: "pick", fields: [], required: [] });
     await f.chat.close();
     const settled = f.debug().filter((line) => line.includes("interaction settled"));
     assert.equal(settled.length, 1, settled.join("\n"));

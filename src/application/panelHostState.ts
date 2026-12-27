@@ -20,8 +20,8 @@ import type { PanelHostState, PanelViewName } from "../wire/intentValidator.js";
 import type { AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
 
 /** The parts of a child node the projection reads. */
-export type HostStateChildNode = Pick<ChildNode, "childId" | "requestOnly"> & {
-  snapshot(): Pick<ChildSnapshot, "items" | "historical">;
+export type HostStateChildNode = Pick<ChildNode, "childId" | "requestOnly" | "historical"> & {
+  snapshot(): Pick<ChildSnapshot, "items">;
 };
 
 /** The parts of a chat aggregate the projection reads. */
@@ -90,7 +90,7 @@ export function actionableChildPending(chat: Pick<HostStateChat, "pendingInterac
     if (card.child?.childId !== childId) return false;
     const node = nodes.get(childId);
     if (node === undefined) return false;
-    return !node.snapshot().historical || node.requestOnly() !== undefined;
+    return !node.historical() || node.requestOnly() !== undefined;
   });
 }
 

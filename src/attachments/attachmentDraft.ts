@@ -1,74 +1,35 @@
 // Host-owned per-chat attachment draft model.
-// The webview never sees a path or URI — only host-minted opaque ids and
-// sanitized basenames. All fs facts live host-side (the draft is
-// keyed per chat and cleared only on accepted send).
+// The bytes live here; the webview only sees host-minted opaque ids and
+// sanitized basenames. The draft is keyed per chat and cleared only on an
+// accepted send.
 
-/** Validator/DoS bound shared with the intent allow-list. */
-export const MAX_ATTACHMENTS_PER_CHAT = 20;
+export type AttachmentKind = "file" | "image" | "audio";
 
-/** Dialog-picked file draft — fs facts live host-side. */
-export type FileAttachmentDraft = {
-  /** Host-minted opaque id (the only attachment fact the webview echoes). */
-  id: string;
-  /** Sanitized basename — display only, never a path. */
-  name: string;
-  /** file:// URI built host-side via vscode.Uri.file. */
-  uri: string;
-  /** Absolute host path — read at send time under the draft's URI
-   * (host-side only, never in the webview DTO). */
-  fsPath: string;
-  size?: number;
-  mimeType?: string;
-  /** Explicit user embed choice (out-of-cwd files embed when advertised). */
-  embed?: boolean;
-  /** Visible send-time error on this chip (cleared on the next attempt). */
-  sendError?: string;
-};
-
-/** Pasted-bitmap draft — bytes + host-sniffed mime, no URI.
- * Same per-chat record as dialog drafts; never a forked store. */
-export type ImageAttachmentDraft = {
+/** One picked file or pasted image. */
+export type AttachmentDraft = {
   id: string;
   name: string;
   size: number;
-  sniffedMime: string;
-  /** Host-held buffer — the ONLY copy; base64 is computed host-side at send. */
-  imageBytes: Uint8Array;
-  sendError?: string;
-};
-
-/** Renderer-picked file draft — LOCAL bytes handed over the
- * bounded chat/attach-client-file intent; no URI, no fsPath (nothing to
- * resolve at send time). Same per-chat record and id mint as the others. */
-export type ClientFileAttachmentDraft = {
-  id: string;
-  name: string;
-  size: number;
-  kind: "file" | "image" | "audio";
-  /** Host-held decoded buffer — the ONLY copy; base64 is computed at send. */
+  kind: AttachmentKind;
+  /** The only copy of the bytes; base64 is computed at send. */
   bytes: Uint8Array;
-  /** Host-sniffed image/audio mime; only a non-media declared mime is
-   * retained. Display + block hint only. */
+  /** Read from the bytes for images and audio; the declared type of any other
+   * file, for display and as a hint to the agent. */
   mimeType?: string;
+  /** Why the last send left it out. */
   sendError?: string;
 };
 
-export type AttachmentDraft = FileAttachmentDraft | ImageAttachmentDraft | ClientFileAttachmentDraft;
-
-/** Accept-time raw total over HOST-HELD, encodable bytes only; a link-only
- * dialog draft carries a disk `size` but no bytes and never consumes this. */
+/** Accept-time raw total over the host-held bytes. */
 export function heldByteTotal(list: readonly AttachmentDraft[]): number {
   let total = 0;
-  for (const a of list) {
-    if ("bytes" in a) total += a.bytes.byteLength;
-    else if ("imageBytes" in a) total += a.imageBytes.byteLength;
-  }
+  for (const a of list) total += a.bytes.byteLength;
   return total;
 }
 
 /** Basename only: separators stripped, control chars removed, 256-char cap. */
-export function sanitizeBasename(fsPath: string): string {
-  const base = fsPath.replace(/\\/g, "/").split("/").pop() ?? "";
+export function sanitizeBasename(path: string): string {
+  const base = path.replace(/\\/g, "/").split("/").pop() ?? "";
   const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (cleaned.length === 0) return "file";
   return cleaned.length > 256 ? cleaned.slice(0, 256) : cleaned;
@@ -78,42 +39,12 @@ function mintId(seq: number): string {
   return `att-${seq}`;
 }
 
-/** Shared id mint (dialog drafts and pasted images share one namespace). */
+/** Shared id mint (picked files and pasted images share one namespace). */
 export function mintAttachmentId(): string {
   return mintId(++idSeq);
 }
 
-/** Input the panel produces from a native-dialog Uri (host-side). */
-export type PickedFile = { fsPath: string; uri: string; size?: number; mimeType?: string };
-
 let idSeq = 0;
-
-/** Append picked files to a chat's draft. The per-chat cap truncates;
- * `dropped` counts files beyond it so the panel can surface a notice
- * (never a silent drop). Ids are host-minted and opaque. */
-export function appendPicked(
-  existing: readonly AttachmentDraft[],
-  files: readonly PickedFile[],
-): { list: AttachmentDraft[]; dropped: number } {
-  const r = [...existing];
-  let dropped = 0;
-  for (const f of files) {
-    if (r.length >= MAX_ATTACHMENTS_PER_CHAT) {
-      dropped++;
-      continue;
-    }
-    const draft: AttachmentDraft = {
-      id: mintAttachmentId(),
-      name: sanitizeBasename(f.fsPath),
-      uri: f.uri,
-      fsPath: f.fsPath,
-      ...(f.size !== undefined ? { size: f.size } : {}),
-      ...(f.mimeType !== undefined ? { mimeType: f.mimeType } : {}),
-    };
-    r.push(draft);
-  }
-  return { list: r, dropped };
-}
 
 /** Remove drafts by id (returns the NEW list). */
 export function removeAttachments(

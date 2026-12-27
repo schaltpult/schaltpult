@@ -18,6 +18,7 @@ import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
 import type { Log } from "../src/util/log.js";
+import { silentOwner } from "./support/submissionOwner.js";
 const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
 
 
@@ -79,16 +80,16 @@ describe("promptQueue (aggregate)", () => {
   it("projection: enqueue returns an ordered projection with ≤280-char previews and attachment counts; remove/clear mutate and notify", async () => {
     const f = makeFixture();
     await f.chat.start();
-    const p1 = f.chat.enqueuePrompt(`${"x".repeat(300)}tail`, [
+    const p1 = f.chat.enqueuePrompt({ text: `${"x".repeat(300)}tail`, attachments: [
       { id: "a1", name: "one.txt", uri: "file:///ws/one.txt", fsPath: "/ws/one.txt" },
       { id: "a2", name: "two.txt", uri: "file:///ws/two.txt", fsPath: "/ws/two.txt" },
-    ] as never);
+    ] as never });
     assert.equal(p1.count, 1);
     assert.equal(p1.items[0].preview.length, 280, "preview capped at 280 chars");
     assert.equal(p1.items[0].truncated, true);
     assert.ok(!p1.items[0].preview.includes("tail"), "tail absent from projection");
     assert.equal(p1.items[0].attachments, 2);
-    const p2 = f.chat.enqueuePrompt("second", []);
+    const p2 = f.chat.enqueuePrompt({ text: "second" });
     assert.deepEqual(p2.items.map((i) => i.attachments), [2, 0]);
     assert.equal(p2.count, 2);
     assert.ok(f.chat.removeQueued(p1.items[0].id), "remove by host id");
@@ -102,20 +103,20 @@ describe("promptQueue (aggregate)", () => {
   it("excerpt contract: short and multi-line text stay exact and untruncated; >280 marks truncated with the exact prefix", async () => {
     const f = makeFixture();
     await f.chat.start();
-    const short = f.chat.enqueuePrompt("short text", []);
+    const short = f.chat.enqueuePrompt({ text: "short text" });
     assert.equal(short.items[0].preview, "short text");
     assert.equal(short.items[0].truncated, false);
-    const multi = f.chat.enqueuePrompt("line one\nline two", []);
+    const multi = f.chat.enqueuePrompt({ text: "line one\nline two" });
     assert.equal(multi.items[1].preview, "line one\nline two", "no whitespace normalization");
     assert.equal(multi.items[1].truncated, false);
     const long = `${"a".repeat(280)}SECRET_TAIL`;
-    const capped = f.chat.enqueuePrompt(long, []);
+    const capped = f.chat.enqueuePrompt({ text: long });
     assert.equal(capped.items[2].preview, "a".repeat(280));
     assert.equal(capped.items[2].truncated, true);
     assert.ok(!JSON.stringify(capped).includes("SECRET_TAIL"), "full tail stays host-only");
     // A surrogate pair at the cap boundary is never split.
     const boundary = `${"b".repeat(279)}😀tail`;
-    const pair = f.chat.enqueuePrompt(boundary, []);
+    const pair = f.chat.enqueuePrompt({ text: boundary });
     assert.equal(pair.items[3].preview, "b".repeat(279), "surrogate pair omitted whole");
     assert.equal(pair.items[3].truncated, true);
     // Full text stays host-only but is readable for one id.
@@ -137,7 +138,7 @@ describe("promptQueue (aggregate)", () => {
     const first = f.chat.prompt("turn-0");
     await settle();
     assert.equal(f.chat.state().turn.phase, "running");
-    for (let i = 1; i <= 50; i++) f.chat.enqueuePrompt(`q${i}`, []);
+    for (let i = 1; i <= 50; i++) f.chat.enqueuePrompt({ text: `q${i}` });
     assert.equal(f.chat.queuedProjection().count, 50, "unbounded FIFO keeps every item");
     responses[0]({ stopReason: "end_turn" }); // settle turn-0
     await first;
@@ -167,7 +168,7 @@ describe("promptQueue (aggregate)", () => {
     } as never);
     await settle();
     assert.equal(f.chat.state().turn.phase, "waiting");
-    f.chat.enqueuePrompt("held-behind-permission", []);
+    f.chat.enqueuePrompt({ text: "held-behind-permission" });
     await flush();
     assert.equal(mock.received.prompt.length, 1, "waiting never sends a second session/prompt");
     assert.equal(f.chat.queuedProjection().count, 1);
@@ -193,8 +194,8 @@ describe("promptQueue (aggregate)", () => {
     await f.chat.start();
     const first = f.chat.prompt("turn");
     await settle();
-    f.chat.enqueuePrompt("survives-crash-1", []);
-    f.chat.enqueuePrompt("survives-crash-2", []);
+    f.chat.enqueuePrompt({ text: "survives-crash-1" });
+    f.chat.enqueuePrompt({ text: "survives-crash-2" });
     f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
     await settle();
     assert.equal(f.chat.state().lifecycle.phase, "crashed");
@@ -230,8 +231,8 @@ describe("promptQueue (aggregate)", () => {
     await f.chat.start();
     const first = f.chat.prompt("turn");
     await settle();
-    f.chat.enqueuePrompt("will-fail", []);
-    f.chat.enqueuePrompt("will-go", []);
+    f.chat.enqueuePrompt({ text: "will-fail" });
+    f.chat.enqueuePrompt({ text: "will-go" });
     responses[0]({ stopReason: "end_turn" });
     await first;
     await flush();
@@ -250,8 +251,8 @@ describe("promptQueue (aggregate)", () => {
     const f = makeFixture(mock); // default capabilities advertise neither
     await f.chat.start();
     await f.chat.prompt("turn"); // session s1 established
-    f.chat.enqueuePrompt("queued-1", []);
-    f.chat.enqueuePrompt("queued-2", []);
+    f.chat.enqueuePrompt({ text: "queued-1" });
+    f.chat.enqueuePrompt({ text: "queued-2" });
     f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
     await settle();
     await f.chat.reconnect(); // failed-open "unsupported", prevSessionId retained
@@ -274,7 +275,7 @@ describe("promptQueue (aggregate)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await f.chat.prompt("turn");
-    f.chat.enqueuePrompt("queued-1", []);
+    f.chat.enqueuePrompt({ text: "queued-1" });
     f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
     await settle();
     await f.chat.reconnect(); // restore fails auth-required — sessionId retained
@@ -282,7 +283,7 @@ describe("promptQueue (aggregate)", () => {
     // the auth flow then fails: failed-open, sessionId STILL bound — the old
     // drain gate passed here and fail-dropped into an unrestored session.
     f.chat.applyAuthEvent({ type: "authFailed" });
-    f.chat.enqueuePrompt("queued-2", []); // arms the drain
+    f.chat.enqueuePrompt({ text: "queued-2" }); // arms the drain
     await flush(10);
     assert.equal(noticeTexts(f).filter((t) => t.includes("prompt failed")).length, 0,
       "a retained sessionId never authorizes a drain through a failed binding");
@@ -293,7 +294,7 @@ describe("promptQueue (aggregate)", () => {
 
   it("enqueuePrompt before start() delivers once establish() completes (17-REVIEW LO-03)", async () => {
     const f = makeFixture(createMockAgent({ prompt: () => ({ stopReason: "end_turn" }) }));
-    f.chat.enqueuePrompt("queued-pre-start", []);
+    f.chat.enqueuePrompt({ text: "queued-pre-start" });
     await f.chat.start();
     await flush();
     assert.deepEqual(userTexts(f), ["queued-pre-start"],
@@ -311,9 +312,9 @@ describe("promptQueue (aggregate)", () => {
     await f.chat.start();
     const first = f.chat.prompt("outer");
     await settle();
-    f.chat.enqueuePrompt("r1", []);
-    f.chat.enqueuePrompt("r2", []);
-    f.chat.enqueuePrompt("r3", []);
+    f.chat.enqueuePrompt({ text: "r1" });
+    f.chat.enqueuePrompt({ text: "r2" });
+    f.chat.enqueuePrompt({ text: "r3" });
     for (let i = 0; i < 3; i++) {
       responses[i]({ stopReason: "end_turn" });
       await flush();
@@ -337,7 +338,7 @@ describe("promptQueue (aggregate)", () => {
     const first = f.chat.prompt("first");
     await settle(); // creatingSession window: turn idle, operation held
     assert.equal(f.chat.state().sessionId, undefined);
-    f.chat.enqueuePrompt("queued-before-session", []);
+    f.chat.enqueuePrompt({ text: "queued-before-session" });
     assert.equal(f.chat.queuedProjection().count, 1);
     resolveNew({ sessionId: "s1" });
     await first;
@@ -353,26 +354,26 @@ describe("promptQueue (aggregate)", () => {
 // 51-01 (QUEUE-01): the pure FIFO carries the immutable acceptance owner
 // host-side while the wire projection stays byte-identical.
 describe("promptQueue (pure)", () => {
-  it("owner id: rides one item, never the wire projection, survives shift/unshift", () => {
+  it("owner: rides one item, never the wire projection, survives shift/unshift", () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    const owned = queue.enqueue("a", [], "act-1");
-    assert.equal(owned.id, "q-1", "host-minted wire id is a different field from the owner id");
-    assert.equal(owned.actionId, "act-1", "the acceptance owner rides the item");
-    const plain = queue.enqueue("b", []);
-    assert.equal("actionId" in plain, false, "an owner-less item has no actionId property");
+    const owned = queue.enqueue({ text: "a", owner: silentOwner });
+    assert.equal(owned.id, "q-1", "the id is the host's own");
+    assert.equal(owned.owner, silentOwner, "the owner rides the item");
+    const plain = queue.enqueue({ text: "b" });
+    assert.equal("owner" in plain, false, "an item without an owner has no such property");
     assert.deepEqual(
       queue.projection().items.map((i) => Object.keys(i).sort()),
       [["attachments", "id", "preview", "truncated"], ["attachments", "id", "preview", "truncated"]],
-      "the wire projection never carries the owner id",
+      "the wire projection never carries the owner",
     );
     const head = queue.shift();
-    assert.equal(head?.actionId, "act-1", "shift hands the owner to the drain");
+    assert.equal(head?.owner, silentOwner, "shift hands the owner to the drain");
     queue.unshift(head!);
     assert.equal(queue.projection().count, 2);
     assert.equal(queue.find("q-1")?.text, "a", "find is a pure lookup");
     assert.equal(queue.find("ghost"), undefined);
-    assert.equal(queue.shift()?.actionId, "act-1", "unshift preserves the owner");
+    assert.equal(queue.shift()?.owner, silentOwner, "unshift preserves the owner");
   });
 });
 
@@ -380,11 +381,11 @@ describe("promptQueue next rows (queue-steer §5.3/§7.1)", () => {
   it("projects handoff, then next rows, then queued rows; count is queued only", () => {
     let n = 0;
     const q = createPromptQueue(() => `q-${++n}`);
-    q.enqueue("handoff", [], "act-h");
+    q.enqueue({ text: "handoff", owner: silentOwner });
     const head = q.shift()!;
-    const queued = q.enqueue("queued one", []);
-    const next1 = q.enqueueNext("next one", []);
-    const next2 = q.enqueueNext("next two", []);
+    const queued = q.enqueue({ text: "queued one" });
+    const next1 = q.enqueueNext({ text: "next one" });
+    const next2 = q.enqueueNext({ text: "next two" });
     const p = q.projection(head, "delivering");
     assert.equal(p.count, 1, "only the queued row counts");
     assert.equal(q.waitingLength(), 3, "queued + two next rows wait");
@@ -401,14 +402,14 @@ describe("promptQueue next rows (queue-steer §5.3/§7.1)", () => {
   it("remove accepts next ids with the next-removed delta and keeps Clear all queued-only", () => {
     let n = 0;
     const q = createPromptQueue(() => `q-${++n}`);
-    const queued = q.enqueue("queued", []);
-    const next = q.enqueueNext("next", []);
+    const queued = q.enqueue({ text: "queued" });
+    const next = q.enqueueNext({ text: "next" });
     assert.equal(q.find(next.id)?.text, "next");
     const removed = q.removeEntry(next.id);
     assert.equal(removed?.kind, "next");
     assert.equal(q.projection().lastDelta, "next-removed");
     assert.equal(q.projection().count, 1);
-    q.enqueueNext("next again", []);
+    q.enqueueNext({ text: "next again" });
     assert.equal(q.clear(), 1, "Clear all clears queued rows only");
     assert.equal(q.projection().count, 0);
     assert.deepEqual(q.projection().items.map((i) => i.state), ["next"], "next row remains");
@@ -423,9 +424,9 @@ describe("promptQueue next rows (queue-steer §5.3/§7.1)", () => {
   it("pause covers next-only rows and ends only when queued and next are both empty", () => {
     let n = 0;
     const q = createPromptQueue(() => `q-${++n}`);
-    const next = q.enqueueNext("next", []);
+    const next = q.enqueueNext({ text: "next" });
     assert.equal(q.pause(), true, "a next row alone can be paused");
-    q.enqueue("queued while paused", []);
+    q.enqueue({ text: "queued while paused" });
     assert.equal(q.paused(), true, "a queued enqueue does not end the pause");
     assert.equal(q.remove(next.id), true);
     assert.equal(q.paused(), true, "queued row still holds the pause");

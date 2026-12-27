@@ -248,7 +248,7 @@ test("a card appended into the timeline re-derives the control without a scroll"
   } finally { await ctx.close(); }
 });
 
-test("growing the composer re-derives the control without a scroll", async ({ browser }) => {
+test("growing the composer keeps a reader at the end there", async ({ browser }) => {
   // 45vh composer cap − the default composer height must exceed the 40px pin
   // edge; 480 leaves exactly 40px of growth, 600 leaves ~94px.
   const ctx = await browser.newContext({ viewport: { width: 360, height: 600 } });
@@ -259,14 +259,14 @@ test("growing the composer re-derives the control without a scroll", async ({ br
     await expect(pill).toBeHidden();
     const before = await metrics(r.page);
 
-    // Keyboard growth on the resize handle is the bundled resize path; no
-    // scroll event fires, only the timeline box shrinks.
+    // Keyboard growth on the resize handle is the bundled resize path: only
+    // the timeline box shrinks, the reader did not scroll.
     await r.page.locator("[data-role='composer-resize']").focus();
     for (let i = 0; i < 40; i++) await r.page.keyboard.press("ArrowUp");
 
-    await expect(pill).toBeVisible();
-    const after = await metrics(r.page);
-    expect(after.clientHeight, "the transcript viewport lost height").toBeLessThan(before.clientHeight);
+    await expect.poll(async () => (await metrics(r.page)).clientHeight, "the transcript viewport lost height").toBeLessThan(before.clientHeight - 40);
+    await expect.poll(async () => { const m = await metrics(r.page); return m.scrollHeight - m.scrollTop - m.clientHeight; }).toBeLessThanOrEqual(1);
+    await expect(pill).toBeHidden();
     assertNoErrors(r);
   } finally { await ctx.close(); }
 });

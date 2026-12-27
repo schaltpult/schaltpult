@@ -451,16 +451,72 @@ describe("settings drawer (item 12, compiled feature via shared fakeDom)", () =>
     );
   });
 
+  it("shows the selected scope's own value, or what it inherits", () => {
+    const h = setup();
+    h.sendFacts({
+      autoApprovePermissions: projection({
+        value: "ask",
+        scope: "project",
+        layers: { global: { value: "allowAll", revision: "r-g" }, project: { value: "ask", revision: "r-p" } },
+      }),
+      busySendMode: projection({ value: "sendNow", scope: "global", layers: { global: { value: "sendNow", revision: "r-b" } } }),
+    });
+    h.feature.open();
+    const shown = (key: SettingsKey): string => {
+      const select = h.value(key);
+      return textOf(select.children.find(option => option.value === select.value)!);
+    };
+
+    assert.equal(shown("autoApprovePermissions"), "Ask");
+    assert.equal(shown("busySendMode"), "Not set, inherits Send now");
+    assert.equal(h.value("inactivityWarningSeconds").value, "");
+    assert.equal(h.value("inactivityWarningSeconds").placeholder, "Not set, inherits 300 seconds");
+
+    h.scopeRadio("global").click();
+    assert.equal(shown("autoApprovePermissions"), "Allow all", "the project's Ask is not the global value");
+    assert.equal(shown("busySendMode"), "Send now");
+  });
+
+  it("an unfinished edit belongs to the scope it was made in", () => {
+    const h = setup();
+    h.sendFacts({ inactivityWarningSeconds: projection({ value: 60, scope: "global", layers: { global: { value: 60, revision: "r-g" } } }) });
+    h.feature.open();
+    h.typeNumber("inactivityWarningSeconds", "120");
+    h.scopeRadio("global").click();
+    assert.equal(h.value("inactivityWarningSeconds").value, "60");
+    h.scopeRadio("project").click();
+    assert.equal(h.value("inactivityWarningSeconds").value, "120");
+    h.value("inactivityWarningSeconds").dispatch("keydown", { key: "Enter" });
+    assert.deepEqual(plain(h.saves().at(-1)), {
+      command: "settings/save", scope: "project", key: "inactivityWarningSeconds", value: 120, expectedRevision: null,
+    });
+  });
+
+  it("an unfinished edit of one project is never shown or saved in another", () => {
+    const h = setup();
+    h.sendFacts({ ...DEFAULT_SETTINGS });
+    h.feature.open();
+    h.typeNumber("inactivityWarningSeconds", "77");
+    h.session.selection = { kind: "present", projectId: "p2", canonicalDir: "/work/p2" };
+    h.sendFacts({ ...DEFAULT_SETTINGS }, "p2");
+    assert.equal(h.value("inactivityWarningSeconds").value, "", "the other project has no value of its own");
+    h.value("inactivityWarningSeconds").dispatch("keydown", { key: "Enter" });
+    assert.deepEqual(h.saves(), []);
+    h.session.selection = { kind: "present", projectId: "p1", canonicalDir: "/work/p1" };
+    h.sendFacts({ ...DEFAULT_SETTINGS });
+    assert.equal(h.value("inactivityWarningSeconds").value, "77", "it waits where it was made");
+  });
+
   it("refuses a select change while reconnecting, reverts control and draft, and saves after reconnect", () => {
     const h = setup();
     h.sendFacts({ autoApprovePermissions: projection({ value: "ask" }) });
     h.feature.open();
-    assert.equal(h.value("autoApprovePermissions").value, "ask");
+    assert.equal(h.value("autoApprovePermissions").value, "", "nothing is stored in this scope");
 
     h.setConnectionLive(false);
     h.changeSelect("autoApprovePermissions", "allowAll");
     assert.equal(h.saves().length, 0, "no save frame while reconnecting");
-    assert.equal(h.value("autoApprovePermissions").value, "ask", "the select reverts to its committed value");
+    assert.equal(h.value("autoApprovePermissions").value, "", "the select reverts to not set");
     assert.equal(h.status().dataset.result, "refused");
     assert.match(textOf(h.status()), /reconnecting/i);
     assert.doesNotMatch(textOf(h.status()), /Saving/);
@@ -813,7 +869,7 @@ describe("settings drawer (item 12, compiled feature via shared fakeDom)", () =>
     assert.notEqual(h.status().dataset.result, "pending", "no pending status remains");
     // The facts read on reopen replace the abandoned edit.
     h.sendFacts({ autoApprovePermissions: projection({ value: "ask" }) });
-    assert.equal(h.value("autoApprovePermissions").value, "ask", "the server value renders");
+    assert.equal(h.value("autoApprovePermissions").value, "", "the server value renders: not set");
     h.changeSelect("autoApprovePermissions", "allowAll");
     assert.equal(h.saves().length, 2, "the key can be saved again");
   });
@@ -849,7 +905,7 @@ describe("settings drawer (item 12, compiled feature via shared fakeDom)", () =>
     const useCurrent = h.root().querySelectorAll("[data-role='settings-use-current']")[0]!;
     useCurrent.click();
 
-    assert.equal(h.value("autoApprovePermissions").value, "ask", "the row shows the server fact, not the rejected edit");
+    assert.equal(h.value("autoApprovePermissions").value, "", "the row shows the server fact, not the rejected edit");
     assert.equal(h.status().dataset.result, "current");
     assert.equal(h.value("inactivityWarningSeconds").value, "120", "another key's dirty draft survives");
   });
@@ -916,11 +972,11 @@ describe("settings drawer (item 12, compiled feature via shared fakeDom)", () =>
     const h = setup();
     h.sendFacts({});
     h.feature.open();
-    assert.equal(h.value("autoApprovePermissions").value, "ask");
+    assert.equal(h.value("autoApprovePermissions").value, "");
     h.setRefuseOnPost(true);
     h.changeSelect("autoApprovePermissions", "allowAll");
 
-    assert.equal(h.value("autoApprovePermissions").value, "ask", "the select reverts to the stored value");
+    assert.equal(h.value("autoApprovePermissions").value, "", "the select reverts to not set");
     assert.equal(h.status().dataset.result, "refused", "the refused status survives the dropped write");
     assert.match(textOf(h.status()), /reconnecting/i);
     assert.doesNotMatch(textOf(h.status()), /Saving/);

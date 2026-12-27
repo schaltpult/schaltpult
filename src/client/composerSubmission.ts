@@ -8,6 +8,17 @@ export type SubmissionState = Extract<HostMessage, { t: "submission-state" }>["s
 /** Longest message the host accepts. */
 export const MESSAGE_CAP = 100_000;
 
+export const tooLongText = (length: number): string => `This message is too long: ${length} characters, at most ${MESSAGE_CAP}.`;
+
+/** The host refuses a longer draft, so of a very long text it has the
+ * beginning; the whole text stays in the box. */
+export const draftOf = (text: string): string => text.slice(0, MESSAGE_CAP);
+
+/** The kept text when the host's draft is only the beginning of it. */
+export function wholeText(kept: string | undefined, draft: string): string | undefined {
+  return kept !== undefined && kept.length > MESSAGE_CAP && draftOf(kept) === draft ? kept : undefined;
+}
+
 export type SendNowFacts = { readonly sendNowOffered: boolean; readonly sendNowDefault: boolean };
 
 /** Enter's mode: the busy-send default while offered, queue otherwise. */
@@ -52,5 +63,24 @@ export function createSubmission(): Submission {
       if (state === "idle") keepsAttachments = false;
       return result;
     },
+  };
+}
+
+/** The submission of every chat. It outlives the view of the message box: who
+ * leaves a chat and returns before the answer finds the send still pending. */
+export type Submissions = {
+  of(chatId: string): Submission;
+  forget(chatId: string): void;
+};
+
+export function createSubmissions(): Submissions {
+  const known = new Map<string, Submission>();
+  return {
+    of(chatId) {
+      const submission = known.get(chatId) ?? createSubmission();
+      known.set(chatId, submission);
+      return submission;
+    },
+    forget: chatId => { known.delete(chatId); },
   };
 }

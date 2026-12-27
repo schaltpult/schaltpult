@@ -3,17 +3,21 @@
 
 import { Markdown, truncateToWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { TurnReceipt } from "../../presentation/turnReceipt.js";
-import type { PlanItem, TimelineItem, ToolItem } from "../../timeline/types.js";
+import { JOINED_TEXT } from "../../presentation/queueText.js";
+import type { CompactionItem, PlanItem, TimelineItem, ToolItem } from "../../timeline/types.js";
 import { cleanLine, cleanText } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { diffTotals } from "../../presentation/diffView.js";
+import { isSuccessStatus } from "../../presentation/toolRuns.js";
 import type { DisplayModeKind, VisibilityMode } from "../../wire/visibilityMode.js";
-import { COPY_WORD, toolDetails, type CopyTarget } from "./toolDetails.js";
+import { COPY_WORD, toolDetails, type CopyTarget, type SessionLine } from "./toolDetails.js";
 
 const TOOL_STATUS: Readonly<Record<ToolItem["status"], readonly [symbol: string, word: string]>> = {
   running: ["…", "running"],
   done: ["✓", "done"],
   failed: ["✗", "failed"],
+  paused: ["‖", "paused"],
+  cancelled: ["⊘", "cancelled"],
   "cancel-requested": ["…", "cancelling"],
 };
 
@@ -30,10 +34,21 @@ type Body = { text: string; view: Markdown };
 export type RowContext = {
   readonly theme: Theme;
   mode(kind: DisplayModeKind): VisibilityMode;
+  /** The user opened the details of every row. */
+  allOpen?(): boolean;
   copy(text: string): void;
+  /** Go to a subagent; undefined: to the root conversation. */
+  openSession?(childId: string | undefined): void;
 };
 
+/** A run of finished tool calls folds into one line, which its first row draws.
+ * The others are "folded": only what belongs below them stays. */
+export type RunPart = { readonly text: string; readonly open: boolean; toggle(): void } | "folded" | undefined;
+/** The run's line and the blank line below it. */
+const RUN_LINES = 2;
+
 export class ChatRow implements Component {
+  private run: RunPart;
   private item: TimelineItem;
   private body: Body | undefined;
   private width = -1;
@@ -50,6 +65,8 @@ export class ChatRow implements Component {
   private found = false;
   /** Where a click copies, by drawn line. */
   private copies: readonly CopyTarget[] = [];
+  /** Lines that lead to another conversation. */
+  private sessions: readonly SessionLine[] = [];
   private readonly theme: Theme;
 
   constructor(item: TimelineItem, private readonly context: RowContext) {
@@ -62,6 +79,20 @@ export class ChatRow implements Component {
   /** How many of them are the mark of unseen text, above the row itself. */
   get markHeight(): number { return this.markLines; }
   get fromUser(): boolean { return this.item.type === "user"; }
+  /** The call this row shows, when it may fold into a run. */
+  get finishedTool(): ToolItem | undefined { return this.item.type === "tool" && isSuccessStatus(this.item.status) ? this.item : undefined; }
+  /** Nothing of the item itself is drawn. */
+  get isHidden(): boolean { return this.hidden; }
+  /** Something stands below the item: answers or the end of the turn. */
+  get hasEnd(): boolean { return this.notes.length > 0 || this.receipt !== undefined; }
+  get isFound(): boolean { return this.found; }
+  get isFolded(): boolean { return this.run === "folded"; }
+
+  setRun(run: RunPart): void {
+    const { run: before } = this;
+    this.run = run;
+    if (typeof run === "object" && typeof before === "object" ? run.text !== before.text || run.open !== before.open : run !== before) this.width = -1;
+  }
 
   /** Lines below the row, already cleaned: the answers given after it. */
   setNotes(notes: readonly string[]): void {
@@ -86,7 +117,7 @@ export class ChatRow implements Component {
   /** The display modes changed: they decide again for every row. */
   modeChanged(): void {
     this.choice = undefined;
-    if (this.item.type === "tool" || this.item.type === "thought") this.width = -1;
+    if (this.item.type === "tool" || this.item.type === "thought" || this.item.type === "compaction") this.width = -1;
   }
 
   private mode(): VisibilityMode { return this.context.mode(this.item.type === "thought" ? "reasoning" : "tool"); }
@@ -95,6 +126,8 @@ export class ChatRow implements Component {
   private get open(): boolean {
     if (this.found) return true;
     if (this.choice !== undefined) return this.choice;
+    // No display mode is about compactions: the summary stays folded.
+    if (this.item.type === "compaction") return this.context.allOpen?.() === true;
     const mode = this.mode();
     if (mode !== "auto") return mode === "show";
     return this.item.type === "thought" ? this.item.endedAt === undefined : this.item.type === "tool" && this.item.status === "failed";
@@ -106,17 +139,30 @@ export class ChatRow implements Component {
     return (item.type === "thought" || (item.type === "tool" && item.status !== "failed")) && this.mode() === "hide";
   }
 
-  private opens(): boolean { return this.item.type === "tool" || (this.item.type === "thought" && this.item.text.trim() !== ""); }
+  private opens(): boolean { return this.item.type === "tool" || ((this.item.type === "thought" || this.item.type === "compaction") && this.item.text.trim() !== ""); }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type !== "click" || event.button !== "left") return undefined;
-    const y = event.y - (this.unread !== undefined ? UNREAD_LINES : 0);
+    let y = event.y - (this.unread !== undefined ? UNREAD_LINES : 0);
+    if (typeof this.run === "object") {
+      if (y === 1) {
+        this.run.toggle();
+        return { handled: true };
+      }
+      if (!this.run.open) return undefined;
+      y -= RUN_LINES;
+    }
     const target = this.copies.find(({ line, from }) => line === y && event.x >= from && event.x < from + COPY_WORD.length);
     if (target !== undefined) {
       this.context.copy(target.text);
       return { handled: true };
     }
-    if (y !== 1 || this.hidden || !this.opens()) return undefined;
+    const session = this.sessions.find(({ line }) => line === y);
+    if (session !== undefined && this.context.openSession !== undefined) {
+      this.context.openSession(session.childId);
+      return { handled: true };
+    }
+    if (y !== 1 || this.hidden || this.isFolded || !this.opens()) return undefined;
     this.choice = !this.open;
     this.found = false;
     this.width = -1;
@@ -145,10 +191,14 @@ export class ChatRow implements Component {
   render(width: number): readonly string[] {
     if (width !== this.width) {
       this.copies = [];
-      const lines = [...(this.hidden ? [] : this.content(width)), ...this.notes.flatMap(note => wrapTextWithAnsi(note, width))];
+      this.sessions = [];
+      const { run } = this;
+      const folded = this.hidden || run === "folded" || run?.open === false;
+      const lines = [...(folded ? [] : this.content(width)), ...this.notes.flatMap(note => wrapTextWithAnsi(note, width))];
       if (this.receipt !== undefined) lines.push(this.theme.dim(truncateToWidth(this.receipt.text, width)));
       // One blank line before every row separates speakers without a frame.
-      const row = lines.length === 0 ? [] : ["", ...lines];
+      const own = lines.length === 0 ? [] : [...(folded && typeof run === "object" ? [] : [""]), ...lines];
+      const row = typeof run === "object" ? ["", this.runLine(run, width), ...own] : own;
       this.lines = this.unread !== undefined ? ["", this.theme.accent(unreadLine(width, this.unread)), ...row] : row;
       this.markLines = this.unread !== undefined ? UNREAD_LINES : 0;
       this.width = width;
@@ -161,7 +211,7 @@ export class ChatRow implements Component {
     switch (item.type) {
       case "user":
         return [
-          this.speaker("You", theme.accent, item.text),
+          truncateToWidth(`${this.speaker("You", theme.accent, item.text)}${item.joined === true ? `  ${theme.dim(JOINED_TEXT)}` : ""}`, width),
           ...this.plain(item.text, width),
           ...(item.attachments ?? []).map(file => theme.dim(truncateToWidth(`[${cleanLine(file.kind) || "file"}: ${cleanLine(file.name)}]`, width))),
         ];
@@ -176,6 +226,8 @@ export class ChatRow implements Component {
         return this.tool(item, width);
       case "plan":
         return this.plan(item, width);
+      case "compaction":
+        return this.compaction(item, width);
       case "sessionMessage":
         return [theme.bold(truncateToWidth(cleanLine(item.label), width)), ...this.plain(item.content, width)];
       case "notice":
@@ -200,6 +252,10 @@ export class ChatRow implements Component {
     if (text.trim() === "") return this.theme.bold(style(name));
     this.copies = [{ line: 1, from: name.length + 2, text }];
     return `${this.theme.bold(style(name))}  ${this.theme.dim(COPY_WORD)}`;
+  }
+
+  private runLine({ open, text }: Exclude<RunPart, "folded" | undefined>, width: number): string {
+    return truncateToWidth(`${open ? "- " : "+ "}${this.theme.success(TOOL_STATUS.done[0])} ${text}`, width);
   }
 
   /** `+` can be opened, `-` can be closed. */
@@ -228,13 +284,14 @@ export class ChatRow implements Component {
   private tool(item: ToolItem, width: number): string[] {
     const { theme } = this;
     const [symbol, word] = TOOL_STATUS[item.status] ?? ["?", cleanLine(String(item.status))];
-    const style = item.status === "failed" ? theme.error : item.status === "done" ? theme.success : theme.warning;
+    const style = item.status === "failed" ? theme.error : item.status === "done" ? theme.success : item.status === "cancelled" ? theme.dim : theme.warning;
     const diffs = item.diffs?.length ?? 0;
     const totals = diffTotals(item);
     const facts = [word, ...(diffs === 0 ? [] : [`${diffs} changed file${diffs === 1 ? "" : "s"} +${totals.added} -${totals.removed}`])].join(", ");
     const details = this.open ? toolDetails(item, theme, width) : undefined;
     // Below the blank line and the title.
     this.copies = (details?.copies ?? []).map(target => ({ ...target, line: target.line + 2 }));
+    this.sessions = (details?.sessions ?? []).map(target => ({ ...target, line: target.line + 2 }));
     // The state comes first: a long title must not push it out of sight.
     return [
       truncateToWidth(`${this.sign()}${style(symbol)} ${theme.dim(`${facts}:`)} ${cleanLine(item.title)}`, width),
@@ -242,9 +299,21 @@ export class ChatRow implements Component {
     ];
   }
 
+  private compaction(item: CompactionItem, width: number): string[] {
+    const { theme } = this;
+    return [
+      theme.dim(truncateToWidth(`${this.sign()}${cleanLine(item.label)}`, width)),
+      ...(item.error === undefined ? [] : this.plain(item.error, width).map(line => theme.error(line))),
+      ...(this.open && this.opens() ? this.markdown(item.text, width) : []),
+    ];
+  }
+
   private plan(item: PlanItem, width: number): string[] {
     const head = this.theme.bold("Plan");
-    if (item.markdownHtml !== undefined) return [head, ...this.plain(textOfHtml(item.markdownHtml), width)];
+    if (item.markdownHtml !== undefined) {
+      const path = item.path === undefined ? [] : this.plain(cleanLine(item.path), width).map(line => this.theme.dim(line));
+      return [head, ...path, ...this.plain(textOfHtml(item.markdownHtml), width)];
+    }
     if (item.entries.length === 0) return [head, this.theme.dim(truncateToWidth(cleanLine(item.emptyLabel), width))];
     return [head, ...item.entries.flatMap(entry =>
       wrapTextWithAnsi(`${cleanLine(entry.glyph)} ${cleanLine(entry.content)} (${cleanLine(entry.statusLabel)})`, width))];

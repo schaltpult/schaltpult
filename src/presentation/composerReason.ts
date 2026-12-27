@@ -24,7 +24,6 @@ export interface ComposerReasonState {
   sessionReady: boolean;
   crashSeen: boolean;
   loadOverlayUp: boolean;
-  owner: "active-chat" | "replacement-selection";
 }
 
 /** The becoming-ready gate, shared with the composer's disabled
@@ -39,7 +38,6 @@ export function isAwaitingReady(
  * then needs-answer, then becoming-ready; else null (hidden). A plain running
  * turn has no line — the chat head's state chip already names it. */
 export function composerReason(s: ComposerReasonState): ComposerReason | null {
-  if (s.owner !== "active-chat") return null;
   if (s.recoveryBlocked) return { text: COMPOSER_REASON_RECOVERY, tone: "warn" };
   if (s.cancelling || s.turnPhase === "cancelRequested") {
     return { text: COMPOSER_REASON_CANCELLING, tone: "default" };

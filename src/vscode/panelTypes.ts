@@ -16,7 +16,7 @@ import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
 import type { Telemetry } from "../util/telemetry.js";
 import type { Log } from "../util/log.js";
 import type { SlashCommandView, SessionOptionsView } from "../domain/acpProjection.js";
-import type { RemovalHandle } from "../webview/agentManagementController.js";
+import type { RemovalHandle } from "./agentManagementController.js";
 import type { ActivationOrigin } from "../agentOverview/coordinator.js";
 import type { DisplayDefaults } from "../wire/displayModes.js";
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
@@ -102,9 +102,6 @@ export type PanelDeps = {
   saveFile?(name: string, text: string): Promise<void>;
   /** Open a message in an editor tab; saving it comes back as `setMessage`. */
   editMessage?(chatId: string, name: string, text: string): Promise<void>;
-  /** Native multi-file picker for chat/attach.
-   * Absent = attaching is inert (logged) — no webview file surface ever. */
-  pickAttachments?(): Promise<{ fsPath: string; size?: number }[] | undefined>;
   /** Per-agent options-cache read — pre-fills provisional
    * chats' pickers exactly as if the values had arrived (validated on establishment). */
   cachedOptions?(agentName: string): SessionOptionsView | undefined;

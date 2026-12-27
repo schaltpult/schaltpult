@@ -244,81 +244,11 @@ async function startCapturedServer(captured: { oldText?: string | null; newText?
 }
 
 describe("server captured/body dispatch (54-02)", () => {
-  it("answers a live diff with an inert typed answer, then resolves the exact captured body twice", async () => {
-    const fixture = await startCapturedServer();
-    try {
-      fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", diffIndex: 0 });
-      const answer = await fixture.waitFor((f) => f.t === "captured/answer");
-      assert.equal(answer.kind, "diff");
-      assert.equal((answer as { token?: unknown }).token, "handle-1");
-      assert.equal("oldTextPresent" in answer, false, "the new-file fact travels as oldText: null on the body frame");
-      const token = answer.token as string;
-      assert.equal(JSON.stringify(answer).includes(CAPTURED_OLD), false);
-      assert.equal(JSON.stringify(answer).includes(CAPTURED_NEW), false);
-      assert.equal((answer as { displayPath?: unknown }).displayPath, "/agent/secret/a.ts");
-      assert.equal("path" in answer, false, "displayPath is the only path-typed fact");
-      assert.equal("oldText" in answer, false);
-      assert.equal("newText" in answer, false);
-      for (let i = 0; i < 2; i++) {
-        fixture.send({ command: "captured/resolve", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, diffIndex: 0 });
-        const body = await fixture.waitFor((f) => f.t === "captured/body");
-        assert.equal(body.token, token);
-        assert.equal(body.kind, "diff");
-        assert.equal(body.oldText, CAPTURED_OLD);
-        assert.equal(body.newText, CAPTURED_NEW);
-        assert.equal("text" in body, false, "a diff body never joins the two sides");
-      }
-      assert.equal(fixture.mintCount(), 1);
-      assert.equal(fixture.fileOpens(), 0);
-    } finally {
-      await fixture.close();
-    }
-  });
-
-  it("keeps a separator inside either captured side out of the other side over the real socket", async () => {
-    const OLD = "line A\n---\nOLD-SECRET";
-    const NEW = "NEW\n---\nVALUE";
-    const fixture = await startCapturedServer({ oldText: OLD, newText: NEW });
-    try {
-      fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", diffIndex: 0 });
-      const answer = await fixture.waitFor((f) => f.t === "captured/answer");
-      const token = answer.token as string;
-      fixture.send({ command: "captured/resolve", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, diffIndex: 0 });
-      const body = await fixture.waitFor((f) => f.t === "captured/body");
-      assert.equal(body.kind, "diff");
-      assert.equal(body.oldText, OLD, "the old side keeps only its own characters");
-      assert.equal(body.newText, NEW, "the new side keeps only its own characters");
-      assert.equal(String(body.oldText).includes("VALUE"), false);
-      assert.equal(String(body.newText).includes("OLD-SECRET"), false);
-      assert.deepEqual(JSON.parse(JSON.stringify(body)), { t: "captured/body", token, kind: "diff", oldText: OLD, newText: NEW });
-    } finally {
-      await fixture.close();
-    }
-  });
-
-  it("carries a null old side as null and an empty old side as an empty string", async () => {
-    for (const [oldText, expected] of [[null, null], ["", ""]] as const) {
-      const fixture = await startCapturedServer({ oldText });
-      try {
-        fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", diffIndex: 0 });
-        const answer = await fixture.waitFor((f) => f.t === "captured/answer");
-        const token = answer.token as string;
-        fixture.send({ command: "captured/resolve", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, diffIndex: 0 });
-        const body = await fixture.waitFor((f) => f.t === "captured/body");
-        assert.equal(body.oldText, expected);
-        assert.equal(body.newText, CAPTURED_NEW);
-      } finally {
-        await fixture.close();
-      }
-    }
-  });
-
   it("copies a live raw body out to the page, then relays the page's copied verdict", async () => {
     const fixture = await startCapturedServer();
     try {
       fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", field: "input" });
       const answer = await fixture.waitFor((f) => f.t === "captured/answer");
-      assert.equal(answer.kind, "raw");
       assert.equal(answer.field, "input");
       const token = answer.token as string;
       fixture.send({ command: "captured/copy", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, field: "input" });
@@ -396,18 +326,18 @@ describe("server captured/body dispatch (54-02)", () => {
     try {
       const before = await fixture.manifest();
       const rows: Record<string, unknown>[] = [
-        { toolCallId: "not-a-tool", diffIndex: 0 },
-        { toolCallId: "captured-tool", diffIndex: 9 },
-        { toolCallId: "captured-tool", diffIndex: -1 },
+        { toolCallId: "not-a-tool", field: "input" },
+        { toolCallId: "captured-tool" },
+        { toolCallId: "captured-tool", diffIndex: 0 },
         { toolCallId: "captured-tool", field: "nope" },
-        { toolCallId: "captured-tool", diffIndex: 0, path: "/etc/passwd" },
-        { toolCallId: "captured-tool", diffIndex: 0, text: "client body" },
+        { toolCallId: "captured-tool", field: "input", path: "/etc/passwd" },
+        { toolCallId: "captured-tool", field: "input", text: "client body" },
       ];
       for (const row of rows) {
         fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: fixture.chatId, ...row });
       }
-      fixture.send({ command: "captured/body", projectId: "missing-project", chatId: fixture.chatId, toolCallId: "captured-tool", diffIndex: 0 });
-      fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: "missing-chat", toolCallId: "captured-tool", diffIndex: 0 });
+      fixture.send({ command: "captured/body", projectId: "missing-project", chatId: fixture.chatId, toolCallId: "captured-tool", field: "input" });
+      fixture.send({ command: "captured/body", projectId: fixture.projectId, chatId: "missing-chat", toolCallId: "captured-tool", field: "input" });
       const beforeCount = fixture.frames.filter((f) => f.t === "captured/refused").length;
       await delay(400);
       const refusals = fixture.frames.filter((f) => f.t === "captured/refused");
@@ -421,7 +351,7 @@ describe("server captured/body dispatch (54-02)", () => {
       // 4F: each refusal is also one chat-scoped message on this tab.
       const refusalMessages = fixture.frames.filter((f) =>
         f.t === "message/set"
-        && ["captured.refused", "captured.copy-failed"].includes(String((f.message as { code?: unknown } | undefined)?.code)));
+        && (f.message as { code?: unknown } | undefined)?.code === "captured.copy-failed");
       const own = refusalMessages.filter((frame) => (frame.message as { scope?: { chatId?: string } }).scope?.chatId === fixture.chatId);
       assert.ok(own.length >= rows.length, `a message per refusal; got ${own.length}`);
       for (const frame of refusalMessages) {
@@ -451,7 +381,7 @@ describe("server captured/body dispatch (54-02)", () => {
       const answer = answers[0];
       const token = answer.token as string;
       const deadline = Date.now() + 3000;
-      fixture.send({ command: "captured/resolve", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, field: "output" });
+      fixture.send({ command: "captured/copy", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, field: "output" });
       let refusals = fixture.frames.filter((f) => f.t === "captured/refused");
       while (refusals.length === 0 && Date.now() < deadline) {
         await delay(20);
@@ -459,10 +389,10 @@ describe("server captured/body dispatch (54-02)", () => {
       }
       assert.ok(refusals.length > 0, "the foreign socket receives a typed refusal");
       assert.equal(refusals[0].reason, "stale");
-      assert.equal(fixture.frames.some((f) => f.t === "captured/body"), false);
-      fixture.send({ command: "captured/resolve", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token: "unknown-handle", field: "output" });
+      assert.equal(fixture.frames.some((f) => f.t === "captured/copy-text"), false);
+      fixture.send({ command: "captured/copy", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token: "unknown-handle", field: "output" });
       await delay(200);
-      assert.equal(fixture.frames.some((f) => f.t === "captured/body"), false);
+      assert.equal(fixture.frames.some((f) => f.t === "captured/copy-text"), false);
       assert.equal(fixture.fileOpens(), 0);
       other.close();
     } finally {
@@ -482,12 +412,12 @@ describe("server captured/body dispatch (54-02)", () => {
         tabId,
         chatId: fixture.chatId,
         toolCallId: "captured-tool",
-        side: { kind: "raw" as const, field: "output" as const },
+        field: "output" as const,
       };
       assert.equal(fixture.coalesceStore().resolve(token, owner).ok, true);
       fixture.coalesceStore().dropConnection(tabId);
       assert.equal(fixture.coalesceStore().resolve(token, owner).ok, false, "drop invalidates the handle");
-      fixture.send({ command: "captured/resolve", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, field: "output" });
+      fixture.send({ command: "captured/copy", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "captured-tool", token, field: "output" });
       const staleDeadline = Date.now() + 3000;
       let refusals = fixture.frames.filter((f) => f.t === "captured/refused" && f.reason === "stale");
       while (refusals.length === 0 && Date.now() < staleDeadline) {
@@ -495,7 +425,7 @@ describe("server captured/body dispatch (54-02)", () => {
         refusals = fixture.frames.filter((f) => f.t === "captured/refused" && f.reason === "stale");
       }
       assert.ok(refusals.length > 0, "a dropped handle is refused as stale on the wire");
-      assert.equal(fixture.frames.some((f) => f.t === "captured/body"), false);
+      assert.equal(fixture.frames.some((f) => f.t === "captured/copy-text"), false);
       assert.equal(fixture.fileOpens(), 0);
     } finally {
       await fixture.close();

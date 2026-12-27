@@ -29,7 +29,6 @@ const CHILD_OWNED_AUTHORITY = new Set<string>([
   // validated by commandAuthority's capturedChildClaim (equal to this
   // connection's displayed child) and the dispatch re-reads the scope.
   "captured/body",
-  "captured/resolve",
   "captured/copy",
   "captured/copy-result",
   // 56-12 (SUB-16, T-56-35): the child ack names the displayed child and is
@@ -152,6 +151,9 @@ const ROOT_ENVELOPES: Record<string, Entry> = {
   "chat/prompts": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/queue-update": { envelope: { chatId: "c1", id: "q-1", text: "later" }, rootOnly: true },
   "chat/queue-send": { envelope: { chatId: "c1", id: "q-1" }, rootOnly: true },
+  "chat/limit-continue": { envelope: { chatId: "c1" }, rootOnly: true },
+  "chat/limit-dismiss": { envelope: { chatId: "c1" }, rootOnly: true },
+  "chat/limit-auto": { envelope: { chatId: "c1", mode: "any" }, rootOnly: true },
   "chat/queue-show": { envelope: { chatId: "c1", id: "q-1" }, rootOnly: true },
   "chat/stop": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/close-stop": { envelope: { chatId: "c1" }, rootOnly: false },

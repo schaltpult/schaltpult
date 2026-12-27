@@ -3,16 +3,14 @@
 // tracer slice paste → chip → wire, per 09.1-CONTEXT (trust boundary:
 // renderer bytes are untrusted; the host owns mime, names, caps, base64).
 
+import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_TOTAL_BYTES, MAX_CLIENT_IMAGE_BYTES } from "../src/attachments/limits.js";
 import assert from "node:assert/strict";
 import {
-  MAX_PASTED_IMAGE_BYTES,
-  MAX_ATTACHMENT_TOTAL_BYTES,
   appendPastedImage,
   resetPasteCounterForTests,
 } from "../src/attachments/pasteImage.js";
 import { sniffImageMime } from "../src/attachments/sniff.js";
 import {
-  MAX_ATTACHMENTS_PER_CHAT,
   type AttachmentDraft,
 } from "../src/attachments/attachmentDraft.js";
 import { buildBlocks } from "../src/attachments/blockBuilder.js";
@@ -56,9 +54,9 @@ describe("pasteImage host acceptance (T-9.1-01/T-9.1-02)", () => {
     assert.equal(list.length, 1);
     assert.match(accepted.id, /^att-\d+$/);
     assert.equal(accepted.name, "pasted-image-1.png");
-    assert.equal(accepted.sniffedMime, "image/png");
+    assert.equal(accepted.mimeType, "image/png");
     assert.equal(accepted.size, PNG_1X1.length);
-    assert.ok(accepted.imageBytes instanceof Uint8Array, "bytes live host-side in the draft");
+    assert.ok(accepted.bytes instanceof Uint8Array, "bytes live host-side in the draft");
     assert.ok(!("uri" in accepted) && !("fsPath" in accepted), "a pasted bitmap has no URI or fs path");
     assert.equal(list[0]!.id, accepted.id);
   });
@@ -90,16 +88,16 @@ describe("sniffImageMime magic-byte allowlist (T-9.1-01)", () => {
 });
 
 describe("blockBuilder image branch (T-9.1-05)", () => {
-  const imageDraft = (bytes: Uint8Array, sniffedMime: string): import("../src/attachments/attachmentDraft.js").ImageAttachmentDraft => {
+  const imageDraft = (bytes: Uint8Array, sniffedMime: string): import("../src/attachments/attachmentDraft.js").AttachmentDraft => {
     const r = appendPastedImage([], { bytes });
-    return { ...r.accepted!, sniffedMime };
+    return { ...r.accepted!, mimeType: sniffedMime };
   };
 
   it("promptImage:false yields a per-attachment failed outcome — no link fallback for a bitmap", async () => {
     const draft = imageDraft(PNG_1X1, "image/png");
     const built = await buildBlocks({
       text: "look",
-      attachments: [{ id: draft.id, name: draft.name, imageBytes: draft.imageBytes!, sniffedMime: draft.sniffedMime }],
+      attachments: [{ id: draft.id, name: draft.name, kind: draft.kind, bytes: draft.bytes, mimeType: draft.mimeType }],
       capabilities: { embeddedContext: true, promptImage: false },
     });
     assert.equal(built.blocks.length, 1, "no image block, no link fallback");
@@ -128,7 +126,7 @@ describe("paste → chip → send end-to-end against the image-capable mock (ATT
     assert.equal(chip.image, true, "image-kind marker only");
     assert.equal(chip.size, PNG_1X1.length);
     assert.equal("error" in chip, false);
-    assert.ok(!("imageBytes" in chip) && !("data" in chip), "no bytes ever ride the DTO");
+    assert.ok(!("bytes" in chip) && !("data" in chip), "no bytes ever ride the DTO");
 
     const rpcBefore = h.rpcCount();
     await h.receive({ command: "chat/send", chatId, text: "", attachmentIds: [chip.id] });
@@ -287,29 +285,19 @@ describe("composer paste capture (webview, fakeDom)", () => {
 
 describe("caps enforced BEFORE buffer acceptance (T-9.1-02)", () => {
   it("rejects bytes over the 8 MiB per-image cap with a visible reason and never retains the buffer (D9-12 amended)", () => {
-    assert.equal(MAX_PASTED_IMAGE_BYTES, 8 * 1024 * 1024);
-    assert.equal(MAX_ATTACHMENT_TOTAL_BYTES, 20 * 1024 * 1024);
-    const oversized = Buffer.concat([PNG_1X1, Buffer.alloc(MAX_PASTED_IMAGE_BYTES)]);
+    assert.equal(MAX_CLIENT_IMAGE_BYTES, 8 * 1024 * 1024);
+    assert.equal(MAX_CLIENT_FILE_TOTAL_BYTES, 20 * 1024 * 1024);
+    const oversized = Buffer.concat([PNG_1X1, Buffer.alloc(MAX_CLIENT_IMAGE_BYTES)]);
     const { list, accepted, rejection } = appendPastedImage([], { bytes: oversized, declaredMime: "image/png" });
     assert.equal(accepted, undefined);
     assert.equal(list.length, 0);
     assert.equal(rejection, "The pasted image is larger than 8 MB and was not added.");
   });
 
-  it("A-29: a link-only dialog draft's disk size does not block a small paste", () => {
-    const existing: AttachmentDraft[] = [
-      { id: "att-x1", name: "big1.bin", uri: "file:///w/big1.bin", fsPath: "/w/big1.bin", size: MAX_ATTACHMENT_TOTAL_BYTES },
-    ];
-    const { list, accepted, rejection } = appendPastedImage(existing, { bytes: PNG_1X1 });
-    assert.equal(rejection, undefined, `rejection: ${rejection}`);
-    assert.ok(accepted?.imageBytes === PNG_1X1, "the paste is accepted");
-    assert.equal(list.length, existing.length + 1, "the link-only draft is untouched");
-  });
-
   it("rejects a small paste when host-held bytes reach the 20 MiB shared total budget", () => {
-    // No `size` field: only the held imageBytes may consume the total.
+    // No `size` field: only the held bytes may consume the total.
     const existing: AttachmentDraft[] = [
-      { id: "att-held", name: "held.png", sniffedMime: "image/png", imageBytes: new Uint8Array(MAX_ATTACHMENT_TOTAL_BYTES) },
+      { id: "att-held", name: "held.png", kind: "image", mimeType: "image/png", bytes: new Uint8Array(MAX_CLIENT_FILE_TOTAL_BYTES) },
     ] as never;
     const { list, accepted, rejection } = appendPastedImage(existing, { bytes: PNG_1X1 });
     assert.equal(accepted, undefined);
@@ -319,7 +307,7 @@ describe("caps enforced BEFORE buffer acceptance (T-9.1-02)", () => {
 
   it("the 21st attachment is rejected via the shared 20-per-chat cap", () => {
     const existing: AttachmentDraft[] = Array.from({ length: MAX_ATTACHMENTS_PER_CHAT }, (_, i) => ({
-      id: `att-e${i}`, name: `f${i}.txt`, uri: `file:///w/f${i}.txt`, fsPath: `/w/f${i}.txt`,
+      id: `att-e${i}`, name: `f${i}.txt`, size: 1, kind: "file", bytes: new Uint8Array(1),
     }));
     const { list, accepted, rejection } = appendPastedImage(existing, { bytes: PNG_1X1 });
     assert.equal(accepted, undefined);

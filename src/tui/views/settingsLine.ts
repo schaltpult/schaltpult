@@ -11,16 +11,23 @@ export type Setting = { readonly id: string; readonly name: string; readonly val
 
 const GAP = "   ";
 
+const chipLabel = (count: number): string => `+${count} more`;
+
 export class SettingsLine implements Component {
-  private targets: { from: number; to: number; id: string }[] = [];
-  constructor(private readonly theme: Theme, private readonly settings: () => readonly Setting[], private readonly onOpen: (id: string) => void) {}
+  private targets: { from: number; to: number; run(): void }[] = [];
+  constructor(
+    private readonly theme: Theme,
+    private readonly settings: () => readonly Setting[],
+    private readonly onOpen: (id: string) => void,
+    private readonly onOpenAll: () => void,
+  ) {}
   invalidate(): void {}
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     const target = this.targets.find(({ from, to }) => event.x >= from && event.x < to);
     const click = target === undefined ? undefined : clickOf(event);
-    if (click === undefined) return undefined;
-    if (click === "click") this.onOpen(target!.id);
+    if (target === undefined || click === undefined) return undefined;
+    if (click === "click") target.run();
     return { handled: true, render: true };
   }
 
@@ -28,17 +35,45 @@ export class SettingsLine implements Component {
     const settings = this.settings();
     this.targets = [];
     if (settings.length === 0) return [];
-    const plain = (named: boolean) => settings.map(({ name, value }) => `${named ? `${name}: ` : ""}${value} ▴`);
     // Without room for the names the values stay; they mostly speak for themselves.
-    const named = visibleWidth(plain(true).join(GAP)) <= width;
-    let at = 0;
-    const parts = plain(named).map((text, index) => {
-      const { id, name, value, changing } = settings[index]!;
-      const from = at;
-      at += visibleWidth(text) + GAP.length;
-      this.targets.push({ from, to: at - GAP.length, id });
-      return `${named ? this.theme.dim(`${name}: `) : ""}${changing ? this.theme.dim(value) : value}${this.theme.dim(" ▴")}`;
-    });
-    return [truncateToWidth(parts.join(GAP), width)];
+    const named = visibleWidth(settings.map(({ name, value }) => `${name}: ${value} ▴`).join(GAP)) <= width;
+    const texts = settings.map(({ name, value, changing }) =>
+      `${named ? this.theme.dim(`${name}: `) : ""}${changing ? this.theme.dim(value) : value}${this.theme.dim(" ▴")}`);
+    const widths = texts.map(text => visibleWidth(text));
+    const prefix = widths.reduce<number[]>((sums, value) => [...sums, sums[sums.length - 1]! + value], [0]);
+    if (prefix[settings.length]! + GAP.length * (settings.length - 1) <= width) {
+      const parts = texts.map((text, index) => {
+        this.place(text, () => this.onOpen(settings[index]!.id));
+        return text;
+      });
+      return [parts.join(GAP)];
+    }
+    // What fits stays; the rest becomes one target that opens the full list.
+    let shown = -1;
+    for (let count = settings.length - 1; count >= 0; count--) {
+      if (prefix[count]! + GAP.length * count + visibleWidth(`${chipLabel(settings.length - count)} ▴`) <= width) {
+        shown = count;
+        break;
+      }
+    }
+    if (shown < 0) {
+      texts.forEach((text, index) => this.place(text, () => this.onOpen(settings[index]!.id)));
+      return [truncateToWidth(texts.join(GAP), width)];
+    }
+    const parts: string[] = [];
+    for (let index = 0; index < shown; index++) {
+      const text = texts[index]!;
+      this.place(text, () => this.onOpen(settings[index]!.id));
+      parts.push(text);
+    }
+    const chip = `${chipLabel(settings.length - shown)}${this.theme.dim(" ▴")}`;
+    this.place(chip, this.onOpenAll);
+    parts.push(chip);
+    return [parts.join(GAP)];
+  }
+
+  private place(text: string, run: () => void): void {
+    const from = this.targets.length === 0 ? 0 : this.targets[this.targets.length - 1]!.to + GAP.length;
+    this.targets.push({ from, to: from + visibleWidth(text), run });
   }
 }

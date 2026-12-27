@@ -4,24 +4,13 @@
 // visible reasons, never silent drops.
 
 import {
-  MAX_ATTACHMENTS_PER_CHAT,
   heldByteTotal,
   mintAttachmentId,
   sanitizeBasename,
   type AttachmentDraft,
-  type ImageAttachmentDraft,
 } from "./attachmentDraft.js";
+import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_TOTAL_BYTES, MAX_CLIENT_IMAGE_BYTES } from "./limits.js";
 import { sniffImageMime } from "./sniff.js";
-
-// The sniffers live in one shared module; the re-export keeps every
-// existing `pasteImage.js` importer valid.
-
-/** Amended 2026-10-06 (user): per-image paste cap raised to
- * 8 MiB — consistency with picked image files. */
-export const MAX_PASTED_IMAGE_BYTES = 8 * 1024 * 1024;
-/** Shared total budget across dialog-picked sizes + pasted bytes — aligned
- * with the send-time combined 20 MiB budget. */
-export const MAX_ATTACHMENT_TOTAL_BYTES = 20 * 1024 * 1024;
 
 const EXT_OF: Record<string, string> = {
   "image/png": "png",
@@ -43,18 +32,18 @@ export function resetPasteCounterForTests(): void {
 export function appendPastedImage(
   existing: readonly AttachmentDraft[],
   input: { bytes: Uint8Array; declaredMime?: string; fileName?: string },
-): { list: AttachmentDraft[]; accepted?: ImageAttachmentDraft; rejection?: string } {
+): { list: AttachmentDraft[]; accepted?: AttachmentDraft; rejection?: string } {
   if (existing.length >= MAX_ATTACHMENTS_PER_CHAT) {
     return {
       list: [...existing],
       rejection: `Only ${MAX_ATTACHMENTS_PER_CHAT} attachments per chat — the pasted image was not added.`,
     };
   }
-  if (input.bytes.byteLength > MAX_PASTED_IMAGE_BYTES) {
+  if (input.bytes.byteLength > MAX_CLIENT_IMAGE_BYTES) {
     return { list: [...existing], rejection: "The pasted image is larger than 8 MB and was not added." };
   }
   const total = heldByteTotal(existing);
-  if (total + input.bytes.byteLength > MAX_ATTACHMENT_TOTAL_BYTES) {
+  if (total + input.bytes.byteLength > MAX_CLIENT_FILE_TOTAL_BYTES) {
     return { list: [...existing], rejection: "Attachments exceed the 20 MB total budget for this chat — the pasted image was not added." };
   }
   const sniffed = sniffImageMime(input.bytes);
@@ -64,12 +53,13 @@ export function appendPastedImage(
   const name = input.fileName !== undefined && input.fileName.length > 0
     ? sanitizeBasename(input.fileName)
     : `pasted-image-${++pasteSeq}.${EXT_OF[sniffed]!}`;
-  const accepted: ImageAttachmentDraft = {
+  const accepted: AttachmentDraft = {
     id: mintAttachmentId(),
     name,
     size: input.bytes.byteLength,
-    sniffedMime: sniffed,
-    imageBytes: input.bytes,
+    kind: "image",
+    bytes: input.bytes,
+    mimeType: sniffed,
   };
   return { list: [...existing, accepted], accepted };
 }

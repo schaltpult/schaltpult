@@ -4,11 +4,11 @@
 
 import assert from "node:assert/strict";
 import {
-  adaptV2SessionMessage,
-  adaptV2SessionMessageChunk,
-  adaptV2SubagentUpdate,
+  adaptSessionMessage,
+  adaptSessionMessageChunk,
+  adaptSubagentUpdate,
   statePatchOfForeground,
-} from "../src/protocol/v2/subagentWire.js";
+} from "../src/protocol/subagentWire.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 
 const update = (fields: Record<string, unknown>) =>
@@ -16,7 +16,7 @@ const update = (fields: Record<string, unknown>) =>
 
 describe("v2 subagent wire (V7)", () => {
   it("maps every subagent_update field into an explicit patch", () => {
-    const ops = adaptV2SubagentUpdate(update({
+    const ops = adaptSubagentUpdate(update({
       sessionId: "child-1",
       title: "Researcher",
       description: null,
@@ -36,7 +36,7 @@ describe("v2 subagent wire (V7)", () => {
   });
 
   it("keeps omitted fields as unchanged and null as clear", () => {
-    const ops = adaptV2SubagentUpdate(update({
+    const ops = adaptSubagentUpdate(update({
       sessionId: "child-2",
       title: null,
       capabilities: null,
@@ -46,7 +46,7 @@ describe("v2 subagent wire (V7)", () => {
     }));
     assert.ok(ops !== undefined);
     assert.deepEqual(ops.title, { kind: "clear" });
-    assert.deepEqual(ops.description, { kind: "unchanged" });
+    assert.deepEqual(ops.description, { kind: "keep" });
     assert.deepEqual(ops.capabilities, { kind: "clear" });
     assert.deepEqual(ops.state, { kind: "clear" });
     assert.deepEqual(ops.dirs.cwd, { kind: "clear" });
@@ -54,7 +54,7 @@ describe("v2 subagent wire (V7)", () => {
   });
 
   it("keeps the idle stop reason and usage, and preserves an unknown state", () => {
-    const idle = adaptV2SubagentUpdate(update({
+    const idle = adaptSubagentUpdate(update({
       sessionId: "c",
       state: { state: "idle", stopReason: "cancelled", usage: { totalTokens: 3 } },
     }));
@@ -62,9 +62,9 @@ describe("v2 subagent wire (V7)", () => {
       kind: "set",
       value: { kind: "idle", stopReason: "cancelled", usage: { totalTokens: 3 } },
     });
-    const noReason = adaptV2SubagentUpdate(update({ sessionId: "c", state: { state: "idle" } }));
+    const noReason = adaptSubagentUpdate(update({ sessionId: "c", state: { state: "idle" } }));
     assert.deepEqual(noReason?.state, { kind: "set", value: { kind: "idle", stopReason: undefined, usage: undefined } });
-    const custom = adaptV2SubagentUpdate(update({
+    const custom = adaptSubagentUpdate(update({
       sessionId: "c",
       state: { state: "_com.example/paused", progress: 2 },
     }));
@@ -72,17 +72,17 @@ describe("v2 subagent wire (V7)", () => {
       kind: "set",
       value: { kind: "unknown-discriminator", tag: "_com.example/paused", payload: { progress: 2 } },
     });
-    const unknown = adaptV2SubagentUpdate(update({ sessionId: "c", state: { state: "unknown" } }));
+    const unknown = adaptSubagentUpdate(update({ sessionId: "c", state: { state: "unknown" } }));
     assert.deepEqual(unknown?.state, { kind: "set", value: { kind: "unknown" } });
   });
 
   it("drops a malformed known subagent_update instead of attaching it", () => {
-    assert.equal(adaptV2SubagentUpdate({ sessionUpdate: "subagent_update" }), undefined);
-    assert.equal(adaptV2SubagentUpdate(update({ sessionId: "", title: "x" })), undefined);
-    assert.equal(adaptV2SubagentUpdate(update({ sessionId: "c", title: 4 })), undefined);
-    assert.equal(adaptV2SubagentUpdate(update({ sessionId: "c", capabilities: "yes" })), undefined);
-    assert.equal(adaptV2SubagentUpdate(update({ sessionId: "c", state: { progress: 1 } })), undefined);
-    assert.equal(adaptV2SubagentUpdate({ sessionUpdate: "session_message", sessionId: "c" }), undefined);
+    assert.equal(adaptSubagentUpdate({ sessionUpdate: "subagent_update" }), undefined);
+    assert.equal(adaptSubagentUpdate(update({ sessionId: "", title: "x" })), undefined);
+    assert.equal(adaptSubagentUpdate(update({ sessionId: "c", title: 4 })), undefined);
+    assert.equal(adaptSubagentUpdate(update({ sessionId: "c", capabilities: "yes" })), undefined);
+    assert.equal(adaptSubagentUpdate(update({ sessionId: "c", state: { progress: 1 } })), undefined);
+    assert.equal(adaptSubagentUpdate({ sessionUpdate: "session_message", sessionId: "c" }), undefined);
   });
 
   it("maps a child state_update onto the existing work-state views", () => {
@@ -125,7 +125,7 @@ describe("v2 subagent wire (V7)", () => {
   });
 
   it("maps session_message identity patches and content replacement", () => {
-    const ops = adaptV2SessionMessage({
+    const ops = adaptSessionMessage({
       sessionUpdate: "session_message",
       messageId: "m1",
       senderSessionId: "root",
@@ -135,49 +135,49 @@ describe("v2 subagent wire (V7)", () => {
     assert.ok(ops !== undefined);
     assert.deepEqual(ops.senderSessionId, { kind: "set", value: "root" });
     assert.deepEqual(ops.recipientSessionId, { kind: "clear" });
-    assert.deepEqual(ops.senderMessageId, { kind: "unchanged" });
+    assert.deepEqual(ops.senderMessageId, { kind: "keep" });
     assert.deepEqual(ops.content, { kind: "set", value: [{ type: "text", text: "hi" }] });
 
-    const cleared = adaptV2SessionMessage({
+    const cleared = adaptSessionMessage({
       sessionUpdate: "session_message",
       messageId: "m1",
       content: [],
     });
     assert.deepEqual(cleared?.content, { kind: "clear" });
-    const nulled = adaptV2SessionMessage({
+    const nulled = adaptSessionMessage({
       sessionUpdate: "session_message",
       messageId: "m1",
       content: null,
     });
     assert.deepEqual(nulled?.content, { kind: "clear" });
-    const metadataOnly = adaptV2SessionMessage({
+    const metadataOnly = adaptSessionMessage({
       sessionUpdate: "session_message",
       messageId: "m1",
       recipientMessageId: "m2",
     });
-    assert.deepEqual(metadataOnly?.content, { kind: "unchanged" });
+    assert.deepEqual(metadataOnly?.content, { kind: "keep" });
     assert.deepEqual(metadataOnly?.recipientMessageId, { kind: "set", value: "m2" });
   });
 
   it("drops malformed known session_message shapes", () => {
-    assert.equal(adaptV2SessionMessage({ sessionUpdate: "session_message", messageId: "" }), undefined);
-    assert.equal(adaptV2SessionMessage({
+    assert.equal(adaptSessionMessage({ sessionUpdate: "session_message", messageId: "" }), undefined);
+    assert.equal(adaptSessionMessage({
       sessionUpdate: "session_message",
       messageId: "m1",
       content: "text",
     }), undefined);
-    assert.equal(adaptV2SessionMessage({
+    assert.equal(adaptSessionMessage({
       sessionUpdate: "session_message",
       messageId: "m1",
       senderSessionId: 7,
     }), undefined);
-    assert.equal(adaptV2SessionMessageChunk({ sessionUpdate: "session_message_chunk", messageId: "m1" }), undefined);
-    assert.equal(adaptV2SessionMessageChunk({
+    assert.equal(adaptSessionMessageChunk({ sessionUpdate: "session_message_chunk", messageId: "m1" }), undefined);
+    assert.equal(adaptSessionMessageChunk({
       sessionUpdate: "session_message_chunk",
       messageId: "m1",
       content: { text: "no type" },
     }), undefined);
-    const chunk = adaptV2SessionMessageChunk({
+    const chunk = adaptSessionMessageChunk({
       sessionUpdate: "session_message_chunk",
       messageId: "m1",
       content: { type: "text", text: "hello " },

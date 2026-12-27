@@ -8,6 +8,7 @@ import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js
 type StopFeature = {
   mount(): void;
   handleMessage(message: Record<string, unknown>): void;
+  onChatSurface(): void;
 };
 
 type ViewPresentationFeature = {
@@ -143,10 +144,52 @@ describe("webapp stop decision withdrawal (F37)", () => {
     const stopped = setup();
     stopped.showDecision("chat-b");
     stopped.stop.handleMessage({
-      t: "stop/stopped", chatId: "chat-b", recordId: "", draft: { kind: "absent" }, transcriptItems: 0,
+      t: "stop/stopped", chatId: "chat-b", recordId: "", draft: { kind: "absent" },
     });
     assert.equal(stopped.card().hidden, true);
     stopped.view.present({ view: "show-chat", chatId: "chat-a", cwd: "/w" });
     assert.deepEqual(stopped.posted, []);
+  });
+
+  it("leaves an unconfirmed stop to the message bar, and drops the expired line once stopped", () => {
+    const h = setup();
+    const expired = h.env.root.find(el => el.id === "stop-expired")!;
+    const work = h.env.root.find(el => el.id === "stopped-work")!;
+    h.stop.handleMessage({ t: "stop/decision-expired", chatId: "chat-b" });
+    assert.equal(expired.hidden, false);
+    h.stop.handleMessage({ t: "stop/unconfirmed", chatId: "chat-b", reason: "timeout" });
+    assert.equal(work.hidden, true);
+    h.stop.handleMessage({ t: "stop/stopped", chatId: "chat-b", draft: { kind: "absent" } });
+    assert.equal(work.hidden, false);
+    assert.equal(expired.hidden, true);
+  });
+
+  it("kept text goes from offer to conflict to recovered to discarded, and stays beside another chat until then", () => {
+    const h = setup();
+    const section = h.card().parent!.querySelector("#stopped-work")!;
+    const shown = (): string[] => section.querySelectorAll("[data-role]").map(el => el.dataset.role!);
+    const press = (role: string): void => section.querySelector(`[data-role='${role}']`)!.click();
+    h.stop.handleMessage({ t: "stop/stopped", chatId: "chat-b", recordId: "r1", draft: { kind: "present" } });
+    assert.deepEqual(shown(), ["stopped-summary", "stopped-recover", "stopped-discard"]);
+    h.stop.onChatSurface();
+    assert.equal(section.hidden, false, "another chat does not strand it");
+
+    h.stop.handleMessage({ t: "stop/conflict", recordId: "r1" });
+    h.stop.handleMessage({ t: "stop/conflict", recordId: "r1" });
+    assert.deepEqual(shown(), ["stopped-summary", "stopped-recover", "stopped-discard", "stopped-overwrite"]);
+    press("stopped-overwrite");
+    assert.deepEqual(h.posted.at(-1), { command: "stop/recover", recordId: "r1", resolution: "overwrite" });
+
+    h.stop.handleMessage({ t: "stop/recovered", recordId: "r2", text: "kept" });
+    assert.deepEqual(shown(), ["stopped-summary", "stopped-hint", "stopped-text", "stopped-discard"]);
+    press("stopped-discard");
+    assert.deepEqual(h.posted.at(-1), { command: "stop/discard", recordId: "r2" });
+
+    h.stop.handleMessage({ t: "stop/discarded", recordId: "r2" });
+    assert.deepEqual(shown(), ["stopped-summary", "stopped-empty"]);
+    h.stop.onChatSurface();
+    assert.equal(section.hidden, true);
+    h.stop.handleMessage({ t: "stop/no-work", recordId: "r2" });
+    assert.equal(section.hidden, true, "a late answer does not bring it back");
   });
 });

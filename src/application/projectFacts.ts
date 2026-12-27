@@ -6,8 +6,8 @@ import { createEmitter } from "../util/emitter.js";
 export type ProjectFactEvent =
   | { type: "membership"; chatIds: readonly string[]; removed?: readonly string[] }
   /** Pre-retirement announcement — each view retains its own
-   * draft against the shared, still-live transcript. */
-  | { type: "stopping"; chatId: string; transcript: { rev: number; items: readonly import("../timeline/types.js").TimelineItem[] } }
+   * draft. */
+  | { type: "stopping"; chatId: string }
   | { type: "registered"; chatId: string; agentName: string; cwd: string }
   | { type: "overlay"; chatId: string; up: boolean; label?: string }
   | { [K in keyof AggregateViewSeams]-?: { type: "aggregate"; chatId: string; seam: K; args: Parameters<NonNullable<AggregateViewSeams[K]>> } }[keyof AggregateViewSeams];
@@ -118,8 +118,8 @@ export function createProjectFacts(service: Pick<ChatService, "attach">, registr
       return snapshot;
     },
     /** Called synchronously BEFORE the live registry entry is removed. */
-    notifyStop(chatId: string, transcript: { rev: number; items: readonly import("../timeline/types.js").TimelineItem[] }): void {
-      publish({ type: "stopping", chatId, transcript });
+    notifyStop(chatId: string): void {
+      publish({ type: "stopping", chatId });
     },
     all(): readonly Readonly<ProjectChatFacts>[] { return membership.map((id) => chats.get(id)!).filter(Boolean); },
     chat(chatId: string): Readonly<ProjectChatFacts> | undefined { return chats.get(chatId); },

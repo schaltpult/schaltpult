@@ -8,7 +8,7 @@ const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve)
 type Dom = ReturnType<typeof renderer>;
 
 function open(extra: Record<string, unknown> = {}): Dom {
-  const dom = renderer(false, {}, false, false, "refreshed");
+  const dom = renderer(false, {}, false, false);
   dom.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/w", ...extra });
   dom.receive({ t: "snapshot", chatId: "c", rev: 0, items: [] });
   return dom;
@@ -103,5 +103,20 @@ describe("chat view comforts", () => {
     assert.equal(marker.getAttribute("role"), "group");
     marker.querySelector(".marker-link")!.click();
     assert.ok(role(dom, "review-panel"), "the review opened");
+  });
+
+  it("review: an open file stays open when a sixth file is changed", async () => {
+    const dom = open({ showUnseenMarker: true });
+    const tool = (n: number, newText = "y\n") => ({ type: "tool", id: `t${n}`, toolCallId: `t${n}`, title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path: `/w/${n}.ts`, oldText: "x\n", newText, oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] });
+    const items = (count: number) => [{ type: "user", id: "u0", text: "go" }, ...Array.from({ length: count }, (_, n) => tool(n))];
+    dom.receive({ t: "snapshot", chatId: "c", rev: 1, firstUnseenItemId: "t0", items: items(5) });
+    role(dom, "unseen-marker")!.querySelector(".marker-link")!.click();
+    const expanded = (): (string | null)[] => dom.root.querySelectorAll(".review-file-toggle").map(el => el.getAttribute("aria-expanded"));
+    assert.deepEqual(expanded(), Array(5).fill("true"));
+    // The first file changes again, and a sixth one comes.
+    dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { ...tool(0, "z\n"), id: "t0b", toolCallId: "t0b" } } });
+    dom.receive({ t: "op", chatId: "c", rev: 3, op: { kind: "append", item: tool(5) } });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.deepEqual(expanded(), [...Array(5).fill("true"), "false"]);
   });
 });

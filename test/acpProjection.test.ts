@@ -4,8 +4,8 @@
 // fixtures (unknown/malformed variants, empty values, cascades).
 
 import assert from "node:assert/strict";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { captureSessionOptions, parseAvailableCommands, parseConfigOptions } from "../src/domain/acpProjection.js";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
 
 const MODE_OPTION = {
   id: "mode", name: "Mode", category: "mode", type: "select" as const, currentValue: "a",
@@ -163,7 +163,7 @@ describe("acpProjection (R04/A07 canonical pure module)", () => {
     };
     const commands = parseAvailableCommands(fixture.params.update.availableCommands);
     assert.deepEqual(commands, [{ name: "plan", description: "Plan work", inputHint: "describe the task" }]);
-    const env = createTimelineReducer("c1").apply(fixture.params.update);
+    const env = createV1TimelineReducer("c1").apply(fixture.params.update);
     assert.ok(env !== null && env.op.kind === "commands");
     assert.ok(env.op.kind === "commands");
     assert.deepEqual(env.op.commands, commands);

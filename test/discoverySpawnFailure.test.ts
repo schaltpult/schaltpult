@@ -184,4 +184,30 @@ describe("discovery spawn failures surface as listing errors (13-05 checkpoint d
       "a cancelled listing logs no terminal line",
     );
   });
+
+  it("a silent agent ends the listing: at the start, and at a page", async () => {
+    for (const [silent, message] of [["initialize", /did not start in time/], ["session/list", /did not answer in time/]] as const) {
+      const events: string[] = [];
+      let kills = 0;
+      const listing = createDiscoveryListing({
+        isTrusted: () => true,
+        hasConsent: () => true,
+        startTimeoutMs: silent === "initialize" ? 20 : 5_000,
+        answerTimeoutMs: 20,
+        spawnAgent: () => ({ ...fakeSpawn(), kill: async () => { kills += 1; } }),
+        connect: () => ({ peer: { listSessions: () => new Promise(() => {}) } as unknown as AcpPeer, close: () => {} }),
+        initialize: () => silent === "initialize" ? new Promise(() => {})
+          : Promise.resolve({ capabilities: { sessionList: true }, authMethods: [] } as never),
+        isAuthIntent: () => false,
+        log: createRecordingLog().log,
+        onEvent: (_target, event) => events.push(event.type),
+      });
+      const outcome = await Promise.race([listing.expand(target(), { command: "x", args: [], protocol: "v1" }), settleOrTimeout(2000)]);
+      assert.ok(outcome !== "timeout" && outcome.status === "error", silent);
+      assert.match(String(outcome.error), message);
+      assert.deepEqual(events, ["start", "error"], silent);
+      assert.ok(kills > 0, `${silent}: the process is stopped`);
+      await listing.dispose();
+    }
+  });
 });

@@ -146,6 +146,7 @@ export function projectChildRows(input: ChildRowsInput): readonly ChildRowSummar
     errorTag: row.errorTag,
     unread: unreadOf === undefined ? row.unread : unreadOf(row.childId),
     needsInput: row.needsInput,
+    ...(row.asks === true ? { asks: true as const } : {}),
     cancelPermitted: row.cancelPermitted,
     depth: row.depth,
     ancestorTitles: [...row.ancestorTitles],

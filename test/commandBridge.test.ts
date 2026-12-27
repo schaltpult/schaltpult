@@ -103,7 +103,7 @@ describe("8F8 command bridge", () => {
   it("never forwards shell-local commands", () => {
     const f = setup();
     f.setSocket(openSocket(f.sent));
-    f.bridge.postToHost({ command: "ui/composer-height", composerHeight: 120 });
+    f.bridge.postToHost({ command: "ui/composer-height", px: 120 });
     assert.deepEqual(f.sent, []);
   });
 
@@ -181,7 +181,7 @@ describe("8F8 command bridge", () => {
     f.bridge.postToHost({ command: "captured/body", chatId: "chat-1", toolCallId: "tool-1", field: "input" });
     assert.deepEqual(f.local, [{
       t: "captured/refused", projectId: "project-1", chatId: "chat-1", toolCallId: "tool-1",
-      kind: "raw", reason: "unavailable", field: "input",
+      reason: "unavailable", field: "input",
     }]);
   });
 
@@ -198,7 +198,7 @@ describe("8F8 command bridge", () => {
     assert.equal(frame.tabId, "tab-1");
     assert.equal(frame.childId, "child-1");
     assert.equal(frame.projectId, "project-1");
-    f.bridge.postToHost({ command: "child/viewport", chatId: "chat-1", childId: "child-1" });
+    f.bridge.postToHost({ command: "child/viewport", chatId: "chat-1", childId: "child-1", pinned: true });
     const viewport = JSON.parse(f.sent[1]) as Record<string, unknown>;
     assert.equal(viewport.tabId, "tab-1");
     assert.equal(viewport.childId, "child-1");

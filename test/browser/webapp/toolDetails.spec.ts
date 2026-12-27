@@ -186,9 +186,8 @@ test("wire discipline: every sent tool/captured-body command carries bounded ids
   // is not listed here (body text above all) fails instead of being tolerated.
   const shared = ["command", "projectId", "tabId", "chatId", "toolCallId"];
   const allowedKeys: Record<string, string[]> = {
-    "captured/body": [...shared, "field", "diffIndex"],
+    "captured/body": [...shared, "field"],
     "captured/copy": [...shared, "token", "field"],
-    "captured/resolve": [...shared, "token", "diffIndex"],
     "captured/copy-result": [...shared, "field", "outcome"],
   };
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ctx.server.url).origin });
@@ -531,7 +530,6 @@ test("refreshed tool rows: kind icon, mono target and a status chip; hostile tex
   try {
     await openChatWithToolRows(page, ctx);
     const done = row(page, "Capped output");
-    await expect(done).toHaveAttribute("data-presentation", "refreshed");
     await expect(done.locator(".tool-target")).toHaveText("Capped output");
     await expect(done.locator(".tool-toggle > svg.acp-icon")).toHaveCount(1);
     await expect(done.locator(".tool-toggle > .toggle-glyph > svg.acp-icon")).toHaveCount(1);

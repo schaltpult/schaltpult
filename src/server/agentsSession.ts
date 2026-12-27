@@ -27,6 +27,8 @@ import {
 } from "../sessionTree/model.js";
 import { planOpenSession, type OpenSessionPlan } from "../sessionTree/openSession.js";
 import { launchIdentityOf } from "../discovery/discoveryIdentity.js";
+import { runSessionDeletion } from "../application/sessionDeletionFlow.js";
+import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 import { AGENTS_STATUS_TEXT } from "./agentsCopy.js";
 import {
   BROWSER_AGENTS_ACTIONS,
@@ -85,6 +87,8 @@ export type AgentsSession = {
    * confirmation. Never touches a chat, an operation, a process or the agent's
    * own record. */
   forget(intent: Extract<AgentsIntent, { command: "agents/forget-session" }>): Promise<void>;
+  /** Delete one session at its agent, after both questions were answered. */
+  deleteSession(intent: Extract<AgentsIntent, { command: "agents/delete-session" }>): Promise<void>;
   /** An agent-level action supersedes any one-shot row status. */
   clearStatus(agentName: string): void;
   /** A new binding drops what was said about the unbound connection. */
@@ -108,6 +112,12 @@ function isStaleAction(status: string): boolean {
 function authMethodsOf(state: DiscoveryOperationState | undefined): readonly SessionTreeAuthMethod[] | undefined {
   return state === undefined ? undefined : toSessionTreeAuthMethods(state.authMethods);
 }
+
+/** The sessions being deleted, for every tab of the project. Not asked of
+ * `runtime.discovery`: that is created only when an agent is first used. */
+const deletingIn = new WeakMap<ProjectRuntime, Set<OpenSessionRef>>();
+const deletingOf = (runtime: ProjectRuntime | undefined): readonly OpenSessionRef[] =>
+  runtime === undefined ? [] : [...deletingIn.get(runtime) ?? []];
 
 export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
   const expanded = new Set<string>();
@@ -181,7 +191,10 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
           cwd: state.cwd,
           generation: state.generation,
           launchIdentity: slot.launchIdentity,
-          state: state.listing,
+          state: runtime === undefined ? state.listing : {
+            ...state.listing,
+            rows: runtime.discovery.withoutDeleted(agentName, state.generation, state.listing.rows),
+          },
         };
       }
       if (slot.refreshing) refreshing[agentName] = true;
@@ -197,6 +210,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
       consented,
       listings,
       refreshing,
+      deleting: deletingOf(runtime),
       ...(Object.keys(authMethods).length > 0 ? { authMethods } : {}),
       refreshable,
       expanded,
@@ -297,6 +311,38 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     deps.requestSnapshot(true);
   }
 
+  async function deleteSession({ agentName, cwd, sessionId }: Extract<AgentsIntent, { command: "agents/delete-session" }>): Promise<void> {
+    const tell = (tone: RowStatus["tone"], text: string, rowId = `agent:${agentName}`): void => {
+      statuses.set(agentName, { tone, text, rowId });
+      deps.requestSnapshot(true);
+    };
+    const runtime = runtimeOf();
+    const projectId = deps.projectId();
+    // The current facts, not the posted row: a chat may have opened it since.
+    const row = snapshot().rows.find(candidate =>
+      candidate.type === "session"
+      && candidate.agentName === agentName && candidate.cwd === cwd && candidate.sessionId === sessionId);
+    if (runtime === undefined || projectId === undefined || row === undefined) return tell("error", AGENTS_STATUS_TEXT.sessionStale);
+    statuses.delete(agentName);
+    const startEpoch = epoch;
+    const stores = runtime.stores();
+    const deleting = deletingIn.get(runtime) ?? new Set<OpenSessionRef>();
+    deletingIn.set(runtime, deleting);
+    // Runs to its end when this tab is gone: the other tabs show the same history.
+    const result = await runSessionDeletion({
+      ref: { agentName, cwd, sessionId },
+      row,
+      isOpen: () => runtime.application()?.registry.findBySession(agentName, cwd, sessionId) !== undefined,
+      deleting,
+      run: () => runtime.discovery.deleteSession(agentName, sessionId),
+      kept: { historyAndUnsent: stores.recorder, prompts: stores.prompts },
+      changed: () => { deps.projectEvents.publish(projectId, { t: "agents/changed", projectId }); },
+    });
+    if (startEpoch !== epoch) return;
+    if (result.status === "deleted") tell("info", SESSION_DELETION_COPY.done);
+    else tell("error", result.reason, row.id);
+  }
+
   async function start(agentName: string): Promise<void> {
     const startEpoch = epoch;
     const live = liveStateOf(agentName);
@@ -363,8 +409,10 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     if (expanded.has(agentName)) {
       expanded.delete(agentName);
       probeGranted.delete(agentName);
-      await releaseSlot(agentName);
+      // Show it at once: an agent can take seconds to end its listing.
+      const released = releaseSlot(agentName);
       deps.requestSnapshot();
+      await released;
       return;
     }
     expanded.add(agentName);
@@ -388,7 +436,9 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
       return;
     }
     const refreshEpoch = epoch;
-    await releaseSlot(agentName);
+    const released = releaseSlot(agentName);
+    deps.requestSnapshot();
+    await released;
     if (runtime === undefined || refreshEpoch !== epoch || !expanded.has(agentName)) {
       deps.requestSnapshot();
       return;
@@ -428,7 +478,9 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     }
     // Retry after an error re-issues the listing on a fresh operation.
     const retryEpoch = epoch;
-    await releaseSlot(agentName);
+    const released = releaseSlot(agentName);
+    deps.requestSnapshot();
+    await released;
     if (retryEpoch !== epoch || !expanded.has(agentName)) {
       deps.requestSnapshot();
       return;
@@ -574,6 +626,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
         && candidate.sessionId === sessionId);
       if (row === undefined) return undefined;
       const runtime = deps.runtime();
+      if (deletingOf(runtime).some(ref => ref.agentName === agentName && ref.sessionId === sessionId)) return undefined;
       const caps = runtime?.stores().capabilities.get(agentName);
       const historyEntry = runtime?.stores().history.entryFor(agentName, cwd, sessionId);
       const entry = runtime?.catalog().find(candidate => candidate.name === agentName);
@@ -598,6 +651,8 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     copyResult,
 
     forget,
+
+    deleteSession,
 
     clearStatus(agentName) {
       statuses.delete(agentName);
@@ -703,5 +758,3 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     },
   };
 }
-
-/** The reduced listing state a slot last held (exported for tests). */

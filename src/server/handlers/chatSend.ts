@@ -23,13 +23,13 @@ import {
   submissionRefusalCode,
   submissionRefusalKey,
 } from "../../messages/refusalMessages.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectRuntime } from "../projectTypes.js";
 import type { TabContext } from "../tabContext.js";
 import type { ChatComposerHandlersCtx } from "./chatComposerCtx.js";
 import type { SubmissionRoute } from "../../application/submissionRouting.js";
 
-type ChatSendAuthorized = Extract<AuthorizedCommand, { command: "chat/send" }>;
+type ChatSendAuthorized = AuthorizedOf<"chat/send">;
 
 /** The composer context plus the two family-local helpers the send reads. */
 export type ChatSendCtx = ChatComposerHandlersCtx & {
@@ -50,6 +50,7 @@ type SendRun = {
   readonly draftOwner: DraftOwner;
   readonly refuseSubmission: (chatId: string, actionId: string, reason: string, ids?: readonly string[]) => void;
   readonly settleDelivery: (chatId: string) => void;
+  readonly claims: Map<string, string>;
 };
 
 type SendAttachmentResolution =
@@ -124,6 +125,7 @@ function onSendAccepted(run: SendRun, record: SubmissionAcceptanceRecord, attach
     const deliveryKey = deliveryStatusKey(tabId, chatId);
     sink.clear(deliveryKey);
     raiseDeliverySending(sink, deliveryKey, chatId, tabId);
+    run.claims.set(chatId, record.actionId);
   }
   // The submission now owns the text. The composer's own empty
   // chat/draft follows the receipt and is lost on a reload or chat
@@ -218,6 +220,8 @@ function settleSendOutcome(run: SendRun, outcome: AcceptSubmitOutcome): void {
 }
 
 export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAuthorized, envelope: Record<string, unknown>) => void {
+  /** The send whose `Sending…` each chat shows. */
+  const claims = new Map<string, string>();
   return function handleSend(authorized, envelope): void {
     const runtime = ctx.authorizedRuntime(authorized.target.projectId);
     const application = runtime.application();
@@ -232,6 +236,7 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
         reason,
         ...(ids === undefined ? {} : { ids: [...ids] }),
       });
+      if (claims.get(chatId) === actionId) claims.delete(chatId);
       if (sink === undefined || ctx.state.focusedChatId !== chatId) return;
       const deliveryKey = deliveryStatusKey(tabId, chatId);
       sink.clear(deliveryKey);
@@ -243,6 +248,10 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
     };
     /** The submission settled: `Sending…` has nothing left to wait for. */
     const settleDelivery = (chatId: string): void => {
+      // One that only waits in the queue does not end the claim of another.
+      const claim = claims.get(chatId);
+      if (claim !== undefined && claim !== actionId) return;
+      claims.delete(chatId);
       if (sink === undefined) return;
       sink.clear(deliveryStatusKey(tabId, chatId));
     };
@@ -298,7 +307,7 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
       }
     }
     const run: SendRun = {
-      ctx, runtime, sink, tabId, chatId, actionId, intent, tabContext, draftOwner, refuseSubmission, settleDelivery,
+      ctx, runtime, sink, tabId, chatId, actionId, intent, tabContext, draftOwner, refuseSubmission, settleDelivery, claims,
     };
     let attachmentDrafts: readonly AttachmentDraft[] | undefined;
     if (liveRecord === undefined && !tombstoned) {
@@ -331,7 +340,6 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
       if (ctx.state.lease === "active") refuseSubmission(chatId, actionId, "internal-error");
       throw error;
     }));
-    return;
     return;
   };
 }

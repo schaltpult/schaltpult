@@ -12,7 +12,9 @@
 import type { PendingInteractionCard } from "../wire/protocol.js";
 import { initialFormValues, validateFormAnswer } from "../presentation/elicitationForm.js";
 import { activeElement, h } from "./dom.js";
-import type { PartialFormValues } from "../application/partialForms.js";
+import type { UrlOpenFailure } from "../client/chatModel.js";
+import type { InteractionCapabilities } from "./capabilities.js";
+import type { PartialFormValue, PartialFormValues } from "../application/partialForms.js";
 import { consumeEscape, applyCardMessage, tagScrollableRegions } from "./cardParts.js";
 import { createInteractionFormCards, ownValue } from "./interactionFormCards.js";
 import { appendRuleOffer } from "./permissionRuleOffer.js";
@@ -26,7 +28,7 @@ type PendingElicitationCard = Extract<PendingInteractionCard, { kind: "elicitati
 export interface InteractionFormsState {
   permissionPending: PendingPermissionCard[];
   pendingElicitations: PendingElicitationCard[];
-  urlOpenFailures: Record<string, string>;
+  urlOpenFailures: Record<string, UrlOpenFailure>;
   autoApprove: boolean;
   partialForms?: Record<string, PartialFormValues>;
 }
@@ -40,57 +42,6 @@ export interface InteractionFormsIntents {
   openLocation(interactionId: string, index: number): void;
   /** Local focus fallback when a focused control is genuinely removed. */
   focusFallback(): void;
-}
-
-/** Host-advertised interaction affordances. Omitted = supported (native). */
-export interface InteractionCapabilities {
-  autoApprove?: boolean;
-  openLocation?: boolean;
-  /** Session options (option pickers, favorites, the options panel). */
-  sessionOptions?: boolean;
-  /** The browser shell reports its per-tab viewport on a
-   * trailing scroll idle. Omitted for the native VSIX mount — the native
-   * panel keeps reporting only on switch-away. */
-  viewportReports?: boolean;
-  /** The host-owned shared FIFO and acceptance
-   * boundary. Omitted for the native VSIX mount, whose composer, send boundary
-   * and queue copy stay byte-identical to the shipped output. */
-  sharedQueue?: boolean;
-  /** Clipboard bridge for host-composed text. Unlike the flags above, an
-   * omitted bridge means this shell cannot copy at all — it is never a
-   * native default, and the renderer has no fallback clipboard access. */
-  copyText?: (text: string) => Promise<"copied" | "copy-failed">;
-  /** Browser rows wait for host copy outcomes; the
-   * native VSIX mount omits it and keeps immediate feedback. */
-  hostConfirmedCopy?: boolean;
-  /** The browser-only inline captured diff viewer. */
-  enableDiffViewer?: boolean;
-  /** The browser shell names the child card's host-supplied
-   * owner designation. Omitted for the native VSIX mount, which keeps its
-   * shipped owner literal. */
-  childOwnerDesignation?: boolean;
-  /** The host opens a native diff editor for `tool/review-diff`, so the
-   * refreshed tool row offers a Review diff button. VS Code sets it; the
-   * browser (whose inline viewer is the review surface) omits it. */
-  hostDiffReview?: boolean;
-  /** UI refresh: browser-only presentation additions (icons, tool groups,
-   * line diff, code-block chrome). Omitted for the native VSIX mount, whose
-   * DOM stays byte-identical. */
-  presentation?: "refreshed";
-  /** The browser shell owns the sliders View menu toggle and re-parents the
-   * shared visibility groups into it; the native mount renders the menu
-   * button in the banner. */
-  externalViewMenu?: boolean;
-  /** Offer a text as a file to save. Omitted in VS Code, where the host writes
-   * the file (`chat/save-markdown`). */
-  saveText?: (name: string, text: string) => void;
-  /** Alt+R searches the earlier messages. VS Code omits it: there Alt with a
-   * letter opens a menu of the window. */
-  promptSearchKey?: boolean;
-  /** Start a new chat, beside `chatId`. VS Code omits it: its host does (`chat/new-chat`). */
-  newChat?: (chatId: string) => void;
-  /** The host can open the message in an editor tab (VS Code). */
-  messageEditor?: boolean;
 }
 
 export interface InteractionForms {
@@ -129,7 +80,7 @@ export function createInteractionForms(opts: {
   /** Standalone authority accepts a bounded command slice; the
    * renderer must not offer controls whose intents it would refuse. */
   capabilities?: InteractionCapabilities;
-  onFormChange?(interactionId: string, values: Record<string, unknown>): void;
+  onFormChange?(interactionId: string, values: Record<string, PartialFormValue>): void;
   placeQuestion(card: HTMLElement, interactionId: string, afterItemId?: string | null, order?: number): void;
   /** False for a refresh restore — never move focus. */
   focusOnActivation?: boolean;
@@ -154,7 +105,7 @@ export function createInteractionForms(opts: {
   let activeEl: HTMLElement | null = null;
   let activeSignature = "";
   /** Form entry state (user input only) keyed by interactionId. */
-  const formStates = new Map<string, { values: Record<string, unknown>; review: boolean }>();
+  const formStates = new Map<string, { values: Record<string, PartialFormValue>; review: boolean; page?: number }>();
   let queueDepthEl: HTMLElement | null = null;
   /** Answered-once local guards keyed by interactionId (freeze is host-owned). */
   const answered = new Set<string>();
@@ -202,10 +153,8 @@ export function createInteractionForms(opts: {
     const card = h("div", "permission-card");
     consumeEscape(card);
     card.dataset.interactionId = c.interactionId;
-    const refreshed = capabilities.presentation === "refreshed";
-    if (refreshed) card.dataset.presentation = "refreshed";
     appendPermissionBody(card, c, {
-      head: refreshed ? "refreshed" : "normal",
+      head: true,
       openLocation: capabilities.openLocation,
       onOpenLocation: (index) => intents.openLocation(c.interactionId, index),
       choices: {
@@ -288,7 +237,7 @@ export function createInteractionForms(opts: {
 
   // --- Elicitation cards ------------------------------------------------------
 
-  function formStateFor(c: PendingElicitationCard): { values: Record<string, unknown>; review: boolean } {
+  function formStateFor(c: PendingElicitationCard): { values: Record<string, PartialFormValue>; review: boolean; page?: number } {
     let st = formStates.get(c.interactionId);
     if (st === undefined) {
       const values = initialFormValues(c.fields ?? [], state.partialForms?.[c.interactionId]);
@@ -326,11 +275,11 @@ export function createInteractionForms(opts: {
     const review = c.mode === "form" || c.fields !== undefined
       ? (formStates.get(c.interactionId)?.review ?? false)
       : false;
-    const urlFailure = state.urlOpenFailures[c.interactionId] ?? "";
+    const urlFailure = state.urlOpenFailures[c.interactionId]?.times ?? 0;
     return `${c.interactionId}|${c.mode}|${c.unconstructable ?? ""}|${review ? "review" : "edit"}|${urlFailure}`;
   }
 
-  function updateActive(force = false): void {
+  function updateActive(force = false, focus?: string): void {
     const active = state.pendingElicitations[0];
     const signature = active === undefined ? "" : activeSignatureOf(active);
     if (activeEl !== null && (active === undefined || signature !== activeSignature || force)) {
@@ -363,6 +312,7 @@ export function createInteractionForms(opts: {
     }
     opts.placeQuestion(activeEl, active.interactionId, active.afterItemId, active.interactionOrder);
     tagScrollableRegions(activeEl); // After placement, so layout can be measured
+    if (focus !== undefined) activeEl.querySelector<HTMLElement>(focus)?.focus();
     const more = state.pendingElicitations.length - 1;
     if (more > 0) {
       if (queueDepthEl === null) {

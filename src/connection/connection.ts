@@ -14,7 +14,7 @@ import {
 import { factsOfV1Request } from "./rawPermissionRequests.js";
 import { requestInitialize } from "../protocol/v1/initializeRpc.js";
 import { createElicitationRequest } from "../protocol/elicitationRequest.js";
-import { trackPermissionRequest } from "../protocol/permissionRequest.js";
+import { openPermissionRequest } from "../protocol/permissionRequest.js";
 import { fieldsOf, isPlainObject as isObject } from "../util/guards.js";
 import { mapValid } from "../util/mapValid.js";
 
@@ -87,6 +87,7 @@ export function mapPeerCapabilities(raw: unknown): PeerCapabilities {
     sessionFork: isObject(sessionCaps.fork),
     sessionOptions: isObject(sessionCaps.options),
     authStatus: isObject(authCaps.status),
+    quota: isObject(caps.quota),
     authLogout: isObject(authCaps.logout),
     additionalDirectories: isObject(sessionCaps.additionalDirectories),
     mcpStdio: true,
@@ -165,11 +166,8 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
         const params: Record<string, unknown> = isObject(ctx.params) ? ctx.params : {};
         const toolCall = isObject(params.toolCall) ? params.toolCall : {};
         const facts = factsOfV1Request(rawRequest?.(ctx.requestId));
-        try {
-          hooks.registerInteraction({
-            kind: "permission",
-            requestId: String(ctx.requestId),
-            wireRequestId: ctx.requestId ?? String(ctx.requestId),
+        openPermissionRequest<RequestPermissionResponse>(hooks, events, {
+          card: () => ({
             ...(child !== undefined ? { child } : {}),
             title: typeof toolCall.title === "string" ? toolCall.title : "permission request",
             toolKind: typeof toolCall.kind === "string" ? toolCall.kind : "other",
@@ -177,17 +175,7 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
             locations: parsePermissionLocations(toolCall.locations),
             options: parsePermissionOptions(params.options),
             ...(facts !== undefined ? { facts } : {}),
-          });
-        } catch (error) {
-          // THIS card failed construction — settle exactly
-          // this request cancelled; never park an unreachable resolver and
-          // never touch sibling requests.
-          void error;
-          events.permissionResponded?.("error");
-          resolve({ outcome: { outcome: "cancelled" } });
-          return;
-        }
-        trackPermissionRequest<RequestPermissionResponse>(hooks, events, {
+          }),
           requestId: ctx.requestId,
           signal: ctx.signal,
           scope,
@@ -228,6 +216,9 @@ export function registerAgentRequestHandlers<T extends ClientApp>(
     })
     .onNotification(methods.client.auth.statusUpdate, (ctx) => {
       hooks.authStatusUpdated?.(ctx.params);
+    })
+    .onNotification(methods.client.quota.statusUpdate, (ctx) => {
+      hooks.quotaStatusUpdated?.(ctx.params);
     });
 }
 
@@ -288,7 +279,10 @@ export type ClientProfile = Readonly<{
 }>;
 
 /** What every host of the client supports in a v1 session. */
-export const SESSION_CAPABILITIES = { cursors: {}, configOptions: { boolean: {} } };
+const SESSION_CAPABILITIES = { compaction: {}, cursors: {}, configOptions: { boolean: {} }, notices: {} };
+
+/** The v1 capabilities no host does without. */
+export const SHARED_CLIENT_CAPABILITIES = { plan: {}, session: SESSION_CAPABILITIES, subagents: {} };
 
 /**
  * Sends `initialize`, validates the response, records capabilities, and logs
@@ -301,7 +295,7 @@ export async function initializeConnection(
   deps: InitializeDeps,
   clientVersion: string,
   profile: ClientProfile = {
-    clientCapabilities: { auth: { terminal: true }, elicitation: { form: {}, url: {} }, session: SESSION_CAPABILITIES, subagents: {} },
+    clientCapabilities: { auth: { terminal: true }, elicitation: { form: {}, url: {} }, ...SHARED_CLIENT_CAPABILITIES },
     clientInfo: { name: "vscode-schaltpult", version: clientVersion },
   },
 ): Promise<InitializeResult> {

@@ -38,7 +38,8 @@ export function sameLaunchIdentity(
 export type ConsentStore = {
   has(agentName: string, launchTuple: ConsentLaunchTuple): boolean;
   grant(agentName: string, launchTuple: ConsentLaunchTuple): void;
-
+  /** Withdraw exactly this definition's consent. */
+  revoke(agentName: string, launchTuple: ConsentLaunchTuple): void;
   /** Await every durable write so far; rejects with captured failures. */
   flush(): Promise<void>;
 };
@@ -81,6 +82,15 @@ export function createConsentStore(
       if (!all.some((e) => e === encoded)) all.push(encoded);
       writer.write(STORAGE_KEY, all);
       deps.onGranted?.(agentName, launchTuple);
+    },
+    revoke(agentName, launchTuple) {
+      const wanted = consentIdentity(agentName, launchTuple);
+      const all = readEntries(workspaceState);
+      const kept = all.filter((e) => {
+        const id = parseTrustedIdentity(e);
+        return id === null || !sameConsentIdentity(id, wanted);
+      });
+      if (kept.length !== all.length) writer.write(STORAGE_KEY, kept);
     },
     flush() {
       return writer.flush();

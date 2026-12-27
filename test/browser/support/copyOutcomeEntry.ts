@@ -23,7 +23,7 @@ window.mountCopyFixture = () => {
     subscribe: (fn) => { listener = fn; return () => { listener = undefined; }; },
     ready: () => undefined,
   };
-  view = mountChatView({ root: document.getElementById("app")!, bridge, capabilities: { hostConfirmedCopy: true, enableDiffViewer: true } });
+  view = mountChatView({ root: document.getElementById("app")!, bridge, capabilities: { hostConfirmedCopy: true } });
 };
 window.receiveCopyFixture = (message) => listener?.(message);
 window.sentCopyFixture = sent;

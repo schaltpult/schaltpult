@@ -69,4 +69,13 @@ describe("receipts feature: the send's own chat text", () => {
     f.feature.handleMessage({ t: "receipt", chatId: "c", actionId: "a2", outcome: "accepted" } as never);
     assert.deepEqual(statesFor(f.local, "c"), ["accepted", "refused"]);
   });
+
+  it("answers the sends of two chats, whichever came last", () => {
+    const f = setup(chatId => chatId === "a" ? "first" : "second", "b");
+    f.feature.noteSend("a", "a1", "first");
+    f.feature.noteSend("b", "b1", "second");
+    f.feature.handleMessage({ t: "receipt", chatId: "a", actionId: "a1", outcome: "accepted" } as never);
+    f.feature.handleMessage({ t: "receipt", chatId: "b", actionId: "b1", outcome: "accepted" } as never);
+    assert.deepEqual([statesFor(f.local, "a"), statesFor(f.local, "b")], [["accepted"], ["accepted"]]);
+  });
 });

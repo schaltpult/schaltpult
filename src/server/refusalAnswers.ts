@@ -2,10 +2,11 @@
 // the command-keyed answer from one table. Each branch keeps the frame and
 // effect it had in the dispatch block.
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ViewChannelDeps } from "./channelDeps.js";
 import type { ConnectionState } from "./connectionState.js";
 import type { AgentsSession } from "./agentsSession.js";
-import type { CapturedSide } from "./handlers/filesCaptured.js";
+import type { CapturedField } from "./handlers/filesCaptured.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { PanelHostState } from "../wire/intentValidator.js";
@@ -20,9 +21,7 @@ import {
   raiseSubmissionAttachmentRefusal,
   submissionRefusalCode,
   raiseCapturedCopyOutcome,
-  raiseCapturedRefused,
   capturedCopyFailedKey,
-  capturedRefusedKey,
 } from "../messages/refusalMessages.js";
 import { deliveryStatusKey, raiseDeliveryNotAccepted } from "../messages/deliveryMessages.js";
 import { validateRelPath } from "../files/filesPath.js";
@@ -33,7 +32,7 @@ export type RefusalAnswersCtx = {
   readonly conn: ConnectionState;
   readonly deps: Pick<ViewChannelDeps, "projects" | "catalogFor" | "messages">;
   readonly tabId: string;
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
   post(message: HostMessage): void;
   readonly agentsSession: AgentsSession;
   postAgents(force?: boolean): void;
@@ -53,7 +52,7 @@ export function createRefusalAnswers(ctx: RefusalAnswersCtx) {
     projectId: string,
     chatId: string,
     toolCallId: string,
-    side: CapturedSide,
+    field: CapturedField,
     reason: "missing" | "truncated" | "unavailable" | "stale" | "child-scope-unavailable",
   ): void {
     // Reason codes only: never a body, captured path or agent-reported text.
@@ -65,22 +64,19 @@ export function createRefusalAnswers(ctx: RefusalAnswersCtx) {
       chatId,
       ...(childId !== undefined ? { childId } : {}),
       toolCallId,
+      field,
       reason,
-      ...(side.kind === "diff" ? { kind: "diff", diffIndex: side.diffIndex } : { kind: "raw", field: side.field }),
     });
     // The row keeps its retryable state; the bar carries the refusal sentence (4F).
     const sink = messageSinkOf(projectId);
     if (sink !== undefined) {
-      raiseCapturedRefused(sink, { chatId, toolCallId, side, reason, targetTabId: tabId, ...(childId !== undefined ? { childId } : {}) });
+      raiseCapturedCopyOutcome(sink, { chatId, toolCallId, field, outcome: "failed", targetTabId: tabId, ...(childId !== undefined ? { childId } : {}) });
     }
   }
 
-  /** Review diff / Copy again: the side's previous refusal is no longer the news. */
-  function capturedRetry(projectId: string, chatId: string, toolCallId: string, side: CapturedSide): void {
-    const sink = messageSinkOf(projectId);
-    if (sink === undefined) return;
-    sink.clear(capturedRefusedKey(chatId, toolCallId, side, tabId));
-    if (side.kind === "raw") sink.clear(capturedCopyFailedKey(chatId, toolCallId, side.field, tabId));
+  /** Copy again: the field's previous failure is no longer the news. */
+  function capturedRetry(projectId: string, chatId: string, toolCallId: string, field: CapturedField): void {
+    messageSinkOf(projectId)?.clear(capturedCopyFailedKey(chatId, toolCallId, field, tabId));
   }
 
   /** The armed copy control's verdict: the row state stays, a failure is one chat message. */
@@ -174,13 +170,11 @@ export function createRefusalAnswers(ctx: RefusalAnswersCtx) {
     const projectId = typeof envelope.projectId === "string" ? envelope.projectId : "";
     const chatId = typeof envelope.chatId === "string" ? envelope.chatId : "";
     const toolCallId = typeof envelope.toolCallId === "string" ? envelope.toolCallId : "";
-    const side: CapturedSide = "diffIndex" in envelope && Number.isInteger(envelope.diffIndex)
-      ? { kind: "diff", diffIndex: envelope.diffIndex as number }
-      : { kind: "raw", field: envelope.field === "output" ? "output" : "input" };
+    const field = envelope.field === "output" ? "output" as const : "input" as const;
     // A child claim that the authority refused can only
     // be a claim for a scope this connection does not display — stale.
     const childClaim = envelope.childId !== undefined;
-    capturedRefusal(projectId, chatId, toolCallId, side, childClaim ? "stale" : "unavailable");
+    capturedRefusal(projectId, chatId, toolCallId, field, childClaim ? "stale" : "unavailable");
   }
 
   function answerCapturedCopyResult(envelope: Record<string, unknown>): void {
@@ -262,7 +256,6 @@ export function createRefusalAnswers(ctx: RefusalAnswersCtx) {
       // code — never body text, a captured path or the client's envelope.
       answerCapturedRefused(envelope);
     },
-    "captured/resolve": envelope => answerCapturedRefused(envelope),
     "captured/copy": envelope => answerCapturedRefused(envelope),
     "captured/copy-result": (envelope) => {
       // A malformed copy verdict must still terminate the armed

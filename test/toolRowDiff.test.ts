@@ -1,7 +1,6 @@
-// UI refresh stage 3c: the refreshed tool row's inline unified diff, its
-// +/- stat and the captured viewer's view toggle. The native row is asserted
-// to keep the shipped preview path (INV-2), and every rendered line proves
-// text-only construction (INV-4). The shared fake DOM is the only DOM.
+// UI refresh stage 3c: the tool row's inline unified diff, its
+// +/- stat and the viewer's view toggle. Every rendered line proves text-only
+// construction (INV-4). The shared fake DOM is the only DOM.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -9,15 +8,9 @@ import { findAll, loadWebviewModule, minimalContext, textOf, type Element } from
 
 type Ctx = ReturnType<typeof minimalContext>;
 
-type DiffState =
-  | { state: "loading" }
-  | { state: "ready"; oldText: string | null; newText: string; displayPath?: string }
-  | { state: "refused"; reason: string };
-
 interface RowHandleShape {
   root: Element;
   update(item: Record<string, unknown>): void;
-  setDiffState(index: number, state: DiffState): void;
   dispose(): void;
 }
 
@@ -26,9 +19,7 @@ interface EnvShape {
   scope(): string;
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
-  enableDiffViewer?: boolean;
   hostDiffReview?: boolean;
-  presentation?: "refreshed";
 }
 
 function prefsFor(ctx: Ctx): unknown {
@@ -114,11 +105,11 @@ function lineTexts(pre: Element): string[] {
   return findAll(pre, "diff-line").map(row => textOf(row.children[3]!));
 }
 
-describe("refreshed tool row diff (UI refresh stage 3c)", () => {
+describe("tool row diff (UI refresh stage 3c)", () => {
 
-  it("refreshed rows render the unified view with old/new numbers and op chars", () => {
+  it("rows render the unified view with old/new numbers and op chars", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
     const wrap = diffRow(handle.root);
     const pre = findAll(wrap, "diff-unified")[0];
     assert.ok(pre, "the inline diff carries the data-role");
@@ -140,7 +131,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
     const hostile = "<script>alert(1)</script><svg onload=\"alert(2)\"></svg>";
     const handle = loadRow(ctx)(
       item({ diffs: [diff("evil.txt", null, hostile)] }),
-      rowEnv(ctx, { presentation: "refreshed" }),
+      rowEnv(ctx, {}),
     );
     const pre = findAll(diffRow(handle.root), "diff-unified")[0]!;
     assert.deepEqual(lineTexts(pre), [hostile], "the full payload is one text node's content");
@@ -152,7 +143,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
 
   it("the row stat shows +2 and −2 for the demo edit before the chip", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
     const toggle = findAll(handle.root, "tool-toggle")[0]!;
     const stat = findAll(toggle, "tool-diffstat")[0]!;
     assert.equal(stat.hidden, false);
@@ -168,7 +159,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
 
   it("the stat hides when the item has no diff and updates in place", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
     const stat = findAll(handle.root, "tool-diffstat")[0]!;
     handle.update(item({ diffs: [], blocks: [] }));
     assert.equal(stat.hidden, true, "nothing to report");
@@ -181,7 +172,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
 
   it("a streaming update with the same diffs keeps the diff row and the inline viewer", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
     const wrap = diffRow(handle.root);
     const viewer = findAll(wrap, "diff-viewer")[0]!;
     handle.update({ ...item(), status: "running", html: "<p>streaming</p>" });
@@ -200,7 +191,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
     const preview = { previewHtml: `<pre>${head.slice(0, 2000)}</pre>` };
     const first = item({ diffs: [diff("big.txt", "old\n", `${head}\nTAIL-A\n`, preview)] });
     const second = item({ diffs: [diff("big.txt", "old\n", `${head}\nTAIL-B\n`, preview)] });
-    const handle = loadRow(ctx)(first, rowEnv(ctx, { presentation: "refreshed" }));
+    const handle = loadRow(ctx)(first, rowEnv(ctx, {}));
     const before = () => lineTexts(findAll(diffRow(handle.root), "diff-unified")[0]!);
     assert.ok(before().includes("TAIL-A"));
     handle.update(second);
@@ -214,7 +205,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
     const ctx = minimalContext();
     const handle = loadRow(ctx)(
       item({ diffs: [diff("big.txt", "a\n", "b\n", { oldTruncated: true })] }),
-      rowEnv(ctx, { presentation: "refreshed" }),
+      rowEnv(ctx, {}),
     );
     const wrap = diffRow(handle.root);
     assert.equal(findAll(wrap, "diff-unified").length, 0);
@@ -233,7 +224,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
     const newText = Array.from({ length: 2001 }, (_, i) => `new ${i}`).join("\n");
     const handle = loadRow(ctx)(
       item({ diffs: [diff("huge.txt", oldText, newText)] }),
-      rowEnv(ctx, { presentation: "refreshed" }),
+      rowEnv(ctx, {}),
     );
     const wrap = diffRow(handle.root);
     assert.equal(findAll(wrap, "diff-unified").length, 0);
@@ -241,34 +232,6 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
     assert.deepEqual(findAll(wrap, "diff-note").map(n => n.textContent), ["Diff too large to show inline"]);
     assert.equal(findAll(wrap, "diff-stat").length, 0);
     handle.dispose();
-  });
-
-  it("the captured viewer stays two panes natively and is not offered when refreshed", () => {
-    const ctx = minimalContext();
-    const native = loadRow(ctx)(item(), rowEnv(ctx, { enableDiffViewer: true }));
-    findAll(native.root, "review-diff")[0]!.click();
-    native.setDiffState(0, { state: "ready", oldText: "old", newText: "new" });
-    const nativeViewer = findAll(native.root, "diff-viewer")[0]!;
-    assert.equal(findAll(nativeViewer, "diff-unified").length, 0, "no unified view on the native mount");
-    assert.equal(findAll(nativeViewer, "diff-view-mode").length, 0, "no mode toggle on the native mount");
-    assert.equal(nativeViewer.children.map(c => c.className).join("|"), "diff-status|diff-side diff-side-old|diff-side diff-side-new",
-      "the native children are unchanged");
-    native.dispose();
-
-    const refreshed = loadRow(ctx)(item(), rowEnv(ctx, { enableDiffViewer: true, presentation: "refreshed" }));
-    assert.equal(findAll(refreshed.root, "review-diff").length, 0, "no Review action to originate a host request");
-    const viewer = findAll(refreshed.root, "diff-viewer")[0]!;
-    assert.equal(viewer.dataset.state, "ready");
-    const oldSide = findAll(viewer, "diff-side-old")[0]!;
-    const newSide = findAll(viewer, "diff-side-new")[0]!;
-    assert.ok(oldSide, "the old pane role still resolves");
-    assert.ok(newSide, "the new pane role still resolves");
-    assert.equal(oldSide.hidden, true, "the unified view is the default");
-    assert.equal(newSide.hidden, true);
-    const pre = findAll(viewer, "diff-unified")[0]!;
-    assert.equal(pre.hidden, false);
-    assert.ok(lineTexts(pre).includes(newTextLine()), "the viewer shows the item's own captured body");
-    refreshed.dispose();
   });
 
   describe("host diff review (VS Code capability)", () => {
@@ -281,9 +244,9 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
       ...extra,
     });
     const reviewEnv = (ctx: Ctx, sent: Record<string, unknown>[], hostDiffReview = true): EnvShape =>
-      rowEnv(ctx, { presentation: "refreshed", hostDiffReview, emit: (i) => { sent.push(i); } });
+      rowEnv(ctx, { hostDiffReview, emit: (i) => { sent.push(i); } });
 
-    it("a refreshed v1 diff offers Review diff after the inline view and emits the bounded intent", () => {
+    it("a v1 diff offers Review diff after the inline view and emits the bounded intent", () => {
       const ctx = minimalContext();
       const sent: Record<string, unknown>[] = [];
       const handle = loadRow(ctx)(item(), reviewEnv(ctx, sent));
@@ -310,7 +273,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
       handle.dispose();
     });
 
-    it("a refreshed v2 single modify with a patch offers Review diff; truncated or multi-change does not", () => {
+    it("a v2 single modify with a patch offers Review diff; truncated or multi-change does not", () => {
       const ctx = minimalContext();
       const count = (d: Record<string, unknown>): { n: number; sent: Record<string, unknown>[]; btn?: Element } => {
         const sent: Record<string, unknown>[] = [];
@@ -348,7 +311,7 @@ describe("refreshed tool row diff (UI refresh stage 3c)", () => {
 
   it("the inline viewer's mode toggle names the view it switches to and swaps panes in place", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, { enableDiffViewer: true, presentation: "refreshed" }));
+    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
     const wrap = diffRow(handle.root);
     const viewer = findAll(wrap, "diff-viewer")[0]!;
     const button = findAll(wrap, "diff-view-mode")[0]!;

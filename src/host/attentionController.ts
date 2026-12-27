@@ -35,8 +35,8 @@ export type ChatAttention = {
   /** Outstanding actionable requests (permission/elicitation cards). */
   requests: number;
   /** The ids of the requests ACTUALLY displayed in the visible Chat
-   * (the renderer shows one active card — queued forms and other
-   * view targets' cards are hidden; the list is capped at one entry). */
+   * (every permission card and the one active question; queued questions
+   * and other view targets' cards are hidden). */
   displayedInteractionIds: readonly string[];
   /** Chat sign-in attention (auth-required / actively signing in). */
   signIn: boolean;

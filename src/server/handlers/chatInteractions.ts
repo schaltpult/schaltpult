@@ -4,9 +4,10 @@
 // their only callers; every other helper is reached through ctx. No
 // module-scope mutable state.
 
+import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import { answerElicitation, answerPermission, resolveUrlCard, saveAnsweredRule, setChatAutoApprove, signOutChat } from "../../application/chatCommands.js";
 import type { PermissionRules } from "../../chat/permissionRules.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectEvents, ProjectTabOriginEvent } from "../projectEvents.js";
 import type { ProjectRuntimes } from "../projects.js";
 import { liveChat } from "../liveChat.js";
@@ -31,7 +32,7 @@ export const CHAT_INTERACTIONS_COMMANDS = [
 ] as const;
 
 export type ChatInteractionsCommand = (typeof CHAT_INTERACTIONS_COMMANDS)[number];
-type ChatInteractionsAuthorized = Extract<AuthorizedCommand, { command: ChatInteractionsCommand }>;
+type ChatInteractionsAuthorized = AuthorizedOf<ChatInteractionsCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
@@ -42,7 +43,7 @@ export type ChatInteractionsHandlersCtx = {
   };
   readonly projectEvents: ProjectEvents;
   readonly tabId: string;
-  readonly send: (message: unknown) => void;
+  readonly send: (message: ServerFrame) => void;
   readonly log: Log;
   postChildStaleNotice(chatId: string, childId: string | undefined): void;
   postInteractions(chatId: string, childId?: string): void;

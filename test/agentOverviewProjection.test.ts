@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import type { LifecycleState } from "../src/connection/lifecycle.js";
 import type { SessionBinding } from "../src/connection/sessionBinding.js";
 import {
+  cardFolderLabel,
   disambiguateDirectories,
   formatDescendantSummary,
   projectCard,
@@ -312,6 +313,14 @@ describe("agentOverviewProjection", () => {
       ]);
       assert.deepEqual(counts, { open: 1, closing: 1 });
     });
+  });
+
+  it("names a card's folder only when it is not the directory of the project shown", () => {
+    const card = { directoryLabel: "ws", directoryFull: "/code/ws" };
+    assert.equal(cardFolderLabel(card, "/code/ws"), undefined);
+    assert.equal(cardFolderLabel(card, "/other/ws"), "ws");
+    assert.equal(cardFolderLabel(card, undefined), "ws");
+    assert.equal(cardFolderLabel(card, ""), "ws");
   });
 
   describe("§5.4 Quick Pick attention ranking", () => {

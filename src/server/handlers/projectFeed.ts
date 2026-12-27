@@ -2,12 +2,12 @@
 // the connection, not to the project the connection is bound to.
 
 import type { ProjectFeedFrame } from "../../agentOverview/projectFeed.js";
-import type { AuthorizedCommand } from "../authority/types.js";
+import type { AuthorizedOf } from "../authority/types.js";
 import type { ProjectFeedSource } from "../projectFeed.js";
 
 export const PROJECT_FEED_COMMANDS = ["projects/feed-subscribe", "projects/feed-unsubscribe"] as const;
 
-type ProjectFeedAuthorized = Extract<AuthorizedCommand, { command: (typeof PROJECT_FEED_COMMANDS)[number] }>;
+type ProjectFeedAuthorized = AuthorizedOf<(typeof PROJECT_FEED_COMMANDS)[number]>;
 
 export type ProjectFeedHandlers = {
   handle(authorized: ProjectFeedAuthorized): void;

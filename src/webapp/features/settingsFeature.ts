@@ -2,12 +2,25 @@
 // pre-split text; only module-scope reads became `ctx.*`. No module-scope
 // mutable state.
 
+import type { ServerFrame, ServerFrameOf, SettingsFrame } from "../../wire/standaloneFrames.js";
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
-import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
+import { frameTable, type FrameHandlers, type ShellFrames } from "../../client/frameHandler.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import type { ShellController } from "../shell.js";
 import { renderStatusChip } from "../statusChip.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
+import {
+  createSettingsEdits,
+  SETTINGS_SCOPES,
+  type SettingsFacts,
+  type SettingsLayerFacts,
+  type SettingsRequest,
+  type SettingsScope,
+  type SettingsValue,
+  type SettingsValueFacts,
+  type StoredLayer,
+} from "../../client/settingsEdits.js";
 import { SETTINGS_KEYS, isSettingsKey, settingAllowsScope, type SettingsKey } from "../../domain/settingsCatalog.js";
 import { DEFAULT_LOG_LEVEL, LOG_LEVELS, type LogLevel } from "../../util/log.js";
 import { MAX_INACTIVITY_WARNING_SECONDS } from "../../host/turnWatchdog.js";
@@ -22,8 +35,8 @@ const SAVED_NOTICE_MS = 5000;
 export type SettingsFeatureCtx = {
   readonly shell: ShellController;
   readonly drawerHome: HTMLElement;
-  
-  readonly session: Pick<ViewSessionState, "selection">;postToHost(message: Record<string, unknown>): void;
+  readonly session: Pick<ViewSessionState, "selection">;
+  postToHost(message: ClientCommand): void;
   /** The connection is live (or the initial authorized pre-bind boot): only
    * then may a settings commit reach the host. */
   connectionIsLive(): boolean;
@@ -36,8 +49,8 @@ export type SettingsFeatureCtx = {
 
 export type SettingsFeature = {
   mount(): void;
-  handleMessage(message: Record<string, unknown>): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  handleMessage(frame: ServerFrame): void;
+  readonly frames: ShellFrames;
   /** The drawer-open hook main runs after `shell.openDrawer`. */
   open(): void;
   /** The drawer-close hook main runs before `shell.closeDrawer`. */
@@ -91,63 +104,23 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     logLevel: "Least severe level written to the server log — not the diagnostics drawer.",
   };
 
-  type SettingsValue = "ask" | "allowAll" | "queue" | "sendNow" | "save" | "off" | number | LogLevel;
-  type SettingsLayerFacts = { value: SettingsValue; revision: string };
-  type SettingsValueFacts = {
-    value: SettingsValue;
-    scope: "default" | "global" | "project";
-    entryRevision: string | null;
-    layers: { global?: SettingsLayerFacts; project?: SettingsLayerFacts };
-  };
-  type SettingsFacts = { revision: string; settings: Record<SettingsKey, SettingsValueFacts> };
-
   const settingsFacts = new Map<string, SettingsFacts>();
 
-  /** The CAS basis and unfinished edit for one key. Captured when the
-   * view read the facts; a broadcast never silently advances it. */
-  type SettingsDraft = {
-    value: string;
-    revisions: { global: string | null; project: string | null };
-    /** Not overwritten by broadcasts while true. */
-    dirty: boolean;
-    /** A number-input edit not yet submitted by Enter or blur. */
-    savePending: boolean;
-    /** Bumped on every user edit; a save reply compares it for a newer draft. */
-    editSeq: number;
-    /** The scope of a commit made while a save was in flight; sent after the reply. */
-    commitAfterSave?: "global" | "project";
-  };
-  const settingsDrafts = new Map<SettingsKey, SettingsDraft>();
+  const edits = createSettingsEdits(() => {
+    const { selection } = ctx.session;
+    return selection.kind === "present" ? selection.projectId : undefined;
+  });
 
   type SettingsConflict = {
     operation: "save" | "remove";
     key: SettingsKey;
-    scope: "global" | "project";
+    scope: SettingsScope;
     entryRevision: string | null;
     current: unknown;
     reason: string;
   };
-  /** One submit per key until the authority answers. */
-  const settingsInFlight = new Set<SettingsKey>();
-
-  /** What a scope stored before the save: Undo restores it or removes it. */
-  type StoredLayer = { present: false } | { present: true; value: SettingsValue };
-
-  type PendingMutation = {
-    scope: "global" | "project";
-    previous: StoredLayer;
-    origin: "user" | "undo" | "conflict";
-    /** Draft edit counter when a save was sent. */
-    editSeq?: number;
-  };
-  const pendingSaves = new Map<SettingsKey, PendingMutation>();
-  const pendingRemoves = new Map<SettingsKey, PendingMutation>();
-  /** A save that answered a newer local draft: its own broadcast carries this
-   * revision and must not raise the changed-in-another-tab notice. */
-  const ownSavedRevisions = new Map<SettingsKey, { scope: "global" | "project"; revision: string | null }>();
-
   type RowNotice = {
-    scope: "global" | "project";
+    scope: SettingsScope;
     previous: StoredLayer;
     entryRevision: string | null;
     timer: unknown;
@@ -155,7 +128,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   const rowNotices = new Map<SettingsKey, RowNotice>();
 
   /** The one layer every row writes to; reset on each drawer open. */
-  let selectedScope: "global" | "project" = "global";
+  let selectedScope: SettingsScope = "global";
   /** Bumped on every row rebuild; a blur from a replaced row is not a commit. */
   let rowGeneration = 0;
 
@@ -179,9 +152,8 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   settingsScopeSwitch.setAttribute("role", "radiogroup");
   settingsScopeSwitch.setAttribute("aria-label", "Setting scope");
 
-  const scopeOrder = ["global", "project"] as const;
-  const scopeButtons = {} as Record<"global" | "project", HTMLButtonElement>;
-  for (const [index, scopeValue] of scopeOrder.entries()) {
+  const scopeButtons = {} as Record<SettingsScope, HTMLButtonElement>;
+  for (const [index, scopeValue] of SETTINGS_SCOPES.entries()) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "settings-scope-option";
@@ -198,10 +170,10 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       event.preventDefault();
       let next = index;
       if (key === "Home") next = 0;
-      else if (key === "End") next = scopeOrder.length - 1;
-      else if (key === "ArrowRight" || key === "ArrowDown") next = (index + 1) % scopeOrder.length;
-      else next = (index - 1 + scopeOrder.length) % scopeOrder.length;
-      const candidate = scopeOrder[next]!;
+      else if (key === "End") next = SETTINGS_SCOPES.length - 1;
+      else if (key === "ArrowRight" || key === "ArrowDown") next = (index + 1) % SETTINGS_SCOPES.length;
+      else next = (index - 1 + SETTINGS_SCOPES.length) % SETTINGS_SCOPES.length;
+      const candidate = SETTINGS_SCOPES[next]!;
       const target = candidate === "project" && !projectOpen() ? "global" : candidate;
       chooseScope(target);
       scopeButtons[target].focus();
@@ -297,14 +269,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   }
 
   /** The scope a key writes to: the top switch, clamped by the catalog and project presence. */
-  function activeScope(key?: SettingsKey): "global" | "project" {
+  function activeScope(key?: SettingsKey): SettingsScope {
     if (selectedScope === "project" && projectOpen() && (key === undefined || settingAllowsScope(key, "project"))) {
       return "project";
     }
     return "global";
   }
 
-  function chooseScope(scope: "global" | "project"): void {
+  function chooseScope(scope: SettingsScope): void {
     if (scope === "project" && !projectOpen()) return;
     if (selectedScope === scope) return;
     selectedScope = scope;
@@ -314,7 +286,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   function syncScopeSwitch(): void {
     if (selectedScope === "project" && !projectOpen()) selectedScope = "global";
-    for (const scopeValue of scopeOrder) {
+    for (const scopeValue of SETTINGS_SCOPES) {
       const button = scopeButtons[scopeValue];
       const disabled = scopeValue === "project" && !projectOpen();
       button.disabled = disabled;
@@ -358,25 +330,6 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     return typeof value === "number" ? `${value} seconds` : "300 seconds";
   }
 
-  function syncSettingsDrafts(facts: SettingsFacts): void {
-    for (const key of SETTINGS_KEYS) {
-      const projection = facts.settings[key];
-      if (projection === undefined) continue;
-      const existing = settingsDrafts.get(key);
-      if (existing !== undefined && existing.dirty) continue;
-      settingsDrafts.set(key, {
-        value: String(projection.value),
-        revisions: {
-          global: projection.layers.global?.revision ?? null,
-          project: projection.layers.project?.revision ?? null,
-        },
-        dirty: false,
-        savePending: false,
-        editSeq: 0,
-      });
-    }
-  }
-
   function shippedDefaultLayer(key: SettingsKey): SettingsLayerFacts {
     return {
       value: key === "autoApprovePermissions" ? "ask" : key === "busySendMode" ? "queue" : key === "inactivityWarningSeconds" ? 300 : key === "promptHistory" || key === "keepUnsent" ? "save" : DEFAULT_LOG_LEVEL,
@@ -395,6 +348,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       `${SCOPE_LABELS.global}: ${settingsLayerValue(key, projection.layers.global)}`,
       `${SCOPE_LABELS.project}: ${settingsLayerValue(key, projection.layers.project)}`,
     ].join("\n");
+  }
+
+  /** For a scope that stores no value of its own. */
+  function inheritedText(key: SettingsKey, scope: SettingsScope, projection: SettingsValueFacts): string {
+    const from = (scope === "project" ? projection.layers.global : undefined) ?? shippedDefaultLayer(key);
+    return `Not set, inherits ${formatSettingsValue(key, from.value)}`;
   }
 
   function settingsRowElement(key: SettingsKey): HTMLElement | undefined {
@@ -456,7 +415,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     refreshRowNotice(key);
   }
 
-  function showRowNotice(key: SettingsKey, scope: "global" | "project", previous: StoredLayer, entryRevision: string | null): void {
+  function showRowNotice(key: SettingsKey, scope: SettingsScope, previous: StoredLayer, entryRevision: string | null): void {
     clearRowNotice(key);
     const entry: RowNotice = { scope, previous, entryRevision, timer: undefined };
     rowNotices.set(key, entry);
@@ -488,8 +447,9 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   function buildSettingsRow(key: SettingsKey, facts: SettingsFacts): HTMLElement {
     const generation = rowGeneration;
     const projection = facts.settings[key];
-    const draft = settingsDrafts.get(key);
     const scope = activeScope(key);
+    const draft = edits.edit(key, scope);
+    const inherited = inheritedText(key, scope, projection);
     const row = document.createElement("li");
     row.className = "settings-row";
     row.dataset.key = key;
@@ -534,9 +494,19 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     side.className = "settings-row-side";
 
     let valueInput: HTMLInputElement | HTMLSelectElement;
-    const makeSelect = (entries: ReadonlyArray<readonly [string, string]>, value: string): HTMLSelectElement => {
+    const makeSelect = (entries: ReadonlyArray<readonly [string, string]>): HTMLSelectElement => {
+      const value = entries.some(([entryValue]) => entryValue === draft?.value) ? draft!.value : "";
       const select = document.createElement("select");
       select.dataset.role = "settings-value";
+      if (value === "") {
+        // Shown, never chosen: Reset is the way back to it.
+        const none = document.createElement("option");
+        none.value = "";
+        none.textContent = inherited;
+        none.disabled = true;
+        none.hidden = true;
+        select.append(none);
+      }
       for (const [entryValue, entryLabel] of entries) {
         const option = document.createElement("option");
         option.value = entryValue;
@@ -547,15 +517,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       return select;
     };
     if (key === "autoApprovePermissions") {
-      valueInput = makeSelect([["ask", "Ask"], ["allowAll", "Allow all"]], draft?.value === "allowAll" ? "allowAll" : "ask");
+      valueInput = makeSelect([["ask", "Ask"], ["allowAll", "Allow all"]]);
     } else if (key === "busySendMode") {
-      valueInput = makeSelect([["queue", "Queue"], ["sendNow", "Send now"]], draft?.value === "sendNow" ? "sendNow" : "queue");
+      valueInput = makeSelect([["queue", "Queue"], ["sendNow", "Send now"]]);
     } else if (key === "promptHistory" || key === "keepUnsent") {
-      valueInput = makeSelect([["save", "Save"], ["off", "Off"]], draft?.value === "off" ? "off" : "save");
+      valueInput = makeSelect([["save", "Save"], ["off", "Off"]]);
     } else if (key === "logLevel") {
       valueInput = makeSelect(
         LOG_LEVELS.map((level) => [level, LOG_LEVEL_LABELS[level]] as const),
-        isLogLevel(draft?.value) ? draft!.value : DEFAULT_LOG_LEVEL,
       );
     } else {
       const input = document.createElement("input");
@@ -563,8 +532,8 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
       input.inputMode = "numeric";
       input.autocomplete = "off";
       input.dataset.role = "settings-value";
-      input.value = draft?.value ?? "300";
-      input.placeholder = "seconds";
+      input.value = draft?.value ?? "";
+      input.placeholder = inherited;
       valueInput = input;
     }
 
@@ -595,53 +564,36 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     invalid.dataset.role = "settings-invalid";
     invalid.hidden = true;
 
-    const updateDraftValue = (): void => {
-      const currentDraft = settingsDrafts.get(key);
-      if (currentDraft !== undefined) currentDraft.value = valueInput.value;
-    };
-    const markDirty = (): void => {
-      const currentDraft = settingsDrafts.get(key);
-      if (currentDraft !== undefined) {
-        currentDraft.editSeq += 1;
-        currentDraft.dirty = true;
-        currentDraft.savePending = true;
-        currentDraft.commitAfterSave = undefined;
-      }
+    const changed = (): void => {
+      edits.change(key, scope, valueInput.value);
       clearSettingsInvalid(key);
       clearRowNotice(key);
     };
+    const commitTyped = (): void => {
+      if (edits.edit(key, scope)?.state === "typed") submitSetting(key);
+    };
 
-    const numeric = key === "inactivityWarningSeconds";
-    if (numeric) {
-      valueInput.addEventListener("input", () => {
-        updateDraftValue();
-        markDirty();
-      });
+    if (key === "inactivityWarningSeconds") {
+      valueInput.addEventListener("input", changed);
       valueInput.addEventListener("keydown", (event) => {
         if ((event as KeyboardEvent).key !== "Enter") return;
         event.preventDefault();
-        if (settingsDrafts.get(key)?.savePending === true) submitSetting(key);
+        commitTyped();
       });
       valueInput.addEventListener("blur", () => {
         // A broadcast re-render replaces the row; the replaced input's blur
         // is not a user commit and must never post with the stale revision.
         if (generation !== rowGeneration || !valueInput.isConnected) return;
-        if (settingsDrafts.get(key)?.savePending === true) submitSetting(key);
+        commitTyped();
       });
     } else {
       valueInput.addEventListener("change", () => {
-        const previousValue = settingsDrafts.get(key)?.value ?? valueInput.value;
-        updateDraftValue();
-        markDirty();
-        if (submitSetting(key) === "refused-offline") {
-          const current = settingsDrafts.get(key);
-          if (current !== undefined) {
-            current.value = previousValue;
-            current.dirty = false;
-            current.savePending = false;
-          }
-          valueInput.value = previousValue;
-        }
+        const previousValue = edits.edit(key, scope)?.value ?? valueInput.value;
+        changed();
+        if (submitSetting(key) !== "refused-offline") return;
+        const edit = edits.edit(key, scope);
+        if (edit !== undefined) edits.takeBack(edit, previousValue);
+        valueInput.value = previousValue;
       });
     }
 
@@ -754,9 +706,9 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     // Keep focus on a dirty input so this click never doubles as a blur-save.
     use.addEventListener("mousedown", (event) => event.preventDefault());
     use.addEventListener("click", () => {
-      // Only the keys named by this notice are reset; an unrelated dirty draft
+      // Only the keys named by this notice are reset; an unrelated change
       // survives.
-      syncDraftsClearing(settingsNoticeKeys);
+      useStored(settingsNoticeKeys);
       renderSettings();
       settingsNotice.hidden = true;
       setSettingsStatus("Using the current value.", "current");
@@ -798,26 +750,19 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   }
 
   type SubmitOptions = {
-    scope?: "global" | "project";
+    scope?: SettingsScope;
     expectedRevision?: string | null;
-    origin?: "user" | "undo" | "conflict";
+    origin?: SettingsRequest["origin"];
     value?: string;
   };
 
   type CommitOutcome = "sent" | "refused-offline" | "skipped";
 
-  /** Clear the edit flags of `keys`, then rebuild drafts from the current
-   * facts. Other dirty drafts survive the sync. */
-  function syncDraftsClearing(keys: readonly SettingsKey[]): void {
-    for (const key of keys) {
-      const draft = settingsDrafts.get(key);
-      if (draft !== undefined) {
-        draft.dirty = false;
-        draft.savePending = false;
-      }
-    }
+  /** Give up the changes of `keys` and show what is stored. Other changes stay. */
+  function useStored(keys: readonly SettingsKey[]): void {
+    edits.discard(keys);
     const facts = currentSettingsFacts();
-    if (facts !== undefined) syncSettingsDrafts(facts);
+    if (facts !== undefined) edits.sync(facts);
   }
 
   function refuseOfflineText(operation: "save" | "remove"): string {
@@ -827,82 +772,68 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   }
 
   function submitSetting(key: SettingsKey, opts: SubmitOptions = {}): CommitOutcome {
-    const draft = settingsDrafts.get(key);
-    if (draft === undefined) return "skipped";
-    if (settingsInFlight.has(key)) {
-      if (opts.origin === undefined && draft.savePending) draft.commitAfterSave = activeScope(key);
+    const scope: SettingsScope = opts.scope !== undefined && settingAllowsScope(key, opts.scope) ? opts.scope : activeScope(key);
+    const edit = edits.edit(key, scope);
+    if (edit === undefined) return "skipped";
+    if (edits.busy(key)) {
+      if (opts.origin === undefined && edit.state === "typed") edit.commitAfterSave = true;
       return "skipped";
     }
     if (!ctx.connectionIsLive()) {
       setSettingsStatus(refuseOfflineText("save"), "refused");
       return "refused-offline";
     }
-    const scope: "global" | "project" = opts.scope !== undefined && settingAllowsScope(key, opts.scope)
-      ? opts.scope
-      : activeScope(key);
     if (scope === "project" && ctx.session.selection.kind !== "present") {
       setSettingsStatus("Refused: select a project before saving a project override.", "refused");
       return "skipped";
     }
-    const parsed = parseSettingDraft(key, opts.value ?? draft.value);
+    const parsed = parseSettingDraft(key, opts.value ?? edit.value);
     if (!parsed.ok) {
       showSettingsInvalid(key, parsed.message);
       setSettingsStatus("Refused: fix the highlighted value.", "refused");
       return "skipped";
     }
     const value = parsed.value;
-    draft.savePending = false;
-    draft.commitAfterSave = undefined;
     const expectedRevision = opts.expectedRevision !== undefined
       ? opts.expectedRevision
-      : scope === "project" ? draft.revisions.project : draft.revisions.global;
+      : edit.revision;
     const projection = currentSettingsFacts()?.settings[key];
     const layer = scope === "project" ? projection?.layers.project : projection?.layers.global;
     const previous: StoredLayer = layer === undefined ? { present: false } : { present: true, value: layer.value };
-    pendingSaves.set(key, { scope, previous, origin: opts.origin ?? "user", editSeq: draft.editSeq });
-    settingsInFlight.add(key);
+    edits.begin(edit, { operation: "save", scope, previous, origin: opts.origin ?? "user" });
     setSettingsStatus("Saving…", "pending");
     ctx.postToHost({ command: "settings/save", scope, key, value, expectedRevision });
-    if (!settingsInFlight.has(key)) return "refused-offline";
+    if (!edits.busy(key)) return "refused-offline";
     clearRowNotice(key);
     return "sent";
   }
 
-  type RemoveOptions = {
-    scope?: "global" | "project";
-    expectedRevision?: string | null;
-    origin?: "user" | "undo" | "conflict";
-  };
-
   /** A removal deletes the layer entry (inherit/default). It is never a write
    * of 0 or of any other value — the clear-control cannot disable implicitly. */
-  function removeSetting(key: SettingsKey, opts: RemoveOptions = {}): CommitOutcome {
-    if (settingsInFlight.has(key)) return "skipped";
-    const draft = settingsDrafts.get(key);
-    if (draft === undefined) return "skipped";
+  function removeSetting(key: SettingsKey, opts: Omit<SubmitOptions, "value"> = {}): CommitOutcome {
+    if (edits.busy(key)) return "skipped";
+    const scope: SettingsScope = opts.scope !== undefined && settingAllowsScope(key, opts.scope) ? opts.scope : activeScope(key);
+    const edit = edits.edit(key, scope);
+    if (edit === undefined) return "skipped";
     if (!ctx.connectionIsLive()) {
       setSettingsStatus(refuseOfflineText("remove"), "refused");
       return "refused-offline";
     }
-    const scope: "global" | "project" = opts.scope !== undefined && settingAllowsScope(key, opts.scope)
-      ? opts.scope
-      : activeScope(key);
     if (scope === "project" && ctx.session.selection.kind !== "present") {
       setSettingsStatus("Refused: select a project before removing a project override.", "refused");
       return "skipped";
     }
     const expectedRevision = opts.expectedRevision !== undefined
       ? opts.expectedRevision
-      : scope === "project" ? draft.revisions.project : draft.revisions.global;
+      : edit.revision;
     if (expectedRevision === null) {
       setSettingsStatus("Nothing to remove — that scope has no stored value.", "refused");
       return "skipped";
     }
-    pendingRemoves.set(key, { scope, previous: { present: false }, origin: opts.origin ?? "user" });
-    settingsInFlight.add(key);
+    edits.begin(edit, { operation: "remove", scope, previous: { present: false }, origin: opts.origin ?? "user" });
     setSettingsStatus("Removing…", "pending");
     ctx.postToHost({ command: "settings/remove", scope, key, expectedRevision });
-    if (!settingsInFlight.has(key)) return "refused-offline";
+    if (!edits.busy(key)) return "refused-offline";
     clearRowNotice(key);
     return "sent";
   }
@@ -947,13 +878,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     useCurrent.textContent = "Use current";
     useCurrent.addEventListener("click", () => {
       // Sync from the facts first, then apply what the rejection told us — it
-      // can be newer than the facts this page holds. syncSettingsDrafts
-      // replaces the draft object, so read it again after the sync.
-      syncDraftsClearing([conflict.key]);
-      const draft = settingsDrafts.get(conflict.key);
-      if (draft !== undefined) {
-        if (conflict.current !== null && conflict.current !== undefined) draft.value = String(conflict.current);
-        draft.revisions[conflict.scope] = conflict.entryRevision;
+      // can be newer than the facts this page holds.
+      useStored([conflict.key]);
+      const edit = edits.edit(conflict.key, conflict.scope);
+      if (edit !== undefined) {
+        edit.value = conflict.current === null || conflict.current === undefined ? "" : String(conflict.current);
+        edit.revision = conflict.entryRevision;
       }
       hideSettingsConflict();
       settingsNotice.hidden = true;
@@ -964,155 +894,71 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     settingsConflict.hidden = false;
   }
 
-  function rememberSettingsFacts(projectId: unknown, message: Record<string, unknown>): SettingsFacts | undefined {
-    const raw = message.settings;
-    if (raw === null || typeof raw !== "object") return undefined;
-    const facts: SettingsFacts = {
-      revision: typeof message.revision === "string" ? message.revision : "",
-      settings: raw as Record<SettingsKey, SettingsValueFacts>,
-    };
+  function rememberSettingsFacts({ projectId, revision, settings }: ServerFrameOf<"settings/management" | "settings/effective">): SettingsFacts {
+    const facts: SettingsFacts = { revision, settings };
     settingsFacts.set(settingsFactsKeyOf(projectId), facts);
     return facts;
   }
 
-  function isOwnSavedChange(key: SettingsKey, facts: SettingsFacts): boolean {
-    const own = ownSavedRevisions.get(key);
-    if (own === undefined) return false;
-    ownSavedRevisions.delete(key);
-    const layer = facts.settings[key]?.layers[own.scope];
-    return own.revision !== null && layer !== undefined && layer.revision === own.revision;
-  }
-
   /** Frames by `t`; each frame type has exactly one handler. */
-  const settingsFrameHandlers = new Map<string, (message: Record<string, unknown>) => void>([
-    ["settings/management", (message) => {
+  const frames = frameTable("early", {
+    "settings/management": (message) => {
       const selection = ctx.session.selection;
-      const facts = rememberSettingsFacts(message.projectId, message);
-      if (facts === undefined) return;
+      const facts = rememberSettingsFacts(message);
       const isCurrent = settingsFactsKeyOf(message.projectId) === settingsFactsKeyOf(selection.kind === "present" ? selection.projectId : undefined);
       if (isCurrent) {
-        syncSettingsDrafts(facts);
+        edits.sync(facts);
         renderSettings();
       }
-      return;
-    }],
-    ["settings/effective", (message) => {
+    },
+    "settings/effective": (message) => {
       const selection = ctx.session.selection;
-      const projectId = message.projectId;
-      if (typeof projectId !== "string") return;
       // A foreign project's snapshot never rewrites this view or draft.
-      if (selection.kind === "present" && projectId !== selection.projectId) return;
+      if (selection.kind === "present" && message.projectId !== selection.projectId) return;
       if (selection.kind !== "present") return;
-      const facts = rememberSettingsFacts(projectId, message);
-      if (facts === undefined) return;
-      syncSettingsDrafts(facts);
+      const facts = rememberSettingsFacts(message);
+      edits.sync(facts);
       renderSettings();
-      const changed = Array.isArray(message.changed)
-        ? message.changed.filter((key): key is SettingsKey => typeof key === "string" && isSettingsKey(key))
-        : [];
-      const dirtyKeys = changed.length === 0
-        ? [...settingsDrafts.entries()].filter(([, draft]) => draft.dirty).map(([key]) => key)
-        : changed.filter(key => settingsDrafts.get(key)?.dirty === true);
-      const dirtyChanged = dirtyKeys.filter(key => !isOwnSavedChange(key, facts));
-      if (dirtyChanged.length > 0) showSettingsChangedNotice(dirtyChanged);
-      return;
-    }],
-    ["permission-rules", (message) => permissionRules.receive(message)],
-    ["settings/saved", (message) => {
-      const key = typeof message.key === "string" && isSettingsKey(message.key) ? message.key : undefined;
-      setSettingsStatus(key === undefined ? "Saved." : `Saved ${settingsKeyLabel(key)}.`, "saved");
-      if (key === undefined) {
-        for (const draft of settingsDrafts.values()) { draft.dirty = false; draft.savePending = false; }
-        settingsInFlight.clear();
-        pendingSaves.clear();
-        pendingRemoves.clear();
-        ownSavedRevisions.clear();
-      } else {
-        const draft = settingsDrafts.get(key);
-        const pending = pendingSaves.get(key);
-        pendingSaves.delete(key);
-        settingsInFlight.delete(key);
-        pendingRemoves.delete(key);
-        const entryRevision = typeof message.entryRevision === "string" ? message.entryRevision : null;
-        if (draft !== undefined) {
-          if (pending !== undefined && pending.editSeq !== undefined && draft.editSeq !== pending.editSeq) {
-            draft.revisions[pending.scope] = entryRevision;
-            ownSavedRevisions.set(key, { scope: pending.scope, revision: entryRevision });
-          } else {
-            draft.dirty = false;
-            draft.savePending = false;
-          }
-        }
-        if (pending !== undefined && pending.origin === "user") {
-          showRowNotice(key, pending.scope, pending.previous, entryRevision);
-        }
-      }
+      const overtaken = (message.changed.length === 0 ? SETTINGS_KEYS : message.changed)
+        .filter(key => edits.hasUnsaved(key) && !edits.takeOwnEcho(key, facts));
+      if (overtaken.length > 0) showSettingsChangedNotice(overtaken);
+    },
+    "permission-rules": (message) => permissionRules.receive(message),
+    "settings/saved": (message) => {
+      const { key, entryRevision: revision } = message;
+      setSettingsStatus(`Saved ${settingsKeyLabel(key)}.`, "saved");
+      const { request, next } = edits.confirmed(key, revision);
+      if (request?.origin === "user") showRowNotice(key, request.scope, request.previous, revision);
       hideSettingsConflict();
       ctx.postToHost({ command: "settings/read" });
-      const commitScope = key === undefined ? undefined : settingsDrafts.get(key)?.commitAfterSave;
-      if (key !== undefined && commitScope !== undefined) submitSetting(key, { scope: commitScope });
-      return;
-    }],
-    ["settings/removed", (message) => {
-      const key = typeof message.key === "string" && isSettingsKey(message.key) ? message.key : undefined;
-      setSettingsStatus(key === undefined ? "Removed." : `Removed the ${settingsKeyLabel(key)} value.`, "removed");
-      if (key === undefined) {
-        for (const draft of settingsDrafts.values()) { draft.dirty = false; draft.savePending = false; }
-        settingsInFlight.clear();
-        pendingSaves.clear();
-        pendingRemoves.clear();
-        ownSavedRevisions.clear();
-      } else {
-        const draft = settingsDrafts.get(key);
-        if (draft !== undefined) { draft.dirty = false; draft.savePending = false; }
-        settingsInFlight.delete(key);
-        pendingSaves.delete(key);
-        pendingRemoves.delete(key);
-        ownSavedRevisions.delete(key);
-      }
+      for (const edit of next) submitSetting(edit.key, { scope: edit.scope });
+    },
+    "settings/removed": (message) => {
+      const { key } = message;
+      setSettingsStatus(`Removed the ${settingsKeyLabel(key)} value.`, "removed");
+      edits.confirmed(key, null);
       hideSettingsConflict();
       ctx.postToHost({ command: "settings/read" });
-      return;
-    }],
-    ["settings/rejected", (message) => {
-      const key = typeof message.key === "string" && isSettingsKey(message.key) ? message.key : undefined;
-      if (key === undefined) {
-        settingsInFlight.clear();
-        pendingSaves.clear();
-        pendingRemoves.clear();
-      } else {
-        settingsInFlight.delete(key);
-        pendingSaves.delete(key);
-        pendingRemoves.delete(key);
-      }
-      const operation = message.operation === "remove" ? "remove" : "save";
-      const reason = typeof message.reason === "string" ? message.reason : "rejected";
-      const scope = message.scope === "project" ? "project" : "global";
-      if (key === undefined) {
-        setSettingsStatus(`Refused: ${reason}.`, "refused");
-        return;
-      }
+    },
+    "settings/rejected": (message) => {
+      const { key, operation, reason, scope } = message;
+      edits.refused(key);
       if (reason === "stale" || reason === "not-found") {
         renderSettingsConflict({
           operation,
           key,
           scope,
-          entryRevision: typeof message.entryRevision === "string" ? message.entryRevision : null,
+          entryRevision: message.entryRevision,
           current: message.current,
           reason,
         });
         setSettingsStatus(operation === "remove" ? "Not removed — the setting changed in another tab." : "Not saved — the setting changed in another tab.", "stale");
       } else {
-        const diagnostic = typeof message.diagnostic === "string" ? ` (${message.diagnostic})` : "";
+        const diagnostic = message.diagnostic === undefined ? "" : ` (${message.diagnostic})`;
         setSettingsStatus(`Refused: ${reason}${diagnostic}.`, "refused");
       }
-      return;
-    }],
-  ]);
-
-  function handleSettingsMessage(message: Record<string, unknown>): void {
-    settingsFrameHandlers.get(String(message.t))?.(message);
-  }
+    },
+  } satisfies FrameHandlers<SettingsFrame["t"] | "permission-rules">);
 
   function mount(): void {
     ctx.drawerHome.append(settingsShell);
@@ -1126,7 +972,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     hideSettingsConflict();
     settingsNotice.hidden = true;
     const facts = currentSettingsFacts();
-    if (facts !== undefined) syncSettingsDrafts(facts);
+    if (facts !== undefined) edits.sync(facts);
     renderSettings();
     ctx.postToHost({ command: "settings/read" });
     readPermissionRules();
@@ -1151,57 +997,27 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   }
 
   function resetTransient(): void {
-    settingsInFlight.clear();
-    pendingSaves.clear();
-    pendingRemoves.clear();
-    ownSavedRevisions.clear();
     // A reopened drawer must render server facts, not an edit whose save died
-    // with the socket; a fresh edit marks dirty again.
-    for (const draft of settingsDrafts.values()) {
-      draft.dirty = false;
-      draft.savePending = false;
-    }
+    // with the socket; a fresh edit marks it changed again.
+    edits.reset();
     if (settingsStatus.dataset.result === "pending") setSettingsStatus("", "");
   }
 
   function refuseOffline(message: Record<string, unknown>): void {
     const operation = message.command === "settings/remove" ? "remove" : "save";
     const key = typeof message.key === "string" && isSettingsKey(message.key) ? message.key : undefined;
-    if (key === undefined) {
-      settingsInFlight.clear();
-      pendingSaves.clear();
-      pendingRemoves.clear();
-      ownSavedRevisions.clear();
-    } else {
-      settingsInFlight.delete(key);
-      pendingSaves.delete(key);
-      pendingRemoves.delete(key);
-      ownSavedRevisions.delete(key);
-    }
-    for (const candidate of key === undefined ? SETTINGS_KEYS : [key]) {
-      const draft = settingsDrafts.get(candidate);
-      if (draft === undefined) continue;
-      // The write never reached the host: the edit stays unsaved, never in flight.
-      if (operation === "save") draft.dirty = true;
-      draft.savePending = false;
-    }
+    edits.unsent(operation, key, message.scope);
     setSettingsStatus(refuseOfflineText(operation), "refused");
   }
 
-  const frames: ReadonlyMap<string, ShellFrameHandler> = framesOf(
-    "early",
-    handleSettingsMessage,
-    ["settings/management", "settings/effective", "settings/saved", "settings/removed", "settings/rejected", "permission-rules"],
-  );
-
   return {
     mount,
-    handleMessage: handleSettingsMessage,
+    handleMessage: frame => frames.get(frame.t)?.handle(frame),
     frames,
     open,
     close,
     isOpen,
-    hasUnsavedEdits: () => [...settingsDrafts.values()].some(draft => draft.dirty),
+    hasUnsavedEdits: () => edits.hasUnsaved(),
     requestRead,
     setAuthorized,
     resetTransient,

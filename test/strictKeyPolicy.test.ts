@@ -77,8 +77,6 @@ function payloadFor(command: string): Record<string, unknown> {
       return { command, chatId: "chat-1", text: "hi" };
     case "chat/draft":
       return { command, chatId: "chat-1", text: "d" };
-    case "chat/attach":
-      return withChat;
     case "chat/attach-paste-image":
       return { command, chatId: "chat-1", bytesBase64: "QUJD" };
     case "chat/attach-paste-uri":
@@ -121,6 +119,7 @@ function payloadFor(command: string): Record<string, unknown> {
     case "ui/display-mode":
       return { command, kind: "tool", mode: "show" };
     case "agent-form/submit-argv":
+    case "agent-form/override-accept":
       return { command, values: { name: "n", displayName: "d", command: "c", args: [] } };
     case "welcome/remove-confirm":
     case "welcome/remove-cancel":
@@ -144,6 +143,7 @@ function payloadFor(command: string): Record<string, unknown> {
     case "agents/copy-session-id":
     case "agents/forget-session":
       return { command, sessionId: "s1" };
+    case "agents/delete-session":
     case "agents/open-session":
     case "agents/copy-result":
       return { command, agentName: "agent-a", cwd: "/w", sessionId: "s1", ...(command === "agents/copy-result" ? { outcome: "copied" } : {}) };
@@ -213,6 +213,7 @@ const KEPT_ROWS: Row[] = [
   agentsRow("agents/remove"),
   agentsRow("agents/copy-session-id"),
   agentsRow("agents/forget-session"),
+  agentsRow("agents/delete-session"),
   agentsRow("agents/load-more"),
   agentsRow("agents/open-session"),
   agentsRow("agents/consent"),

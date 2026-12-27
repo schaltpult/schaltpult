@@ -1,17 +1,17 @@
 // The image row. Moved out of createTimelineView; it reads only what its
-// parameters carry. `buildRow` is passed in because the click-to-play button
-// rebuilds the row through the dispatcher.
+// parameters carry. The click-to-play button
+// replaces the row through `rebuild`.
 
 import { h } from "../dom.js";
-import type { Item, RowCacheState } from "../timelineView.js";
+import type { Item, RowCacheState, RowHandle } from "../timelineView.js";
 
 /** An inline image row, or the click-to-play gate for a GIF under reduced motion. */
 export function buildImageRow(
   item: Item,
   rowCache: RowCacheState,
   reducedMotion: () => boolean,
-  buildRow: (item: Item) => HTMLElement | null,
-): HTMLElement {
+  rebuild: (row: HTMLElement, item: Item) => void,
+): RowHandle {
   const id = typeof item.id === "string" ? item.id : "";
   // Under reduced motion a GIF gates behind a native
   // click-to-play button; activation swaps in the img one-way. Keys off
@@ -26,11 +26,10 @@ export function buildImageRow(
     btn.setAttribute("aria-label", label);
     btn.addEventListener("click", () => {
       rowCache.played.add(id);
-      const next = buildRow(item);
-      if (next) row.replaceWith(next);
+      rebuild(row, item);
     });
     row.appendChild(btn);
-    return row;
+    return { el: row };
   }
   // Validated images render inline. Every
   // attribute is consumed verbatim from the item — the renderer never
@@ -52,5 +51,5 @@ export function buildImageRow(
   img.setAttribute("decoding", "async");
   // Non-interactive: no tabindex, no click handler, no cursor (v2 IMG-F03).
   row.appendChild(img);
-  return row;
+  return { el: row };
 }

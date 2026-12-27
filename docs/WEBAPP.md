@@ -160,9 +160,10 @@ runtime.
   startup warns on a network bind; the residual risk is bounded by the
   enforced ≥16-character
   password and a per-client capped exponential sign-in delay keyed by the
-  remote socket address (never `X-Forwarded-For`): 0, 1, 2, 4, 8, then 30 s per
+  remote socket address (never `X-Forwarded-For`; all addresses of one IPv6 /64
+  network count as one client): 0, 1, 2, 4, 8, then 30 s per
   failed attempt, reset on success, with one verification in flight per
-  client. The bounded client map evicts idle-expired entries and caps its size,
+  client and two in all. The bounded client map evicts idle-expired entries and caps its size,
   so one client's failures cannot lock out another; that client waits up to
   30 s on 429, already signed-in devices are unaffected, and a restart resets
   the delays. There is no persistent lockout. The delay blunts guessing but is
@@ -179,11 +180,14 @@ runtime.
 - The project catalog lives under one application state root, outside every
   project repository: `SCHALTPULT_STATE_DIR` when set (must be absolute),
   otherwise an absolute `$XDG_STATE_HOME/schaltpult`, otherwise
-  `~/.local/state/schaltpult`. The file is `projects.json`. A relative state
+  `~/.local/state/schaltpult`. The file is `projects.json`; each change reads it
+  again first, so what a second server or an editor saved stays. A relative state
   override is refused rather than resolved against the current directory.
   Durable project overrides (`configuration.json`) and consent grants
   (`consent.json`) live in the same state root, keyed by the persisted project
-  id. The hand-editable **global** agent-definition layer stays separate
+  id. Only one server may use a state root: it holds `server.lock` there, and a
+  second one refuses to start and names the first. A lock left by a crashed
+  server is replaced. The hand-editable **global** agent-definition layer stays separate
   (`SCHALTPULT_CONFIG`, default `~/.config/schaltpult/agents.json`).
 - The catalog is a versioned document (`version: 1`) with a `projects` array.
   Each record carries an opaque random `id` (16 bytes, base64url), a
@@ -277,6 +281,9 @@ runtime.
   - `POST /api/projects/forget` — missing rows only. A row in use answers
     `409 project-in-use`: a chat was started there since the server start, or a
     client is connected to the project or lists its agents.
+    The web app asks first and says what stays on the server: the project's
+    agent definitions with their environment values, its settings, consents,
+    favourites and permission rules.
   - `GET /api/projects/<id>/catalog` and
     `GET /api/projects/<id>/configuration` — read-only projections for a
     saved project, open or not; no runtime is created and nothing spawns.
@@ -424,7 +431,7 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
   plain text and cannot be edited there. A zero-agent or unavailable
   directory state is explicit and never a phantom card.
 - **Stop and close** is conversation-scoped. With no draft, running turn,
-  pending request, queued prompt or background task the card's stop is
+  pending request (a subagent's included), queued prompt or background task the card's stop is
   immediate; otherwise the card shows the inline confirmation, which counts the
   queued prompts that would be lost.
   The affected selection follows the next root, else the previous root, else the
@@ -652,12 +659,20 @@ and permissions are not searched. VS Code has the same bar and key.
 ### This chat
 
 `Alt+I`, or the panel button above the conversation, opens "This chat" in the
-right column: context use and cost (a warning from 80 % on), the agent's latest
-plan with its progress, and running subagents and background work. Sections
+right column: context use and cost (a warning from 80 % on), the usage limits of
+the account, the messages that wait to be sent, the agent's latest plan with its
+progress, and running subagents and background work. While the queue stands here,
+it is not shown above the message box too. Sections
 without content are left out. A click on the plan or on running work goes to it
 in the conversation, or opens the subagent; **Stop** is there where the agent
 offers it. In a subagent's view, context and plan are the subagent's, and only
 subagents are listed as running.
+
+**Plan usage** shows each limit with the part used and when it resets. It needs
+an agent that reports them (`quota` capability, draft "Quotas and Limits"), such
+as a current claude-agent-acp; Codex does not. When a limit is nearly reached,
+one message in the chat says so, also in VS Code. "Nearly" is what the agent
+says, or 80 % when it does not say.
 
 The column has two tabs, "This chat" and "Files", and one width. In a narrow
 window it is a drawer; "This chat" is then in the menu above the conversation.
@@ -693,7 +708,8 @@ The server keeps the texts in `prompt-history.json` in the state root, per
 project: the newest 300, each text once, none longer than 10,000 characters.
 They can contain secrets. The setting `promptHistory` (`save` by default, or
 `off`) turns saving off, and `off` also removes what is saved. Forgetting the
-project and the reset remove it as well. Attachments are not kept.
+project and the reset remove it as well, and deleting a session at the agent
+removes the texts sent in it. Attachments are not kept.
 
 ### Files, quotes and saved prompts in a message
 
@@ -715,6 +731,26 @@ is, where the agent reports it. It offers a new chat, and the agent's own
 `/compact` or `/compress` when it advertises one; that needs an empty message
 box. A dismissed notice returns only after the use has fallen below 60 %.
 
+### Plans, notices and named sessions
+
+A plan with an id of its own keeps one row while the agent changes it, also in
+later turns, and the row goes when the agent removes the plan. A Markdown plan
+shows the path of its file above the text, when the agent names one. An agent's
+notice appears in the message bar and is not part of the transcript.
+
+When a tool call works on a subagent, its details have **Open conversation**
+with the subagent's title. In a subagent's transcript the same button can lead
+back to the root conversation. Other sessions are shown by their id. A call the
+agent paused says "paused"; it can still be stopped where the agent offers that.
+
+### Context compaction
+
+When the agent shortens its context, the transcript says so at that place:
+"Compacting context…", then "Context compacted", or that it failed or was
+cancelled. A click opens the summary the agent kept, if it sent one. The
+messages above stay readable, but the agent may no longer know their details.
+Not every agent reports this.
+
 ### New since your last view
 
 The line where unseen text begins says what came: answers, changed files, failed
@@ -724,8 +760,8 @@ to the first open one.
 ### Save as Markdown
 
 **Save as Markdown** in the View menu downloads the conversation: both sides'
-messages as they are, plans, notices and one line per tool with the files it
-changed. Tool input and output, reasoning and logs are left out.
+messages as they are, plans, notices, compactions and one line per tool with the files it
+changed. Tool input and output, reasoning, logs and compaction summaries are left out.
 
 ## Uploads and paste
 
@@ -1054,6 +1090,13 @@ transient disconnect for as long as one server runtime serves the project.
   is accepted as a queue submission and records mode `queue`. A failed or
   uncertain send-now becomes `Failed to send` work, never requeued or
   auto-retried.
+- A queued row has **Send now** (`chat/queue-send`) while the composer offers
+  that mode. The row leaves the queue and takes the route above; the rows before
+  it keep their order. On v1 the host refuses it and the row stays.
+- A message that the agent took during a turn is marked `Added to the running
+  turn`. Before that nothing says that it steers the turn, because the agent may
+  hold it. Neither its send nor its insertion ends the agent's open reasoning
+  row: that ends when the agent does something else or the turn ends.
 - A user Stop of the running turn keeps the queued rows and next rows on v1 and
   v2 and pauses the queue. While paused nothing drains (neither next nor queued
   rows); a new queue submission joins the back of the paused FIFO, Send now can
@@ -1100,6 +1143,32 @@ area, with its local time, **Send now**, **Edit** (text and time) and remove.
   held and says that the time has passed. **Send now** or a new time ends that.
 - **Send now** goes past a paused queue. In a busy chat the message is the next
   row on ACP v2 and a queued row on v1.
+
+### After a usage limit
+
+When the agent stops at a usage limit of the account, the queue area says so and
+when the limit resets, with **Continue …** and **Dismiss**. This needs an agent
+that reports the limit as ACP error `-32003` (draft "Quotas and Limits"), such as
+a current claude-agent-acp. The text of an error is never guessed at.
+
+- **Continue** makes a row under **Scheduled**, one to two minutes after the
+  reset; the rules of **Send later** apply. Nothing goes on without that click,
+  unless you set the chat to **Continue by itself** (below).
+  Chats get different seconds, so that they do not all start at once.
+- The row says "Continue where you left off." When the agent had not begun, it
+  is your own message again. On ACP v2 such a message is also offered as a failed
+  send: use one of the two. You can edit the row.
+- Queued messages wait in a paused queue. They follow after the continued turn,
+  or on **Send queued**.
+- When the agent names no reset time, **Continue later…** asks for one.
+- When the limit still holds, the offer comes back with the new time.
+- **Continue by itself after a usage limit**, in the session options (terminal
+  client: in the menu), makes that row without the click. **Short limits only**
+  does it when the limit resets within 24 hours, **Any limit** also for a weekly
+  one. It is off at first, counts for one chat, and ends when the chat is closed.
+  After three limits in a row without a finished turn, and when the agent names
+  no reset time, the chat asks.
+- Sending another message, Dismiss, or a restart of the server ends the offer.
 
 ### Unsent messages over a restart
 
@@ -1498,6 +1567,28 @@ they are, further pages included.
   A row that is no longer there answers `That session is no longer in local history for the selected folder.`
   Agent-listed rows have no Forget.
 
+### Delete a session at the agent
+
+- **Delete Session at the Agent…** is on a session row (button and row menu) when
+  the agent advertises `session/delete`, may be started, and no chat here has the
+  session open. Agent-listed and local rows both have it. An agent used only by
+  an older version offers it after its next start or listing.
+- Two questions come one after the other: `Delete '<label>' at <agent>?` with
+  `Continue…`, then `Really delete '<label>'? This cannot be undone.` with the
+  session id and `Delete for good`. `Keep session` or Escape ends either one. The
+  last question has the buttons in the other order, so a double click deletes
+  nothing. Only the second answer sends `agents/delete-session`.
+- The host starts the agent on a connection of its own, checks the capability
+  again and sends `session/delete`. The row says `Deleting…` and cannot be opened
+  meanwhile. Then the row goes in every tab, with the local entry, the unsent
+  text and the sent messages of that session (**Search earlier messages**).
+  Files in the project stay as they are. **Forget Session** keeps the sent
+  messages.
+- When it fails, the row says why. When the agent ends or does not answer within
+  a minute after the request, the row says that the deletion is **not confirmed**:
+  refresh to see if the session is still there.
+- A chat of another program with the same session is not detected.
+
 ### Explicit reopening
 
 - Clicking (or Enter on) a session row sends one `agents/open-session` naming
@@ -1603,7 +1694,7 @@ entries whose own name, agent or project has these words. Only listed sessions
 are searched; folded agents are not, and `Load more…` stays. `Enter` opens the
 first match, `Esc` shows everything again.
 
-**Non-claims.** There is no search of sessions that the agent has not listed, no `session/delete`, no cross-host sharing of history, and no
+**Non-claims.** There is no search of sessions that the agent has not listed, no cross-host sharing of history, and no
 folder picker in the browser. There is no automatic restart, restore or replay.
 The installed-VSIX smoke and real-agent interoperability are not part of the
 automated evidence. The workload commands above cover history discovery only;
@@ -1623,6 +1714,11 @@ behavior is not claimed.
   hand-edit; no envelope or migration is required. The editor writes that same
   shape. Invalid sibling entries are preserved raw; the merged catalog
   is never written into your file.
+  The server looks at the file every second, so an edit by hand counts at once:
+  for the next chat, and in every open view. An open chat keeps the connection
+  it has. While the file cannot be read, the last good definitions stay in use
+  and a message says so; a single invalid entry is left out. A changed command,
+  argument or environment asks for approval again, as after a save.
 - **Project overrides.** Whole-definition replacements live in the versioned
   `configuration.json` under the state root, keyed by persisted project id.
   Overrides never merge fields with the global layer: the highest
@@ -1710,9 +1806,10 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   `settings` section of `configuration.json` under the state root. Both files
   keep the durable-write discipline and explicit error state described above.
   `settings.json` never holds agent definitions and `agents.json` stays agent-definitions-only.
-- **Precedence inspection.** The view shows each key's effective value, its
-  defining scope (`Default`, `Global`, `This project`) and an expandable layer
-  list. The same resolver output the server applies is what the view renders;
+- **Precedence inspection.** The control shows what the selected scope stores
+  itself, or `Not set, inherits …` when it stores nothing. A line below names
+  the effective value when another scope defines it, and the info button lists
+  every layer (`Default`, `Global`, `This project`). The same resolver output the server applies is what the view renders;
   the browser never derives a policy.
 - **Explicit save and stale review.** Each stored key carries a content-derived
   revision. A save or removal submits the revision it was edited from; a
@@ -1737,6 +1834,8 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   live inactivity watchdog. Watchdogs re-derive the threshold on the next
   evaluation while preserving elapsed progress. Settings survive a server
   restart; `settings.json` and `configuration.json` are both durable.
+  An edit of `settings.json` by hand counts at once too, with the same rule for
+  a broken file. An edit of `configuration.json` by hand needs a restart.
 - **Busy-send default.** `busySendMode` selects Enter's busy-send mode on live
   ACP v2 chats while busy: `queue` (default) holds the message until the turn
   ends; `sendNow` sends at once, and the agent decides whether to insert it
@@ -1754,8 +1853,8 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   levels filter the server's stderr log, not the diagnostics ring or drawer
   (whose entries and All/Errors/Stderr/Lifecycle filter are unchanged); traffic
   logging is governed separately by `logTraffic`. The level applies once
-  `settings.json` loads, immediately after a global save or removal, and on
-  restart (or the next global write) after a hand edit; lines emitted before
+  `settings.json` loads, and immediately after a global save, a removal or an
+  edit by hand; lines emitted before
   settings load can still appear at `info`. At the default, stderr is quieter
   than before and each line is prefixed with its timestamp and level. Error
   lines and the level-change line (`log level set to <level>`) are always
@@ -1954,8 +2053,16 @@ profile is unchanged.
   pre-populate them. The host validates every answer before settlement and
   rebuilds it from primitives. A form with four or more mixed fields shows a
   two-step **You are sending:** review (the same threshold as the native
-  surface); **Back** preserves the entered values. Every form offers explicit
+  surface); **Back** preserves the entered values. Each field shows its title and
+  its description, because agents put the question into one or the other; what an
+  option means stands below it. Every form offers explicit
   **Send**, **Decline** and **Cancel**.
+- **Several questions.** When every question is a choice, optionally followed by a
+  text field for an answer of one's own, each gets a tab, marked as required
+  (`*`), answered (`✓`) or to correct (`!`). The arrow keys change the tab. The
+  buttons count for the whole form, and a refused **Send** goes to the first tab
+  with an error. Any other form stays on one page. VS Code does the same, and
+  the terminal client shows one question at a time.
 - **Unsupported forms.** A required property with no renderable control keeps
   the supported fields visible but inert, names the gap in a notice, and
   disables **Send**; **Decline** and **Cancel** stay available. A schema with
@@ -2195,7 +2302,7 @@ bell and the pane are right afterwards.
 - The clipboard is available only in a secure context. Loopback counts;
   a plain-HTTP bind to a network address does not, and copying reports
   `Copy failed` there rather than a false success.
-- The history filter covers listed sessions only; there is no `session/delete`,
+- The history filter covers listed sessions only; there is
   no cross-host sharing and no folder picker in the browser. A restart restores
   metadata only and never reopens, replays or restarts anything (see **History**).
 - Several live roots now share one project runtime; unrelated roots keep

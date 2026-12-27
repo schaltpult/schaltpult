@@ -386,6 +386,22 @@ describe("panel attention Open revalidation (root vs subagent requests)", () => 
     return { attention, calls, shown };
   }
 
+  it("notifies only of requests that the displayed chat does not draw", async () => {
+    const question = (interactionId: string) => ({ ...card(interactionId), kind: "elicitation" as const, mode: "form" });
+    for (const [pending, notified, why] of [
+      [[card("p1"), card("p2")], 0, "every permission card is drawn"],
+      [[question("q1"), card("p1"), card("p2")], 0, "and the first question beside them"],
+      [[question("q1"), question("q2")], 1, "a second question waits for the first"],
+      [[card("p1"), card("p2"), card("p3", "c1")], 1, "a subagent's card is in its own view"],
+    ] as const) {
+      const h = harness(pending, false);
+      h.attention.evaluate();
+      await tick();
+      assert.equal(h.shown.length, notified, why);
+      h.attention.dispose();
+    }
+  });
+
   it("a subagent-only request opens the child, not the root", async () => {
     const h = harness([card("child-request", "c1")], true);
     h.attention.evaluate();
@@ -417,13 +433,10 @@ describe("attention reachability", () => {
       {
         requestScope: () => ({ state: "session", sessionId: "s1" }),
         onUpdate() {},
-        registerInteraction(card) {
+        openRequest(id, { card }) {
           // Agent request ids are SDK-assigned numbers — the broken card is
           // identified by its host-built title.
-          if (card.kind === "permission" && card.title === "Broken") throw new Error("card construction failed");
-        },
-        dismissInteraction() {},
-        trackAgentRequest(id, options) {
+          if (card?.kind === "permission" && card.title === "Broken") throw new Error("card construction failed");
           return {
             requestId: id,
             get settled() { return settled.has(String(id)); },
@@ -476,7 +489,7 @@ describe("attention reachability", () => {
     return { chat, mock, answers, hooks: () => hooks };
   }
   const waitEnter = async (f: ReturnType<typeof aggregateFixture>) => {
-    // registerPending/trackAgentRequest are direct seam calls; no prompt needed.
+    // openRequest is a direct seam call; no prompt needed.
     void f;
   };
 
@@ -484,11 +497,11 @@ describe("attention reachability", () => {
     const f = aggregateFixture();
     await f.chat.start();
     const register = (requestId: string) => {
-      f.hooks().registerInteraction({
-        kind: "permission", requestId, title: `Run ${requestId}`, toolKind: "execute", rawInput: "", locations: [],
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
-      });
-      f.hooks().trackAgentRequest(requestId, {
+      f.hooks().openRequest<unknown>(requestId, {
+        card: {
+          kind: "permission", requestId, title: `Run ${requestId}`, toolKind: "execute", rawInput: "", locations: [],
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
+        },
         responder: {
           respond: (r) => { f.answers.push([requestId, r]); },
           respondWithError: (e) => { f.answers.push([requestId, { error: e }]); },

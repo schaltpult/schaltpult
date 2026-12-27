@@ -58,7 +58,8 @@ function rewindConfirmation(item: Item, onConfirm: () => void, onCancel: () => v
 export function appendRowActions(row: HTMLElement, item: Item, env: RowActionEnv): void {
   const fork = item.forkAction === "edit" || item.forkAction === "branch" ? item.forkAction : undefined;
   const rewind = item.rewind === "offered" || item.rewind === "running" ? item.rewind : undefined;
-  if (fork === undefined && rewind === undefined) return;
+  const { id } = item;
+  if (id === undefined || (fork === undefined && rewind === undefined)) return;
   const actions = h("div", "row-actions");
   if (rewind === "running") {
     actions.dataset.busy = "true";
@@ -73,7 +74,7 @@ export function appendRowActions(row: HTMLElement, item: Item, env: RowActionEnv
     const button = actionButton("row-rewind", "file-pen", REWIND_COPY, () => {
       const box = rewindConfirmation(item, () => {
         box.remove();
-        env.emit("chat/rewind", { chatId: env.chatId(), rowId: item.id });
+        env.emit("chat/rewind", { chatId: env.chatId(), rowId: id });
       }, () => {
         box.remove();
         actions.hidden = false;
@@ -87,7 +88,7 @@ export function appendRowActions(row: HTMLElement, item: Item, env: RowActionEnv
   }
   if (fork !== undefined) {
     const button = actionButton("row-fork", "git-branch", FORK_COPY[fork], () =>
-      env.emit("chat/fork", { chatId: env.chatId(), rowId: item.id }));
+      env.emit("chat/fork", { chatId: env.chatId(), rowId: id }));
     button.dataset.action = fork;
     actions.appendChild(button);
   }

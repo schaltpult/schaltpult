@@ -8,7 +8,8 @@ export function formatSize(bytes: number): string {
   const units = ["B", "kB", "MB", "GB", "TB"];
   let n = bytes;
   let u = 0;
-  while (n >= 1000 && u < units.length - 1) {
+  // From 999.5 on, rounding would show "1000" of the smaller unit.
+  while (n >= 999.5 && u < units.length - 1) {
     n /= 1000;
     u++;
   }

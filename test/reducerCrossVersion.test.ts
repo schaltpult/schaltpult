@@ -10,7 +10,7 @@
 // the rest.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import type { AgentItem, PlanItem, ThoughtItem, TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 
@@ -58,7 +58,7 @@ const V2_WIRE_STREAM: unknown[] = [
   },
 ];
 
-const make = () => createTimelineReducer("cross-version", { now: () => FIXED_NOW });
+const make = () => createV1TimelineReducer("cross-version", { now: () => FIXED_NOW });
 
 function reduceV1(): TimelineItem[] {
   const reducer = make();

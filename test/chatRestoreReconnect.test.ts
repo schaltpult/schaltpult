@@ -3,6 +3,7 @@
 // on every establishment failure, and request settlement bound to its own turn.
 import { createRestoreRollbackWatch } from "../src/presentation/restoreRollback.js";
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChildProcess } from "node:child_process";
@@ -94,7 +95,7 @@ function makeChat(opts: FixtureOptions = {}) {
 }
 
 const say = (hooks: ChatHooks, sessionId: string, update: Record<string, unknown>): void => {
-  hooks.onUpdate({ sessionId, update } as never);
+  deliverV1(hooks, { sessionId, update });
 };
 
 const rows = (chat: ReturnType<typeof makeChat>["chat"]) =>
@@ -349,7 +350,7 @@ describe("reconnect/restore rollback fixes", () => {
       },
       open: (_params, hooks, call) => {
         if (call === 0) {
-          say(hooks, "s1", { kind: "subagent", update: { sessionUpdate: "subagent_update", sessionId: "kid", title: "Kid" } });
+          say(hooks, "s1", { sessionUpdate: "subagent_update", sessionId: "kid", title: "Kid" });
           say(hooks, "kid", {
             kind: "messageChunk",
             role: "agent",
@@ -369,15 +370,12 @@ describe("reconnect/restore rollback fixes", () => {
       await until(() => f.chat.state().turn.phase === "idle", "v2 turn settle");
       const hooks = f.hooks[0]!;
       say(hooks, "s1", {
-        kind: "subagent",
-        update: {
           sessionUpdate: "subagent_update",
           sessionId: "kid",
           title: "Kid",
           state: { state: "running" },
           capabilities: { cancel: {} },
-        },
-      });
+        });
       await until(() => f.chat.childNodes().length === 1, "child announced");
       say(hooks, "kid", {
         kind: "messageChunk",
@@ -459,10 +457,7 @@ describe("reconnect/restore rollback fixes", () => {
       },
       open: (_params, hooks) => {
         const child = (sessionId: string, more: Record<string, unknown> = {}) =>
-          say(hooks, "s1", {
-            kind: "subagent",
-            update: { sessionUpdate: "subagent_update", sessionId, title: "Kid", ...more },
-          });
+          say(hooks, "s1", { sessionUpdate: "subagent_update", sessionId, title: "Kid", ...more });
         child("kid");
         say(hooks, "kid", { kind: "replayComplete" });
         say(hooks, "s1", { kind: "replayComplete" });
@@ -476,15 +471,12 @@ describe("reconnect/restore rollback fixes", () => {
       await until(() => f.chat.state().turn.phase === "idle", "v2 turn settle");
       const hooks = f.hooks[0]!;
       say(hooks, "s1", {
-        kind: "subagent",
-        update: {
           sessionUpdate: "subagent_update",
           sessionId: "kid",
           title: "Kid",
           state: { state: "running" },
           capabilities: { cancel: {} },
-        },
-      });
+        });
       await until(() => f.chat.childNodes().length === 1, "child announced");
       say(hooks, "kid", { kind: "foregroundState", state: "idle", stopReason: "end_turn" });
       await until(() => f.chat.childNodes()[0]!.lastWorkState()?.kind === "idle", "child idle");
@@ -514,10 +506,7 @@ describe("reconnect/restore rollback fixes", () => {
       },
       open: (_params, hooks) => {
         const child = (sessionId: string, more: Record<string, unknown> = {}) =>
-          say(hooks, "s1", {
-            kind: "subagent",
-            update: { sessionUpdate: "subagent_update", sessionId, title: "Kid", ...more },
-          });
+          say(hooks, "s1", { sessionUpdate: "subagent_update", sessionId, title: "Kid", ...more });
         child("kid");
         say(hooks, "kid", { kind: "replayComplete" });
         say(hooks, "s1", { kind: "replayComplete" });
@@ -530,10 +519,7 @@ describe("reconnect/restore rollback fixes", () => {
       await f.chat.prompt("go");
       await until(() => f.chat.state().turn.phase === "idle", "v2 turn settle");
       const hooks = f.hooks[0]!;
-      say(hooks, "s1", {
-        kind: "subagent",
-        update: { sessionUpdate: "subagent_update", sessionId: "kid", title: "Kid", state: { state: "running" } },
-      });
+      say(hooks, "s1", { sessionUpdate: "subagent_update", sessionId: "kid", title: "Kid", state: { state: "running" } });
       await until(() => f.chat.childNodes().length === 1, "child announced");
       f.spawned[0]!.emitCrash({ code: 1, signal: null, stderr: "x" });
       await until(() => f.chat.state().lifecycle.phase === "crashed", "first crash");
@@ -707,17 +693,17 @@ describe("reconnect/restore rollback fixes", () => {
       await until(() => promptResolvers.length === 1 && f.chat.state().turn.phase === "running", "turn one running");
       const hooks = f.hooks[0]!;
       const ask = (id: string) => {
-        hooks.registerInteraction({
-          kind: "permission",
-          requestId: id,
-          wireRequestId: id,
-          title: id,
-          toolKind: "other",
-          rawInput: "",
-          locations: [],
-          options: [{ optionId: "a", name: "A", kind: "allow_once" }],
-        } as never);
-        hooks.trackAgentRequest(id, {
+        hooks.openRequest(id, {
+          card: {
+            kind: "permission",
+            requestId: id,
+            wireRequestId: id,
+            title: id,
+            toolKind: "other",
+            rawInput: "",
+            locations: [],
+            options: [{ optionId: "a", name: "A", kind: "allow_once" }],
+          },
           responder: { respond() {}, respondWithError() {} },
           cancelledResult: {},
         } as never);

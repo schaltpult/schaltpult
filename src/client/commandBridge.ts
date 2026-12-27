@@ -2,9 +2,10 @@
 // pre-split text; only module-scope reads became `ctx.*`. No module-scope
 // mutable state.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import type { Emitter } from "../util/emitter.js";
 import { capturedOfflineFrame } from "./capturedOffline.js";
-import { capturedCopyFailedKey, capturedRefusedKey, raiseCapturedCopyOutcome, raiseCapturedRefused } from "../messages/refusalMessages.js";
+import { capturedCopyFailedKey, raiseCapturedCopyOutcome } from "../messages/refusalMessages.js";
 import type { PendingAuthority } from "./answerAuthority.js";
 import { mintActionId, rememberPendingAction } from "./resumeToken.js";
 import { isShellLocalCommand } from "./shellLocalIntents.js";
@@ -51,14 +52,15 @@ export type CommandBridgeCtx = {
 };
 
 export type CommandBridge = {
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   deliverLocal(message: Record<string, unknown>): void;
 };
 
 export function createCommandBridge(ctx: CommandBridgeCtx): CommandBridge {
   const shell = ctx.shell;
 
-  function postToHost(message: Record<string, unknown>): void {
+  function postToHost(command: ClientCommand): void {
+    let message: Record<string, unknown> = command;
     if (message.command === "chat/open-inactivity-settings") {
       if (message.chatId === ctx.session.currentChatId && shell.drawerKey() !== "settings") ctx.openSettingsDrawer();
       return;
@@ -83,8 +85,6 @@ export function createCommandBridge(ctx: CommandBridgeCtx): CommandBridge {
     // captured-body commands carrying bounded ids; no path or body text is sent.
     if (message.command === "tool/copy-raw") {
       message = { command: "captured/body", chatId: message.chatId, toolCallId: message.toolCallId, field: message.field };
-    } else if (message.command === "tool/review-diff") {
-      message = { command: "captured/body", chatId: message.chatId, toolCallId: message.toolCallId, diffIndex: message.diffIndex };
     }
     if (typeof message.command === "string" && message.command.startsWith("captured/")) {
       // The displayed child is the claimed owner. The host
@@ -199,7 +199,7 @@ export function createCommandBridge(ctx: CommandBridgeCtx): CommandBridge {
     }
     // A captured command dropped for a non-OPEN socket is answered
     // locally with the same fixed failure state a host refusal produces, so
-    // the row never stays at `Copy…` / `Loading captured diff…`.
+    // the row never stays at `Copy…`.
     const selection = ctx.session.selection;
     const localFrame = capturedOfflineFrame(message, selection.kind === "present" ? selection.projectId : "");
     if (localFrame !== null) {
@@ -210,28 +210,13 @@ export function createCommandBridge(ctx: CommandBridgeCtx): CommandBridge {
       const toolCallId = localFrame.toolCallId;
       if (typeof chatId === "string" && typeof toolCallId === "string") {
         const childId = typeof localFrame.childId === "string" ? localFrame.childId : undefined;
-        if (localFrame.t === "captured/refused") {
-          const diffIndex = localFrame.diffIndex;
-          const field = localFrame.field;
-          const side = typeof diffIndex === "number"
-            ? { kind: "diff" as const, diffIndex }
-            : { kind: "raw" as const, field: field === "output" ? "output" as const : "input" as const };
-          raiseCapturedRefused(ctx.localStatus, {
-            chatId,
-            toolCallId,
-            side,
-            reason: "unavailable",
-            ...(childId !== undefined ? { childId } : {}),
-          });
-        } else if (localFrame.t === "captured/copy-outcome") {
-          raiseCapturedCopyOutcome(ctx.localStatus, {
-            chatId,
-            toolCallId,
-            field: localFrame.field === "output" ? "output" : "input",
-            outcome: "failed",
-            ...(childId !== undefined ? { childId } : {}),
-          });
-        }
+        raiseCapturedCopyOutcome(ctx.localStatus, {
+          chatId,
+          toolCallId,
+          field: localFrame.field === "output" ? "output" : "input",
+          outcome: "failed",
+          ...(childId !== undefined ? { childId } : {}),
+        });
       }
     }
   }
@@ -251,13 +236,8 @@ export function createCommandBridge(ctx: CommandBridgeCtx): CommandBridge {
 
   function retireCapturedRefusal(message: Record<string, unknown>): void {
     if (typeof message.chatId === "string" && typeof message.toolCallId === "string") {
-      const diffIndex = message.diffIndex;
-      if (typeof diffIndex === "number") {
-        ctx.localStatus.clear(capturedRefusedKey(message.chatId, message.toolCallId, { kind: "diff", diffIndex }));
-      } else {
-        const field = message.field === "output" ? "output" as const : "input" as const;
-        ctx.localStatus.clear(capturedCopyFailedKey(message.chatId, message.toolCallId, field));
-      }
+      const field = message.field === "output" ? "output" as const : "input" as const;
+      ctx.localStatus.clear(capturedCopyFailedKey(message.chatId, message.toolCallId, field));
     }
   }
 

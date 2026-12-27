@@ -3,7 +3,8 @@
 // connection presenting another chat receives nothing, and presentation
 // carries the current value exactly once.
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startIsolatedStandalone } from "./support/isolatedServer.js";
 import { waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
@@ -788,6 +789,80 @@ describe("new session (52-05, HEALTH-02)", () => {
       assert.equal((restore as { draft?: string }).draft, draftText);
     } finally {
       client?.ws.terminate();
+      await server.dispose();
+    }
+  });
+
+  it("goes back to the old chat when the agent of the new one dies at start", async function () {
+    this.timeout(120_000);
+    const directory = await mkdtemp(join(tmpdir(), "schaltpult-recovery-"));
+    const exitFile = join(directory, "exit");
+    const server = await recoveryServer({ SMOKE_RESTORE_SESSION: "resume", SMOKE_RESTORE_FAIL: "1", SMOKE_EXIT_AT_START_FILE: exitFile });
+    let client: WsClient | undefined;
+    try {
+      client = await connectClient(server.origin, server.cookie, { timeoutMs: 30_000, awaitStatus: false });
+      client.send({ command: "webview/ready", projectId: server.projectId });
+      const { chatId } = await launch(client, server);
+      await reachRestoreFailed(client, server, chatId);
+      await writeFile(exitFile, "");
+      const armedFrom = client.frames.length;
+      client.send({ command: "recovery/new-session", projectId: server.projectId, chatId });
+      await client.waitFor(pendingNewSessionFrame(chatId, true), "confirm variant", armedFrom);
+      const from = client.frames.length;
+      client.send({ command: "recovery/new-session-confirm", projectId: server.projectId, chatId });
+      const created = await client.waitFor(
+        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId !== chatId,
+        "the new chat is presented",
+        from,
+      );
+      await client.waitFor(
+        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === chatId,
+        "the old chat is presented again",
+        client.frames.indexOf(created) + 1,
+      );
+      await client.waitFor(frame => frame.t === "notice" && frame.tone === "error", "the failure notice", from);
+      assert.equal(client.frames.slice(from).some(frame => frame.t === "stop/ended"), false, "a failed start is not a stop");
+    } finally {
+      client?.ws.terminate();
+      await server.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("tells the tab when another tab stops the new chat", async function () {
+    this.timeout(120_000);
+    const server = await recoveryServer({ SMOKE_RESTORE_SESSION: "resume", SMOKE_RESTORE_FAIL: "1" });
+    let client: WsClient | undefined;
+    let other: WsClient | undefined;
+    try {
+      client = await connectClient(server.origin, server.cookie, { timeoutMs: 30_000, awaitStatus: false });
+      client.send({ command: "webview/ready", projectId: server.projectId });
+      const { chatId } = await launch(client, server);
+      await reachRestoreFailed(client, server, chatId);
+      const armedFrom = client.frames.length;
+      client.send({ command: "recovery/new-session", projectId: server.projectId, chatId });
+      await client.waitFor(pendingNewSessionFrame(chatId, true), "confirm variant", armedFrom);
+      const from = client.frames.length;
+      client.send({ command: "recovery/new-session-confirm", projectId: server.projectId, chatId });
+      const created = await client.waitFor(
+        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId !== chatId,
+        "the new chat is presented",
+        from,
+      );
+      const newChatId = String(created.chatId);
+      await server.waitForChatReady(newChatId);
+
+      other = await connectClient(server.origin, server.cookie, { timeoutMs: 30_000, awaitStatus: false });
+      other.send({ command: "webview/ready", projectId: server.projectId });
+      const shown = other.frames.length;
+      other.send({ command: "overview/activate", projectId: server.projectId, chatId: newChatId });
+      await other.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === newChatId, "shown in the other tab", shown);
+      const stopFrom = client.frames.length;
+      other.send({ command: "chat/stop", projectId: server.projectId, chatId: newChatId });
+      await client.waitFor(frame => frame.t === "stop/ended" && frame.chatId === newChatId, "the end of the chat", stopFrom);
+    } finally {
+      client?.ws.terminate();
+      other?.ws.terminate();
       await server.dispose();
     }
   });

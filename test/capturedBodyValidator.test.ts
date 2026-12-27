@@ -2,6 +2,7 @@
 // any extra key, text or path smuggling is refused before any dispatch.
 
 import assert from "node:assert/strict";
+import { MAX_TOOL_CALL_ID_LENGTH } from "../src/domain/acpProjection.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -40,7 +41,7 @@ function envelope(extra: Record<string, unknown> = {}): Record<string, unknown> 
     tabId,
     chatId: "c1",
     toolCallId: "tc-1",
-    diffIndex: 0,
+    field: "output",
     ...extra,
   };
 }
@@ -50,26 +51,14 @@ function verdict(input: Record<string, unknown>) {
 }
 
 describe("captured/body authority validator (54-01)", () => {
-  it("authorizes a diff-index envelope with a chat target", () => {
-    const out = verdict(envelope());
-    assert.equal(out.ok, true);
-    if (out.ok) {
-      assert.equal(out.command.command, "captured/body");
-      assert.deepEqual((out.command as { target: unknown }).target, { kind: "chat", projectId: "p1", chatId: "c1" });
-      assert.deepEqual((out.command as { payload: unknown }).payload, { toolCallId: "tc-1", diffIndex: 0 });
-    }
-  });
-
   it("authorizes a raw-field envelope with a chat target", () => {
-    const input = envelope({ field: "output" });
-    delete input.diffIndex;
-    const out = verdict(input);
+    const out = verdict(envelope());
     assert.equal(out.ok, true);
     if (out.ok) assert.deepEqual((out.command as { payload: unknown }).payload, { toolCallId: "tc-1", field: "output" });
   });
 
   it("refuses an unknown key before any other check", () => {
-    for (const key of ["path", "oldText", "newText", "text", "token", "absolutePath", "body"]) {
+    for (const key of ["path", "oldText", "newText", "text", "token", "absolutePath", "body", "diffIndex"]) {
       for (const value of ["/etc/passwd", "", "<script>"]) {
         const out = verdict(envelope({ [key]: value }));
         assert.equal(out.ok, false, `${key} must be refused`);
@@ -89,41 +78,21 @@ describe("captured/body authority validator (54-01)", () => {
   });
 
   it("refuses empty, whitespace and over-long toolCallIds", () => {
-    for (const toolCallId of ["", "   ", "x".repeat(257)]) {
+    for (const toolCallId of ["", "   ", "x".repeat(MAX_TOOL_CALL_ID_LENGTH + 1)]) {
       const out = verdict({ ...envelope(), toolCallId });
       assert.equal(out.ok, false);
       if (!out.ok) assert.match(out.reason, /tool call id/i);
     }
-    assert.equal(verdict({ ...envelope(), toolCallId: "x".repeat(256) }).ok, true);
-  });
-
-  it("refuses negative, fractional, NaN, string and Infinity diffIndex values", () => {
-    for (const diffIndex of [-1, 1.5, Number.NaN, "0", Number.POSITIVE_INFINITY, null]) {
-      const out = verdict({ ...envelope(), diffIndex });
-      assert.equal(out.ok, false, `diffIndex ${String(diffIndex)}`);
-      if (!out.ok) assert.match(out.reason, /diffIndex/i);
-    }
+    assert.equal(verdict({ ...envelope(), toolCallId: "x".repeat(MAX_TOOL_CALL_ID_LENGTH) }).ok, true);
   });
 
   it("refuses an invalid field value", () => {
     for (const field of ["nope", "", 3, null, "INPUT"]) {
       const input = envelope({ field });
-      delete input.diffIndex;
       const out = verdict(input);
       assert.equal(out.ok, false);
       if (!out.ok) assert.match(out.reason, /field/i);
     }
-  });
-
-  it("refuses both diffIndex and field, and neither", () => {
-    const both = verdict(envelope({ field: "input" }));
-    assert.equal(both.ok, false);
-    if (!both.ok) assert.match(both.reason, /exactly one/i);
-    const input = envelope();
-    delete input.diffIndex;
-    const neither = verdict(input);
-    assert.equal(neither.ok, false);
-    if (!neither.ok) assert.match(neither.reason, /exactly one/i);
   });
 
   it("refuses a foreign tab, project or chat before dispatch", () => {

@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { findAll, loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
 import { manualPorts } from "./support/manualTimer.js";
-import { messageText } from "../src/messages/catalog.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
 type Outcome = "copied" | "missing" | "no-adapter" | "failed";
@@ -14,20 +13,13 @@ interface RowHandleShape {
   root: Element;
   update(item: Record<string, unknown>): void;
   setCopyOutcome(field: "input" | "output", outcome: Outcome): void;
-  setDiffState(index: number, state: DiffState): void;
   dispose(): void;
 }
-
-type DiffState =
-  | { state: "loading" }
-  | { state: "ready"; oldText: string | null; newText: string; displayPath?: string }
-  | { state: "refused"; reason: string };
 
 interface HostShape {
   build(item: Record<string, unknown>): Element;
   update(id: string, item: Record<string, unknown>): boolean;
   copyOutcome(chatId: string, toolCallId: string, field: "input" | "output", outcome: Outcome): boolean;
-  diffOutcome(chatId: string, toolCallId: string, diffIndex: number, state: DiffState): boolean;
   dispose(id: string): boolean;
   disposeAll(): void;
 }
@@ -38,7 +30,6 @@ interface EnvShape {
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
   hostConfirmedCopy?: boolean;
-  enableDiffViewer?: boolean;
 }
 
 function load(ctx: Ctx): {
@@ -209,7 +200,7 @@ describe("tool row copy state machine (54-03)", () => {
     assert.equal(host.copyOutcome("c1", "call_1", "input", "copied"), true, "known row patched");
     assert.equal(host.copyOutcome("c2", "call_1", "input", "copied"), false, "foreign chat ignored");
     assert.equal(host.copyOutcome("c1", "unknown", "input", "copied"), false, "unknown id ignored");
-    host.disposeAll();
+    host.dispose("t1");
   });
 });
 
@@ -259,44 +250,13 @@ describe("chatMount copy-outcome frame routing (54-03)", () => {
 });
 
 /** The refusal sentences now live in the catalog (4F); the row itself shows none. */
-const DIFF_REASONS: Record<string, string> = {
-  missing: "Captured diff unavailable. The stored diff content is missing.",
-  truncated: "Captured diff unavailable. The stored diff content was truncated when it was captured.",
-  stale: "Captured diff unavailable. Try Review diff again.",
-  unavailable: "Captured diff unavailable. Try Review diff again.",
-  "child-scope-unavailable": "Captured diff unavailable for this item.",
-};
-
-function diffItem(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return item({
-    diffs: [{
-      path: "src/a.ts", oldText: "old", newText: "new",
-      oldTruncated: false, newTruncated: false,
-      oldHtml: "old", newHtml: "new", previewHtml: "new",
-      ...(overrides.diff ?? {}),
-    }],
-    blocks: [{ kind: "diff", index: 0 }],
-  });
-}
-
-function byRole(el: Element, role: string): Element | undefined {
-  const walk = (n: Element): Element | undefined => {
-    if (n.dataset.role === role) return n;
-    for (const c of n.children) { const hit = walk(c); if (hit) return hit; }
-    return undefined;
+function childView(): Record<string, unknown> {
+  return {
+    t: "view", view: "show-child", chatId: "c1", childId: "child", cwd: "/ws", draft: null,
+    designation: "Subagent · Researcher", breadcrumb: [{ label: "Root", chatId: "c1" }],
+    pinnedNotice: "Assigned by Root.", cancelPermitted: true, cancelPending: false,
+    historical: false, usage: null, usageHistorical: false, dirs: {},
   };
-  return walk(el);
-}
-
-function viewerEl(el: Element): Element {
-  const walk = (n: Element): Element | undefined => {
-    if (n.dataset.role === "diff-viewer") return n;
-    for (const c of n.children) { const hit = walk(c); if (hit) return hit; }
-    return undefined;
-  };
-  const hit = walk(el);
-  assert.ok(hit, "diff-viewer exists");
-  return hit!;
 }
 
 function nodes(el: Element): Element[] {
@@ -305,210 +265,6 @@ function nodes(el: Element): Element[] {
   walk(el);
   return out;
 }
-
-describe("inline diff viewer (54-04)", () => {
-  const READY = (oldText: string | null, newText: string): DiffState =>
-    ({ state: "ready", oldText, newText, displayPath: "src/a.ts" });
-
-  function loaded(overrides: Record<string, unknown> = {}, envOverrides: Partial<EnvShape> = {}) {
-    const ctx = minimalContext();
-    const env = rowEnv(ctx, { enableDiffViewer: true, ...envOverrides });
-    const handle = load(ctx).mountToolRow(diffItem(overrides), env);
-    return { ctx, env, handle };
-  }
-
-  it("activation creates the loading viewer once and emits only the bounded review intent", () => {
-    const { env, handle } = loaded();
-    const review = byText(handle.root, "Review diff");
-    review.dispatch("click");
-    assert.deepEqual(plain(env.sent), [{ t: "review-diff", toolCallId: "call_1", diffIndex: 0 }], "one bounded intent");
-    review.dispatch("click");
-    assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 1, "no duplicate intent while loading");
-    const viewer = viewerEl(handle.root);
-    assert.equal(viewer.dataset.state, "loading", "loading state");
-    assert.equal(viewer.getAttribute("role"), "group", "group role");
-    assert.equal(viewer.getAttribute("aria-label"), "Captured diff for a.ts", "basename label");
-    assert.equal(byRole(handle.root, "diff-status")?.textContent, "Loading captured diff…", "loading status");
-    assert.equal(byRole(handle.root, "diff-side-old")?.hidden, true, "old side hidden");
-    assert.equal(byRole(handle.root, "diff-side-new")?.hidden, true, "new side hidden");
-    handle.dispose();
-  });
-
-  it("ready fills exactly one text node per side and announces once", () => {
-    const { handle } = loaded();
-    byText(handle.root, "Review diff").dispatch("click");
-    handle.setDiffState(0, READY("old text", "new text"));
-    const viewer = viewerEl(handle.root);
-    assert.equal(viewer.dataset.state, "ready", "ready state");
-    assert.equal(byRole(handle.root, "diff-status")?.textContent, "Captured diff shown. Content is from the time of the tool call.", "one announcement");
-    const old = byRole(handle.root, "diff-side-old")!;
-    const fresh = byRole(handle.root, "diff-side-new")!;
-    assert.equal(old.hidden, false, "old visible");
-    assert.equal(fresh.hidden, false, "new visible");
-    const oldBody = findAll(old, "diff-side-body")[0]!;
-    const newBody = findAll(fresh, "diff-side-body")[0]!;
-    assert.equal(oldBody.tag, "pre", "pre body");
-    assert.equal(oldBody.children.length, 0, "no child nodes in old body");
-    assert.equal(oldBody.textContent, "old text", "old text");
-    assert.equal(newBody.children.length, 0, "no child nodes in new body");
-    assert.equal(newBody.textContent, "new text", "new text");
-    handle.dispose();
-  });
-
-  it("new file keeps the old side hidden with no old body text", () => {
-    const { handle } = loaded();
-    byText(handle.root, "Review diff").dispatch("click");
-    handle.setDiffState(0, READY(null, "created"));
-    const old = byRole(handle.root, "diff-side-old")!;
-    assert.equal(old.hidden, true, "old stays hidden");
-    assert.equal(findAll(old, "diff-side-body")[0]!.textContent, "", "no old text");
-    assert.equal(findAll(byRole(handle.root, "diff-side-new")!, "diff-side-body")[0]!.textContent, "created", "new shown");
-    handle.dispose();
-  });
-
-  it("every reason keeps its catalog sentence out of the row, hides both sides and clears captured text", () => {
-    for (const [reason, sentence] of Object.entries(DIFF_REASONS)) {
-      const { handle } = loaded();
-      byText(handle.root, "Review diff").dispatch("click");
-      handle.setDiffState(0, { state: "ready", oldText: "secret-old", newText: "secret-new" });
-      handle.setDiffState(0, { state: "refused", reason });
-      const viewer = viewerEl(handle.root);
-      assert.equal(viewer.dataset.state, "refused", `refused for ${reason}`);
-      assert.equal(messageText("captured.refused", { reason: reason as never }), sentence, `catalog sentence for ${reason}`);
-      assert.equal(byRole(handle.root, "diff-status")?.textContent, "", `no second copy in the row for ${reason}`);
-      assert.equal(byRole(handle.root, "diff-side-old")?.hidden, true, "old hidden");
-      assert.equal(byRole(handle.root, "diff-side-new")?.hidden, true, "new hidden");
-      assert.equal(viewer.textContent.includes("secret"), false, "no captured text remains");
-      assert.equal(byText(handle.root, "Review diff").disabled, false, "retry stays enabled");
-      handle.dispose();
-    }
-  });
-
-  it("truncated or missing diff disables the existing button, creates no viewer and emits nothing", () => {
-    for (const diff of [{ oldTruncated: true }, { newTruncated: true }, { newText: null }]) {
-      const { env, handle } = loaded({ diff });
-      const review = byText(handle.root, "Review diff — unavailable (content missing or truncated)");
-      assert.equal(review.disabled, true, "disabled");
-      assert.equal(review.getAttribute("aria-disabled"), "true", "aria-disabled");
-      assert.equal(review.title, "The captured diff content is missing or truncated", "existing title");
-      review.dispatch("click");
-      assert.deepEqual(plain(env.sent), [], "no intent");
-      assert.equal(nodes(handle.root).some(n => n.dataset.role === "diff-viewer"), false, "no viewer");
-      handle.dispose();
-    }
-  });
-
-  it("hostile bodies and captured path are inert literal text", () => {
-    const { handle } = loaded();
-    byText(handle.root, "Review diff").dispatch("click");
-    const hostile = '<script>alert(1)</script><svg onload="alert(2)"><iframe src="https://example.invalid"></iframe>';
-    handle.setDiffState(0, READY(hostile, `${hostile} src/a.ts`));
-    const bodies = nodes(handle.root).filter(n => n.className.split(/\s+/).includes("diff-side-body"));
-    assert.equal(bodies.length, 2, "two bodies");
-    assert.equal(bodies[0].children.length, 0, "no parsed nodes in old");
-    assert.equal(bodies[1].children.length, 0, "no parsed nodes in new");
-    assert.equal(bodies[0].textContent, hostile, "literal old text");
-    const activeInBodies = bodies.some(body =>
-      nodes(body).some(n => ["script", "svg", "iframe", "object", "embed"].includes(n.tag)));
-    assert.equal(activeInBodies, false, "no active elements in the captured bodies");
-    const viewer = viewerEl(handle.root);
-    assert.equal(viewer.getAttribute("aria-label"), "Captured diff for a.ts", "path label is basename only");
-    const attrs = nodes(handle.root).map(n => Object.entries(n.attrs).map(([k, v]) => `${k}=${v}`).join(",")).join("|");
-    assert.equal(attrs.includes("example.invalid"), false, "no href/src from captured text");
-    handle.dispose();
-  });
-
-  it("a streaming patch and a later answer preserve button identity, focus and viewer node", () => {
-    const { ctx, env, handle } = loaded();
-    const review = byText(handle.root, "Review diff");
-    review.dispatch("click");
-    (review as unknown as Record<string, unknown>).__mark = true;
-    review.focus();
-    const before = ctx.document.activeElement;
-    const viewer = viewerEl(handle.root);
-    (viewer as unknown as Record<string, unknown>).__mark = true;
-    handle.update(diffItem({ html: "<p>v2</p>" }));
-    const after = byText(handle.root, "Review diff");
-    assert.equal((after as unknown as Record<string, unknown>).__mark, true, "same review button");
-    assert.equal(ctx.document.activeElement, before, "focus preserved");
-    assert.equal((viewerEl(handle.root) as unknown as Record<string, unknown>).__mark, true, "same viewer node");
-    handle.setDiffState(0, READY("old 1", "new 1"));
-    handle.setDiffState(0, READY("old 2", "new 2"));
-    assert.equal((viewerEl(handle.root) as unknown as Record<string, unknown>).__mark, true, "answer patches in place");
-    const bodies = nodes(handle.root).filter(n => n.className.split(/\s+/).includes("diff-side-body"));
-    assert.deepEqual(bodies.map(b => b.textContent), ["old 2", "new 2"], "latest answer replaces text");
-    assert.deepEqual(plain<Record<string, unknown>[]>(env.sent).length, 1, "no re-request on patch");
-    handle.dispose();
-  });
-
-  it("host routes a keyed diff state only to the presented chat and known row/index", () => {
-    const ctx = minimalContext();
-    const env = rowEnv(ctx, { enableDiffViewer: true });
-    const host = load(ctx).createToolRowHost(env);
-    host.build(diffItem());
-    const state: DiffState = READY("old", "new");
-    assert.equal(host.diffOutcome("c2", "call_1", 0, state), false, "foreign chat ignored");
-    assert.equal(host.diffOutcome("c1", "unknown", 0, state), false, "unknown call ignored");
-    assert.equal(host.diffOutcome("c1", "call_1", 1, state), false, "unknown diff index ignored");
-    assert.equal(host.diffOutcome("c1", "call_1", 0, state), true, "known row patched");
-    host.disposeAll();
-  });
-});
-
-describe("refused Review diff retry (54-10)", () => {
-  function loaded(envOverrides: Partial<EnvShape> = {}) {
-    const ctx = minimalContext();
-    const env = rowEnv(ctx, { enableDiffViewer: true, ...envOverrides });
-    const handle = load(ctx).mountToolRow(diffItem(), env);
-    return { ctx, env, handle };
-  }
-
-  it("a refusal is retryable: the second activation re-emits and re-renders loading in place", () => {
-    const { env, handle } = loaded();
-    const review = byText(handle.root, "Review diff");
-    review.dispatch("click");
-    handle.setDiffState(0, { state: "refused", reason: "stale" });
-    assert.equal(viewerEl(handle.root).dataset.state, "refused", "refused state");
-    assert.equal(byRole(handle.root, "diff-status")?.textContent, "", "the bar carries the retry sentence");
-    const viewer = viewerEl(handle.root);
-    (viewer as unknown as Record<string, unknown>).__mark = true;
-    review.dispatch("click");
-    assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 2, "the second activation emits a fresh intent");
-    assert.deepEqual(plain<Record<string, unknown>[]>(env.sent)[1], { t: "review-diff", toolCallId: "call_1", diffIndex: 0 }, "bounded intent only");
-    assert.equal((viewerEl(handle.root) as unknown as Record<string, unknown>).__mark, true, "same viewer node");
-    assert.equal(viewerEl(handle.root).dataset.state, "loading", "loading again in place");
-    assert.equal(byRole(handle.root, "diff-status")?.textContent, "Loading captured diff…", "loading status");
-    assert.equal(byText(handle.root, "Review diff"), review, "same review button");
-    handle.dispose();
-  });
-
-  it("an activation while loading or ready emits nothing", () => {
-    const { env, handle } = loaded();
-    const review = byText(handle.root, "Review diff");
-    review.dispatch("click");
-    review.dispatch("click");
-    assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 1, "no duplicate while loading");
-    handle.setDiffState(0, { state: "ready", oldText: "old", newText: "new" });
-    review.dispatch("click");
-    assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 1, "no duplicate while ready");
-    assert.equal(viewerEl(handle.root).dataset.state, "ready", "ready state untouched");
-    handle.dispose();
-  });
-
-  it("VSIX rows emit on every activation and create no viewer, state or timer", () => {
-    const ctx = minimalContext();
-    const env = rowEnv(ctx, { enableDiffViewer: false });
-    const handle = load(ctx).mountToolRow(diffItem(), env);
-    const review = byText(handle.root, "Review diff");
-    review.dispatch("click");
-    review.dispatch("click");
-    assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 2, "every activation emits");
-    assert.equal(nodes(handle.root).some(n => n.dataset.role === "diff-viewer"), false, "no viewer");
-    handle.setDiffState(0, { state: "ready", oldText: "old", newText: "new" });
-    assert.equal(nodes(handle.root).some(n => n.dataset.role === "diff-viewer"), false, "setDiffState is a no-op");
-    handle.dispose();
-  });
-});
 
 describe("captured pending deadline (54-10)", () => {
   function timed(itemObj: Record<string, unknown>, envOverrides: Partial<EnvShape> = {}) {
@@ -574,29 +330,6 @@ describe("captured pending deadline (54-10)", () => {
     truncated.handle.dispose();
   });
 
-  it("a Review stuck in loading lands on the unavailable refusal, retries, and no host loading frame extends it", () => {
-    const { ports, env, handle, deadline } = timed(diffItem(), { enableDiffViewer: true });
-    const review = byText(handle.root, "Review diff");
-    review.dispatch("click");
-    assert.deepEqual(ports.scheduled, [deadline], "one deadline from the click");
-    ports.advance(deadline - 1);
-    handle.setDiffState(0, { state: "loading" });
-    assert.deepEqual(ports.scheduled, [1], "a host loading frame does not re-arm");
-    ports.advance(1);
-    assert.equal(viewerEl(handle.root).dataset.state, "refused", "deadline refusal");
-    assert.equal(byRole(handle.root, "diff-status")?.textContent, "Captured diff unavailable. Try Review diff again.", "a timeout has no host message, so the row says it");
-    assert.equal(nodes(handle.root).some(n => n.textContent === "Loading captured diff…"), false, "never stranded loading");
-    review.dispatch("click");
-    assert.equal(plain<Record<string, unknown>[]>(env.sent).length, 2, "the refusal is retryable");
-    assert.equal(viewerEl(handle.root).dataset.state, "loading", "retry returns to loading");
-    ports.advance(deadline);
-    assert.equal(viewerEl(handle.root).dataset.state, "refused", "the retry has its own deadline");
-    handle.setDiffState(0, { state: "ready", oldText: "old", newText: "new" });
-    assert.equal(viewerEl(handle.root).dataset.state, "ready", "a late ready replaces the refusal");
-    assert.equal(byRole(handle.root, "diff-status")?.textContent, "Captured diff shown. Content is from the time of the tool call.", "ready announcement");
-    handle.dispose();
-  });
-
   it("a synchronous outcome fired inside emit survives (state is written first)", () => {
     const ctx = minimalContext();
     const ports = manualPorts();
@@ -613,21 +346,6 @@ describe("captured pending deadline (54-10)", () => {
     assert.equal(copy.getAttribute("data-copy-state"), "failed", "failed state");
     assert.deepEqual(ports.scheduled, [], "the deadline armed before emit is cleared by the outcome");
     handle.dispose();
-
-    const dctx = minimalContext();
-    const dports = manualPorts();
-    dctx.context.setTimeout = (run: () => void, ms: number) => dports.timer.schedule(ms, run);
-    dctx.context.clearTimeout = (h: unknown) => dports.timer.cancel(h as object);
-    let dhandle: RowHandleShape | undefined;
-    const denv = rowEnv(dctx, {
-      enableDiffViewer: true,
-      emit() { dhandle!.setDiffState(0, { state: "refused", reason: "stale" }); },
-    });
-    dhandle = load(dctx).mountToolRow(diffItem(), denv);
-    byText(dhandle.root, "Review diff").dispatch("click");
-    assert.equal(viewerEl(dhandle.root).dataset.state, "refused", "the synchronous refusal is not overwritten by loading");
-    assert.deepEqual(dports.scheduled, [], "no deadline survives a synchronous refusal");
-    dhandle.dispose();
   });
 
   it("dispose leaves no scheduled timer", () => {
@@ -636,12 +354,6 @@ describe("captured pending deadline (54-10)", () => {
     assert.deepEqual(copyCase.ports.scheduled, [copyCase.deadline], "copy deadline armed");
     copyCase.handle.dispose();
     assert.deepEqual(copyCase.ports.scheduled, [], "copy dispose clears it");
-
-    const diffCase = timed(diffItem(), { enableDiffViewer: true });
-    byText(diffCase.handle.root, "Review diff").dispatch("click");
-    assert.deepEqual(diffCase.ports.scheduled, [diffCase.deadline], "review deadline armed");
-    diffCase.handle.dispose();
-    assert.deepEqual(diffCase.ports.scheduled, [], "diff dispose clears it");
   });
 
   it("a cleared truncation flag removes the cannot-be-copied title", () => {
@@ -654,271 +366,6 @@ describe("captured pending deadline (54-10)", () => {
     assert.equal(input.hasAttribute("title"), false, "no stale title attribute");
     assert.equal(input.disabled, false, "the field becomes copyable");
     handle.dispose();
-  });
-});
-
-describe("chatMount captured-body frame routing (54-04)", () => {
-  interface Mounted {
-    root: Element;
-    update(message: unknown): void;
-    sent: Record<string, unknown>[];
-    store: { size: number; arm(token: string, entry: { kind: "diff"; chatId: string; toolCallId: string; diffIndex: number }): void };
-    dispose(): void;
-  }
-
-  function mountChat(): Mounted {
-    const ctx = minimalContext();
-    const pendingModule = loadWebviewModule(ctx.context, join(__dirname, "../src/client/capturedPending.js")) as {
-      PendingCapturedBodies: new () => Mounted["store"];
-    };
-    const store = new pendingModule.PendingCapturedBodies();
-    const module = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/chatMount.js"));
-    const mount = module.mountChatView as (options: {
-      root: HTMLElement;
-      bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-      capabilities?: Record<string, unknown>;
-      pendingBodies?: Mounted["store"];
-    }) => { update(message: unknown): void; dispose(): void };
-    const sent: Record<string, unknown>[] = [];
-    const view = mount({
-      root: ctx.root as unknown as HTMLElement,
-      bridge: {
-        post: (message) => { sent.push(plain<Record<string, unknown>>(message)); },
-        subscribe: () => () => undefined,
-        ready: () => undefined,
-      },
-      capabilities: { hostConfirmedCopy: true, enableDiffViewer: true },
-      pendingBodies: store,
-    });
-    view.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    view.update({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...diffItem(), type: "tool" } } });
-    return { root: ctx.root, update: (message) => view.update(message), sent, store, dispose: () => view.dispose() };
-  }
-
-  function answer(chatId = "c1", toolCallId = "call_1", diffIndex = 0): Record<string, unknown> {
-    return { t: "captured/answer", projectId: "p1", chatId, toolCallId, token: "tok_1",
-      kind: "diff", diffIndex, available: true, truncated: false, displayPath: "src/a.ts" };
-  }
-
-  function body(oldText: string | null, newText: string, token = "tok_1"): Record<string, unknown> {
-    return { t: "captured/body", token, kind: "diff", oldText, newText };
-  }
-
-  function sideBodies(root: Element): (string | null)[] {
-    return nodes(root).filter(n => n.className.split(/\s+/).includes("diff-side-body")).map(b => b.textContent);
-  }
-
-  it("a presented-chat answer loads the keyed viewer and requests only the opaque handle", () => {
-    const m = mountChat();
-    const review = byText(m.root, "Review diff");
-    review.dispatch("click");
-    m.update(answer());
-    const viewer = viewerEl(m.root);
-    assert.equal(viewer.dataset.state, "loading", "loading after answer");
-    assert.deepEqual(plain<Record<string, unknown>[]>(m.sent).filter(x => x.command === "captured/resolve").length, 1, "one resolve");
-    const resolve = plain<Record<string, unknown>[]>(m.sent).find(x => x.command === "captured/resolve")!;
-    assert.deepEqual(Object.keys(resolve).sort(), ["chatId", "command", "diffIndex", "token", "toolCallId"], "bounded ids and opaque token only");
-    assert.equal(resolve.token, "tok_1", "opaque token");
-    m.update(body("captured old", "captured new"));
-    const bodies = nodes(m.root).filter(n => n.className.split(/\s+/).includes("diff-side-body"));
-    assert.deepEqual(bodies.map(b => b.textContent), ["captured old", "captured new"], "both sides get only their captured text");
-    assert.equal(bodies[0].children.length, 0, "body is a literal text node");
-    assert.equal(viewerEl(m.root).dataset.state, "ready", "combined body completes the viewer");
-  });
-
-  it("renders a separator inside the old side on the old side only", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    m.update(body("line A\n---\nOLD-SECRET", "NEW-VALUE"));
-    assert.deepEqual(sideBodies(m.root), ["line A\n---\nOLD-SECRET", "NEW-VALUE"], "each side keeps only its own characters");
-    assert.equal(viewerEl(m.root).dataset.state, "ready");
-  });
-
-  it("renders a separator inside the new side on the new side only", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    m.update(body("OLD", "NEW\n---\nVALUE"));
-    assert.deepEqual(sideBodies(m.root), ["OLD", "NEW\n---\nVALUE"], "the old side never borrows new-side text");
-  });
-
-  it("shows an empty old side but hides a null old side", () => {
-    for (const [oldText, hidden] of [["", false], [null, true]] as const) {
-      const m = mountChat();
-      byText(m.root, "Review diff").dispatch("click");
-      m.update(answer());
-      m.update(body(oldText, "created"));
-      assert.deepEqual(sideBodies(m.root), [oldText ?? "", "created"]);
-      assert.equal(viewerEl(m.root).dataset.state, "ready");
-      const oldSide = nodes(m.root).find(n => n.dataset.role === "diff-side-old")!;
-      assert.equal(oldSide.hidden, hidden, `old side hidden=${hidden} for oldText=${JSON.stringify(oldText)}`);
-    }
-  });
-
-  it("ignores a body frame whose kind does not match the pending entry", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    const serialized = JSON.stringify(nodes(m.root).map(n => ({ cls: n.className, state: n.dataset.state, text: n.textContent })));
-    m.update({ t: "captured/body", token: "tok_1", kind: "raw", text: "not a diff" });
-    assert.equal(JSON.stringify(nodes(m.root).map(n => ({ cls: n.className, state: n.dataset.state, text: n.textContent }))), serialized, "no DOM change");
-    m.update(body("late old", "late new"));
-    assert.deepEqual(sideBodies(m.root), ["late old", "late new"], "the token is still pending after a kind mismatch");
-  });
-
-  it("a refusal keeps the row state with no body text and no resolve command", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update({ t: "captured/refused", projectId: "p1", chatId: "c1", toolCallId: "call_1", kind: "diff", diffIndex: 0, reason: "child-scope-unavailable" });
-    assert.equal(viewerEl(m.root).dataset.state, "refused", "refused state");
-    assert.equal(byRole(m.root, "diff-status")?.textContent, "", "the bar carries the sentence");
-    assert.equal(viewerEl(m.root).textContent.includes("captured"), false, "no body text");
-    assert.equal(plain<Record<string, unknown>[]>(m.sent).some(x => x.command === "captured/resolve"), false, "no resolve after refusal");
-  });
-
-  it("foreign chats, unknown calls and unknown indices change nothing", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    const serialized = JSON.stringify(nodes(m.root).map(n => ({ cls: n.className, state: n.dataset.state, text: n.textContent })));
-    m.update(answer("c2"));
-    m.update(answer("c1", "other"));
-    m.update({ ...answer("c1"), diffIndex: 4 });
-    m.update({ t: "captured/refused", projectId: "p1", chatId: "c2", toolCallId: "call_1", kind: "diff", diffIndex: 0, reason: "missing" });
-    assert.equal(JSON.stringify(nodes(m.root).map(n => ({ cls: n.className, state: n.dataset.state, text: n.textContent }))), serialized, "no DOM change");
-    assert.equal(plain<Record<string, unknown>[]>(m.sent).filter(x => x.command === "captured/resolve").length, 0, "no resolve command");
-  });
-
-  it("frames change no focus and no disclosures and never interpolate body text into attributes", () => {
-    const ctx = minimalContext();
-    const module = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/chatMount.js"));
-    const mount = module.mountChatView as (options: {
-      root: HTMLElement;
-      bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-      capabilities?: Record<string, unknown>;
-    }) => { update(message: unknown): void; dispose(): void };
-    const view = mount({ root: ctx.root as unknown as HTMLElement,
-      bridge: { post: () => undefined, subscribe: () => () => undefined, ready: () => undefined },
-      capabilities: { enableDiffViewer: true } });
-    view.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    view.update({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...diffItem(), type: "tool" } } });
-    const review = byText(ctx.root, "Review diff");
-    review.dispatch("click");
-    review.focus();
-    const before = ctx.document.activeElement;
-    const disclosureBefore = JSON.stringify(nodes(ctx.root).filter(n => n.className.split(/\s+/).includes("toggle")).map(n => n.getAttribute("aria-expanded")));
-    view.update(answer());
-    view.update(body('<svg onload="x">', ""));
-    assert.equal(ctx.document.activeElement, before, "no focus change");
-    assert.equal(JSON.stringify(nodes(ctx.root).filter(n => n.className.split(/\s+/).includes("toggle")).map(n => n.getAttribute("aria-expanded"))), disclosureBefore, "no disclosure change");
-    const attrs = nodes(ctx.root).map(n => Object.entries(n.attrs).map(([k, v]) => `${k}=${v}`).join(",")).join("|");
-    assert.equal(attrs.includes("onload"), false, "body never becomes an attribute");
-    const bodies = nodes(ctx.root).filter(n => n.className.split(/\s+/).includes("diff-side-body"));
-    assert.ok(bodies.length > 0, "captured bodies rendered");
-    assert.equal(bodies.some(n => n.children.length > 0), false, "body stays inert");
-  });
-
-  function childView(): Record<string, unknown> {
-    return {
-      t: "view", view: "show-child", chatId: "c1", childId: "child", cwd: "/ws", draft: null,
-      designation: "Subagent · Researcher",
-      breadcrumb: [{ label: "Root", chatId: "c1" }],
-      pinnedNotice: "Assigned by Root.",
-      cancelPermitted: true,
-      cancelPending: false,
-      historical: false,
-      usage: null,
-      usageHistorical: false,
-      dirs: {},
-    };
-  }
-
-  // 54-08 (WR-03): each row observes the outcome only a missing prune could
-  // produce — a stale entry that renders, or a non-zero store count.
-  it("a refusal drops the armed token so the body cannot render", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    assert.equal(m.store.size, 1, "the answer armed one token");
-    m.update({ t: "captured/refused", projectId: "p1", chatId: "c1", toolCallId: "call_1", kind: "diff", diffIndex: 0, reason: "stale" });
-    assert.equal(m.store.size, 0, "the refusal dropped the armed token");
-    m.update(body("stale old", "stale new"));
-    assert.equal(viewerEl(m.root).dataset.state, "refused", "the stale body never completes the viewer");
-    assert.equal(viewerEl(m.root).textContent.includes("stale old"), false, "no captured text appears");
-  });
-
-  it("a chat switch clears the armed token before the next render", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    m.update({ t: "view", view: "show-chat", chatId: "c2", cwd: "/ws" });
-    assert.equal(m.store.size, 0, "the view render cleared the store");
-    m.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    m.update({ t: "op", chatId: "c1", rev: 2, op: { kind: "append", item: { ...diffItem(), type: "tool" } } });
-    byText(m.root, "Review diff").dispatch("click");
-    const viewer = viewerEl(m.root);
-    assert.equal(viewer.dataset.state, "loading");
-    m.update(body("stale old", "stale new"));
-    assert.equal(viewerEl(m.root).dataset.state, "loading", "the stale token cannot complete the new viewer");
-    assert.equal(viewerEl(m.root).textContent.includes("stale old"), false, "no captured text appears");
-  });
-
-  it("a child view render prunes the armed token", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    assert.equal(m.store.size, 1, "the answer armed one token");
-    m.update(childView());
-    assert.equal(m.store.size, 0, "the child view cleared the store");
-    m.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    m.update({ t: "op", chatId: "c1", rev: 2, op: { kind: "append", item: { ...diffItem(), type: "tool" } } });
-    const before = JSON.stringify(nodes(m.root).map(n => ({ cls: n.className, state: n.dataset.state, text: n.textContent })));
-    m.update(body("stale old", "stale new"));
-    assert.equal(JSON.stringify(nodes(m.root).map(n => ({ cls: n.className, state: n.dataset.state, text: n.textContent }))), before, "no DOM change");
-  });
-
-  it("dispose clears the armed token", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    m.update(answer());
-    assert.equal(m.store.size, 1, "the answer armed one token");
-    m.dispose();
-    assert.equal(m.store.size, 0, "dispose cleared the store");
-  });
-
-  it("the 32-entry cap evicts the eldest token while the newest still completes", () => {
-    const m = mountChat();
-    byText(m.root, "Review diff").dispatch("click");
-    for (let i = 0; i <= 32; i++) {
-      m.store.arm(`tok_${i}`, { kind: "diff", chatId: "c1", toolCallId: "call_1", diffIndex: 0 });
-    }
-    assert.equal(m.store.size, 32, "the store is at its cap");
-    m.update(body("evicted old", "evicted new", "tok_0"));
-    assert.equal(viewerEl(m.root).dataset.state, "loading", "the evicted token changes nothing");
-    m.update(body("newest old", "newest new", "tok_32"));
-    assert.deepEqual(sideBodies(m.root), ["newest old", "newest new"], "the newest token still renders both sides");
-    assert.equal(viewerEl(m.root).dataset.state, "ready");
-  });
-
-  it("a refused diff re-requests on the second activation and completes with the new handle", () => {
-    const m = mountChat();
-    const review = byText(m.root, "Review diff");
-    review.dispatch("click");
-    m.update({ t: "captured/refused", projectId: "p1", chatId: "c1", toolCallId: "call_1", kind: "diff", diffIndex: 0, reason: "stale" });
-    assert.equal(viewerEl(m.root).dataset.state, "refused", "refused state");
-    assert.equal(byRole(m.root, "diff-status")?.textContent, "", "the bar carries the retry sentence");
-    review.dispatch("click");
-    assert.equal(viewerEl(m.root).dataset.state, "loading", "the same viewer returns to loading");
-    const commands = plain<Record<string, unknown>[]>(m.sent).filter((x) => x.command === "tool/review-diff");
-    assert.equal(commands.length, 2, "exactly two review-diff commands");
-    for (const cmd of commands) {
-      assert.deepEqual(Object.keys(cmd).sort(), ["chatId", "command", "diffIndex", "toolCallId"], "bounded ids only");
-    }
-    m.update({ ...answer(), token: "tok_2" });
-    m.update(body("second old", "second new", "tok_2"));
-    assert.equal(viewerEl(m.root).dataset.state, "ready", "the new handle completes the viewer");
-    assert.deepEqual(sideBodies(m.root), ["second old", "second new"], "captured text of the second handle");
-    assert.equal(plain<Record<string, unknown>[]>(m.sent).filter((x) => x.command === "tool/review-diff").length, 2, "retry emits no extra intent");
   });
 });
 
@@ -973,7 +420,7 @@ describe("chatMount captured copy round trip (54-07)", () => {
   function answer(m: Mounted, overrides: Record<string, unknown> = {}): void {
     m.update({
       t: "captured/answer", projectId: "p1", chatId: "c1", toolCallId: "call_1",
-      token: "tok_1", kind: "raw", field: "input", available: true, truncated: false, ...overrides,
+      token: "tok_1", field: "input", ...overrides,
     });
   }
 
@@ -1089,16 +536,32 @@ describe("chatMount captured copy round trip (54-07)", () => {
     await ticks();
     assert.deepEqual(m.copied, [], "an unarmed token never reaches the clipboard");
     assert.equal(frames(m, "captured/copy-result").length, 0);
-    m.update({
-      t: "view", view: "show-child", chatId: "c1", childId: "child", cwd: "/ws", draft: null,
-      designation: "Subagent · Researcher", breadcrumb: [{ label: "Root", chatId: "c1" }],
-      pinnedNotice: "Assigned by Root.", cancelPermitted: true, cancelPending: false,
-      historical: false, usage: null, usageHistorical: false, dirs: {},
-    });
+    m.update(childView());
     copyTextFrame(m, "child view");
     await ticks();
     assert.deepEqual(m.copied, [], "a child selection never reaches the clipboard");
     assert.equal(frames(m, "captured/copy-result").length, 0);
     m.dispose();
+  });
+
+  it("a chat switch, a child view, a refusal and dispose each drop the armed token", async () => {
+    const leave: [string, (m: Mounted) => void][] = [
+      ["chat switch", (m) => m.update({ t: "view", view: "show-chat", chatId: "c2", cwd: "/ws" })],
+      ["child view", (m) => m.update(childView())],
+      ["refusal", (m) => m.update({ t: "captured/refused", projectId: "p1", chatId: "c1", toolCallId: "call_1", field: "input", reason: "stale" })],
+      ["dispose", (m) => m.dispose()],
+    ];
+    for (const [name, act] of leave) {
+      const m = mountChat({ copyText: async () => "copied" });
+      byText(m.root, "Copy").dispatch("click");
+      answer(m);
+      assert.equal(m.store.size, 1, `${name}: the answer armed one token`);
+      act(m);
+      assert.equal(m.store.size, 0, `${name}: the token is gone`);
+      copyTextFrame(m, "late body");
+      await ticks();
+      assert.deepEqual(m.copied, [], `${name}: a late body copies nothing`);
+      m.dispose();
+    }
   });
 });

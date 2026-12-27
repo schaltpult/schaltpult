@@ -8,6 +8,7 @@ import { createPromptQueue } from "../src/chat/promptQueue.js";
 import { createStoppedChats } from "../src/server/stoppedChats.js";
 import { createTabContextStore } from "../src/server/tabContext.js";
 import { messageText } from "../src/messages/catalog.js";
+import { silentOwner } from "./support/submissionOwner.js";
 
 function fixture(queue: ReturnType<typeof createPromptQueue>, head: ReturnType<ReturnType<typeof createPromptQueue>["shift"]>) {
   const chat = {
@@ -37,8 +38,8 @@ describe("stoppedChats queue clearance (queue-steer §11.15)", () => {
   it("counts one cleared queued row beside a handoff row and keeps the handoff row out", async () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueue("handoff", [], "act-head");
-    queue.enqueue("waiting", []);
+    queue.enqueue({ text: "handoff", owner: silentOwner });
+    queue.enqueue({ text: "waiting" });
     const head = queue.shift()!;
     const stopped = fixture(queue, head);
     const request = { tabId: "tab-1", chatId: "c1", draft: { kind: "absent" as const, revision: 1 } };
@@ -52,7 +53,7 @@ describe("stoppedChats queue clearance (queue-steer §11.15)", () => {
   it("reports zero cleared rows when only the handoff row remains", async () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueue("handoff", [], "act-head");
+    queue.enqueue({ text: "handoff", owner: silentOwner });
     const head = queue.shift()!;
     const stopped = fixture(queue, head);
     const outcome = await stopped.stop({
@@ -69,10 +70,10 @@ describe("stoppedChats queue clearance (queue-steer §11.15)", () => {
   it("reports queued and next rows separately on stop and exposes both counts", async () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueue("handoff", [], "act-head");
+    queue.enqueue({ text: "handoff", owner: silentOwner });
     const head = queue.shift()!;
-    queue.enqueue("waiting", []);
-    queue.enqueueNext("next", []);
+    queue.enqueue({ text: "waiting" });
+    queue.enqueueNext({ text: "next" });
     const stopped = fixture(queue, head);
     const request = { tabId: "tab-1", chatId: "c1", draft: { kind: "absent" as const, revision: 1 } };
     const asked = await stopped.stop({ kind: "request", ...request });

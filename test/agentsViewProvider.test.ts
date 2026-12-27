@@ -182,6 +182,7 @@ function makeAgents(calls: ActionCall[]) {
       forgetSession: (sessionId, agentName, cwd) => {
         calls.push(`forget:${sessionId}${agentName === undefined ? "" : `:${agentName}:${cwd}`}`);
       },
+      deleteSession: (ref) => calls.push(`delete:${ref.agentName}:${ref.cwd}:${ref.sessionId}`),
       loadMore: (agentName) => calls.push(`load-more:${agentName}`),
       openSession: (ref) => calls.push(`open:${ref.agentName}:${ref.cwd}:${ref.sessionId}`),
       consent: (agentName) => calls.push(`consent:${agentName}`),
@@ -401,6 +402,7 @@ describe("agentsViewProvider: copy-result handling (57-02 Task 3)", () => {
       "agents/remove": { command: "agents/remove", agentName: "demo-agent" },
       "agents/copy-session-id": { command: "agents/copy-session-id", sessionId: "live-1" },
       "agents/forget-session": { command: "agents/forget-session", sessionId: "live-1" },
+      "agents/delete-session": { command: "agents/delete-session", agentName: "demo-agent", cwd: CWD, sessionId: "live-1" },
       "agents/load-more": { command: "agents/load-more", agentName: "demo-agent" },
       "agents/open-session": { command: "agents/open-session", agentName: "demo-agent", cwd: CWD, sessionId: "live-1" },
       "agents/consent": { command: "agents/consent", agentName: "demo-agent" },

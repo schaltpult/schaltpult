@@ -197,7 +197,7 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
 
       const actionId = "direct-refuse-1";
       const from = a.frames.length;
-      send(a, server, root.chatId, "refuse now", actionId);
+      send(a, server, root.chatId, "refuse now and leak", actionId);
 
       const failed = await a.waitFor(
         frame => frame.t === "failed-work" && frame.chatId === root.chatId && hasRow(frame),
@@ -207,8 +207,9 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
       assert.equal(failed.live, true);
       assert.deepEqual(failed.inserted, { itemId: (failed.rows as Array<Record<string, unknown>>)[0]!.itemId, outcome: "failed", via: "direct" });
       const row = (failed.rows as Array<Record<string, unknown>>)[0]!;
-      assert.equal(row.text, "refuse now");
+      assert.equal(row.text, "refuse now and leak");
       assert.equal(row.outcome, "failed");
+      assert.equal(row.reason, "receipt smoke refuses the prompt [redacted]", "the agent's environment values stay out of the row");
 
       const receipt = await a.waitFor(
         frame => frame.t === "receipt" && frame.actionId === actionId && frame.outcome !== "accepted",

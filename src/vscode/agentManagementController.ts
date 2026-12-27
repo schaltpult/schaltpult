@@ -54,11 +54,12 @@ export type AgentManagementEnvironment = {
   catalogEntry(name: string): CatalogEntry | undefined;
   catalogHasName(name: string): boolean;
   liveChatsOf(agentName: string): number;
-  /** Teardown-before-write. Returns the closed chat ids and the chat
-   * that owned the visible view when the teardown began. */
+  /** Teardown-before-write. Returns the closed chat ids, those among them
+   * whose agent did not stop, and the chat that owned the visible view when
+   * the teardown began. */
   teardownAgentChats(
     agentName: string,
-  ): Promise<{ closedIds: string[]; shownChatId: string; survivor?: string }>;
+  ): Promise<{ closedIds: string[]; failedIds: string[]; shownChatId: string; survivor?: string }>;
   /** Confirm seam for a hidden panel (non-modal notification). */
   confirm(message: string, confirmLabel: string): Promise<boolean>;
   panelVisible(): boolean;
@@ -102,6 +103,8 @@ type SaveOutcome =
   | { status: "no-adapter" };
 
 type RemovalApplyOutcome =
+  /** A chat's agent did not stop; the definition stays. */
+  | { status: "teardown-failed"; error: string }
   | {
       status: "removed";
       target: "folder" | "workspace" | "user";
@@ -135,8 +138,7 @@ export function createAgentManagementController(
   /** Original settings key when the form is open as an edit (rename). */
   let editingName: string | undefined;
   /** Agent awaiting a removal confirmation (host-owned). */
-  let pendingRemoveAgent: string | undefined;
-  /** The removal plan backing pendingRemoveAgent (apply writes after teardown). */
+  /** The removal the user is asked about, with its plan (applied after teardown). */
   let pendingRemoval:
     | { agentName: string; plan: Extract<RemovalHandle, { ok: true }> }
     | undefined;
@@ -188,6 +190,9 @@ export function createAgentManagementController(
       return { status: "no-adapter" };
     }
     const e0 = view.beginTransitioning();
+    const wasEdit = editingName !== undefined;
+    /** The user went elsewhere: say what happened, but leave the view alone. */
+    const left = (): boolean => view.currentEpoch() !== e0;
     saveInFlight = true;
     let result: SaveLiteralResult;
     try {
@@ -196,29 +201,32 @@ export function createAgentManagementController(
         deleteOldKey !== undefined ? { deleteOldKey } : undefined,
       );
     } catch (error) {
-      if (view.currentEpoch() !== e0) return { status: "stale" }; // stale continuation — drop
-      const message = errorMessage(error);
-      view.log.error(`panel: save failed for "${values.name}": ${message}`);
-      view.repushWriteError(values, message);
-      return { status: "write-failed", error: message };
+      result = { error: errorMessage(error) };
+      view.log.error(`panel: save failed for "${values.name}": ${result.error}`);
     } finally {
       saveInFlight = false;
     }
-    if (view.currentEpoch() !== e0) return { status: "stale" }; // stale continuation — drop
     if ("error" in result) {
+      if (left()) {
+        view.notify("agents.save-failed", { agent: values.name, reason: result.error });
+        return { status: "stale" };
+      }
       // editingName is kept — the re-pushed form is still the same edit; a
       // corrected resubmit must run as the same rename-aware save.
       view.repushWriteError(values, result.error);
       return { status: "write-failed", error: result.error };
     }
-    const wasEdit = editingName !== undefined;
-    editingName = undefined;
-    view.showWelcome();
+    const stale = left();
+    if (!stale) {
+      editingName = undefined;
+      view.showWelcome();
+    }
     env.event(wasEdit ? "agent_edited" : "agent_added");
     view.notify(wasEdit ? "agents.saved" : "agents.added", {
       name: values.name,
       scope: scopeLabel(result.target),
     });
+    if (stale) return { status: "stale" };
     return { status: "saved", name: values.name, target: result.target };
   }
 
@@ -227,6 +235,7 @@ export function createAgentManagementController(
     isOverride: boolean,
   ): Promise<SaveOutcome> {
     if (saveInFlight) return { status: "in-flight" };
+    pendingForm = undefined; // every submit replaces the question of the one before
     const trimmed = { ...values, name: values.name.trim() };
     const verdict = validateLiteralAgentForm(trimmed);
     if (!verdict.ok) {
@@ -247,20 +256,18 @@ export function createAgentManagementController(
     return performWrite(trimmed, deleteOldKey);
   }
 
-  /** Override accept consumes the ONE pending confirmation. */
-  async function overrideAccept(): Promise<SaveOutcome> {
-    const values = pendingForm?.values;
-    if (values === undefined) return { status: "no-pending" };
-    pendingForm = undefined;
-    if (saveInFlight) return { status: "in-flight" };
-    return performWrite(values, deleteOldKeyFor(values));
+  /** Override accept consumes the ONE pending confirmation and saves what the
+   * form shows now. The confirmation holds only for the name the question
+   * named; with any other name this is an ordinary save. */
+  async function overrideAccept(values: AgentLiteralFormValues): Promise<SaveOutcome> {
+    const confirmed = pendingForm?.values.name;
+    if (confirmed === undefined) return { status: "no-pending" };
+    return submit(values, values.name.trim() === confirmed);
   }
 
-  function deleteOldKeyFor(values: AgentLiteralFormValues): string | undefined {
-    const trimmed = values.name.trim();
-    return editingName !== undefined && editingName !== trimmed
-      ? editingName
-      : undefined;
+  /** Override cancel: nothing is saved; the view keeps the form as typed. */
+  function overrideCancel(): void {
+    pendingForm = undefined;
   }
 
   function back(): void {
@@ -273,21 +280,27 @@ export function createAgentManagementController(
     agentName: string,
     plan: Extract<RemovalHandle, { ok: true }>,
   ): Promise<RemovalApplyOutcome> {
-    pendingRemoveAgent = undefined;
     pendingRemoval = undefined;
-    const { closedIds, shownChatId, survivor } = await env.teardownAgentChats(agentName);
+    const { closedIds, failedIds, shownChatId, survivor } = await env.teardownAgentChats(agentName);
     // The teardown's own closed → welcome transition may bump the
     // epoch — re-baseline AFTER it so the guard only rejects a NEWER flow
     // racing the settings write.
     const e1 = view.currentEpoch();
+    // An agent that may still be running keeps its definition, as in the web app.
+    if (failedIds.length > 0) {
+      const error = `${failedIds.length} chat${failedIds.length === 1 ? "" : "s"} did not stop.`;
+      view.notify("agents.remove-failed", { agent: agentName, reason: error });
+      view.afterRemoval(closedIds, shownChatId, survivor);
+      return { status: "teardown-failed", error };
+    }
     const write = await plan.apply(); // setting key deleted AFTER teardown
-    if (view.currentEpoch() !== e1) return { status: "stale" };
+    const stale = view.currentEpoch() !== e1;
     if (write.error !== undefined) {
       view.log.error(`panel: remove write failed for "${agentName}": ${write.error}`);
       view.notify("agents.remove-failed", { agent: agentName, reason: write.error });
-      return { status: "write-failed", error: write.error };
+      return stale ? { status: "stale" } : { status: "write-failed", error: write.error };
     }
-    view.afterRemoval(closedIds, shownChatId, survivor);
+    if (!stale) view.afterRemoval(closedIds, shownChatId, survivor);
     env.event("agent_removed");
     // Label from the scope apply() actually wrote — the re-plan inside
     // apply may resolve a different target than the pre-confirm plan.
@@ -299,6 +312,7 @@ export function createAgentManagementController(
       scope: scopeLabel(writtenTarget),
       ...(write.revealed === undefined ? {} : { revealed: scopeLabel(write.revealed) }),
     });
+    if (stale) return { status: "stale" };
     return write.revealed === undefined
       ? { status: "removed", target: writtenTarget }
       : { status: "removed", target: writtenTarget, revealed: write.revealed };
@@ -320,7 +334,6 @@ export function createAgentManagementController(
     }
     const liveChats = env.liveChatsOf(agentName);
     if (env.panelVisible()) {
-      pendingRemoveAgent = agentName;
       pendingRemoval = { agentName, plan };
       view.showWelcome(); // the card pins to the welcome view
       return { status: "confirm-card" };
@@ -347,8 +360,7 @@ export function createAgentManagementController(
 
   /** welcome/remove-cancel: dismiss the pinned card. */
   function cancelRemoval(agentName: string): void {
-    if (pendingRemoveAgent === agentName) {
-      pendingRemoveAgent = undefined;
+    if (pendingRemoval?.agentName === agentName) {
       pendingRemoval = undefined;
       view.refreshWelcome();
     }
@@ -359,16 +371,17 @@ export function createAgentManagementController(
     editAgent,
     submit,
     overrideAccept,
+    overrideCancel,
     back,
     requestRemoveAgent,
     confirmRemoval,
     cancelRemoval,
     /** The pinned removal card for the welcome view, if a confirm is pending. */
     pendingRemovalCard(): { agentName: string; liveChats: number } | undefined {
-      if (pendingRemoveAgent === undefined) return undefined;
+      if (pendingRemoval === undefined) return undefined;
       return {
-        agentName: pendingRemoveAgent,
-        liveChats: env.liveChatsOf(pendingRemoveAgent),
+        agentName: pendingRemoval.agentName,
+        liveChats: env.liveChatsOf(pendingRemoval.agentName),
       };
     },
     /** Validator-facing snapshots (PanelHostState). */
@@ -379,7 +392,7 @@ export function createAgentManagementController(
       return pendingForm;
     },
     pendingRemoveAgentName(): string | undefined {
-      return pendingRemoveAgent;
+      return pendingRemoval?.agentName;
     },
   };
 }

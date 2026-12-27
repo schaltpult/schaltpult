@@ -64,8 +64,8 @@ function fixture(withRoot = true): Fixture {
     refusals: {
       projectPathField: raw => (typeof raw === "string" ? { path: raw } : {}),
       capturedRetry: () => {},
-      capturedRefusal: (projectId, chatId, toolCallId, side, reason) => {
-        frames.push({ t: "captured/refused", projectId, chatId, toolCallId, side, reason });
+      capturedRefusal: (projectId, chatId, toolCallId, field, reason) => {
+        frames.push({ t: "captured/refused", projectId, chatId, toolCallId, field, reason });
       },
       capturedCopyOutcome: () => {},
     },
@@ -78,7 +78,7 @@ function fixture(withRoot = true): Fixture {
 const BODY: Authorized<"captured/body"> = {
   command: "captured/body",
   target: { kind: "chat", projectId: "p1", chatId: "chat-1" },
-  payload: { toolCallId: "tool-1", diffIndex: 0 },
+  payload: { toolCallId: "tool-1", field: "input" },
 };
 
 const OPEN: Authorized<"tool/open-location"> = {
@@ -127,33 +127,20 @@ describe("8E1 filesCaptured handlers", () => {
     assert.deepEqual(outcome.params, { reason: "project-changed", request: "read", path: "a.ts" });
   });
 
-  it("mints a captured diff body for a live row", () => {
+  it("mints a captured body for a live row", () => {
     const fx = fixture();
     fx.handlers.handle(BODY);
-    const answer = fx.frames[0] as { t?: unknown; token?: unknown; kind?: unknown };
+    const answer = fx.frames[0] as { t?: unknown; token?: unknown; field?: unknown };
     assert.equal(answer.t, "captured/answer");
-    assert.equal(answer.kind, "diff");
+    assert.equal(answer.field, "input");
     assert.equal(typeof answer.token, "string");
   });
 
   it("refuses a captured body for a missing row", () => {
     const fx = fixture();
-    fx.handlers.handle({ ...BODY, payload: { toolCallId: "absent", diffIndex: 0 } });
+    fx.handlers.handle({ ...BODY, payload: { toolCallId: "absent", field: "input" } });
     assert.equal((fx.frames[0] as { t?: unknown }).t, "captured/refused");
     assert.equal((fx.frames[0] as { reason?: unknown }).reason, "missing");
-  });
-
-  it("resolves a minted diff handle twice", () => {
-    const fx = fixture();
-    fx.handlers.handle(BODY);
-    const token = (fx.frames[0] as { token: string }).token;
-    fx.handlers.handle({
-      command: "captured/resolve",
-      target: { kind: "chat", projectId: "p1", chatId: "chat-1" },
-      payload: { toolCallId: "tool-1", diffIndex: 0, token },
-    });
-    assert.equal((fx.frames[1] as { t?: unknown }).t, "captured/body");
-    assert.equal((fx.frames[1] as { oldText?: unknown }).oldText, "old");
   });
 
   it("copies a raw side and reports the page verdict", () => {
@@ -178,18 +165,6 @@ describe("8E1 filesCaptured handlers", () => {
     });
     assert.equal((fx.frames[2] as { t?: unknown }).t, "captured/copy-outcome");
     assert.equal((fx.frames[2] as { outcome?: unknown }).outcome, "copied");
-  });
-
-  it("refuses a copy of a diff side as unavailable", () => {
-    const fx = fixture();
-    fx.handlers.handle(BODY);
-    const token = (fx.frames[0] as { token: string }).token;
-    fx.handlers.handle({
-      command: "captured/copy",
-      target: { kind: "chat", projectId: "p1", chatId: "chat-1" },
-      payload: { toolCallId: "tool-1", diffIndex: 0, token },
-    });
-    assert.equal((fx.frames[1] as { reason?: unknown }).reason, "unavailable");
   });
 
   it("opens a contained stored location and refuses an unknown chat", () => {

@@ -6,7 +6,7 @@ import { editTotals, failedEditsText, fileTotals, REVIEW_COPY, reviewChanges, re
 import { structuredChanges } from "../presentation/diffView.js";
 import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
-import { mountDiffRow, type DiffSurface } from "./toolDiff.js";
+import { mountDiffRow } from "./toolDiff.js";
 import type { ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
 import { insertNotesLabel, REVIEW_NOTE_COPY, reviewNotesText, type ReviewNotes } from "../presentation/reviewNotes.js";
 import { createReviewComments } from "./reviewComments.js";
@@ -46,7 +46,7 @@ export type ReviewPanel = {
   dispose(): void;
 };
 
-type Section = { root: HTMLElement; signature: string };
+type Section = { root: HTMLElement; signature: string; isOpen(): boolean };
 
 export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): ReviewPanel {
   let root: HTMLElement | undefined;
@@ -108,8 +108,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     const diffs: unknown[] = [];
     diffs[edit.diffIndex] = edit.block;
     const item: ToolRowItem = { id: edit.itemId, toolCallId: edit.toolCallId, diffs };
-    const surface: DiffSurface = { states: new Map(), viewers: new Map(), deadlines: new Map(), apply: () => {} };
-    const diff = mountDiffRow(item, edit.diffIndex, env.row, surface);
+    const diff = mountDiffRow(item, edit.diffIndex, env.row);
     // The file's heading already says this; an old path or a file type is news.
     const changes = structuredChanges(edit.block);
     if (changes?.every(change => !change.oldPath && (change.fileType === undefined || change.fileType === "text")) === true) {
@@ -120,7 +119,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     return row;
   }
 
-  function section(file: ChangedFile, open: boolean): { node: HTMLElement; restoreFocus(): boolean } {
+  function section(file: ChangedFile, open: boolean): { node: HTMLElement; isOpen(): boolean; restoreFocus(): boolean } {
     const el = h("section", "review-file");
     el.dataset.path = file.shownPath;
     const heading = h("h3", "review-file-heading");
@@ -158,6 +157,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     apply(open);
     return {
       node: el,
+      isOpen: () => body.hidden === false,
       restoreFocus() {
         if (restore === undefined) return false;
         restore();
@@ -183,13 +183,13 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
         continue;
       }
       const hadFocus = known !== undefined && known.root.contains(document.activeElement);
-      const built = section(file, choices.get(file.shownPath) ?? review.files.length <= OPEN_FILES);
+      const built = section(file, choices.get(file.shownPath) ?? (known?.isOpen() === true || review.files.length <= OPEN_FILES));
       const node = built.node;
       if (known !== undefined) known.root.replaceWith(node);
       else refs.list.append(node);
       const restored = built.restoreFocus();
       if (hadFocus && !restored) node.querySelector<HTMLElement>(".review-file-toggle")?.focus();
-      next.set(file.shownPath, { root: node, signature });
+      next.set(file.shownPath, { root: node, signature, isOpen: built.isOpen });
     }
     for (const [path, old] of sections) if (!next.has(path)) old.root.remove();
     sections = next;

@@ -1,6 +1,7 @@
 // 8G3: the inline auth card out of chatMount.ts. The moved bodies are
 // the pre-split text; only mount-scope reads became `ctx.*`.
 
+import type { EmitCommand } from "../wire/clientCommands.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { Composer } from "./composer.js";
 import { h } from "./dom.js";
@@ -12,7 +13,7 @@ export type AuthCardCtx = {
   app(): HTMLElement;
   currentChatId(): string;
   composer(): Composer | null;
-  emit(command: string, extra?: Record<string, unknown>): void;
+  readonly emit: EmitCommand;
   copyText?: (text: string) => Promise<"copied" | "copy-failed">;
 };
 

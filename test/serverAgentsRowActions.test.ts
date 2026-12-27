@@ -50,6 +50,14 @@ function seedLocal(server: UploadServer, sessionId: string, title: string): void
   });
 }
 
+function seedPrompt(server: UploadServer, sessionId: string, text: string): void {
+  projectRuntime(server).stores().prompts.record({ agentName: AGENT, cwd: server.project.canonicalDir, sessionId, text });
+}
+
+function savedPrompts(server: UploadServer): string[] {
+  return projectRuntime(server).stores().prompts.list().map(prompt => prompt.text);
+}
+
 function storedSessionIds(server: UploadServer): string[] {
   return projectRuntime(server).stores().history
     .entriesFor(AGENT, server.project.canonicalDir)
@@ -259,6 +267,7 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
       const client = await server.connect();
       await expandLocal(server, client, [["local-1", "One"], ["local-2", "Two"]], ["local-1", "local-2"]);
       const before = (await server.markerLines()).length;
+      seedPrompt(server, "local-1", "sent before");
 
       const from = client.frames.length;
       client.send(forgetCommand(server, "local-1"));
@@ -269,6 +278,7 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
         30_000,
       );
       assert.deepEqual(storedSessionIds(server), ["local-2"], "only the target entry is removed");
+      assert.deepEqual(savedPrompts(server), ["sent before"], "the sent messages stay");
       assert.equal(projectRuntime(server).application()?.registry.all().length ?? 0, 0, "no chat or process is started");
       const after = (await server.markerLines()).slice(before);
       assert.equal(after.filter(line => line.startsWith("session-load") || line.startsWith("session-resume") || line === "session-new" || line.startsWith("prompt-text")).length, 0);
@@ -402,6 +412,56 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
           `${relative(process.cwd(), file)} never names session/delete`,
         );
       }
+    } finally {
+      await server?.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("deletes a session at the agent for every tab, and not while a chat has it open", async () => {
+    const root = await mkdtemp(join(tmpdir(), "acp-row-delete-"));
+    let server: UploadServer | undefined;
+    try {
+      server = await startUploadServer({
+        agentScript: HISTORY_AGENT,
+        root,
+        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "list,load,delete", HISTORY_SESSIONS: "2", HISTORY_PAGE: "10" },
+      });
+      const seed = await server.connect();
+      await server.launch(seed);
+      await server.waitForCapabilities();
+      const projectId = server.project.projectId;
+      const cwd = server.project.canonicalDir;
+      const both = ["hist-session-01", "hist-session-02"];
+      const first = await server.connect();
+      await expandLocal(server, first, [["hist-session-02", "Saved"]], both);
+      const second = await server.connect();
+      const listed = await expandLocal(server, second, [], both);
+      assert.equal(Array.isArray(sessionRow(rowsOf(listed), "hist-session-02")?.deletion), true);
+
+      seedPrompt(server, "hist-session-01", "kept");
+      seedPrompt(server, "hist-session-02", "deleted");
+      const remove = (sessionId: string) => first.send({ command: "agents/delete-session", projectId, agentName: AGENT, cwd, sessionId });
+      const marks = [first.frames.length, second.frames.length];
+      remove("hist-session-02");
+      const gone = (frame: UploadFrame): boolean => frame.t === "agents" && sessionIds(rowsOf(frame)).join() === "hist-session-01";
+      await first.waitFor(frame => gone(frame) && statusOf(rowsOf(frame), `agent:${AGENT}`)?.text === "The agent deleted the session.", "the deleted row to go", marks[0], 30_000);
+      await second.waitFor(gone, "the row to go in the other tab", marks[1], 30_000);
+      assert.equal(first.frames.slice(marks[0]).some(frame => frame.t === "agents"
+        && statusOf(rowsOf(frame), `session:${AGENT}:${cwd}:hist-session-02`)?.text === "Deleting…"), true);
+      assert.equal(storedSessionIds(server).includes("hist-session-02"), false);
+      assert.deepEqual(savedPrompts(server), ["kept"], "the messages sent in the deleted session go too");
+
+      const openFrom = second.frames.length;
+      second.send({ command: "agents/open-session", projectId, agentName: AGENT, cwd, sessionId: "hist-session-01" });
+      await second.waitFor(frame => frame.t === "agents" && String(sessionRow(rowsOf(frame), "hist-session-01")?.label).includes("open in Chat"), "the open row", openFrom, 30_000);
+      const refusedFrom = first.frames.length;
+      remove("hist-session-01");
+      await first.waitFor(frame => frame.t === "agents"
+        && statusOf(rowsOf(frame), `session:${AGENT}:${cwd}:hist-session-01`)?.text === "Close this chat before you delete its session.", "the refusal", refusedFrom, 30_000);
+      const deletions = (await server.markerLines()).filter(line => line.includes("session-delete"));
+      assert.equal(deletions.length, 1);
+      assert.match(deletions[0]!, /hist-session-02/);
     } finally {
       await server?.dispose();
       await rm(root, { recursive: true, force: true });

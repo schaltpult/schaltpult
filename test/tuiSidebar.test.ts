@@ -68,7 +68,8 @@ describe("terminal client: this chat", function () {
       const path = join(dir, "tui-view.json");
       const terminal = await open(160, { viewSettingsPath: path });
       await terminal.click("F5 menu");
-      await terminal.click("Sidebar: context, plan and running work");
+      await terminal.click("Display");
+      await terminal.click("Sidebar: context, plan, running and queued work");
       await terminal.waitForText("The agent has reported no context");
       const edge = async (): Promise<number> => (await terminal.screen())[8]!.lastIndexOf("│");
       const before = await edge();

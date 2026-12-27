@@ -4,7 +4,8 @@
 // the delivery gate, and hold-vs-fail-drop classification.
 
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
-import type { QueuedPromptDelta, QueuedPromptView, ScheduledHold } from "../wire/protocol.js";
+import type { Submission } from "./submission.js";
+import type { AutoContinue, QueuedPromptDelta, QueuedPromptView, ScheduledHold, UsageLimitView } from "../wire/protocol.js";
 
 /** Bounded preview (280 chars, full text host-only). */
 const QUEUED_PREVIEW_CAP = 280;
@@ -14,33 +15,18 @@ const QUEUED_PREVIEW_CAP = 280;
  * choke point for any future enqueue site). */
 const QUEUED_TEXT_CAP = 100_000;
 
-export type QueuedPromptSettlement = "sent" | "failed" | "uncertain" | "dropped";
-
-export type QueuedPromptSettled = (
-  outcome: QueuedPromptSettlement,
-  detail?: { reason?: string; failureKind?: string },
-) => void;
-
-export type QueuedPromptItem = {
+/** A waiting row. */
+export type QueuedPromptItem = Submission & {
   /** Host-minted id — the only identity the webview echoes back. */
   id: string;
-  /** Immutable acceptance owner (51-NORMATIVE §Disposition
-   * 2) — host-side only, never crosses the wire. */
-  actionId?: string;
-  /** v2 (D6c): the submission's idempotency key — host-side only. v1 items
-   * never carry one. */
-  idempotencyKey?: string;
-  text: string;
   attachments: readonly AttachmentDraft[];
-  /** Host-only settlement observer (retried next row); never wire data. */
-  onSettled?: QueuedPromptSettled;
-  /** V9 Retry: the duplicate-key acceptance may start no work. */
-  settleAfterAcceptance?: true;
   /** Attachments that did not survive a restart; the text did. */
   missingAttachments?: number;
   /** A scheduled row: when to send it (epoch ms), and why the host does not. */
   sendAt?: number;
   held?: ScheduledHold;
+  /** Goes on after a usage limit: sent before the queued rows, and ends their pause. */
+  continuation?: true;
 };
 
 /** The text of a message that was not handed to an agent yet, as it is saved. */
@@ -52,11 +38,16 @@ export type UnsentRow = {
   sendAt?: number;
 };
 
+/** A saved row that comes back into the queue. */
+export type RestoredRow = UnsentRow & Pick<Submission, "idempotencyKey" | "owner">;
+
 export type QueuedPromptProjection = {
   count: number;
   items: QueuedPromptView[];
   lastDelta?: QueuedPromptDelta;
   paused?: true;
+  limit?: UsageLimitView;
+  autoContinue?: AutoContinue;
 };
 
 /** Ids of queued FIFO rows still waiting (`state === undefined`). */
@@ -177,83 +168,66 @@ export function createPromptQueue(nextId: () => string) {
     return item;
   }
 
+  /** Out of the queued rows, for a Send now; the others keep their order. */
+  function takeQueued(id: string): QueuedPromptItem | undefined {
+    const found = items.find((item) => item.id === id);
+    if (found === undefined) return undefined;
+    items = items.filter((item) => item !== found);
+    lastDelta = undefined;
+    endPauseIfEmpty();
+    return found;
+  }
+
   function capText(text: string): string {
     return text.length > QUEUED_TEXT_CAP ? text.slice(0, QUEUED_TEXT_CAP) : text;
   }
 
-  function buildItem(
-    text: string,
-    attachments: readonly AttachmentDraft[],
-    actionId?: string,
-    idempotencyKey?: string,
-  ): QueuedPromptItem {
-    return {
-      id: nextId(),
-      // An owner-less item carries no property at all — absent stays explicit.
-      ...(actionId !== undefined ? { actionId } : {}),
-      ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-      text: capText(text),
-      attachments: [...attachments],
-    };
-  }
+  const itemOf = (submission: Submission): QueuedPromptItem => ({
+    ...submission,
+    id: nextId(),
+    text: capText(submission.text),
+    attachments: [...submission.attachments ?? []],
+  });
 
   return {
-    enqueue(
-      text: string,
-      attachments: readonly AttachmentDraft[],
-      actionId?: string,
-      idempotencyKey?: string,
-    ): QueuedPromptItem {
+    enqueue(submission: Submission): QueuedPromptItem {
       if (waitingLength() === 0) pausedFlag = false;
-      const item = buildItem(text, attachments, actionId, idempotencyKey);
+      const item = itemOf(submission);
       items = [...items, item];
       lastDelta = "enqueued";
       return item;
     },
     /** Send-now waiting for the in-flight request; never a queue membership announcement. */
-    enqueueNext(
-      text: string,
-      attachments: readonly AttachmentDraft[],
-      actionId?: string,
-      idempotencyKey?: string,
-      onSettled?: QueuedPromptSettled,
-      settleAfterAcceptance?: true,
-    ): QueuedPromptItem {
+    enqueueNext(submission: Submission): QueuedPromptItem {
       if (waitingLength() === 0) pausedFlag = false;
-      const item: QueuedPromptItem = {
-        ...buildItem(text, attachments, actionId, idempotencyKey),
-        ...(onSettled !== undefined ? { onSettled } : {}),
-        ...(settleAfterAcceptance === true ? { settleAfterAcceptance: true as const } : {}),
-      };
+      const item = itemOf(submission);
       nextItems = [...nextItems, item];
       lastDelta = undefined;
       return item;
     },
     /** A row that is sent at its own time. */
-    schedule(
-      text: string,
-      attachments: readonly AttachmentDraft[],
-      sendAt: number,
-      actionId?: string,
-      idempotencyKey?: string,
-    ): QueuedPromptItem {
-      const item = { ...buildItem(text, attachments, actionId, idempotencyKey), sendAt };
+    schedule(submission: Submission, sendAt: number, continuation?: true): QueuedPromptItem {
+      const item: QueuedPromptItem = {
+        ...itemOf(submission),
+        sendAt,
+        ...(continuation === true ? { continuation } : {}),
+      };
       setScheduled([...scheduled, item]);
       lastDelta = "scheduled";
       return item;
     },
     /** Rows of an earlier run: the queue comes back paused, scheduled rows held. */
-    restore(rows: readonly (UnsentRow & { actionId?: string; idempotencyKey?: string })[]): void {
-      for (const row of rows) {
+    restore(rows: readonly RestoredRow[]): void {
+      for (const { missing, sendAt, ...row } of rows) {
         const item: QueuedPromptItem = {
-          ...buildItem(row.text, [], row.actionId, row.idempotencyKey),
-          ...(row.missing !== undefined ? { missingAttachments: row.missing } : {}),
+          ...itemOf(row),
+          ...(missing !== undefined ? { missingAttachments: missing } : {}),
         };
-        if (row.sendAt === undefined) {
+        if (sendAt === undefined) {
           items = [...items, item];
           pausedFlag = true;
         } else {
-          setScheduled([...scheduled, { ...item, sendAt: row.sendAt, held: "restart" }]);
+          setScheduled([...scheduled, { ...item, sendAt, held: "restart" }]);
         }
       }
       lastDelta = undefined;
@@ -278,6 +252,7 @@ export function createPromptQueue(nextId: () => string) {
       lastDelta = "schedule-late";
     },
     takeScheduled,
+    takeQueued,
     /** An existing row becomes an ordinary queued row, at the end. */
     append(item: QueuedPromptItem): void {
       if (waitingLength() === 0) pausedFlag = false;
@@ -362,6 +337,10 @@ export function createPromptQueue(nextId: () => string) {
      * for the notice, never a membership change. */
     noteSettled(outcome: "failed" | "uncertain"): void {
       lastDelta = outcome;
+    },
+    /** The next push is no membership change: nothing to announce. */
+    noteNothing(): void {
+      lastDelta = undefined;
     },
     /** A held-prompt cancel settles like a removal: one silent drop. */
     noteRemoved(): void {

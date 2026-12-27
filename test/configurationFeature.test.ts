@@ -172,8 +172,9 @@ describe("configuration feature: Use current", () => {
     const h = setup();
     h.frame("configuration/management", [entry("a", "rev1")]);
     h.edit("a");
-    h.byId("configuration-raw").value = '{"stale": true}';
     h.typeCommand("/bin/mine");
+    h.save();
+    h.byId("configuration-raw").value = '{"stale": true}';
     h.feature.handleMessage({
       t: "configuration/rejected",
       reason: "stale",
@@ -210,5 +211,127 @@ describe("configuration feature: Use current", () => {
     const save = h.posted.find(message => message.command === "configuration/agent-definition-save");
     assert.ok(save, "the save went out");
     assert.equal(save!.expectedRevision, "rev1", "the old revision stays the CAS basis");
+  });
+});
+
+describe("configuration feature: nothing typed is lost", () => {
+  const savesOf = (posted: Record<string, unknown>[]) => posted.filter(message => message.command === "configuration/agent-definition-save");
+  const openRaw = (h: ReturnType<typeof setup>, text: string) => {
+    h.byId("configuration-raw-toggle").click();
+    h.byId("configuration-raw").value = text;
+    h.byId("configuration-form").dispatch("input");
+  };
+
+  it("saves raw JSON that was not applied, also when the raw view was hidden again", () => {
+    for (const hide of [false, true]) {
+      const h = setup();
+      h.frame("configuration/management", [entry("a", "rev1")]);
+      h.edit("a");
+      openRaw(h, JSON.stringify({ name: "a", command: "/bin/raw" }));
+      if (hide) h.byId("configuration-raw-toggle").click();
+      h.save();
+      assert.equal((savesOf(h.posted)[0]!.agentDefinition as { command: string }).command, "/bin/raw");
+    }
+  });
+
+  it("refuses to save invalid raw JSON and keeps the text", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1")]);
+    h.edit("a");
+    openRaw(h, "{ not json");
+    h.save();
+    assert.equal(savesOf(h.posted).length, 0);
+    assert.equal(textOf(h.byId("configuration-status")), COPY.rawRefused);
+    assert.equal(h.byId("configuration-raw").value, "{ not json");
+    assert.equal(h.byId("configuration-raw-refusal").hidden, false);
+  });
+
+  it("does not choose between edits in the form and in the raw JSON", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1")]);
+    h.edit("a");
+    openRaw(h, JSON.stringify({ name: "a", command: "/bin/raw" }));
+    h.typeCommand("/bin/form");
+    h.save();
+    assert.equal(savesOf(h.posted).length, 0);
+    assert.equal(textOf(h.byId("configuration-status")), COPY.rawAndForm);
+    h.byId("configuration-raw").value = "";
+    h.save();
+    assert.equal((savesOf(h.posted)[0]!.agentDefinition as { command: string }).command, "/bin/form");
+  });
+
+  it("shows the form's current values when untouched raw JSON is opened again", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1")]);
+    h.edit("a");
+    h.byId("configuration-raw-toggle").click();
+    h.byId("configuration-raw-toggle").click();
+    h.typeCommand("/bin/form");
+    h.byId("configuration-raw-toggle").click();
+    assert.match(h.byId("configuration-raw").value, /\/bin\/form/);
+  });
+
+  it("reports a change only for the agent being edited, and withdraws it", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1"), entry("b", "rev1")]);
+    h.edit("a");
+    h.typeCommand("/bin/mine");
+    h.frame("configuration/effective", [entry("a", "rev1"), entry("b", "rev2")]);
+    assert.equal(h.byId("configuration-notice").hidden, true);
+    h.frame("configuration/effective", [entry("a", "rev2"), entry("b", "rev2")]);
+    assert.equal(h.byId("configuration-notice").hidden, false);
+    h.frame("configuration/effective", [entry("a", "rev1"), entry("b", "rev2")]);
+    assert.equal(h.byId("configuration-notice").hidden, true);
+  });
+
+  it("keeps a new agent through other changes and through Use current", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1")]);
+    h.byId("configuration-add").click();
+    h.byId("configuration-name").value = "new";
+    h.typeCommand("/bin/new");
+    h.frame("configuration/effective", [entry("a", "rev2")]);
+    assert.equal(h.byId("configuration-notice").hidden, true);
+    h.save();
+    h.feature.handleMessage({ t: "configuration/rejected", operation: "save", reason: "stale", name: "new", scope: "global", entryRevision: null, current: null });
+    h.byRole("configuration-use-current").click();
+    assert.equal(h.byId("configuration-form").hidden, false);
+    assert.equal(h.byId("configuration-command").value, "/bin/new");
+    assert.equal(h.byId("configuration-conflict").hidden, true);
+  });
+
+  it("keeps edits typed while a save is on its way and saves them against the new revision", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1")]);
+    h.edit("a");
+    h.typeCommand("/bin/first");
+    h.save();
+    h.typeCommand("/bin/later");
+    h.save();
+    assert.equal(savesOf(h.posted).length, 1, "one save at a time");
+    h.feature.handleMessage({ t: "configuration/saved", name: "a", scope: "global", entryRevision: "rev2" });
+    h.frame("configuration/effective", [entry("a", "rev2")]);
+    assert.equal(h.byId("configuration-form").hidden, false);
+    assert.equal(h.byId("configuration-command").value, "/bin/later");
+    assert.equal(h.byId("configuration-notice").hidden, true, "its own save is no change by others");
+    assert.equal(h.feature.hasUnsavedEdits(), true);
+    h.save();
+    assert.equal(savesOf(h.posted)[1]!.expectedRevision, "rev2");
+    h.feature.handleMessage({ t: "configuration/saved", name: "a", scope: "global", entryRevision: "rev3" });
+    assert.equal(h.byId("configuration-form").hidden, true);
+  });
+
+  it("does not close another draft when an earlier save is answered", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1"), entry("b", "rev1")]);
+    h.edit("a");
+    h.typeCommand("/bin/a2");
+    h.save();
+    h.byId("configuration-cancel").click();
+    h.edit("b");
+    h.typeCommand("/bin/b2");
+    h.feature.handleMessage({ t: "configuration/saved", name: "a", scope: "global", entryRevision: "rev2" });
+    assert.equal(h.byId("configuration-form").hidden, false);
+    assert.equal(h.byId("configuration-command").value, "/bin/b2");
   });
 });

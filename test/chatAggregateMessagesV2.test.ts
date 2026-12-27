@@ -293,7 +293,7 @@ describe("aggregate messages (4A)", () => {
       await f.chat.start();
       const first = f.chat.prompt("turn");
       await settle();
-      f.chat.enqueuePrompt("will-fail", []);
+      f.chat.enqueuePrompt({ text: "will-fail" });
       responses[0]!({ stopReason: "end_turn" });
       await first;
       await until(() => f.rec.raised.length === 1, "the queued failure");

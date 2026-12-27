@@ -1,6 +1,4 @@
-// R2-5 (F15/F11): the refreshed reasoning card and start-up stderr. Every added
-// node is gated on `presentation: "refreshed"`; the native row keeps its shipped
-// structure and uses the shared chevron. The shared fake DOM is the only DOM
+// R2-5 (F15/F11): the reasoning card and start-up stderr. The shared fake DOM is the only DOM
 // (AGENTS.md).
 
 import assert from "node:assert/strict";
@@ -19,7 +17,6 @@ interface EnvShape {
   scope(): string;
   prefs: unknown;
   emit(intent: Record<string, unknown>): void;
-  presentation?: "refreshed";
   onCrashSeen(): void;
 }
 
@@ -81,9 +78,9 @@ function thought(overrides: Record<string, unknown> = {}): Record<string, unknow
 
 describe("reasoning row (UI round 2 stage R2-5, F15)", () => {
 
-  it("refreshed shows a right-aligned chip once the run passes one second", () => {
+  it("shows a right-aligned chip once the run passes one second", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(thought({ createdAt: 1_000, endedAt: 45_000 }));
     const rowEl = row(el, "t1")!;
     const chip = rowEl.querySelector(".thought-elapsed")!;
@@ -99,7 +96,7 @@ describe("reasoning row (UI round 2 stage R2-5, F15)", () => {
 describe("start-up stderr (UI round 2 stage R2-5, F11)", () => {
   it("consecutive chunks before the first user message read as one start-up row", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(stderr("s1", "boot one"));
     view.append(stderr("s2", "boot two"));
     const head = row(el, "s1")!;
@@ -112,7 +109,7 @@ describe("start-up stderr (UI round 2 stage R2-5, F11)", () => {
 
   it("a later group after the first user message keeps the plain count", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, { presentation: "refreshed" });
+    const { el, view } = mount(ctx, {});
     view.append(stderr("s1", "boot one"));
     view.append(stderr("s2", "boot two"));
     view.append(user("u1", "hello"));
@@ -138,10 +135,10 @@ describe("round 2 R2-5: settled permission audit detail", () => {
     const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/settledCards.js")) as {
       buildSettledPermissionCard: (c: unknown, open: (i: number) => void, options: unknown) => Element;
     };
-    return mod.buildSettledPermissionCard(card, () => undefined, { presentation: "refreshed", openLocation });
+    return mod.buildSettledPermissionCard(card, () => undefined, { openLocation });
   }
 
-  it("refreshed settled permission keeps locations and raw input behind a collapsed Details", () => {
+  it("a settled permission keeps locations and raw input behind a collapsed Details", () => {
     const card = build(settled({ rawInput: "rm -rf build", locations: [{ path: "/p/a.ts", line: 3 }] }));
     const detail = byClass(card, "permission-detail");
     assert.equal(detail.length, 1);
@@ -153,7 +150,7 @@ describe("round 2 R2-5: settled permission audit detail", () => {
     assert.equal(byClass(hidden, "loc").length, 0);
   });
 
-  it("refreshed settled permission without audit detail renders no Details", () => {
+  it("a settled permission without audit detail renders no Details", () => {
     assert.equal(byClass(build(settled({})), "permission-detail").length, 0);
   });
 });

@@ -105,7 +105,7 @@ test("styles and slash popups stay inside their owning mounts", async ({ page })
     }
   });
   expect(await page.locator("#outside").evaluate(el => getComputedStyle(el).minHeight)).not.toBe("24px");
-  await expect(page.locator("#first .btn-primary").first()).toHaveCSS("min-height", "32px"); // the refreshed composer's 32px attach target
+  await expect(page.locator("#first .composer-attach")).toHaveCSS("min-height", "32px");
   await page.locator("#first textarea").fill("/");
   await page.locator("#second textarea").fill("/");
   await expect(page.locator("#first [role=listbox]")).toHaveCount(1);

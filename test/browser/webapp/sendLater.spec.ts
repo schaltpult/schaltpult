@@ -63,3 +63,34 @@ test("a message is scheduled, edited and sent now, by keyboard and at 600 px", a
     await ctx.dispose();
   }
 });
+
+test("after a usage limit the chat goes on later, or now, at 600 px", async ({ page }) => {
+  test.setTimeout(60_000);
+  const ctx = await server();
+  try {
+    await openChat(page, ctx.server.url, ctx.project, "v2");
+    await expect(composer(page)).toBeEnabled();
+    await page.setViewportSize({ width: 600, height: 800 });
+    await composer(page).fill("usage-limit please");
+    await composer(page).press("Enter");
+    const offer = page.locator("[data-role='usage-limit']");
+    await expect(offer).toContainText(/Usage limit reached\. It resets (today|tomorrow) at \d\d:\d\d\./);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect(offer.getByRole("button", { name: "Dismiss" })).toBeVisible();
+    await offer.getByRole("button", { name: /^Continue (today|tomorrow) at/ }).click();
+    await expect(offer).toHaveCount(0);
+    await expect(row(page)).toContainText("Continue where you left off.");
+    await expect(userRows(page)).toHaveCount(1);
+    await row(page).getByRole("button", { name: /^Send now/ }).click();
+    await expect(userRows(page)).toHaveText(["usage-limit please", "Continue where you left off."]);
+
+    await composer(page).fill("usage-limit-unknown please");
+    await composer(page).press("Enter");
+    await offer.getByRole("button", { name: "Continue later…" }).click();
+    await expect(page.getByLabel("When to send")).toBeFocused();
+    await page.locator("[data-role='send-later-confirm']").click();
+    await expect(row(page)).toContainText(/Sends (today|tomorrow) at/);
+  } finally {
+    await ctx.dispose();
+  }
+});

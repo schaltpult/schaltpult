@@ -3,12 +3,14 @@
 // cards. State stays owned by createInteractionForms and is read through the
 // port (url failures through a getter, never copied).
 
+import type { PartialFormValue, PartialFormValues } from "../application/partialForms.js";
 import type {
   ElicitationFieldView,
   PendingInteractionCard,
 } from "../wire/protocol.js";
+import type { UrlOpenFailure } from "../client/chatModel.js";
 import { reviewLine, unsupportedFieldsText, urlWarningText } from "../presentation/elicitationCopy.js";
-import { isTwoStepForm } from "../presentation/elicitationForm.js";
+import { isTwoStepForm, pageAnswered, questionPages, type QuestionPage } from "../presentation/elicitationForm.js";
 import { h } from "./dom.js";
 import { appendUrlText, consumeEscape, mountCardMessage } from "./cardParts.js";
 
@@ -22,21 +24,22 @@ export function ownValue(values: Record<string, unknown> | undefined, name: stri
 
 export type InteractionFormCardsPort = {
   readonly opts: {
-    onFormChange?(interactionId: string, values: Record<string, unknown>): void;
+    onFormChange?(interactionId: string, values: PartialFormValues): void;
   };
   readonly intents: {
     elicitationAnswer(interactionId: string, action: "accept" | "decline" | "cancel", content?: Record<string, unknown>): void;
     urlOpen(interactionId: string): void;
   };
   /** Shared mutable maps owned by createInteractionForms, passed by reference. */
-  readonly formStates: Map<string, { values: Record<string, unknown>; review: boolean }>;
+  readonly formStates: Map<string, { values: Record<string, PartialFormValue>; review: boolean; page?: number }>;
   readonly answered: Set<string>;
-  formStateFor(c: PendingElicitationCard): { values: Record<string, unknown>; review: boolean };
+  formStateFor(c: PendingElicitationCard): { values: Record<string, PartialFormValue>; review: boolean; page?: number };
   formValues(c: PendingElicitationCard): Record<string, unknown>;
   validateNow(c: PendingElicitationCard): Record<string, string>;
   finishAnswer(interactionId: string): boolean;
-  updateActive(force?: boolean): void;
-  getUrlOpenFailures(): Record<string, string>;
+  /** `focus`: what takes the focus in the card drawn again. */
+  updateActive(force?: boolean, focus?: string): void;
+  getUrlOpenFailures(): Record<string, UrlOpenFailure>;
   fieldInputId(interactionId: string, name: string): string;
   fieldErrorId(interactionId: string, name: string): string;
   fieldGroupName(interactionId: string, name: string): string;
@@ -50,6 +53,16 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
 
   type FieldElements = { err: HTMLElement; input: HTMLElement | undefined };
 
+  /** The agent's own words about a field, tied to its control. */
+  function appendHelp(parent: HTMLElement, c: PendingElicitationCard, f: ElicitationFieldView, control: HTMLElement): void {
+    if (f.help === undefined) return;
+    const help = h("div", "field-help");
+    help.id = `${fieldErrorId(c.interactionId, f.name)}-help`;
+    help.textContent = f.help;
+    control.setAttribute("aria-describedby", [control.getAttribute("aria-describedby"), help.id].filter(Boolean).join(" "));
+    parent.appendChild(help);
+  }
+
   function appendGroupField(
     card: HTMLElement,
     c: PendingElicitationCard,
@@ -59,9 +72,11 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
   ): void {
     const fs = h("fieldset", "field-group");
     const legend = h("legend");
-    legend.textContent = f.label;
+    legend.textContent = f.required ? `${f.label} *` : f.label;
     fs.appendChild(legend);
+    appendHelp(fs, c, f, fs);
     const choices = h("div", "choices");
+    if (f.options?.some(option => option.description !== undefined) === true) choices.dataset.described = "true";
     const v = ownValue(formStates.get(c.interactionId)?.values, f.name);
     let firstInput: HTMLElement | undefined;
     for (const option of f.options ?? []) {
@@ -91,8 +106,14 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       });
       const text = h("span");
       text.textContent = option.label;
-      if (option.description !== undefined) text.title = option.description;
       pick.append(box, text);
+      if (option.description !== undefined) {
+        const about = h("span", "choice-about");
+        about.id = `${fieldErrorId(c.interactionId, f.name)}-about-${choices.childElementCount}`;
+        about.textContent = option.description;
+        box.setAttribute("aria-describedby", about.id);
+        pick.append(about);
+      }
       choices.appendChild(pick);
     }
     fs.appendChild(choices);
@@ -133,6 +154,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       text.textContent = f.required ? `${f.label} *` : f.label;
       row.append(text, box);
       card.appendChild(row);
+      appendHelp(card, c, f, box);
       const err = h("div", "field-error");
       err.id = fieldErrorId(c.interactionId, f.name);
       card.appendChild(err);
@@ -166,6 +188,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       if (f.maxLength !== undefined) input.setAttribute("maxlength", String(f.maxLength));
       input.addEventListener("input", () => { const st = formStateFor(c); st.values[f.name] = input.value; opts.onFormChange?.(c.interactionId, st.values); });
     }
+    appendHelp(row, c, f, input);
     row.appendChild(input);
     card.appendChild(row);
     const err = h("div", "field-error");
@@ -193,6 +216,67 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
     }
   }
 
+  /** One tab for each question; the card has one answer for all of them. */
+  function appendPages(
+    card: HTMLElement, c: PendingElicitationCard, pages: readonly QuestionPage[],
+    appendField: (parent: HTMLElement, f: ElicitationFieldView) => void,
+  ): { mark(errors?: Record<string, string>): void; show(at: number, focus?: boolean): void } {
+    const idOf = (at: number, part: string): string => `${fieldErrorId(c.interactionId, pages[at]!.fields[0]!.name)}-${part}`;
+    let wrong: Record<string, string> = {};
+    const list = h("div", "question-tabs");
+    list.setAttribute("role", "tablist");
+    list.setAttribute("aria-label", "Questions");
+    const tabs = pages.map((_, at) => {
+      const tab = h("button", "question-tab");
+      tab.setAttribute("type", "button");
+      tab.setAttribute("role", "tab");
+      tab.id = idOf(at, "tab");
+      tab.setAttribute("aria-controls", idOf(at, "page"));
+      tab.addEventListener("click", () => show(at));
+      list.appendChild(tab);
+      return tab;
+    });
+    list.addEventListener("keydown", event => {
+      const by = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (by === 0) return;
+      event.preventDefault();
+      show(((formStateFor(c).page ?? 0) + by + pages.length) % pages.length, true);
+    });
+    card.appendChild(list);
+    const panels = pages.map((page, at) => {
+      const panel = h("div", "question-page");
+      panel.id = idOf(at, "page");
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", idOf(at, "tab"));
+      for (const f of page.fields) appendField(panel, f);
+      card.appendChild(panel);
+      return panel;
+    });
+    function mark(errors = wrong): void {
+      wrong = errors;
+      const { values, page: shown = 0 } = formStateFor(c);
+      tabs.forEach((tab, at) => {
+        const page = pages[at]!;
+        const bad = page.fields.some(f => wrong[f.name] !== undefined);
+        const done = pageAnswered(page, values);
+        tab.textContent = `${page.label}${bad ? " !" : done ? " ✓" : page.fields[0]!.required ? " *" : ""}`;
+        tab.setAttribute("aria-label", `${page.label}, ${bad ? "needs a correction" : done ? "answered" : page.fields[0]!.required ? "required, not answered" : "not answered"}`);
+        tab.setAttribute("aria-selected", String(at === shown));
+        tab.tabIndex = at === shown ? 0 : -1;
+        tab.dataset.invalid = String(bad);
+        panels[at]!.hidden = at !== shown;
+      });
+    }
+    function show(at: number, focus = false): void {
+      formStateFor(c).page = at;
+      mark();
+      if (focus) tabs[at]!.focus();
+    }
+    for (const kind of ["input", "change"]) card.addEventListener(kind, () => mark());
+    mark();
+    return { mark, show };
+  }
+
   function buildFormCard(c: PendingElicitationCard): HTMLElement {
     const fields = c.fields ?? [];
     const fieldElements = new Map<string, FieldElements>();
@@ -216,7 +300,11 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       const content = formValues(c);
       return Object.keys(content).length > 0 ? content : undefined;
     };
+    let paged: ReturnType<typeof appendPages> | undefined;
     const focusFirstInvalid = (errors: Record<string, string>): void => {
+      const at = pages?.findIndex(page => page.fields.some(f => errors[f.name] !== undefined)) ?? -1;
+      paged?.mark(errors);
+      if (at !== -1) paged?.show(at);
       for (const f of fields) {
         if (errors[f.name] === undefined) continue;
         fieldElements.get(f.name)?.input?.focus();
@@ -227,6 +315,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
     const unsupported = c.unsupportedRequired ?? [];
     const blocked = unsupported.length > 0;
     const twoStep = isTwoStepForm(fields);
+    const pages = blocked ? undefined : questionPages(fields);
     if (st.review && twoStep && !blocked) {
       // Step 2: the values summary — Confirm sends, Back returns.
       const review = h("div");
@@ -252,15 +341,17 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       back.addEventListener("click", () => {
         const fs2 = formStates.get(c.interactionId);
         if (fs2 !== undefined) fs2.review = false;
-        updateActive(true);
+        updateActive(true, "input, textarea");
       });
       actions.append(confirm, back);
     } else {
-      for (const f of fields) {
-        if (f.control === "select") appendGroupField(card, c, f, false, fieldElements);
-        else if (f.control === "multi") appendGroupField(card, c, f, true, fieldElements);
-        else appendLabeledField(card, c, f, fieldElements);
-      }
+      const appendField = (parent: HTMLElement, f: ElicitationFieldView): void => {
+        if (f.control === "select") appendGroupField(parent, c, f, false, fieldElements);
+        else if (f.control === "multi") appendGroupField(parent, c, f, true, fieldElements);
+        else appendLabeledField(parent, c, f, fieldElements);
+      };
+      if (pages === undefined) for (const f of fields) appendField(card, f);
+      else paged = appendPages(card, c, pages, appendField);
       if (blocked) {
         // Supported fields stay visible but inert — the agent asked for
         // properties this client cannot render, so no partial answer is sent.
@@ -288,7 +379,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
         if (twoStep) {
           const fs2 = formStates.get(c.interactionId);
           if (fs2 !== undefined) fs2.review = true;
-          updateActive(true);
+          updateActive(true, ".opt-allow");
           return;
         }
         if (!finish()) return;
@@ -366,7 +457,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
   function syncUrlFailure(card: HTMLElement, c: PendingElicitationCard): void {
     const line = card.querySelector(".url-failure");
     if (line === null) return;
-    const failure = getUrlOpenFailures()[c.interactionId];
+    const failure = getUrlOpenFailures()[c.interactionId]?.reason;
     line.textContent = failure === undefined
       ? ""
       : `Couldn't open ${c.urlHost ?? "link"}: ${failure}`; // accept NOT sent

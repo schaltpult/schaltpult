@@ -228,4 +228,42 @@ test.describe("43-03 form and URL state cards (built renderer)", () => {
       await ctx.close();
     }
   });
+
+  test("several questions: a tab for each, the question itself, and what an option means", async ({ browser }) => {
+    const ctx = await browser.newContext();
+    const r = await openRenderer(ctx);
+    try {
+      await chat(r);
+      const options = [{ value: "a", label: "A", description: "The first one" }, { value: "b", label: "B" }];
+      await pushInteractions(r, [formCard({
+        fields: [
+          { name: "question_0", label: "Colour", help: "Which colour do you want?", control: "select", required: true, options },
+          { name: "question_0_custom", label: "Other", control: "text", required: false },
+          { name: "question_1", label: "Size", help: "Which size do you want?", control: "select", required: false, options },
+        ],
+        required: ["question_0"],
+      })]);
+      const card = r.page.locator(".elicitation-card");
+      const tabs = card.getByRole("tab");
+      await expect(tabs).toHaveText(["Colour *", "Size"]);
+      await expect(card.getByText("Which colour do you want?")).toBeVisible();
+      await expect(card.getByText("The first one").first()).toBeVisible();
+      await expect(card.getByText("Which size do you want?")).toBeHidden();
+      await tabs.first().press("ArrowRight");
+      await expect(tabs.nth(1)).toBeFocused();
+      await expect(card.getByText("Which size do you want?")).toBeVisible();
+      await card.getByRole("radio", { name: "B" }).check();
+      await expect(tabs.nth(1)).toHaveText("Size ✓");
+      await card.getByRole("button", { name: "Send" }).click();
+      await expect(tabs.first()).toHaveText("Colour !");
+      await expect(card.getByText("Which colour do you want?")).toBeVisible();
+      await card.getByRole("radio", { name: "A" }).check();
+      await card.getByRole("button", { name: "Send" }).click();
+      const answer = (await r.sent()).find((m) => m.command === "chat/elicitation-answer");
+      expect(answer?.content).toEqual({ question_0: "a", question_1: "b" });
+      assertNoErrors(r);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

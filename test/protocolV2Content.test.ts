@@ -28,7 +28,6 @@ function loadToolRow(ctx: Ctx) {
       scope: () => "root",
       prefs: prefsInstance,
       emit: () => {},
-      presentation: "refreshed",
     });
   return { mount, prefsInstance };
 }

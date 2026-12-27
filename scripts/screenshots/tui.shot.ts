@@ -3,7 +3,7 @@
 // Run: npm run screenshots:tui (needs `npm run build:tui`).
 import { join } from "node:path";
 import { test } from "@playwright/test";
-import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, writeManifest, type Shot } from "./shared";
+import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, writeManifest, type Shot } from "./shared";
 import { KEYS, captureTui, openOtherProject, openTuiGallery } from "./tuiSession";
 
 const SHOTS: readonly Shot[] = [
@@ -16,9 +16,10 @@ const SHOTS: readonly Shot[] = [
   { id: "07-history", title: "Agents and sessions", caption: "The Agents pane starts chats and reopens each agent's saved sessions." },
   { id: "08-projects", title: "Projects", caption: "Open a saved project, this directory or another one." },
   { id: "09-all-projects", title: "Several projects", caption: "Running chats of every project, and which of them waits for you." },
-  { id: "10-sidebar", title: "This chat", caption: "F10 shows the chat's context use, its plan and the work that runs in the background." },
+  { id: "10-sidebar", title: "This chat", caption: "F10 shows the chat's context use, the account's usage limits and its plan." },
   { id: "11-context-menu", title: "Context menu", caption: "A right click on a chat renames, pins or stops it, without opening it first." },
   { id: "12-theme", title: "Themes", caption: "Use your terminal's own colours, or one of the web app's themes." },
+  { id: "13-sidebar-busy", title: "This chat: queued and running", caption: "In a narrow terminal F10 opens this chat in a window: usage limits, queued messages, the plan and a running subagent." },
 ];
 
 test.beforeAll(async () => { await writeManifest("tui", SHOTS); });
@@ -80,8 +81,10 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor(/Ready \|/);
 
       press(KEYS.f5);
-      await waitFor("Saved sessions…");
+      await waitFor("Session options…");
       await capture("05-menu", "Menu ", 12);
+      await click("Project");
+      await waitFor("Project files…");
       await click("Project files");
       await waitFor("  src/");
       await click("  src/");
@@ -104,8 +107,43 @@ for (const scheme of ["dark", "light"] as const) {
       await page.waitForTimeout(3500); // its message leaves the screen
       await capture("09-all-projects", "Agents", 14);
 
+      // Everything the sidebar can show: usage limits, a waiting queue, the plan and a running subagent.
+      const box = session.cell(60, 30); // the message box
+      await page.mouse.click(box.x, box.y);
+      await type(SIDEBAR_PROMPT);
+      press(KEYS.enter);
+      await waitFor("running: Run the release build");
+      for (let index = 0; index < SIDEBAR_QUEUED.length; index++) {
+        await type(SIDEBAR_QUEUED[index]!);
+        press(KEYS.enter);
+        await waitFor(`${index + 1} queued`);
+      }
+      press(KEYS.f10);
+      await waitFor(/This chat[\s\S]*Plan usage/);
+      press("\x1b[6~"); // one line more than fits: bring the running work into view
+      await waitFor(/Context[\s\S]*Plan usage[\s\S]*Queued[\s\S]*Reviewer[\s\S]*Subagent · Running/);
+      await capture("13-sidebar-busy", "This chat", 26);
+      press(KEYS.escape);
+      await page.waitForTimeout(200);
+      press(KEYS.escape);
+      await waitFor("Press Esc again to stop the agent.");
+      press(KEYS.escape);
+      await waitFor("Stopped the release build.");
+      await waitFor("2 queued, paused");
+      press(KEYS.f5);
+      await waitFor("Session options…");
+      await click("Write & read");
+      await waitFor("Queued messages…");
+      await click("Queued messages");
+      await waitFor("Discard all");
+      await click("Discard all");
+      await waitFor(/Ready \|/);
+      await page.waitForTimeout(200);
+
       // Last: the client keeps the theme.
       press(KEYS.f5);
+      await waitFor("Session options…");
+      await click("Display");
       await waitFor("This terminal client…");
       await click("This terminal client…");
       await waitFor("Theme…");

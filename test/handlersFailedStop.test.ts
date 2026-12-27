@@ -3,6 +3,7 @@
 // deterministically is exercised here against a typed fake ctx; the success
 // paths use the fake project runtime's failed/stopped-work seams.
 
+import { writable } from "./support/writable.js";
 import assert from "node:assert/strict";
 import type { RecoverOutcome, RetainedDraft } from "../src/application/stoppedWork.js";
 import { createViewContext } from "../src/application/viewContext.js";
@@ -35,7 +36,7 @@ type StoppedWorkTarget = Extract<FailedStopAuthorized["target"], { kind: "stoppe
 type Outcomes = {
   recoverFailed(request: FailedRecoverRequest): FailedRecoveryOutcome;
   discardFailed(request: FailedDiscardRequest): { kind: "discarded"; recoveryId: string; itemId: string; chatId: string } | { kind: "unknown"; recoveryId: string };
-  retryFailed(request: FailedRetryRequest): Promise<FailedRetryResult>;
+  retryFailed(request: FailedRetryRequest, later?: (result: FailedRetryResult) => void): Promise<FailedRetryResult>;
   failedRecoveryState(): FailedRecoveryOutcome;
   recoverStopped(request: RecoverRequest): RecoverOutcome;
   discardStopped(): { kind: "discarded"; recordId: string } | { kind: "unknown" };
@@ -99,7 +100,7 @@ function harness(): Harness {
   Object.assign(project.runtime, {
     recoverFailed: request => outcomes.recoverFailed(request),
     discardFailed: request => outcomes.discardFailed(request),
-    retryFailed: request => outcomes.retryFailed(request),
+    retryFailed: (request, later) => outcomes.retryFailed(request, later),
     failedRecoveryState: () => outcomes.failedRecoveryState(),
     stoppedChats: {
       ...project.runtime.stoppedChats,
@@ -126,8 +127,8 @@ function harness(): Harness {
     attachments,
     viewContext,
     outcomes,
-    setView: next => { state.view = next; },
-    setFocus: next => { state.focusedChatId = next; },
+    setView: next => { writable(state).view = next; },
+    setFocus: next => { writable(state).focusedChatId = next; },
     setDraft: next => { draft = next; },
     handle: createFailedStopHandlers(ctx).handle,
     flush: async () => { await Promise.all(work); },

@@ -195,7 +195,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
 
     it("a definition whose consent was withdrawn arms nothing and shows one error", async () => {
       let consented = true;
-      const consent: ConsentStore = { has: () => consented, grant: () => {}, flush: () => Promise.resolve() };
+      const consent: ConsentStore = { has: () => consented, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() };
       const h = load(hang, undefined, { consent });
       const chatId = await runningChat(h);
       consented = false;
@@ -243,7 +243,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
 
     it("a confirm after the consent was withdrawn spawns nothing (the guarded service reconnect)", async () => {
       let consented = true;
-      const consent: ConsentStore = { has: () => consented, grant: () => {}, flush: () => Promise.resolve() };
+      const consent: ConsentStore = { has: () => consented, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() };
       const h = load(hang, undefined, { consent });
       const chatId = await runningChat(h);
       await h.receive({ command: "recovery/restart-request", chatId });
@@ -256,7 +256,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
 
     it("a failed restart port posts recovery.restart-failed with the reason and suppresses the stale warning", async () => {
       let consented = true;
-      const consent: ConsentStore = { has: () => consented, grant: () => {}, flush: () => Promise.resolve() };
+      const consent: ConsentStore = { has: () => consented, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() };
       const h = load(hang, undefined, { consent });
       const chatId = await runningChat(h);
       await h.receive({ command: "recovery/restart-request", chatId });
@@ -277,7 +277,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
     it("overview restart failure posts the reason notice and the next overview arming clears the refusal", async () => {
       let consented = true;
       let releasePrompt!: () => void;
-      const consent: ConsentStore = { has: () => consented, grant: () => {}, flush: () => Promise.resolve() };
+      const consent: ConsentStore = { has: () => consented, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() };
       const h = load(() => ({
         prompt: () => new Promise((resolve) => { releasePrompt = () => resolve({ stopReason: "end_turn" } as never); }),
       }), undefined, { consent });
@@ -320,6 +320,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
           order.push("grant");
           grants.push({ name, command: tuple.command, args: tuple.args ?? [] });
         },
+        revoke: () => { granted = false; order.push("revoke"); grants.pop(); },
         flush: async () => {
           order.push(`flush:${h.registry.all().length} chats`);
           await opts.flush?.();
@@ -373,11 +374,12 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
     });
 
     it("a grant that cannot be made durable refuses the launch with a notice", async () => {
-      const { h, order } = consentHarness({ flush: () => Promise.reject(new Error("disk full")) });
+      const { h, order, grants } = consentHarness({ flush: () => Promise.reject(new Error("disk full")) });
       const cardChat = await showCard(h);
       await h.receive({ command: "consent/accept", chatId: cardChat });
       await flushTwice();
-      assert.deepEqual(order, ["grant", "flush:0 chats"]);
+      assert.deepEqual(order, ["grant", "flush:0 chats", "revoke", "flush:0 chats"]);
+      assert.deepEqual(grants, [], "a consent that cannot be saved is withdrawn");
       assert.equal(h.registry.all().length, 0, "never launched on an unwritten grant");
       assert.deepEqual(notices(h), [{
         t: "notice",
@@ -545,6 +547,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
       const consent: ConsentStore = {
         has: () => granted,
         grant: () => { granted = true; },
+        revoke: () => {},
         flush: async () => undefined,
       };
       const h = load(failingOnce(), undefined, { catalog: [entry], consent });

@@ -3,7 +3,7 @@
 // placeholder, persistence, and reload restore.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { resolveUsage } from "../src/timeline/usage.js";
 import type { Envelope } from "../src/timeline/types.js";
 import { CLEAR, KEEP, set } from "../src/protocol/normalized.js";
@@ -16,7 +16,7 @@ const text = (t: string) => ({ type: "text", text: t });
 describe("context footer (UI-06)", () => {
   describe("reducer-level: usage/meta envelopes share the single rev space", () => {
     it("usage_update produces a {kind:\"usage\"} envelope with used/size/cost patches", () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       const cost = { amount: 0.045, currency: "USD" };
       // v1 replaces the whole record: every field is a set (or an explicit clear).
       const env = r.apply({ sessionUpdate: "usage_update", used: 53000, size: 200000, cost });
@@ -30,7 +30,7 @@ describe("context footer (UI-06)", () => {
     });
 
     it("a v2 usage envelope carries the patches unresolved; an all-keep update produces no envelope", () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       const partial = r.apply(normalizeV2Update({ sessionUpdate: "usage_update", cost: { amount: 0.3, currency: "USD" } })[0]);
       assert.deepEqual(partial, {
         chatId: "c", rev: 1,
@@ -52,7 +52,7 @@ describe("context footer (UI-06)", () => {
     });
 
     it("session_info_update produces a {kind:\"meta\", title} envelope; blank/absent titles are ignored", () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       assert.deepEqual(r.apply({ sessionUpdate: "session_info_update", title: "Fix the bug" }),
         { chatId: "c", rev: 1, op: { kind: "meta", title: "Fix the bug" } });
       assert.equal(r.apply({ sessionUpdate: "session_info_update" }), null);
@@ -60,7 +60,7 @@ describe("context footer (UI-06)", () => {
     });
 
     it("invalid usage payloads (missing/non-number used or size) return null", () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       assert.equal(r.apply({ sessionUpdate: "usage_update", size: 200000 }), null);
       assert.equal(r.apply({ sessionUpdate: "usage_update", used: "42" as unknown as number, size: 200000 }), null);
       assert.equal(r.apply({ sessionUpdate: "usage_update", used: 42, size: null }), null);
@@ -69,7 +69,7 @@ describe("context footer (UI-06)", () => {
     });
 
     it("rev stays monotonic when usage/meta interleave timeline ops; snapshot items stay row-shaped", () => {
-      const r = createTimelineReducer("c");
+      const r = createV1TimelineReducer("c");
       const envs: Envelope[] = [];
       const feed: unknown[] = [
         { sessionUpdate: "user_message_chunk", messageId: "u1", content: text("hi") },

@@ -1,8 +1,7 @@
 // The chat's presentation: transcript rows, cards, code chrome, composer card, slash popup.
 // One stylesheet for both hosts (composed into PANEL_RULES). Rules reference `--ui-*` tokens
 // only; each host maps them in uiTokens.ts. Moved from the browser's REFRESH_CHAT and
-// REFRESH_COMPOSER layers; the `data-presentation="refreshed"` gate is gone because both
-// hosts render the refreshed markup now.
+// REFRESH_COMPOSER layers.
 
 /** Transcript and cards. Consecutive tool rows form one card without a wrapper element:
  * the timeline orders rows by its direct children, so grouping is drawn with
@@ -464,7 +463,7 @@ export const CHAT_TRANSCRIPT_RULES = `
     }
 
     /* R2-5 (F15, D4): reasoning is a tool-shaped card on a neutral raised
-       surface — same box, chevron and height as a refreshed tool row, with a
+       surface — same box, chevron and height as a tool row, with a
        brain glyph and a right-aligned duration chip (none under one second). */
     [data-role="timeline"] > .row.thought {
       margin-block: var(--ui-space-md) 0;
@@ -779,7 +778,7 @@ export const CHAT_TRANSCRIPT_RULES = `
     [data-role="timeline"] > .row.crash > div:first-child { color: var(--ui-error); font-weight: 600; }
 
     /* R2-7 (F8): the consent card is a centred, launcher-width surface in the
-       chat column. The shared consent rules still dress the native mount. */
+       chat column. */
     .consent {
       width: calc(100% - var(--ui-space-3xl));
       max-width: 640px;

@@ -121,14 +121,12 @@ function pushConsentWithEnv(r: Harness, envKeys: unknown): void {
 }
 
 describe("consent card env key names", () => {
-  it("renders one environment line listing the names on both presentations", () => {
-    for (const presentation of ["native", "refreshed"] as const) {
-      const r = renderer(false, {}, false, false, presentation);
-      pushConsentWithEnv(r, ["ALPHA", "ZED"]);
-      const card = r.root.find((el) => el.classList.contains("consent"))!;
-      assert.ok(card, `${presentation}: consent card mounted`);
-      assert.ok(text(card).includes("environment: ALPHA, ZED"), `${presentation}: env names line`);
-    }
+  it("renders one environment line listing the names", () => {
+    const r = renderer(false);
+    pushConsentWithEnv(r, ["ALPHA", "ZED"]);
+    const card = r.root.find((el) => el.classList.contains("consent"))!;
+    assert.ok(card, "consent card mounted");
+    assert.ok(text(card).includes("environment: ALPHA, ZED"), "env names line");
   });
 
   it("leaves the line out when there are no env keys or the field is absent", () => {

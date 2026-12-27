@@ -2,6 +2,7 @@
 // time: what blocks the chat comes first, then the agent's questions in the
 // order they were asked.
 
+import type { PartialFormValue } from "../application/partialForms.js";
 import type { PendingElicitationCard, PendingPermissionCard } from "../client/chatModel.js";
 import { isLivePhase } from "../client/chatModel.js";
 import { authChoices, authGuidance, authHeadline, authManualGuidance } from "../presentation/authChoices.js";
@@ -11,7 +12,7 @@ import {
   MEANING_FAILED, MEANING_UNCERTAIN, OUTCOME_FAILED, OUTCOME_UNCERTAIN, PREVIEW_NO_TEXT,
 } from "../presentation/failedWorkCopy.js";
 import { messageText } from "../messages/catalog.js";
-import { initialFormValues, isTwoStepForm, validateFormAnswer } from "../presentation/elicitationForm.js";
+import { initialFormValues, isTwoStepForm, pageAnswered, questionPages, validateFormAnswer } from "../presentation/elicitationForm.js";
 import { PERMISSION_RULE_COPY } from "../presentation/permissionRulesView.js";
 import type { PromptChoice } from "../presentation/promptChoice.js";
 import {
@@ -19,16 +20,18 @@ import {
   STALLED_DETAIL, STALLED_RESTART_DETAIL, stalledCopy,
 } from "../presentation/recoveryCopy.js";
 import type { ElicitationFieldView } from "../wire/protocol.js";
-import type { TuiClient } from "./client.js";
+import type { StopDecision, TuiClient } from "./client.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
 import { terminalLink } from "./terminalLink.js";
 import type { Theme } from "./theme.js";
 import type { PromptModel, PromptRow } from "./views/promptPanel.js";
 
 type FormState = {
-  values: Record<string, unknown>;
+  values: Record<string, PartialFormValue>;
   errors: Readonly<Record<string, string>>;
   review: boolean;
+  /** Of a form with several questions. */
+  page: number;
   /** Number fields as typed: "1." is not a number yet. */
   typed: Map<string, string>;
 };
@@ -37,7 +40,25 @@ export type Prompts = {
   current(): PromptModel | undefined;
   /** Questions the agent still waits for in this chat. */
   waiting(): number;
+  /** All were answered here, but the server has not said so yet. */
+  answered(): boolean;
 };
+
+/** Stopping would lose something. It is a window of its own, because it can be
+ * about a chat that is not on the screen, or come while none is. */
+export function stopQuestion(client: Pick<TuiClient, "feed" | "cards" | "answerStop">, decision: StopDecision): PromptModel {
+  const { chatId, consequences } = decision;
+  const title = chatId === client.feed.model.session.currentChatId ? undefined : client.cards().find(card => card.chatId === chatId)?.title;
+  return {
+    key: `stop:${chatId}`,
+    title: `Stop ${title === undefined ? "this conversation" : cleanLine(title)}?`,
+    rows: [
+      ...consequences.map((line): PromptRow => ({ kind: "text", text: `- ${cleanLine(line)}` })),
+      { kind: "choice", label: "Keep it", run: () => client.answerStop(false) },
+      { kind: "choice", label: "Stop and close", run: () => client.answerStop(true) },
+    ],
+  };
+}
 
 export function createPrompts(client: TuiClient, theme: Theme): Prompts {
   const { feed } = client;
@@ -74,22 +95,10 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     };
   }
 
-  function stop(): PromptModel | undefined {
-    const decision = client.stopDecision();
-    if (decision !== undefined) {
-      return {
-        key: `stop:${decision.chatId}`, // It can be asked for a chat that is not on the screen.
-        title: decision.chatId === feed.model.session.currentChatId ? "Stop this conversation?" : `Stop ${cleanLine(client.cards().find(card => card.chatId === decision.chatId)?.title ?? "this conversation")}?`,
-        rows: [
-          ...decision.consequences.map(line => text(`- ${cleanLine(line)}`)),
-          choice("Keep it", () => client.answerStop(false)),
-          choice("Stop and close", () => client.answerStop(true)),
-        ],
-      };
-    }
+  function closing(): PromptModel | undefined {
     const close = feed.prompts.close;
     if (close === undefined) return undefined;
-    const answer = (command: string) => () => { feed.prompts.close = undefined; client.command(command); };
+    const answer = (command: "chat/close-keep" | "chat/close-stop") => () => { feed.prompts.close = undefined; client.command(command); };
     return {
       key: "close", title: "Close this chat?",
       rows: [
@@ -322,7 +331,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
   }
 
   function link(card: PendingElicitationCard, key: string, message: PromptRow[]): PromptModel {
-    const failure = feed.model.interactions.urlOpenFailures[card.interactionId];
+    const failure = feed.model.interactions.urlOpenFailures[card.interactionId]?.reason;
     return {
       key, title: "The agent wants to open a website",
       rows: [
@@ -346,7 +355,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     let state = forms.get(card.interactionId);
     if (state === undefined) {
       const values = initialFormValues(card.fields ?? [], feed.model.interactions.partialForms[card.interactionId]);
-      state = { values, errors: {}, review: false, typed: new Map() };
+      state = { values, errors: {}, review: false, page: 0, typed: new Map() };
       forms.set(card.interactionId, state);
     }
     return state;
@@ -355,7 +364,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
   function form(card: PendingElicitationCard, key: string, message: PromptRow[]): PromptModel {
     const fields = card.fields ?? [];
     const state = formState(card);
-    const change = (field: ElicitationFieldView, value: unknown): void => {
+    const change = (field: ElicitationFieldView, value: PartialFormValue | undefined): void => {
       state.values[field.name] = value === undefined ? "" : value;
       client.command("chat/partial-form", { interactionId: card.interactionId, values: state.values, ...(card.childId === undefined ? {} : { childId: card.childId }) });
     };
@@ -374,31 +383,47 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       };
     }
     const unsupported = card.unsupportedRequired ?? [];
+    const pages = unsupported.length > 0 ? undefined : questionPages(fields);
+    const page = pages?.[state.page];
+    const turn = (by: number): void => { state.page = Math.min(Math.max(state.page + by, 0), (pages?.length ?? 1) - 1); };
+    const tabs = pages === undefined ? [] : [text(pages.map((entry, at) => {
+      const wrong = entry.fields.some(field => Object.hasOwn(state.errors, field.name));
+      const mark = wrong ? "!" : pageAnswered(entry, state.values) ? "✓" : entry.fields[0]!.required ? "*" : "";
+      const label = `${cleanLine(entry.label)}${mark === "" ? "" : ` ${mark}`}`;
+      return at === state.page ? theme.bold(theme.accent(`[${label}]`)) : wrong ? theme.error(label) : theme.dim(label);
+    }).join("  "))];
     const submit = (): void => {
       const result = validateFormAnswer(fields, card.required ?? [], state.values);
       state.errors = result.ok ? {} : result.errors;
-      if (!result.ok) return;
+      if (!result.ok) {
+        const wrong = pages?.findIndex(page => page.fields.some(field => Object.hasOwn(result.errors, field.name))) ?? -1;
+        if (wrong !== -1) state.page = wrong;
+        return;
+      }
       if (isTwoStepForm(fields)) state.review = true;
       else accept();
     };
     return {
-      key, title: "The agent asks",
+      key, title: pages === undefined ? "The agent asks" : `The agent asks: question ${state.page + 1} of ${pages.length}`,
+      ...(pages === undefined ? {} : { pages: { at: state.page, turn } }),
       rows: [
         ...message,
-        ...(unsupported.length > 0 ? [text(theme.warning(cleanLine(unsupportedFieldsText(unsupported))))] : fields.flatMap(field => fieldRows(field, state, change))),
+        ...(unsupported.length > 0 ? [text(theme.warning(cleanLine(unsupportedFieldsText(unsupported))))] : [...tabs, ...(page?.fields ?? fields).flatMap(field => fieldRows(field, state, change))]),
+        ...(pages !== undefined && state.page < pages.length - 1 ? [choice("Next question", () => turn(1))] : []),
         ...(unsupported.length > 0 ? [] : [choice(isTwoStepForm(fields) ? "Review" : "Send", submit)]),
         ...refusals(card),
       ],
     };
   }
 
-  function fieldRows(field: ElicitationFieldView, state: FormState, change: (field: ElicitationFieldView, value: unknown) => void): PromptRow[] {
+  function fieldRows(field: ElicitationFieldView, state: FormState, change: (field: ElicitationFieldView, value: PartialFormValue | undefined) => void): PromptRow[] {
     const name = `${cleanLine(field.label)}${field.required ? " *" : ""}`;
+    const help = field.help === undefined ? [] : [text(cleanText(field.help))];
     const problem = state.errors[field.name];
     const errors = problem === undefined ? [] : [text(theme.error(cleanLine(problem)))];
     const value = Object.hasOwn(state.values, field.name) ? state.values[field.name] : undefined;
     if (field.control === "checkbox") {
-      return [{ kind: "option", mark: value === true ? "[x]" : "[ ]", label: name, run: () => change(field, value !== true) }, ...errors];
+      return [{ kind: "option", mark: value === true ? "[x]" : "[ ]", label: name, run: () => change(field, value !== true) }, ...help, ...errors];
     }
     if (field.control === "select" || field.control === "multi") {
       const several = field.control === "multi";
@@ -406,7 +431,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       const options = field.options ?? [];
       const hidden = (field.optionsTotal ?? options.length) - options.length;
       return [
-        heading(name),
+        heading(name), ...help,
         ...options.map((option): PromptRow => {
           const on = several ? chosen.includes(option.value) : value === option.value;
           return {
@@ -421,7 +446,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       ];
     }
     return [
-      heading(name),
+      heading(name), ...help,
       {
         kind: "input", id: field.name,
         value: cleanLine(state.typed.get(field.name) ?? (value === undefined ? "" : String(value))),
@@ -436,11 +461,15 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     ];
   }
 
+  function pending(): (PendingPermissionCard | PendingElicitationCard)[] {
+    const { permissionPending, pendingElicitations } = feed.model.interactions;
+    return [...permissionPending, ...pendingElicitations];
+  }
+
   function open(): (PendingPermissionCard | PendingElicitationCard)[] {
     // An answer that died with its connection is asked again.
     if (client.connection() !== "live") answered.clear();
-    const { permissionPending, pendingElicitations } = feed.model.interactions;
-    return [...permissionPending, ...pendingElicitations]
+    return pending()
       .filter(card => !answered.has(card.interactionId))
       .sort((a, b) => (a.interactionOrder ?? 0) - (b.interactionOrder ?? 0));
   }
@@ -457,8 +486,9 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       const start = consent();
       if (start !== undefined) return start;
       if (feed.surface() !== "chat" && feed.surface() !== "child") return unsent();
-      return stop() ?? auth() ?? recovery() ?? question() ?? crashed() ?? failed() ?? stalled() ?? unsent();
+      return closing() ?? auth() ?? recovery() ?? question() ?? crashed() ?? failed() ?? stalled() ?? unsent();
     },
     waiting: () => open().length,
+    answered: () => pending().length > 0 && open().length === 0,
   };
 }

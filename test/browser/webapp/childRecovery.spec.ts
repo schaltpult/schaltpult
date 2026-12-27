@@ -341,9 +341,13 @@ test("closing the root after a failed load ends the child surface without claimi
     await second.locator("#running-region .card").first().locator(".card-menu").click({ timeout: 15_000 });
     await second.locator(".card-menu-popup .card-menu-item", { hasText: "Stop and close conversation" }).click({ timeout: 15_000 });
     // A crashed root with no live turn settles directly; a live one asks first.
+    // `isVisible` does not wait, so look again until the card is gone.
     const stopConfirm = second.locator("[data-role='stop-confirm']");
-    if (await stopConfirm.isVisible({ timeout: 3_000 }).catch(() => false)) await stopConfirm.click({ timeout: 15_000 });
-    await expect(second.locator("#running-region .card")).toHaveCount(0, { timeout: 30_000 });
+    const cards = second.locator("#running-region .card");
+    await expect(async () => {
+      if (await stopConfirm.isVisible()) await stopConfirm.click({ timeout: 1_000 });
+      await expect(cards).toHaveCount(0, { timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
 
     // The displayed child surface ends with its root; no recovery frame ever
     // claims the work was restored.

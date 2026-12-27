@@ -38,6 +38,7 @@ export const BROWSER_AGENTS_ACTIONS: readonly AgentsPermittedAction[] = [
   "refresh",
   "copy-session-id",
   "forget-session",
+  "delete-session",
   "load-more",
   "open-session",
   "consent",
@@ -129,6 +130,7 @@ export type BuildAgentsSnapshotInput = {
   consented: Record<string, boolean>;
   listings: Record<string, ListingSlot>;
   refreshing: Record<string, boolean>;
+  deleting?: readonly OpenSessionRef[];
   authMethods?: Record<string, readonly SessionTreeAuthMethod[]>;
   /** Agents a listing can start for right now (live tier). */
   refreshable: ReadonlySet<string>;
@@ -157,6 +159,7 @@ export function buildAgentsSnapshot(input: BuildAgentsSnapshotInput): Omit<Agent
     consented: input.consented,
     listings: input.listings,
     refreshing: input.refreshing,
+    ...(input.deleting !== undefined ? { deleting: input.deleting } : {}),
     now: input.now,
     browser: true,
     ...(input.authMethods !== undefined ? { authMethods: input.authMethods } : {}),

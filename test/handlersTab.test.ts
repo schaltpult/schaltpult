@@ -3,8 +3,8 @@
 // the ready handshake's bind/restore/re-present/refusal arms are pinned with a
 // typed fake ctx.
 
+import { writable } from "./support/writable.js";
 import assert from "node:assert/strict";
-import { createChatViewPresenter } from "../src/presentation/chatViewPresenter.js";
 import { createViewContext, type ChatViewContext, type ViewSelection } from "../src/application/viewContext.js";
 import type { AuthorizedCommand } from "../src/server/authority/types.js";
 import { createCloneTickets } from "../src/server/cloneTickets.js";
@@ -39,8 +39,6 @@ type Harness = {
   resumeTokens: Array<string | undefined>;
   broadcasts: boolean[];
   surfaces: string[];
-  interactions: string[];
-  authCards: string[];
   viewContext: ChatViewContext;
   setView(next: PanelHostState["view"]): void;
   setFocus(next: string): void;
@@ -72,8 +70,6 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
   const resumeTokens: Array<string | undefined> = [];
   const broadcasts: boolean[] = [];
   const surfaces: string[] = [];
-  const interactions: string[] = [];
-  const authCards: string[] = [];
   let boundProjectId: string | undefined;
   let resolution: { resumed: boolean } | undefined;
   let holdsNoState = true;
@@ -105,7 +101,6 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
     deps: { projects },
     cloneTickets: tickets,
     tabId: "tab-1",
-    presenter: createChatViewPresenter(),
     send: message => { sent.push(message); },
     post: message => { posted.push(message); },
     log: collectLog(line => { logs.push(line); }),
@@ -117,7 +112,7 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
     },
     unbindProject: () => { unbound += 1; if (!bindingFrozen) boundProjectId = undefined; },
     holdsNoProjectState: () => holdsNoState,
-    setSurface: surface => { surfaces.push(surface.kind); },
+    show: next => { surfaces.push(next.kind); },
     postWelcome: () => { welcome += 1; },
     presentLiveChat: (_runtime, _application, chatId) => { presented.push(chatId); },
     presentChild: (_runtime, _application, chatId, childId) => { presentedChildren.push({ chatId, childId }); },
@@ -141,13 +136,6 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
     release: () => { released += 1; },
     postReceipts: () => { receipts += 1; },
     resumeSurface: (_runtime, _application, mountedChatId) => { resumed.push(mountedChatId ?? ""); },
-    headerOf: () => null,
-    cachedOptionsFor: () => undefined,
-    cachedCommandsFor: () => undefined,
-    hiddenOptionsOf: () => undefined,
-    viewportExtras: () => ({}),
-    postInteractions: chatId => { interactions.push(chatId); },
-    postAuthCard: chatId => { authCards.push(chatId); },
   } satisfies TabHandlersCtx;
   return {
     project,
@@ -165,11 +153,9 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
     resumeTokens,
     broadcasts,
     surfaces,
-    interactions,
-    authCards,
     viewContext,
-    setView: next => { state.view = next; },
-    setFocus: next => { state.focusedChatId = next; },
+    setView: next => { writable(state).view = next; },
+    setFocus: next => { writable(state).focusedChatId = next; },
     setBound: next => { boundProjectId = next; },
     setResolution: next => { resolution = next; },
     setHoldsNoState: next => { holdsNoState = next; },
@@ -334,16 +320,12 @@ describe("tab handlers (8E3)", () => {
     assert.deepEqual(h.presentedChildren, [{ chatId: "chat-1", childId: "child-1" }]);
   });
 
-  it("webview/ready rehydrates a focused chat's view, snapshot and cards", () => {
+  it("webview/ready presents the focused chat again", () => {
     const h = harness();
     h.setBound("p1");
     h.setView("show-chat");
     h.setFocus("chat-1");
     h.handle(readyCommand(null), {});
-        const types = h.sent.flatMap(frame => typeof (frame as { t?: unknown }).t === "string" ? [(frame as { t: string }).t] : []);
-    assert.ok(types.includes("view"));
-    assert.ok(types.includes("snapshot"));
-    assert.deepEqual(h.interactions, ["chat-1"]);
-    assert.deepEqual(h.authCards, ["chat-1"]);
+    assert.deepEqual(h.presented, ["chat-1"]);
   });
 });

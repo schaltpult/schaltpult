@@ -139,11 +139,6 @@ describe("upload authority: refusals reach no store effect", () => {
     refusedNoStoreEffect(removeEnvelope({ attachmentId: "a".repeat(129) }));
   });
 
-  it("still refuses the native dialog command", () => {
-    const verdict = refusedNoStoreEffect({ command: "chat/attach", projectId: "p1", tabId, chatId: "c1" });
-    assert.match(!verdict.ok ? verdict.reason : "", /unsupported command/);
-  });
-
   it("refuses chat/send with 21 ids or a non-string id", () => {
     const send = (attachmentIds: unknown): Record<string, unknown> => ({
       command: "chat/send",

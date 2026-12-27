@@ -87,6 +87,8 @@ A tab is a recoverable context. Refreshing the page or a transient disconnect ke
 <Kbd>Alt+I</Kbd>, or the panel button above the conversation, opens **This chat** at the right. It shows what the open chat is doing, and leaves out sections without content.
 
 - **Context**: how full the context window is and what the chat has cost, with a warning from 80 % on.
+- **Plan usage**: how much of each usage limit of your account is used and when it resets, for agents that report it.
+- **Queued**: messages that wait to be sent, with their buttons. They are then not shown above the message box too.
 - **Plan**: the agent's latest plan and how many steps are done. Click it to go to the plan in the conversation.
 - **Running**: subagents and background work. Click one to open the subagent or go to the tool, and **Stop** to end it where the agent offers that.
 
@@ -150,10 +152,17 @@ Drafts and waiting messages survive a restart of the server as text: open the se
 
 On ACP v2 agents, a send-action button appears next to the main button while the chat is busy. With the default `busySendMode: "queue"`, <Kbd>Enter</Kbd> queues your message and the button reads **Send now**; with `busySendMode: "sendNow"`, <Kbd>Enter</Kbd> sends at once and the button reads **Queue**. Clicking the button (or pressing <Kbd>Alt+Enter</Kbd>) sends the current draft with the other mode through the same path as <Kbd>Enter</Kbd>; like Send, it does nothing with an empty draft. A send-now sends the message ahead of the queue immediately and the agent decides whether to insert it into the running turn or hold it until the turn settles. If another request is already in flight, the message waits as a `Sends next` row above the queued rows and is sent as soon as that request finishes. On ACP v1, and while the protocol is not yet known, the control is not shown, <Kbd>Enter</Kbd> behaves as before and messages always queue. The setting is explicit user choice and is never inferred from agent options.
 
+### After a usage limit
+
+When the agent stops at a usage limit of your account and reports it, the strip above the composer says when the limit resets. **Continue …** sends a message then; queued messages wait until that.
+
+To let a chat go on without the click, open its session options and set **Continue by itself after a usage limit**. **Short limits only** covers limits that reset within 24 hours, **Any limit** also a weekly one. It is off by default, counts for one chat, and ends when the chat is closed. The waiting message can be changed or cancelled. After three limits in a row, or when the agent names no reset time, the chat asks.
+
 ## Permissions, forms and sign-in
 
 - Permission requests are blocking cards you answer explicitly. The settled card is an immutable audit record. `allowAll` is available in Settings.
 - **Always allow…** on a permission card saves a rule: **Read and search in this project**, or **This exact command**. It shows in full what the rule covers before you save it. A rule belongs to the project and to the agent definition, answers with a one-time allow, and matches exact data; anything unclear asks again. **Settings** lists the project's rules under **Always allowed**, each with **Remove**. It saves clicks rather than sandboxing the agent, which reports the command and files itself.
+- A form with several questions has a tab for each: `*` marks a required one, `✓` an answered one and `!` one to correct. **Send** and **Decline** count for all of them.
 - Optional agent interactions (forms and URL requests) settle explicitly and are shared by every tab viewing the conversation.
 - **Cancel** applies to the captured turn only. **Stop conversation** asks for confirmation, and an unsent draft stays recoverable and is never auto-submitted.
 - When an agent needs authentication, the chat shows a sign-in state.

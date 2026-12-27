@@ -95,6 +95,9 @@ export function createV1Peer(
       );
       return response.title;
     },
+    deleteSession: async (sessionId, signal) => {
+      await conn.agent.request(methods.agent.session.delete, { sessionId }, { cancellationSignal: signal });
+    },
     prompt: async (params): Promise<PromptResult> => {
       const response = await conn.agent.request(
         methods.agent.session.prompt,
@@ -120,6 +123,7 @@ export function createV1Peer(
       await conn.agent.request(methods.agent.authenticate, { methodId }, { cancellationSignal: signal });
     },
     authStatus: (signal) => conn.agent.request(methods.agent.auth.status, {}, { cancellationSignal: signal }),
+    quotaStatus: (signal) => conn.agent.request(methods.agent.quota.status, {}, { cancellationSignal: signal }),
     logout: async (signal) => {
       await conn.agent.request(methods.agent.logout, {}, { cancellationSignal: signal });
     },

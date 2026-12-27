@@ -5,6 +5,7 @@
 // I/O limited to committed fixtures.
 
 import { readFileSync } from "node:fs";
+import { createV1TimelineReducer } from "../support/v1Updates.js";
 import { join } from "node:path";
 import {
   MAX_CHAT_IMAGE_BYTES,
@@ -12,7 +13,6 @@ import {
   validateImageBlock,
   type ImageBlockVerdict,
 } from "../../src/timeline/imageIngress.js";
-import { createTimelineReducer } from "../../src/timeline/reducer.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { SOAK_IMAGE_GIF_BASE64, SOAK_IMAGE_PNG_BASE64 } from "../mocks/agent.js";
 import { pngWith } from "../support/png.js";
@@ -47,7 +47,7 @@ export function unitPathItems(fixture: Fixture): TimelineItem[] {
   // 25-01 (FIX-04): one pinned clock — the e2e live path cannot inject a clock
   // (it lives inside ChatAggregate), so replay comparisons strip the stamps; a
   // pinned clock here keeps the unit path itself deterministic.
-  const reducer = createTimelineReducer("c", { now: () => FIXED_NOW });
+  const reducer = createV1TimelineReducer("c", { now: () => FIXED_NOW });
   reducer.apply({
     sessionUpdate: "agent_message_chunk",
     messageId: "m1",

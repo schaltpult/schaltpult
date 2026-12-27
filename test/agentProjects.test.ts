@@ -26,7 +26,7 @@ describe("the other projects of the Agents pane", () => {
       },
       openProjectId: () => openId,
       isOwnReady: () => ready.now,
-      sendOwn: (command, extra) => { sentOwn.push({ command, ...extra }); },
+      sendOwn: message => { sentOwn.push({ ...message }); },
       memory,
       changed() {},
       opened: target => { opened.push(target); },
@@ -60,14 +60,14 @@ describe("the other projects of the Agents pane", () => {
     assert.deepEqual(t.sockets[0]!.sent, [{ command: "agents/browse", browse: "a" }]);
     t.agents(0, "the list without a project");
     assert.equal(row(t, "a").snapshot, undefined);
-    assert.equal(t.store.send("a", "agents/refresh"), false);
+    assert.equal(t.store.send("a", { command: "agents/refresh", agentName: "x" }), false);
     t.say(0, { t: "agents/browsing", projectId: "a" });
     t.agents(0, "of a");
     assert.equal(row(t, "a").snapshot!.rows[0]!.label, "of a");
     assert.deepEqual(row(t, "a").snapshot!.permittedActions, ["refresh"]);
-    assert.equal(t.store.send("a", "agents/refresh", { agentName: "x" }), true);
+    assert.equal(t.store.send("a", { command: "agents/refresh", agentName: "x" }), true);
     assert.deepEqual(t.sockets[0]!.sent.at(-1), { command: "agents/refresh", projectId: "a", agentName: "x" });
-    assert.equal(t.store.send("b", "agents/refresh"), false);
+    assert.equal(t.store.send("b", { command: "agents/refresh", agentName: "x" }), false);
     t.say(0, { t: "agents/opened", projectId: "a", chatId: "chat-1" });
     assert.deepEqual(t.opened, [{ projectId: "a", chatId: "chat-1" }]);
   });
@@ -152,7 +152,7 @@ describe("the other projects of the Agents pane", () => {
     next.store.receiveOwn(snapshot(agent("x", true), session("x", "a-9"), agent("y", true, true)));
     assert.equal(labels(next.store.own().snapshot), "x a-9 y a-3");
     // The user folds an agent that is still loading.
-    assert.equal(next.store.passesOwn("agents/toggle-expand", { agentName: "y" }), true);
+    assert.equal(next.store.passesOwn({ command: "agents/toggle-expand", agentName: "y" }), true);
     next.store.receiveOwn(snapshot(agent("x", true), session("x", "a-9"), agent("y", false)));
     assert.equal(labels(next.store.own().snapshot), "x a-9 y");
     assert.equal(next.sentOwn.length, 2, "nothing is expanded twice");
@@ -174,7 +174,7 @@ describe("the other projects of the Agents pane", () => {
     t.memory.places.set("open", { unfolded: true, snapshot: { rev: 1, focusedRowId: null, rows: [{ id: "agent:x", type: "agent", level: 1, label: "x", agentName: "x", expanded: true }] } });
     const next = setup(undefined, t.memory);
     next.store.receiveOwn({ rev: 1, focusedRowId: null, rows: [{ id: "agent:x", type: "agent", level: 1, label: "x", agentName: "x", expanded: false }] });
-    assert.equal(next.store.passesOwn("agents/toggle-expand", { agentName: "x" }), false);
+    assert.equal(next.store.passesOwn({ command: "agents/toggle-expand", agentName: "x" }), false);
     assert.equal(next.store.own().snapshot!.rows[0]!.expanded, false);
     next.ready.now = true;
     next.store.ownReady();
@@ -197,7 +197,7 @@ describe("the other projects of the Agents pane", () => {
       next.store.receiveOwn(rows(2, more));
       next.store.receiveOwn(rows(2, more));
       const open = { agentName: "x", cwd: "/", sessionId: "s4" };
-      assert.equal(next.store.passesOwn("agents/open-session", open), false, "waits until the server lists it");
+      assert.equal(next.store.passesOwn({ command: "agents/open-session", ...open }), false, "waits until the server lists it");
       assert.deepEqual(next.sentOwn, [{ command: "agents/load-more", agentName: "x" }]);
       assert.equal(count(), 5);
       next.store.receiveOwn(failure ? rows(2, { commandHint: "schaltpult.refreshSessions" }, more) : rows(4, more));
@@ -224,7 +224,7 @@ describe("the other projects of the Agents pane", () => {
       const next = setup(undefined, t.memory);
       next.ready.now = true;
       next.store.receiveOwn(rows(2, {}));
-      assert.equal(next.store.passesOwn("agents/open-session", open), false);
+      assert.equal(next.store.passesOwn({ command: "agents/open-session", ...open }), false);
       return { ...next, count: () => next.store.own().snapshot!.rows.filter(entry => entry.type === "session").length };
     };
     const page = { command: "agents/load-more", agentName: "x" };
@@ -241,7 +241,7 @@ describe("the other projects of the Agents pane", () => {
     }
     assert.equal(empty.count(), 2);
     assert.deepEqual(empty.sentOwn, [page, page, page, { command: "agents/open-session", ...open }]);
-    assert.equal(empty.store.passesOwn("agents/open-session", open), true);
+    assert.equal(empty.store.passesOwn({ command: "agents/open-session", ...open }), true);
 
     const found = begin();
     found.store.receiveOwn(rows(2, loading));

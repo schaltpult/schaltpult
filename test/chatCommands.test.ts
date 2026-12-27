@@ -11,6 +11,7 @@ import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import { createPromptQueue, type QueuedPromptProjection } from "../src/chat/promptQueue.js";
 import type { AnsweredPermission, PendingInteraction } from "../src/wire/interactionTypes.js";
+import { silentOwner } from "./support/submissionOwner.js";
 
 /** Typed partial fake: only the named ports exist; anything else is a compile error. */
 function fake<K extends keyof ChatAggregate>(ports: Pick<ChatAggregate, K>): Pick<ChatAggregate, K> {
@@ -102,8 +103,8 @@ describe("chatCommands queue", () => {
     function handoffQueue() {
       let n = 0;
       const queue = createPromptQueue(() => `q-${++n}`);
-      queue.enqueue("handoff", [], "act-head");
-      const waiting = queue.enqueue("waiting", []);
+      queue.enqueue({ text: "handoff", owner: silentOwner });
+      const waiting = queue.enqueue({ text: "waiting" });
       const head = queue.shift()!;
       return { queue, head, waiting };
     }
@@ -140,8 +141,8 @@ describe("chatCommands queue", () => {
   it("teardown clears queued and next rows and appends the next-row sentence", () => {
     let n = 0;
     const queue = createPromptQueue(() => `q-${++n}`);
-    queue.enqueue("waiting", []);
-    queue.enqueueNext("next", []);
+    queue.enqueue({ text: "waiting" });
+    queue.enqueueNext({ text: "next" });
     const notices: string[] = [];
     let includeNext: boolean | undefined;
     const chat = fake<"clearQueued" | "appendNotice" | "queuedProjection">({
@@ -162,7 +163,7 @@ describe("chatCommands queue", () => {
     assert.equal(queue.projection().items.length, 0);
 
     const nextOnly = createPromptQueue(() => `n-${++n}`);
-    nextOnly.enqueueNext("next only", []);
+    nextOnly.enqueueNext({ text: "next only" });
     const nextNotices: string[] = [];
     const nextChat = fake<"clearQueued" | "appendNotice" | "queuedProjection">({
       clearQueued: (withNext?: boolean) => { if (withNext === true) nextOnly.discardAll(); },

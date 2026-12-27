@@ -4,12 +4,15 @@
 // `catalogEntries`, `preselection`) is private state with one writer; the
 // launcher/palette read it through main's ctx forwarders.
 
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import { webAppPath } from "../../wire/sessionLink.js";
 import type { ClientHttp } from "../../client/ports.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import { launcherEntries, type CatalogRecord, type LauncherCatalogEntry } from "../../client/agentChoices.js";
 import { projectDisplayName } from "../projectName.js";
 import { PROJECT_DIRECTORY_PLACEHOLDER } from "../projectDirectory.js";
+import { confirmDialog } from "../confirmDialog.js";
+import { forgetProjectCopy } from "../../presentation/forgetProjectCopy.js";
 import { compareRecents } from "../recentOrder.js";
 import type { DrawerKey, ShellController } from "../shell.js";
 import { LOCAL_KEYS } from "../../client/localMessages.js";
@@ -46,14 +49,14 @@ export type ProjectsFeatureCtx = {
   readonly drawerHome: HTMLElement;
   /** Main's non-null application root (the old `root!`). */
   readonly root: HTMLElement;
-  
-  readonly session: Pick<ViewSessionState, "selection">;chatView(): { retire(): void } | undefined;
+  readonly session: Pick<ViewSessionState, "selection">;
+  chatView(): { retire(): void } | undefined;
   chatIsLive(): boolean;
   /** Opening that project means that this tab leaves the one it shows. */
   leavesProjectFor(projectId: string): boolean;
   switchProject(target: SwitchTarget): Promise<SwitchOutcome>;
   connectionIsLive(): boolean;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   openDrawer(key: DrawerKey): void;
   closeDrawer(restoreFocus: boolean): void;
   openLauncher(): void;
@@ -367,12 +370,13 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
         forget.type = "button";
         forget.className = "forget-project";
         forget.textContent = "Forget";
-        forget.addEventListener("click", () => { void forgetRecent(record.id, row); });
+        forget.addEventListener("click", () => { void forgetRecent(record, row); });
         row.append(forget);
       }
       return row;
     });
     recentsList.replaceChildren(...rows);
+    markHints();
     recentsList.hidden = records.length === 0;
     // A rendered current row carries the path itself; the separate "Selected
     // project" block would repeat it.
@@ -388,7 +392,8 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     }));
   }
 
-  async function forgetRecent(projectId: string, row: HTMLElement): Promise<void> {
+  async function forgetRecent({ id: projectId, displayName }: RecentRecord, row: HTMLElement): Promise<void> {
+    if (!await confirmDialog(forgetProjectCopy(displayName))) return;
     const message = document.getElementById("project-message");
     try {
       const response = await ctx.http("/api/projects/forget", { method: "POST", json: { projectId } });
@@ -424,7 +429,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   }
 
   async function loadRecents(): Promise<void> {
-    if (!recentsList || ctx.chatView()) return;
+    if (!recentsList) return;
     try {
       const response = await ctx.http("/api/projects");
       if (!response.ok) { showCatalogError(`Project catalog unavailable (${response.status})`); return; }
@@ -455,6 +460,23 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   /** A validated `?project=` stays a hint until the user opens it; the
    * visible no-conversation surface carries that one action. */
   let preselection: PreSelection | undefined;
+  /** The project a restarted server offers to reopen. */
+  let restartHintId: string | undefined;
+
+  /** The hints on the rows on screen; the list is drawn again whenever it is
+   * read, and they hold until a project is open. */
+  function markHints(): void {
+    if (ctx.session.selection.kind === "present") return;
+    for (const row of Array.from(recentsList.querySelectorAll<HTMLElement>("li[data-project-id]"))) {
+      if (preselection !== undefined) row.dataset.preselected = String(row.dataset.projectId === preselection.projectId);
+      if (row.dataset.projectId !== restartHintId || row.dataset.highlight === "true") continue;
+      row.dataset.highlight = "true";
+      const hint = document.createElement("span");
+      hint.className = "recents-hint";
+      hint.textContent = "Last opened — reopen explicitly.";
+      row.append(hint);
+    }
+  }
 
   // `?project=` is a display hint validated against the catalog list only.
   // It never opens a project, sets selection or creates a runtime.
@@ -472,8 +494,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     }
     preselection = { projectId: record.id, canonicalDir: record.canonicalDir, displayName: record.displayName };
     updateSelectionSurface(record.canonicalDir);
-    const rows = recentsList ? Array.from(recentsList.querySelectorAll<HTMLElement>("li[data-project-id]")) : [];
-    for (const row of rows) row.dataset.preselected = row.dataset.projectId === record.id ? "true" : "false";
+    markHints();
     if (message) {
       message.dataset.result = "preselected";
       message.textContent = "Preselected — open it when you are ready.";
@@ -494,14 +515,8 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
       ? recentRecords.find(record => record.id === storedId)
       : [...recentRecords].sort(compareRecents)[0];
     if (candidate === undefined) return;
-    for (const row of Array.from(recentsList.querySelectorAll<HTMLElement>("li[data-project-id]"))) {
-      if (row.dataset.projectId !== candidate.id) continue;
-      row.dataset.highlight = "true";
-      const hint = document.createElement("span");
-      hint.className = "recents-hint";
-      hint.textContent = "Last opened — reopen explicitly.";
-      row.append(hint);
-    }
+    restartHintId = candidate.id;
+    markHints();
   }
 
   function applyInitialHint(): void {

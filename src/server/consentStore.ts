@@ -21,7 +21,7 @@ export type ProjectConsentStore = {
   /** Withdraw exactly this tuple; unrelated grants are untouched. */
   revoke(agentName: string, launchTuple: ConsentLaunchTuple): void;
   /** Await every write issued so far. A rejected promise means the grant is
-   * not durable (in-memory state may still hold it). */
+   * not durable; the caller that made it withdraws it with `revoke`. */
   flush(): Promise<void>;
   /** Encoded trusted grants, for tests/audit; never confers trust on readers. */
   grants(): readonly string[];

@@ -7,7 +7,7 @@ import { spawnAgent } from "../connection/spawn.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { connectTransport } from "../connection/transport.js";
 import { client } from "@agentclientprotocol/sdk/unstable";
-import { registerAgentRequestHandlers, SESSION_CAPABILITIES, type ClientProfile } from "../connection/connection.js";
+import { registerAgentRequestHandlers, SHARED_CLIENT_CAPABILITIES, type ClientProfile } from "../connection/connection.js";
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
 import { createV1Peer } from "../protocol/v1/peer.js";
 import type { PermissionRules } from "../chat/permissionRules.js";
@@ -20,7 +20,7 @@ import { negotiatedProtocolLabel } from "../presentation/protocolLabel.js";
 import type { ChatConnection, ChatHooks } from "../chat/chatTypes.js";
 import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
 import { registerSessionUpdateListener } from "../protocol/sessionUpdateListener.js";
-import { createProcessOwnership, type ProcessOwnership } from "../host/processOwnership.js";
+import { createProcessOwnership, spawnOwned, type ProcessOwnership } from "../host/processOwnership.js";
 import type { HostAggregateDeps } from "../application/chatService.js";
 import { chatMessagePort } from "../messages/chatPort.js";
 import type { ProjectMessageCenters } from "./messageCenters.js";
@@ -72,8 +72,7 @@ export function browserClientProfile(
     clientInfo: { name: BROWSER_CLIENT_NAME, version: clientVersion },
     clientCapabilities: {
       ...(support.form || support.url ? { elicitation } : {}),
-      session: SESSION_CAPABILITIES,
-      subagents: {},
+      ...SHARED_CLIENT_CAPABILITIES,
     },
   };
 }
@@ -127,9 +126,8 @@ export type SessionFactsPort = {
 /**
  * Mode-aware settlement. Permission cards and sibling requests
  * are untouched. Root forms/URLs stay pending only while their mode is
- * supported; unknown modes always register, dismiss (freezing a cancelled
- * audit card) and resolve cancelled the moment they register — never a hang,
- * never a second response. Unconstructable forms are a visible Decline/Cancel
+ * supported; unknown modes end cancelled the moment they open and leave a
+ * cancelled card — never a hang, never a second response. Unconstructable forms are a visible Decline/Cancel
  * card, never auto-cancelled.
  *
  * A child-owned elicitation is supported exactly when its mode
@@ -141,31 +139,14 @@ export function settleUnsupportedBrowserElicitations(
   log: Log,
   support: BrowserElicitationSupport = BROWSER_ELICITATION_SUPPORT,
 ): ChatHooks {
-  const declined = new Set<string>();
-  // registerInteraction ids are the stringified wire id; the tracker key
-  // mirrors that form (child ids ride the composite key).
-  const declineKey = (requestId: string | number, childId?: string) => `${childId ?? ""}:${String(requestId)}`;
   return {
     ...aggregateHooks,
-    registerInteraction(card) {
-      aggregateHooks.registerInteraction(card);
-      if (card.kind !== "elicitation") return;
-      const childId = card.child?.childId;
-      const supported = (card.mode === "form" && support.form) || (card.mode === "url" && support.url);
-      if (supported) return;
-      declined.add(declineKey(card.requestId, childId));
-      aggregateHooks.dismissInteraction(
-        card.requestId,
-        card.child === undefined ? undefined : { childId: card.child.childId, idKind: card.child.idKind },
-      );
-      log.warn("standalone ports: unsupported browser elicitation settled cancelled");
-    },
-    trackAgentRequest(requestId, options, scope) {
-      const tracked = aggregateHooks.trackAgentRequest(requestId, options, scope);
-      if (declined.delete(declineKey(requestId, scope?.childId))) {
-        tracked.resolveOnce({ kind: "cancelled" });
-      }
-      return tracked;
+    openRequest(requestId, options, scope) {
+      const request = aggregateHooks.openRequest(requestId, options, scope);
+      const { card } = options;
+      if (card?.kind !== "elicitation" || (card.mode === "form" && support.form) || (card.mode === "url" && support.url)) return request;
+      if (request.resolveOnce({ kind: "cancelled" })) log.warn("standalone ports: unsupported browser elicitation settled cancelled");
+      return request;
     },
   };
 }
@@ -257,17 +238,11 @@ export function createStandalonePorts(deps: {
           record({ kind: "launch", executable: agentDefinition.command, argCount: (agentDefinition.args ?? []).length, cwd });
           let spawned;
           try {
-            spawned = spawnAgent(agentDefinition, cwd);
+            spawned = spawnOwned(ownership, onRetired => spawnAgent(agentDefinition, cwd, { onRetired }));
           } catch (error) {
-            record({ kind: "error", outcome: "spawn-failed", detail: error instanceof Error ? error.message : String(error) });
+            record({ kind: "error", outcome: "spawn-failed", detail: redact(error instanceof Error ? error.message : String(error)) });
             throw error;
           }
-          // Acquire immediately; release only on confirmed exit — a failed
-          // connect/initialize keeps the owner acquired until the aggregate's
-          // teardown retires the tree.
-          const owner = { kill: () => spawned.kill(), forceKill: () => spawned.forceKill() };
-          ownership.acquire(owner);
-          void spawned.exited.then(() => ownership.release(owner)).catch(() => ownership.release(owner));
           spawned.onStderrLine(line => record({ kind: "stderr", text: redact(line) }));
           spawned.onCrash(info => {
             record({

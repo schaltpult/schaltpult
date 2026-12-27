@@ -16,29 +16,20 @@ describe("captured offline backstop (54-11)", () => {
       projectId: "p1",
       chatId: "c1",
       toolCallId: "t1",
-      kind: "raw",
       reason: "unavailable",
       field: "output",
     });
     assert.deepEqual(keys(frame as Record<string, unknown>),
-      ["chatId", "field", "kind", "projectId", "reason", "t", "toolCallId"]);
+      ["chatId", "field", "projectId", "reason", "t", "toolCallId"]);
   });
 
-  it("maps captured/copy and captured/resolve the same way without their token", () => {
+  it("maps captured/copy the same way without its token", () => {
     const copy = capturedOfflineFrame(
       { command: "captured/copy", chatId: "c1", toolCallId: "t1", field: "input", token: "opaque" },
       "p1",
     );
-    assert.equal(copy?.kind, "raw");
     assert.equal(copy?.field, "input");
     assert.equal("token" in (copy as Record<string, unknown>), false, "no token is copied");
-    const resolve = capturedOfflineFrame(
-      { command: "captured/resolve", chatId: "c1", toolCallId: "t1", diffIndex: 0, token: "opaque" },
-      "p1",
-    );
-    assert.equal(resolve?.kind, "diff");
-    assert.equal(resolve?.diffIndex, 0);
-    assert.equal("token" in (resolve as Record<string, unknown>), false);
   });
 
   it("normalizes any non-output field to input", () => {
@@ -73,7 +64,7 @@ describe("captured offline backstop (54-11)", () => {
         command: "captured/body",
         chatId: hostile,
         toolCallId: "t1",
-        diffIndex: 0,
+        field: "output",
         token: "tok",
         text: "body",
         path: "/etc/passwd",
@@ -88,12 +79,11 @@ describe("captured offline backstop (54-11)", () => {
       projectId: "p1",
       chatId: hostile,
       toolCallId: "t1",
-      kind: "diff",
       reason: "unavailable",
-      diffIndex: 0,
+      field: "output",
     });
     assert.deepEqual(keys(frame as Record<string, unknown>),
-      ["chatId", "diffIndex", "kind", "projectId", "reason", "t", "toolCallId"]);
+      ["chatId", "field", "projectId", "reason", "t", "toolCallId"]);
   });
 
   it("returns null for a command the shell does not answer locally", () => {

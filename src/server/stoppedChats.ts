@@ -1,5 +1,5 @@
 // Stopped chats of one project runtime: the stop transaction, the retention of
-// each tab's draft and transcript, recovery and discard of retained work, and
+// each tab's draft, recovery and discard of retained work, and
 // the scoped retirement of an agent's chats. Moved out of `createRuntime`; the
 // runtime object delegates to the members returned here.
 
@@ -58,7 +58,7 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
   }
   /** A reloading or offline tab gets no stopping event, so its draft is
    * retained here, before membership removal frees the chat's draft bytes. */
-  function retainDetachedDrafts(chatId: string, agentName: string, transcript: StoppedWorkRecord["transcript"]): void {
+  function retainDetachedDrafts(chatId: string, agentName: string): void {
     for (const context of tabContexts.detached()) {
       if (!context.seenChats.has(chatId) || previousStoppedRecord(context.token, chatId) !== undefined) continue;
       const text = context.viewContext.displayStore.draftOf(chatId);
@@ -72,7 +72,6 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
         tabId: context.token,
         agentName,
         draft,
-        transcript,
       });
       retainTabBytes(context.token, chatId, record.recordId);
       context.retainedStop.set(chatId, record.recordId);
@@ -103,11 +102,10 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
       }
       stopDecision.beginClosing(request.chatId);
       // Retain BEFORE live retirement: every connected view of the project
-      // retains its OWN draft + the shared transcript synchronously. The
+      // retains its OWN draft synchronously. The
       // owner's request draft is retained even if no view event ran.
-      const transcript = entry.chat.snapshot();
-      app.facts.notifyStop(request.chatId, transcript);
-      retainDetachedDrafts(request.chatId, entry.agentName, transcript);
+      app.facts.notifyStop(request.chatId);
+      retainDetachedDrafts(request.chatId, entry.agentName);
       // Only rows that never left the queue; the delivering
       // and v2 sent rows were shifted out, so they are never counted or cleared.
       const items = entry.chat.queuedProjection().items;
@@ -122,7 +120,6 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
           tabId: request.tabId,
           agentName: entry.agentName,
           draft: draftForRetention(request.tabId, request.chatId, request.draft),
-          transcript,
         });
         retainTabBytes(request.tabId, request.chatId, record.recordId);
       }
@@ -148,9 +145,8 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
         const entry = app.registry.get(chatId);
         // Already retired by another connection — nothing left to stop.
         if (entry === undefined || entry.agentName !== name) continue;
-        const transcript = entry.chat.snapshot();
-        app.facts.notifyStop(chatId, transcript);
-        retainDetachedDrafts(chatId, entry.agentName, transcript);
+        app.facts.notifyStop(chatId);
+        retainDetachedDrafts(chatId, entry.agentName);
         try {
           await app.service.closeConversation(chatId);
           closed.push(chatId);
@@ -170,7 +166,6 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
         tabId: input.tabId,
         agentName: entry.agentName,
         draft: draftForRetention(input.tabId, input.chatId, input.draft),
-        transcript: input.transcript,
       });
       retainTabBytes(input.tabId, input.chatId, record.recordId);
       return record;

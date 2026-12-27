@@ -43,7 +43,7 @@ function normalized(frames: ReadonlyArray<Record<string, unknown>>, tabId: strin
 const AGENTS_SNAPSHOT = (rev: number) => ({
   rows: [],
   focusedRowId: null,
-  permittedActions: ["toggle-expand", "refresh", "copy-session-id", "forget-session", "load-more", "open-session", "consent", "authenticate", "retry", "add"],
+  permittedActions: ["toggle-expand", "refresh", "copy-session-id", "forget-session", "delete-session", "load-more", "open-session", "consent", "authenticate", "retry", "add"],
   rev,
 });
 
@@ -147,13 +147,13 @@ describe("refused command answers characterisation", () => {
             },
           ],
         },
-        ...["body", "resolve", "copy"].map((kind, index) => {
+        ...["body", "copy"].map((kind, index) => {
           const toolCallId = `t-${kind}`;
           return {
             label: `captured/${kind}`,
             envelope: { command: `captured/${kind}`, projectId: "p1", chatId: "chat-1", toolCallId },
             expected: [
-              { t: "captured/refused", projectId: "p1", chatId: "chat-1", toolCallId, reason: "unavailable", kind: "raw", field: "input" },
+              { t: "captured/refused", projectId: "p1", chatId: "chat-1", toolCallId, reason: "unavailable", field: "input" },
               {
                 t: "message/set",
                 message: {

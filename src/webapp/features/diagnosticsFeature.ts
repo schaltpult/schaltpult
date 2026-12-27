@@ -2,9 +2,11 @@
 // moved bodies are the pre-split text; only module-scope reads became `ctx.*`.
 // No module-scope mutable state.
 
+import type { DiagnosticsFrame } from "../../wire/standaloneFrames.js";
+import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { BrowserActions } from "../browserActions.js";
-import { framesOf, type ShellFrameHandler } from "../../client/frameHandler.js";
+import { frameTable, type ShellFrames } from "../../client/frameHandler.js";
 import type { ProjectNameRecord } from "../projectName.js";
 import type { ShellController } from "../shell.js";
 import {
@@ -20,19 +22,17 @@ export type DiagnosticsFeatureCtx = {
   readonly shell: ShellController;
   readonly drawerHome: HTMLElement;
   readonly browserActions: BrowserActions;
-  
-  readonly session: Pick<ViewSessionState, "selection">;recentRecords(): readonly ProjectNameRecord[];
+  readonly session: Pick<ViewSessionState, "selection">;
+  recentRecords(): readonly ProjectNameRecord[];
   lastOverviewSnapshot(): OverviewSnapshot | undefined;
-  postToHost(message: Record<string, unknown>): void;
+  postToHost(message: ClientCommand): void;
   socketOpen(): boolean;
 };
 
 export type DiagnosticsFeature = {
   mount(): void;
-  handleDiagnosticsMessage(message: Record<string, unknown>): void;
-  handleTrafficMessage(message: Record<string, unknown>): void;
-  handleReportMessage(message: Record<string, unknown>): void;
-  readonly frames: ReadonlyMap<string, ShellFrameHandler>;
+  handleDiagnosticsMessage(message: DiagnosticsFrame): void;
+  readonly frames: ShellFrames;
   open(): void;
   /** The connection is ready again: re-read the open drawer's sections. */
   onConnectionReady(): void;
@@ -263,8 +263,6 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     readOpenDrawer();
   }
 
-  /** The ring sequence "Details" asked for; applied by the next render. */
-
   function applyPendingFocus(): void {
     const seq = state.pendingFocusSeq;
     if (seq === undefined) return;
@@ -284,20 +282,8 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     found.scrollIntoView?.({ block: "center" });
   }
 
-  function handleDiagnosticsMessage(message: Record<string, unknown>): void {
-    if (message.t !== "diagnostics") return;
-    renderDiagnostics(message);
-    return;
-  }
-
   function hideTrafficConfirmation(): void {
     trafficConfirm.hidden = true;
-  }
-
-  function handleTrafficMessage(message: Record<string, unknown>): void {
-    if (message.t !== "traffic") return;
-    renderTraffic(message);
-    return;
   }
 
   /** A transport close while a read is in flight must release the control
@@ -308,13 +294,6 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     reportStatus.textContent = "The configuration report is unavailable while the connection is closed.";
     reportStatus.dataset.result = "unavailable";
     reportEmptyState();
-  }
-
-  function handleReportMessage(message: Record<string, unknown>): void {
-    if (message.t !== "report") return;
-    reportRead.disabled = false;
-    renderReport(message);
-    return;
   }
 
   function mount(): void {
@@ -384,17 +363,18 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     });
   }
 
-  const frames: ReadonlyMap<string, ShellFrameHandler> = new Map<string, ShellFrameHandler>([
-    ...framesOf("early", handleDiagnosticsMessage, ["diagnostics"]),
-    ...framesOf("early", handleTrafficMessage, ["traffic"]),
-    ...framesOf("early", handleReportMessage, ["report"]),
-  ]);
+  const frames = frameTable("early", {
+    diagnostics: renderDiagnostics,
+    traffic: renderTraffic,
+    report(message) {
+      reportRead.disabled = false;
+      renderReport(message);
+    },
+  });
 
   return {
     mount,
-    handleDiagnosticsMessage,
-    handleTrafficMessage,
-    handleReportMessage,
+    handleDiagnosticsMessage: renderDiagnostics,
     frames,
     open: openDiagnostics,
     onConnectionReady: readOpenDrawer,

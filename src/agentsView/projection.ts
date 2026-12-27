@@ -11,6 +11,7 @@ import {
   buildSessionTree,
   type SessionTreeState,
 } from "../sessionTree/model.js";
+import { deletionQuestions, SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 import type { AgentsRowAnnotation, AgentsRowView } from "./contract.js";
 
 export type AgentsProjectionInput = {
@@ -53,6 +54,20 @@ function annotate(row: AgentsRowView, ann: AgentsRowAnnotation | undefined): Age
     ...(ann.tooltip !== undefined ? { tooltip: ann.tooltip } : {}),
     ...(ann.scopeLabel !== undefined ? { scopeLabel: ann.scopeLabel } : {}),
   };
+}
+
+/** Offered for a closed session of an allowed agent that advertises it. */
+function deletionFacts(
+  state: SessionTreeState,
+  session: { agentName: string; cwd: string; sessionId: string; label: string; openInChat: boolean },
+  agent: string,
+): Pick<AgentsRowView, "deletion" | "openable" | "status"> {
+  const { agentName, cwd, sessionId } = session;
+  if (state.deleting?.some(ref => ref.agentName === agentName && ref.cwd === cwd && ref.sessionId === sessionId) === true) {
+    return { openable: false, status: { tone: "info", text: SESSION_DELETION_COPY.running } };
+  }
+  if (session.openInChat || state.capabilities[agentName]?.sessionDelete !== true || state.consented[agentName] !== true) return {};
+  return { deletion: deletionQuestions({ label: session.label, agent, sessionId }) };
 }
 
 export function projectAgentsSnapshot(input: AgentsProjectionInput): AgentsProjectionOutput {
@@ -102,6 +117,7 @@ export function projectAgentsSnapshot(input: AgentsProjectionInput): AgentsProje
           cwd: child.cwd,
           sessionId: child.sessionId,
           ...(openable !== undefined ? { openable } : {}),
+          ...deletionFacts(state, child, node.label),
         };
         rows.push(annotate(sessionRow, annotations?.[child.id]));
       } else if (child.type === "hint") {

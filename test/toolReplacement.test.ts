@@ -3,11 +3,11 @@
 // actual-renderer path, mirroring streamAggregation.e2e's capture pattern.
 
 import assert from "node:assert/strict";
+import { deliverV1, createV1TimelineReducer } from "./support/v1Updates.js";
 import type { ChildProcess } from "node:child_process";
 import { client, methods, type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate";
 import type { OutEnvelope } from "../src/chat/chatTypes.js";
-import { createTimelineReducer } from "../src/timeline/reducer";
 import { renderMarkdown } from "../src/timeline/markdown";
 import { createMockAgent } from "./mocks/agent";
 import { TOOL_TEXT_CAP } from "../src/timeline/toolContent";
@@ -47,7 +47,7 @@ function fixture(turns: SessionUpdate[][]) {
       onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
     createConnection: (_: unknown, hooks: { onUpdate(p: unknown): void }) => {
       const conn = client({ name: "tool-replacement-test" }).onNotification(methods.client.session.update, ctx => {
-        hooks.onUpdate(ctx.params);
+        deliverV1(hooks, ctx.params);
       }).connect(mock.app);
       return testV1Connection(conn);
     },
@@ -81,7 +81,7 @@ function contentEl(row: Element): Element {
 
 describe("tool replacement", () => {
   it("reducer: A then AB is a replacement (AB, never AAB); [] clears content and html", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
     r.apply(toolUpdate("t1", [toolContent("A")]));
     r.apply(toolUpdate("t1", [toolContent("AB")]));
@@ -147,7 +147,7 @@ describe("tool replacement", () => {
   });
 
   it("keeps null and omitted updates distinct from []: null/omitted retain, [] clears, nonempty restores", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
     r.apply(toolUpdate("t1", [toolContent("AB")]));
     const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as
@@ -171,7 +171,7 @@ describe("tool replacement", () => {
   });
 
   it("cap semantics: cap-1 stays, cap truncates, cap+1 truncates, and a short snapshot after saturation replaces cleanly", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
     r.apply(toolUpdate("t1", [toolContent("x".repeat(TOOL_TEXT_CAP - 1))]));
     const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as { content: string };
@@ -185,7 +185,7 @@ describe("tool replacement", () => {
   });
 
   it("identical repeated snapshots are semantically idempotent; empty text block and multiple text blocks flatten to one snapshot", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
     const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as { content: string; html: string };
     r.apply(toolUpdate("t1", [toolContent("AB")]));
@@ -202,7 +202,7 @@ describe("tool replacement", () => {
   });
 
   it("unknown tool IDs never create rows; emitted patches replay to an independent expected row", () => {
-    const r = createTimelineReducer("c");
+    const r = createV1TimelineReducer("c");
     assert.equal(r.apply(toolUpdate("ghost", [toolContent("x")])), null);
     assert.equal(r.snapshot().length, 0);
     r.apply(toolCall("t1"));

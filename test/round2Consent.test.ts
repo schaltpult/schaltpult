@@ -47,13 +47,12 @@ const byClass = (root: FakeElement, name: string): FakeElement | undefined =>
   root.find(el => el.classList.contains(name));
 
 describe("R2-7 consent card (F8)", () => {
-  it("refreshed: one centred card names the agent, shows the facts and hides the composer", () => {
-    const { view, root } = mountChat({ presentation: "refreshed" });
+  it("one centred card names the agent, shows the facts and hides the composer", () => {
+    const { view, root } = mountChat({});
     pushConsent(view);
 
     const card = byClass(root, "consent");
     assert.ok(card, "consent card mounted");
-    assert.equal(card!.dataset.presentation, "refreshed");
 
     const title = byClass(root, "consent-title");
     assert.ok(title, "refreshed heading");

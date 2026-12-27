@@ -5,20 +5,14 @@
 // panel's own.
 
 import type { PanelDeps } from "./panelTypes.js";
-import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
-import type { ChatDisplayStore, FlowTransition, PanelFlowState } from "../wire/panelState.js";
-import type { ChatOpRouter } from "../chat/chatRegistry.js";
+import type { FlowTransition, PanelFlowState } from "../wire/panelState.js";
 import type { PanelNoticePort } from "./panelNotices.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { PanelViewName } from "../wire/intentValidator.js";
-import { createAgentManagementController } from "../webview/agentManagementController.js";
+import { createAgentManagementController } from "./agentManagementController.js";
 
 export type PanelAgentManagementCtx = {
   readonly deps: PanelDeps;
-  readonly coordinator: OverviewCoordinator;
-  readonly display: ChatDisplayStore;
-  readonly opRouter: ChatOpRouter;
-  readonly panelInitiatedClose: Set<string>;
   readonly notices: PanelNoticePort;
   /** The live flow (createPanel reassigns it on every transition). */
   getFlow(): PanelFlowState;
@@ -27,6 +21,8 @@ export type PanelAgentManagementCtx = {
   post(frame: HostMessage): void;
   ui(): { view: PanelViewName; chatId: string };
   focusedChatId(): string;
+  /** The panel's one way to close chats; reports those that did not stop. */
+  retireChats(chatIds: readonly string[]): Promise<{ failed: string[] }>;
   focusChat(chatId: string): void;
   showWelcome(): void;
   refreshWelcome(): void;
@@ -34,8 +30,7 @@ export type PanelAgentManagementCtx = {
 
 export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
   const {
-    deps, coordinator, display, opRouter, panelInitiatedClose, notices,
-    getFlow, panelVisible, applyFlow, post, ui, focusedChatId, focusChat, showWelcome, refreshWelcome,
+    deps, notices, getFlow, panelVisible, applyFlow, post, ui, focusedChatId, retireChats, focusChat, showWelcome, refreshWelcome,
   } = ctx;
 
   // --- Agent management workflow: the focused
@@ -69,28 +64,8 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
           const previous = live.slice(0, shownAt).reverse().find((entry) => !closing.has(entry.chatId));
           survivor = next?.chatId ?? previous?.chatId;
         }
-        for (const chatId of chatIds) {
-          // Close BEFORE clearing identity (doClose ordering) — the
-          // aggregate's closed/idle events must still reach onChatState so the
-          // schaltpult.turnInProgress context key resets instead of sticking true.
-          const wasFocused = chatId === focusedChatId();
-          coordinator.retire(chatId);
-          display.setAttachments(chatId, []); // Drafts die with the chat
-          opRouter.forget(chatId);
-          coordinator.settleCloseConfirmation(chatId);
-          panelInitiatedClose.add(chatId); // This flow owns the transition
-          try {
-            await deps.registry.close(chatId); // standard teardown, exactly once
-          } finally {
-            panelInitiatedClose.delete(chatId);
-          }
-          if (wasFocused) {
-            // The registry cleared focus on close — the derived owner
-            // facts follow for free; only the context key needs a reset.
-            deps.setTurnInProgress(false);
-          }
-        }
-        return { closedIds: chatIds, shownChatId, survivor };
+        const { failed } = await retireChats(chatIds);
+        return { closedIds: chatIds, failedIds: failed, shownChatId, survivor };
       },
       confirm: (message, confirmLabel) => deps.confirm.confirm(message, confirmLabel),
       panelVisible,

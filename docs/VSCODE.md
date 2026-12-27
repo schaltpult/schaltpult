@@ -173,6 +173,11 @@ Row actions and the view-title overflow use native host commands:
   not deleted.`; buttons `Forget` and `Cancel`). It removes the one local
   metadata entry, sends no `session/delete`, and never stops a live chat. A
   stale or live row is refused with its own notice.
+- **Delete Session at the Agent…** — only when the agent offers it and the
+  session is not open in Chat. Two questions in the row itself, then the agent
+  deletes its own record, and the messages sent in the session leave **Search
+  earlier messages**. A failure is a message. The rules are in
+  `docs/WEBAPP.md` (**Delete a session at the agent**).
 - **Edit Agent** / **Remove Agent** — agent definition flows (see **Agent
   definitions and consent**).
 - **Grant access / Authenticate** — the consent card lives in the Chat panel
@@ -240,8 +245,8 @@ The Chat view hosts the shared chat renderer:
   keeps the rules in its workspace storage, apart from those of a standalone
   server; Reset removes them.
 - `@` completes files, a selection in the transcript can be quoted, diff lines
-  can be commented on, and a notice says when the context window is nearly full.
-  All four work as `docs/WEBAPP.md` describes. Saved prompts are kept in VS
+  can be commented on, a notice says when the context window is nearly full,
+  and a line says when the agent compacted its context. All five work as `docs/WEBAPP.md` describes. Saved prompts are kept in VS
   Code's global storage, apart from those of a standalone server.
 - Chat confirmations are inline, chat-scoped cards (consent, stop and close,
   recovery, restart, overwrite/removal confirmation on the welcome surface).
@@ -379,7 +384,9 @@ location. During reset-all these reactions are quiesced.
   in-panel form: name, display name, command, one argument per line and ACP
   protocol (`v1`/`v2`/`auto`). Validation errors stay inline in the form. An
   overwrite of an existing name from another layer raises the override
-  confirmation card. A successful save reports the target scope (`user
+  confirmation card. **Override & save** saves what the form shows then, and
+  asks again when the name was changed to another existing one; **Cancel**
+  removes only the question. A successful save reports the target scope (`user
   settings`, `workspace settings`, `folder settings`). The form has no
   environment or `hiddenOptions` control: those fields are edited in
   `settings.json` (`schaltpult.agents`) and are preserved across a form edit;
@@ -387,7 +394,9 @@ location. During reset-all these reactions are quiesced.
 - **Removing.** **Remove Agent** is a row action (the palette entry shows a
   hint). An entry is removed from its defining scope after confirmation,
   stating the affected live chats and stopping them through the normal
-  teardown before the settings write. If the shown chat, or a subagent of it,
+  teardown before the settings write. All of them are closed, also when one does
+  not stop; the entry then stays, and a message says how many did not stop.
+  Cleared queued messages are counted in a message. If the shown chat, or a subagent of it,
   was one of them, the nearest chat of another agent is shown, else the welcome
   view. An open form stays.
   A stale confirmation or a write failure is reported and never half-applied.
@@ -537,7 +546,8 @@ not — reopening a session re-establishes it through the agent's load/resume.
   `busySendMode` selects Enter's mode and the button (and Alt+Enter) sends the
   current draft in the other mode. **Send now** bypasses the FIFO (or waits as
   a next row when a prompt request is already in flight, ahead of queued work);
-  a stale send-now reaching a busy v1 chat becomes a queue submission. A user
+  a stale send-now reaching a busy v1 chat becomes a queue submission. While that
+  mode is offered, each queued row has **Send now** too. A user
   stop keeps queued and next rows and pauses draining; **Send queued** resumes
   (next rows first, then the queue) and **Discard** clears them. The queued
   count shown on every surface is waiting-only. When a chat is stopped or
@@ -547,6 +557,8 @@ not — reopening a session re-establishes it through the agent's load/resume.
   it waits under **Scheduled** in the queue area. VS Code must keep running and
   the chat must stay open. The rules are the web app's: see `docs/WEBAPP.md`
   (**Send later**).
+- **After a usage limit.** The queue area says when it resets and offers to
+  continue then. See `docs/WEBAPP.md` (**After a usage limit**).
 - **After a restart.** Drafts and waiting messages come back as text when the
   session is opened again: the draft in the message box, the queue paused,
   scheduled messages held. Nothing is sent by itself. See `docs/WEBAPP.md`
@@ -586,10 +598,11 @@ not — reopening a session re-establishes it through the agent's load/resume.
 - **Stop and close.** Every stop entry point (**Stop Chat**, overview card
   close, agent removal and the panel's `chat/stop` / `chat/close-stop`
   intents) uses the same conversation-scoped guard. With no running turn,
-  pending requests, queued
+  pending requests (a subagent's included), queued
   rows, background tasks or unsent draft the close proceeds directly; otherwise
   an inline chat-scoped card with **Stop & close** / **Keep chat** decides. It
   names what would be lost: `This chat has a running turn or an unsent draft.`,
+  `<n> request(s) are still waiting for your answer.` beside an idle turn,
   `<n> queued prompt(s) will be lost.` and `<n> background task(s) are still
   running.` Confirming revalidates the live
   consequences; a changed consequence set renews the card. On confirm the
@@ -696,10 +709,7 @@ not — reopening a session re-establishes it through the agent's load/resume.
   is retained on rejection, and host rejection reasons are reported visibly
   through the message bar (one entry per rejected file in a batch). Caps: 20
   attachments per chat, 2 MiB per file, 8 MiB per image, 20 MiB of held bytes
-  per chat, and the same 20-attachment intent-validation bound. The host-owned
-  native dialog path (`chat/attach`, `window.showOpenDialog`, host-owned path
-  drafts) is retained as a panel fallback but is not emitted by the shipped
-  composer. A pasted image arrives as raw bytes (`chat/attach-paste-image`) or
+  per chat, and the same 20-attachment intent-validation bound. A pasted image arrives as raw bytes (`chat/attach-paste-image`) or
   as a copied `file://` URI that the host parses, stats (≤ 8 MB) and reads
   itself (`chat/attach-paste-uri`); any other scheme or read failure is a
   visible rejection, and accepted pasted bytes then follow the same sniff and
@@ -714,10 +724,7 @@ not — reopening a session re-establishes it through the agent's load/resume.
   cannot be represented (unsupported kind, sniff/decode failure, missing
   capability, per-file or total budget) the whole send is refused before any
   prompt, the draft text and chips stay in place, and the failed chip carries
-  its error. The retained native-dialog path keeps its path-based rules
-  (`resource_link` with visible out-of-cwd/oversize/binary notices, or an
-  embedded text file when `embeddedContext` is advertised and the file is
-  inside the inline budget).
+  its error.
 - **Child scope.** Child-owned locations resolve under the child's own or
   inherited receipt-time directory. Child work has no byte path of its own: an
   attach or paste that names a child is refused (`This action is not available
@@ -1125,8 +1132,8 @@ overlay.
   and no repository-wide source-control view. Captured location snapshots and
   captured diffs are read-only views, not the file editor's own document.
 - **No client-side privileged services.** The client never advertises
-  `fs.readTextFile`/`fs.writeTextFile`, client `terminal/*`, plan/session
-  notices/compaction (v1) or MCP server configuration.
+  `fs.readTextFile`/`fs.writeTextFile`, client `terminal/*` or MCP server
+  configuration.
   Agent file access and edits are the agent's own tools. The extension is not an
   OS sandbox: agents run with the user's OS permissions.
 - **No automatic continuity.** There is no automatic agent startup, prompt
@@ -1138,7 +1145,7 @@ overlay.
   enabled, is written to VS Code's output-channel log files on disk. Turning
   logging off does not delete files already written.
 - **Negotiation and capability gaps** are the shared ones documented in
-  `docs/ACP-FEATURE-MATRIX.md` (for example no session delete, no client
+  `docs/ACP-FEATURE-MATRIX.md` (for example no client
   filesystem or terminal methods and no MCP server configuration;
   unknown/unsupported updates render as visible diagnostic rows rather than
   being dropped). The browser-only project file browser and cross-tab

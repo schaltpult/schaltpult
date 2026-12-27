@@ -1097,6 +1097,7 @@ describe("B06/A03 discovery target identity + unified folder transitions (06.2-0
         authMethods: () => [],
       },
       reconcile: (input) => reconciles.push(input),
+      openSessionIds: () => [],
       refreshTree: () => {
         refreshes += 1;
       },

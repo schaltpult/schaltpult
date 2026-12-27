@@ -19,7 +19,7 @@ export type ConfigurationBroadcastCtx = {
     readonly settings?: SettingsChannelDeps;
     allProjectIds?(): string[];
   };
-  readonly conn: ConnectionState;
+  readonly conn: Pick<ConnectionState, "boundProjectId">;
   postAgents(force?: boolean): void;
 } & Pick<ConnectionAccess, "runSafely">;
 

@@ -7,7 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { formatSize } from "../util/format.js";
-import { sniffImageMime } from "../attachments/sniff.js";
+import { canonicalMime, sniffImageMime } from "../attachments/sniff.js";
 
 /** Decoded per-image cap (2 MiB). */
 export const MAX_IMAGE_BYTES = 2_097_152;
@@ -240,7 +240,7 @@ export function validateImageBlock(
     typeof declaredRaw === "string"
       ? declaredRaw.replace(/[\r\n\t]/g, " ").slice(0, 64)
       : "";
-  if (declared.length > 0 && declared !== sniffed) {
+  if (declared.length > 0 && canonicalMime(declared) !== sniffed) {
     return {
       reject: {
         reason: "mime-mismatch",

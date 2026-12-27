@@ -4,6 +4,7 @@
 // `ctx` below. The cluster reads only the shared `ConnectionState` (`ctx.conn`) and
 // the presentation callbacks; it owns no closure state. No module-scope mutable state.
 
+import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ProjectRuntime, ActivationPorts } from "./projectTypes.js";
 import type { StandalonePorts } from "./standalonePorts.js";
 import type { StopCapture } from "../application/stopGuard.js";
@@ -30,7 +31,9 @@ import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
 import { composeChildRecovery } from "../host/childRecoveryCopy.js";
 import { finishStop, stopNeedsConfirmation, stopOrderOf } from "./stopFlowState.js";
 
+import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
+import { secretRedactor } from "../util/secretRedactor.js";
 export type StopResumeCtx = {
   /** The facts this connection shares with its handler modules (N-2). */
   readonly conn: ConnectionState;
@@ -39,7 +42,7 @@ export type StopResumeCtx = {
     catalogFor(projectId: string | undefined): CatalogEntry[];
   };
   readonly tabId: string;
-  send(message: unknown): void;
+  send(message: ServerFrame): void;
   log: Log;
   postWelcome(): void;
   postStopped(chatId: string, clearedQueued?: number, clearedNext?: number): void;
@@ -60,11 +63,11 @@ export type StopResumeCtx = {
     outcome: NonNullable<NonNullable<TabContext["launch"]>["outcome"]>,
   ): boolean;
   stopConsequences(capture: StopCapture): string[];
-} & Pick<ConnectionAccess, "setSurface" | "pendingRuntime" | "statusSinkFor" | "actingSinkFor">;
+} & Pick<ConnectionAccess, "show" | "cover" | "pendingRuntime" | "statusSinkFor" | "actingSinkFor">;
 
 export function createStopResume(ctx: StopResumeCtx) {
   const {
-    conn, deps, tabId, send, log, setSurface, postWelcome, postStopped, postFailedWork, publishRoots,
+    conn, deps, tabId, send, log, show, cover, postWelcome, postStopped, postFailedWork, publishRoots,
     pendingRuntime, statusSinkFor, actingSinkFor, consentPending, sameLaunchTuple, consentMessage,
     presentLiveChat, presentResumedChat, presentChild, presentSuccessor, activationPorts,
     ensureFactsSubscribed, ensureAuthSubscribed, recordLaunchOutcome, stopConsequences,
@@ -93,6 +96,13 @@ export function createStopResume(ctx: StopResumeCtx) {
     if (conn.context === undefined) return;
     const launch = conn.context.launch;
     if (launch !== undefined) {
+      const source = launch.sourceChatId;
+      /** A replacement that did not start leads back to its source chat. */
+      const showSource = (): boolean => {
+        if (source === undefined || application?.registry.get(source) === undefined) return false;
+        presentLiveChat(runtime, application, source);
+        return true;
+      };
       // An unfinished attempt is reset without a presentation or cancel.
       conn.context.launch = undefined;
       const outcome = launch.outcome;
@@ -100,25 +110,24 @@ export function createStopResume(ctx: StopResumeCtx) {
       // The tab had already moved to another chat before it disconnected.
       const surface = conn.context.surface;
       const movedOn = launch.chatId !== undefined && surface.kind === "chat" && surface.chatId !== launch.chatId;
-      if (outcome?.kind === "failed" && movedOn) send(noticeFrame("launch.failed", { reason: outcome.reason }));
+      if (outcome?.kind === "failed" && movedOn) send(outcome.notice);
       if (!movedOn && outcome?.kind === "started" && application !== undefined && application.registry.get(outcome.chatId) !== undefined) {
         presentLiveChat(runtime, application, outcome.chatId, launch.startId);
         return;
       }
       if (!movedOn && outcome?.kind === "failed") {
-        setSurface({ kind: "launcher" });
-        conn.view = "welcome";
-        postWelcome();
-        send(noticeFrame("launch.failed", { reason: outcome.reason }));
+        if (!showSource()) {
+          show({ kind: "launcher" });
+          postWelcome();
+        }
+        send(outcome.notice);
         return;
       }
       // No outcome: the attempt never completed. A provisional chat it
       // registered is not presented — the attempt resets.
       if (launch.chatId !== undefined && conn.context.surface.kind === "chat" && conn.context.surface.chatId === launch.chatId) {
-        setSurface({ kind: "launcher" });
-        conn.view = "welcome";
-        conn.focusedChatId = "";
-        conn.viewContext.select({ kind: "launcher" });
+        if (showSource()) return;
+        show({ kind: "launcher" });
         postWelcome();
         return;
       }
@@ -131,12 +140,11 @@ export function createStopResume(ctx: StopResumeCtx) {
         : deps.catalogFor(runtime.projectId).find(candidate => candidate.name === pending.agentName);
       // Still valid and unresolved elsewhere → the same card again.
       if (pending !== undefined && current !== undefined && sameLaunchTuple(current, pending.agentDefinition) && !runtime.consent.has(current.name, current.agentDefinition)) {
-        conn.view = "consent";
+        cover("consent");
         send(consentMessage(runtime, pending));
         return;
       }
-      setSurface({ kind: "launcher" });
-      conn.view = "welcome";
+      show({ kind: "launcher" });
       postWelcome();
       return;
     }
@@ -154,10 +162,7 @@ export function createStopResume(ctx: StopResumeCtx) {
       // the stop). Restore the launcher with its retained-work controls — the
       // "ended while this tab was away" claim would be false.
       const title = surface.title ?? surface.chatId;
-      conn.view = "welcome";
-      conn.focusedChatId = "";
-      conn.viewContext.select({ kind: "stopped" });
-      setSurface({ kind: "stopped", chatId: surface.chatId, title, seen: true });
+      show({ kind: "stopped", chatId: surface.chatId, title });
       postStopped(surface.chatId);
       // A resumed stopped surface rehydrates the chat's
       // failed work after its stop frame.
@@ -169,12 +174,7 @@ export function createStopResume(ctx: StopResumeCtx) {
       // The selected root ended while away. Name it, present its
       // stopped surface, and never auto-select another root.
       const title = surface.title ?? surface.chatId;
-      conn.view = "welcome";
-      conn.focusedChatId = "";
-      conn.viewContext.select({ kind: "stopped" });
-      // The tab has now been told, so a later resume must restore this
-      // quietly — an unseen surface would repeat the claim on every reload.
-      setSurface({ kind: "stopped", chatId: surface.chatId, title, seen: true });
+      show({ kind: "stopped", chatId: surface.chatId, title });
       send({ t: "tab/ended", chatId: surface.chatId, title });
       // The selected root ended while this tab was away (4C): the short
       // sentence once; the ended surface keeps the title.
@@ -185,10 +185,7 @@ export function createStopResume(ctx: StopResumeCtx) {
       return;
     }
     // The launcher surface is restored verbatim.
-    conn.view = "welcome";
-    conn.focusedChatId = "";
-    conn.viewContext.select({ kind: "launcher" });
-    setSurface({ kind: "launcher" });
+    show({ kind: "launcher" });
     postWelcome();
   }
 
@@ -200,13 +197,14 @@ export function createStopResume(ctx: StopResumeCtx) {
       log.warn(`channel: launch refused — ${entry.name} is already starting in this project`);
       send(noticeFrame("launch.already-starting", { agent: entry.agentDefinition.displayName ?? entry.name }));
       if (conn.view === "consent") {
-        conn.view = "welcome";
-        setSurface({ kind: "launcher" });
+        show({ kind: "launcher" });
         postWelcome();
       }
       return;
     }
-    conn.view = "transitioning";
+    cover("starting");
+    /** An agent's error can repeat its launch values. */
+    const told = (error: unknown): string => secretRedactor(entry.agentDefinition)(errorMessage(error));
     // The launch attempt lives with the tab context, so a
     // disconnected tab can learn its outcome on resume.
     const launch: NonNullable<TabContext["launch"]> = {
@@ -223,14 +221,12 @@ export function createStopResume(ctx: StopResumeCtx) {
     };
     const presentFailure = (reason: string): void => {
       const keepView = movedOn();
-      const recorded = recordLaunchOutcome(launch, { kind: "failed", reason });
-      if (!recorded) send(noticeFrame("launch.failed", { reason }));
+      const notice = noticeFrame("launch.failed", { reason });
+      const recorded = recordLaunchOutcome(launch, { kind: "failed", notice });
+      if (!recorded) send(notice);
       if (keepView) return;
-      conn.view = "welcome";
-      if (conn.lease === "active") {
-        setSurface({ kind: "launcher" });
-        postWelcome();
-      }
+      show({ kind: "launcher" });
+      if (conn.lease === "active") postWelcome();
     };
     try {
       const { application } = runtime.activate(activationPorts(runtime));
@@ -243,7 +239,7 @@ export function createStopResume(ctx: StopResumeCtx) {
         // view, focus and snapshot were set by the registered facts event
         recordLaunchOutcome(launch, { kind: "started", chatId: outcome.chatId });
       } else {
-        const reason = outcome.status === "failed" ? String(outcome.error) : outcome.status;
+        const reason = outcome.status === "failed" ? told(outcome.error) : outcome.status;
         deps.ports.diagnostics.record(runtime.projectId, {
           kind: "error",
           outcome: outcome.status,
@@ -253,12 +249,25 @@ export function createStopResume(ctx: StopResumeCtx) {
       }
     } catch (error) {
       // A launch failure is a failure notice, never a stopped conversation.
-      deps.ports.diagnostics.record(runtime.projectId, { kind: "error", outcome: "launch-failed", detail: String(error) });
-      presentFailure(error instanceof Error ? error.message : String(error));
+      deps.ports.diagnostics.record(runtime.projectId, { kind: "error", outcome: "launch-failed", detail: told(error) });
+      presentFailure(told(error));
     } finally {
       runtime.endLaunch(entry.name);
       if (conn.launchingChatId === launch.chatId) conn.launchingChatId = undefined;
     }
+  }
+
+  /** The title of a chat, also after it is gone. */
+  function titleOf(chatId: string): string | undefined {
+    const surface = conn.context?.surface;
+    return conn.rootsPresentation?.titleOf(chatId)
+      ?? (surface?.kind === "chat" && surface.chatId === chatId ? surface.title : undefined);
+  }
+
+  function showStopped(chatId: string, clearedQueued: number, clearedNext: number): void {
+    show({ kind: "stopped", chatId, title: titleOf(chatId) ?? chatId });
+    conn.viewContext.displayStore.setDraft(chatId, "");
+    postStopped(chatId, clearedQueued, clearedNext);
   }
 
   function applyStopOutcome(chatId: string, outcome: import("./projectTypes.js").StopOutcome): void {
@@ -288,7 +297,7 @@ export function createStopResume(ctx: StopResumeCtx) {
         return;
       case "decision":
         conn.stopFlow = stopNeedsConfirmation(conn.stopFlow, outcome.capture.chatId);
-        send({ t: "stop/decision", chatId, status: outcome.status, capture: outcome.capture, consequences: stopConsequences(outcome.capture) });
+        send({ t: "stop/decision", chatId, status: outcome.status, consequences: stopConsequences(outcome.capture) });
         publishRoots();
         return;
       case "stopped": {
@@ -297,13 +306,8 @@ export function createStopResume(ctx: StopResumeCtx) {
         const order = stopOrderOf(conn.stopFlow) ?? [];
         conn.stopFlow = finishStop(conn.stopFlow, chatId);
         if (conn.focusedChatId !== chatId) return;
-        const stoppedLabel = conn.rootsPresentation?.titleOf(chatId)
-          ?? (conn.context?.surface.kind === "chat" && conn.context.surface.chatId === chatId ? conn.context.surface.title : undefined);
-        const stoppedTitle = stoppedLabel ?? chatId;
-        conn.viewContext.select({ kind: "stopped" });
-        conn.viewContext.displayStore.setDraft(chatId, "");
-        setSurface({ kind: "stopped", chatId, title: stoppedTitle, seen: true });
-        postStopped(chatId, outcome.clearedQueued, outcome.clearedNext ?? 0);
+        const stoppedLabel = titleOf(chatId);
+        showStopped(chatId, outcome.clearedQueued, outcome.clearedNext ?? 0);
         const runtime = pendingRuntime();
         const application = runtime?.application();
         statusSinkFor(runtime?.projectId)?.clear(deliveryStatusKey(tabId, chatId));
@@ -313,8 +317,6 @@ export function createStopResume(ctx: StopResumeCtx) {
         // stopped surface instead of auto-presenting a successor.
         if (runtime !== undefined && runtime.failedWorkRows(chatId).length > 0) {
           postFailedWork(chatId);
-          conn.view = "welcome";
-          conn.focusedChatId = "";
           postWelcome();
           if (stopSink !== undefined) raiseStopStopped(stopSink, stopKey, outcome.clearedQueued, true, tabId, outcome.clearedNext ?? 0);
           return;
@@ -323,8 +325,6 @@ export function createStopResume(ctx: StopResumeCtx) {
           ? presentSuccessor(chatId, order, runtime, application)
           : undefined;
         if (successor === undefined) {
-          conn.view = "welcome";
-          conn.focusedChatId = "";
           // The stopped conversation is terminal; offer the launcher again so
           // the browser session can start another one without a reload.
           postWelcome();
@@ -351,11 +351,16 @@ export function createStopResume(ctx: StopResumeCtx) {
         // 4G: the same catalog sentence the VS Code panel raises on a failed
         // teardown, so the web app gains the "may still be running" message.
         const unconfirmedRuntime = pendingRuntime();
-        const closeTitle = conn.rootsPresentation?.titleOf(chatId)
-          ?? (conn.context?.surface.kind === "chat" && conn.context.surface.chatId === chatId ? conn.context.surface.title : undefined)
-          ?? chatId;
+        const closeTitle = titleOf(chatId) ?? chatId;
         const closeSink = actingSinkFor(unconfirmedRuntime?.projectId);
         if (closeSink !== undefined) raiseStopCloseFailed(closeSink, chatId, closeTitle);
+        // The chat can be gone although its process is not known to be: this
+        // tab must not stay on it.
+        if (conn.focusedChatId === chatId && unconfirmedRuntime?.application()?.registry.get(chatId) === undefined) {
+          showStopped(chatId, 0, 0);
+          postFailedWork(chatId);
+          postWelcome();
+        }
         publishRoots();
         return;
       }

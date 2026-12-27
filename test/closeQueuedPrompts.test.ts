@@ -11,7 +11,7 @@ import { overviewRenderer } from "./support/fakeDom.js";
 
 type QueueItem = { id: string; preview: string; state?: "next" };
 
-function chatWith(options: { queue?: QueueItem[]; turn?: string; background?: string[] }) {
+function chatWith(options: { queue?: QueueItem[]; turn?: string; background?: string[]; childRequests?: string[] }) {
   const items = options.queue ?? [];
   const base: Record<string, unknown> = {
     state: () => ({
@@ -23,7 +23,7 @@ function chatWith(options: { queue?: QueueItem[]; turn?: string; background?: st
     }),
     turnIdentity: () => ({ status: "absent" }),
     connectionIdentity: () => ({ generation: 1 }),
-    pendingInteractions: () => [],
+    pendingInteractions: () => (options.childRequests ?? []).map((interactionId) => ({ interactionId, child: { childId: "k" } })),
     childNodes: () => [],
     sessionTitle: () => "t",
     queuedProjection: () => ({ count: items.length, items }),
@@ -37,6 +37,7 @@ function fixture(options: {
   queue?: QueueItem[];
   turn?: string;
   background?: string[];
+  childRequests?: string[];
   draft?: string;
 } = {}) {
   const chatId = "c";
@@ -135,6 +136,25 @@ describe("F16 close with queued prompts", () => {
     assert.ok(confirm, "inline Stop/Keep card is posted");
     assert.equal(confirm!.chatId, "c");
     assert.match(confirm!.text ?? "", /2 queued prompts will be lost/);
+  });
+
+  it("closing an idle chat whose subagent waits for an answer asks and says so", async () => {
+    const h = fixture({ childRequests: ["r1"] });
+    await h.close.closeChat("c");
+    assert.equal(h.closed(), 0, "nothing closed without approval");
+    assert.deepEqual(h.posts.filter((p) => p.t === "close/confirm"), [
+      { t: "close/confirm", chatId: "c", text: "1 request is still waiting for your answer." },
+    ]);
+  });
+
+  it("the shared close warning names waiting requests only beside an idle turn", () => {
+    const quiet = { chatId: "c", generation: 1, lifecycle: "ready" as const, turn: { phase: "idle" }, requests: ["r1", "r2"], queue: [], draft: { kind: "absent" as const } };
+    assert.equal(closeWarningText(captureStop({ ...quiet, background: ["b"] })), "2 requests are still waiting for your answer. 1 background task is still running.");
+    assert.equal(
+      closeWarningText(captureStop({ ...quiet, draft: { kind: "present", text: "x" } })),
+      "This chat has a running turn or an unsent draft. 2 requests are still waiting for your answer.",
+    );
+    assert.equal(closeWarningText(captureStop({ ...quiet, turn: { phase: "waiting", turnToken: 1 } })), undefined, "the card's own sentence covers a live turn");
   });
 
   it("a draft still asks before closing", async () => {

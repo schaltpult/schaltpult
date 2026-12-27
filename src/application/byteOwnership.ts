@@ -15,9 +15,9 @@
 // owner tuple is ever put on a frame from here.
 
 import { createHash, randomBytes } from "node:crypto";
-import { heldByteTotal, MAX_ATTACHMENTS_PER_CHAT, type AttachmentDraft } from "../attachments/attachmentDraft.js";
+import { heldByteTotal, type AttachmentDraft } from "../attachments/attachmentDraft.js";
 import { appendClientFile } from "../attachments/clientFile.js";
-import { MAX_CLIENT_FILE_TOTAL_BYTES } from "../attachments/limits.js";
+import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_TOTAL_BYTES } from "../attachments/limits.js";
 import { appendPastedImage } from "../attachments/pasteImage.js";
 import { createEmitter } from "../util/emitter.js";
 
@@ -206,13 +206,8 @@ function sameOwner(a: ByteOwner, b: ByteOwner): boolean {
   }
 }
 
-export function draftKind(draft: AttachmentDraft): DraftDisplayFacts["kind"] {
-  if ("kind" in draft) return draft.kind;
-  return "imageBytes" in draft ? "image" : "file";
-}
-
 function draftFacts(draft: AttachmentDraft): DraftDisplayFacts {
-  return { name: draft.name, size: draft.size ?? 0, kind: draftKind(draft) };
+  return { name: draft.name, size: draft.size, kind: draft.kind };
 }
 
 /** The one-way runtime tag. A hex sha256 prefix of the

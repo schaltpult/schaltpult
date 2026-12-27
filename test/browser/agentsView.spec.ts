@@ -4,6 +4,7 @@
 // load-more (AV-09), the D13-11 key map (AV-12/AV-13), the revision gate
 // (AV-15), theme-variable colors (AV-18), and reduced motion (AV-20).
 import { test, expect, type Locator } from "@playwright/test";
+import { deletionQuestions } from "../../src/presentation/sessionDeletionCopy.js";
 import {
   openAgentsRenderer,
   makeAgentRow,
@@ -513,6 +514,38 @@ test("letters typed in the list filter it, and the box works on its own", async 
     await expect(input).toHaveValue("");
     await expect(sessionRow(r, "demo-agent", "s1")).toBeVisible();
     expect(await intents(r)).toEqual([]);
+    expect(r.pageErrors()).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("delete at the agent: a double click answers only the first question", async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 320, height: 400 } });
+  const r = await openAgentsRenderer(ctx);
+  try {
+    const deletion = deletionQuestions({ label: "Fix the login form", agent: "Claude", sessionId: "s2" });
+    await r.snapshot(makeSnapshot(1, [
+      makeAgentRow("demo-agent", { expanded: true }),
+      { ...makeSessionRow("demo-agent", "s2", { source: "live" }), deletion },
+    ]));
+    const row = sessionRow(r, "demo-agent", "s2");
+    const remove = row.getByRole("button", { name: "Delete Session at the Agent…" });
+    const block = row.locator(".agents-inline");
+    await row.hover();
+    await remove.click();
+    await expect(block).toContainText("Delete 'Fix the login form' at Claude?");
+    await block.getByRole("button", { name: "Continue…" }).dblclick();
+    expect(await intents(r)).toEqual([]);
+
+    await row.hover();
+    if (await block.isVisible()) await block.getByRole("button", { name: "Keep session" }).click();
+    await remove.click();
+    await block.getByRole("button", { name: "Continue…" }).click();
+    await expect(block).toContainText("This cannot be undone.");
+    await block.getByRole("button", { name: "Delete for good" }).click();
+    expect(await intents(r)).toEqual([{ command: "agents/delete-session", agentName: "demo-agent", cwd: "/ws", sessionId: "s2" }]);
+    await expect(block).toBeHidden();
     expect(r.pageErrors()).toEqual([]);
   } finally {
     await ctx.close();

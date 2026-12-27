@@ -1,7 +1,5 @@
-// The displayed transcript as ordered rows, for a renderer that keeps no rows
-// of its own (the terminal). A frame names the row it changed, so only that row
-// has to be rendered again. The DOM renderer applies the same ops to its
-// elements directly (`src/webview/timelineView.ts`).
+// The displayed transcript as ordered rows, for every client. A frame names the
+// row it changed, so only that row has to be rendered again.
 
 import type { TimelineItem } from "../timeline/types.js";
 import type { HostFrame } from "./chatModel.js";
@@ -16,6 +14,8 @@ export type Transcript = {
   /** Rows in arrival order; do not modify. */
   items(): readonly TimelineItem[];
   get(id: string): TimelineItem | undefined;
+  /** The row's place in that order. */
+  positionOf(id: string): number | undefined;
   replace(frame: Pick<HostFrame<"snapshot">, "items">): TranscriptChange;
   apply(op: HostFrame<"op">["op"]): TranscriptChange;
   clear(): TranscriptChange;
@@ -45,6 +45,7 @@ export function createTranscript(): Transcript {
   return {
     items: () => rows,
     get: id => rows[index.get(id) ?? -1],
+    positionOf: id => index.get(id),
     replace(frame) {
       install(frame.items);
       return RESET;

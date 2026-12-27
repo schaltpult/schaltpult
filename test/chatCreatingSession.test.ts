@@ -5,6 +5,7 @@
 // In-memory SDK pairs only (no real children — nothing can hold mocha open).
 
 import assert from "node:assert";
+import { deliverV1 } from "./support/v1Updates.js";
 import {
   client,
   methods,
@@ -71,7 +72,7 @@ function serviceFixture(opts?: { agentOverrides?: MockAgentOverrides }): Fixture
           const mock = createMockAgent({ initialize: SESSION_CAPS, ...(opts?.agentOverrides ?? {}) });
           const app = client({ name: "chat-creating-session-test" }).onNotification(
             methods.client.session.update,
-            (ctx) => hooks.onUpdate(ctx.params),
+            (ctx) => deliverV1(hooks, ctx.params),
           );
           const conn: ClientConnection = app.connect(mock.app);
           return testV1Connection(conn);

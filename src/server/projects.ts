@@ -394,7 +394,15 @@ export function createProjectRuntimes(
       }
       if (!info.isDirectory()) return { ok: false, reason: "not-directory" };
       const existing = byCanonical.get(canonical);
-      if (existing && !gone.has(existing.projectId)) return { ok: true, projectId: existing.projectId, canonicalDir: canonical, existed: true };
+      if (existing && !gone.has(existing.projectId)) {
+        // Another server or an editor can have removed the record of a project in use.
+        const snapshot = await catalog.load();
+        if (snapshot.state === "ready" && !snapshot.projects.some(record => record.canonicalDir === canonical || record.id === existing.projectId)) {
+          const restored = await catalog.ensureProject({ chosenPath: input, canonicalDir: canonical, id: existing.projectId });
+          if (!restored.ok) return { ok: false, reason: restored.reason, diagnostic: restored.diagnostic };
+        }
+        return { ok: true, projectId: existing.projectId, canonicalDir: canonical, existed: true };
+      }
       const ensured = await catalog.ensureProject({ chosenPath: input, canonicalDir: canonical });
       if (!ensured.ok) return { ok: false, reason: ensured.reason, diagnostic: ensured.diagnostic };
       // A concurrent selection of the same record may have won the insert while

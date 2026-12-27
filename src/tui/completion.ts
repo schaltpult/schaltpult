@@ -5,16 +5,20 @@ import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } 
 import type { FilesEntryView } from "../files/contract.js";
 import { createFileMatcher, typedFilePath } from "../presentation/fileReferences.js";
 import { isSlashPrefix, rankMatches, type SlashCommandLite } from "../presentation/slashCommands.js";
-import { cleanLine } from "./sanitize.js";
+import { cleanLine, cleanText } from "./sanitize.js";
 
 export type CompletionSource = {
   commands(): readonly SlashCommandLite[];
   listFiles(directory: string): Promise<readonly FilesEntryView[]>;
 };
 
+/** A choice goes into the message box as it is, which draws it. A name with
+ * control characters is not offered: cleaned, it would name something else. */
+const isDrawable = (text: string): boolean => cleanText(text) === text;
+
 export function createCompletion(source: CompletionSource): AutocompleteProvider {
   function commandItems(typed: string): AutocompleteSuggestions | null {
-    const matches = rankMatches([...source.commands()], typed.slice(1).toLowerCase());
+    const matches = rankMatches(source.commands().filter(command => isDrawable(command.name)), typed.slice(1).toLowerCase());
     if (matches.length === 0) return null;
     return {
       prefix: typed,
@@ -26,7 +30,7 @@ export function createCompletion(source: CompletionSource): AutocompleteProvider
 
   const match = createFileMatcher(source.listFiles);
   async function fileItems(path: string): Promise<AutocompleteSuggestions | null> {
-    const items = (await match(path)).map(({ value, name }): AutocompleteItem => ({ value, label: cleanLine(name) }));
+    const items = (await match(path)).filter(({ value }) => isDrawable(value)).map(({ value, name }): AutocompleteItem => ({ value, label: cleanLine(name) }));
     return items.length === 0 ? null : { prefix: `@${path}`, items };
   }
 

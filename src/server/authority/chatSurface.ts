@@ -4,16 +4,8 @@
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
 import {
   ACTION_ID_SHAPE,
-  AUTH_PRESENTATION_KEYS,
-  AUTH_RETRY_KEYS,
-  CHAT_AUTO_APPROVE_KEYS,
-  CHAT_DISMISS_HEALTH_KEYS,
-  CHAT_RESYNC_KEYS,
-  CHILD_VIEWPORT_KEYS,
   MAX_ANCHOR_ITEM_ID,
   MAX_NAME_LENGTH,
-  RECEIPT_KEYS,
-  ROOTS_ACK_KEYS,
   checkKeys,
   validateCapturedBodyPayload,
   validateCapturedCopyResultPayload,
@@ -68,7 +60,7 @@ const urlOpenResult = projectBound<"chat/url-open-result">((envelope, ctx) => {
 });
 
 const childViewport = projectBound<"child/viewport">((envelope, ctx) => {
-  const keys = checkKeys(envelope, CHILD_VIEWPORT_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
@@ -116,7 +108,7 @@ const partialForm = projectBound<"chat/partial-form">((envelope, ctx) => {
 const autoApproveToggle = projectBound<"chat/auto-approve-toggle">((envelope, ctx) => {
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
-  const keys = checkKeys(envelope, CHAT_AUTO_APPROVE_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   if (typeof envelope.enabled !== "boolean") return refuse(`${ctx.command} needs a boolean enabled`);
   return {
@@ -131,7 +123,7 @@ const autoApproveToggle = projectBound<"chat/auto-approve-toggle">((envelope, ct
 
 /** The health dismissal carries only the optional turn identity. */
 const dismissHealth = projectBound<"chat/dismiss-health">((envelope, ctx) => {
-  const keys = checkKeys(envelope, CHAT_DISMISS_HEALTH_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
@@ -161,7 +153,7 @@ const dismissHealth = projectBound<"chat/dismiss-health">((envelope, ctx) => {
 
 /** Standalone-only explicit retry; the target is the live flow of one chat. */
 const authRetry = projectBound<"chat/auth-retry">((envelope, ctx) => {
-  const keys = checkKeys(envelope, AUTH_RETRY_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
@@ -175,7 +167,7 @@ const authRetry = projectBound<"chat/auth-retry">((envelope, ctx) => {
 
 /** Presentation-only dismissal/reopen; no panel intent. */
 const authPresentation = projectBound<"chat/auth-dismiss" | "chat/auth-open">((envelope, ctx) => {
-  const keys = checkKeys(envelope, AUTH_PRESENTATION_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
@@ -189,7 +181,7 @@ const authPresentation = projectBound<"chat/auth-dismiss" | "chat/auth-open">((e
 /** A validated ack carries no panel intent; the handler touches only this
  * connection's read state. */
 const rootsAck = projectBound<"roots/ack">((envelope, ctx) => {
-  const keys = checkKeys(envelope, ROOTS_ACK_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
@@ -233,7 +225,7 @@ const rootsAck = projectBound<"roots/ack">((envelope, ctx) => {
 });
 
 const chatResync = projectBound<"chat/resync">((envelope, ctx) => {
-  const keys = checkKeys(envelope, CHAT_RESYNC_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireBoundedChatId(ctx.command, envelope);
   if (!chat.ok) return refuse(chat.reason);
@@ -250,7 +242,7 @@ const chatResync = projectBound<"chat/resync">((envelope, ctx) => {
 });
 
 const receipt = projectBound<"receipt/read" | "receipt/ack" | "receipt/restore">((envelope, ctx) => {
-  const keys = checkKeys(envelope, RECEIPT_KEYS, ctx.command);
+  const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
   const chat = requireBoundedChatId(ctx.command, envelope);
   if (!chat.ok) return refuse(chat.reason);
@@ -278,7 +270,7 @@ function capturedIdentityRefusal(command: string, envelope: Record<string, unkno
 
 /** The shared body of the captured family: identity first, then the strict
  * payload with the optional displayed-child claim, then the chat target. */
-function capturedAuthorizer<C extends "captured/body" | "captured/resolve" | "captured/copy" | "captured/copy-result">(
+function capturedAuthorizer<C extends "captured/body" | "captured/copy" | "captured/copy-result">(
   validatePayload: (envelope: Record<string, unknown>, command: C) => PayloadResult<ChildScopedPayload>,
 ): BoundAuthorizer<C> {
   return (envelope, ctx) => {
@@ -305,8 +297,8 @@ const capturedBody = projectBound(capturedAuthorizer<"captured/body">(
   (envelope) => validateCapturedBodyPayload(envelope),
 ));
 
-const capturedHandle = projectBound(capturedAuthorizer<"captured/resolve" | "captured/copy">(
-  (envelope, command) => validateCapturedHandlePayload(envelope, command),
+const capturedHandle = projectBound(capturedAuthorizer<"captured/copy">(
+  (envelope) => validateCapturedHandlePayload(envelope),
 ));
 
 const capturedCopyResult = projectBound(capturedAuthorizer<"captured/copy-result">(
@@ -328,7 +320,6 @@ export const CHAT_SURFACE_AUTHORIZERS = {
   "receipt/ack": receipt,
   "receipt/restore": receipt,
   "captured/body": capturedBody,
-  "captured/resolve": capturedHandle,
   "captured/copy": capturedHandle,
   "captured/copy-result": capturedCopyResult,
 };

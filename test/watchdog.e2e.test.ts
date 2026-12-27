@@ -2,6 +2,7 @@
 // event path — accepted session/update frames drive an injected pure-clock
 // observer. Deterministic: fake monotonic clock + manual timer, never sleeps.
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
+import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import {
@@ -94,10 +95,10 @@ function makeWatchdogChat(
     createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const app = client({ name: "test" }).onNotification(
         methods.client.session.update,
-        (ctx) => hooks.onUpdate(ctx.params),
+        (ctx) => deliverV1(hooks, ctx.params),
       ).onRequest(methods.client.session.requestPermission, (ctx: { requestId: unknown; signal?: AbortSignal }) =>
         new Promise<RequestPermissionResponse>((resolve) => {
-          hooks.trackAgentRequest<unknown>(String(ctx.requestId), {
+          hooks.openRequest<unknown>(String(ctx.requestId), {
             responder: {
               respond: (r: unknown) => resolve(r as RequestPermissionResponse),
               respondWithError: (e: unknown) => resolve({ outcome: { outcome: "cancelled" }, _err: e } as unknown as RequestPermissionResponse),
@@ -858,7 +859,7 @@ function makeV2MessageWatchdog(): V2MessageWatchdogFixture {
     chat,
     ports,
     send(update) {
-      hooks.onUpdate({ sessionId: "s1", update });
+      deliverV1(hooks, { sessionId: "s1", update });
     },
   };
 }

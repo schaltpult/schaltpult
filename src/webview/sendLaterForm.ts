@@ -1,8 +1,10 @@
 // The time fields of "Send later": for a new message under the message box,
 // and for a scheduled row in the queue area.
 
+import { MESSAGE_CAP, tooLongText } from "../client/composerSubmission.js";
 import { atDate, atTime, dayOf, inAmount, needsDate, SEND_LATER_COPY as COPY, timeOf, type Moment, type WhenKind } from "../presentation/sendLater.js";
 import { h } from "./dom.js";
+import { isImeComposing } from "./ime.js";
 
 export type WhenFields = { readonly el: HTMLElement; readonly first: HTMLElement; value(): Moment };
 
@@ -72,7 +74,12 @@ function whenFields(at?: number): WhenFields {
   };
 }
 
-export type SendLaterForm = { readonly el: HTMLElement; focus(): void };
+export type SendLaterForm = {
+  readonly el: HTMLElement;
+  focus(): void;
+  /** The host has not answered yet: no second submit. */
+  setBusy(busy: boolean): void;
+};
 
 /** `text`: also edit the message. `submit` answers with a problem to show, or nothing. */
 export function createSendLaterForm(options: {
@@ -118,20 +125,32 @@ export function createSendLaterForm(options: {
   el.append(row, problem, note);
   el.addEventListener("submit", (event: Event) => {
     event.preventDefault();
+    if (confirm.hasAttribute("aria-busy")) return;
     // An untouched time stays: the user only wanted another text.
     const moment = timeChanged ? when.value() : undefined;
     if (moment !== undefined && "problem" in moment) { problem.textContent = moment.problem; return; }
     if (text !== undefined && text.value.trim() === "") { problem.textContent = COPY.empty; return; }
+    if (text !== undefined && text.value.length > MESSAGE_CAP) { problem.textContent = tooLongText(text.value.length); return; }
     problem.textContent = options.submit({
       ...(moment !== undefined ? { at: moment.at } : {}),
       ...(text !== undefined && text.value !== options.text ? { text: text.value } : {}),
     }) ?? "";
   });
   el.addEventListener("keydown", (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || isImeComposing(event)) return;
     event.preventDefault();
     event.stopPropagation(); // not also "stop the agent"
     options.close();
   });
-  return { el, focus: () => (text ?? when.first).focus() };
+  return {
+    el,
+    focus: () => (text ?? when.first).focus(),
+    setBusy(busy) {
+      // Not `disabled`: that would drop the focus.
+      for (const name of ["aria-busy", "aria-disabled"]) {
+        if (busy) confirm.setAttribute(name, "true");
+        else confirm.removeAttribute(name);
+      }
+    },
+  };
 }

@@ -70,6 +70,11 @@ export function mountTerminalBlock(view: TerminalView, emit: () => void): Termin
   let statusKey = "";
   let truncatedShown = false;
   let outputText = "";
+  /** The reader is at the end; who scrolled back to read stays there. */
+  let following = true;
+  output.addEventListener("scroll", () => {
+    if (output.clientHeight > 0) following = output.scrollHeight - output.scrollTop - output.clientHeight < 8;
+  });
   const update = (next: TerminalView): void => {
     if (next.command !== undefined) {
       command.textContent = `$ ${next.command}`;
@@ -112,7 +117,7 @@ export function mountTerminalBlock(view: TerminalView, emit: () => void): Termin
       outputText = next.text;
       output.textContent = next.text;
     }
-    if (next.status === "running") {
+    if (next.status === "running" && following) {
       // Follow the tail while the command runs; an exited transcript keeps
       // the reader's own scroll position.
       output.scrollTop = output.scrollHeight;

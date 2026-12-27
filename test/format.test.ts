@@ -3,7 +3,7 @@
 // that the old "/"-only copies in composer/filesView handled differently.
 
 import assert from "node:assert/strict";
-import { basename, relativeTime } from "../src/util/format.js";
+import { basename, formatSize, relativeTime } from "../src/util/format.js";
 import { shortCwd } from "../src/sessionTree/model.js";
 
 const NOW = 1_000_000_000_000;
@@ -39,5 +39,12 @@ describe("format: relativeTime boundary table (D-5)", () => {
     assert.equal(relativeTime(NOW - 23 * 3_600_000, NOW), "23h ago");
     assert.equal(relativeTime(NOW - 24 * 3_600_000, NOW), "1d ago");
     assert.equal(relativeTime(NOW + 1_000, NOW), "just now");
+  });
+});
+
+describe("format: formatSize", () => {
+  it("never shows 1000 of a unit", () => {
+    assert.deepEqual([999, 1000, 999_499, 999_500, 999_999, 1_000_000, 999_999_999].map(formatSize),
+      ["999 B", "1.0 kB", "999 kB", "1.0 MB", "1.0 MB", "1.0 MB", "1.0 GB"]);
   });
 });

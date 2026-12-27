@@ -1,25 +1,22 @@
 // The composer queue cluster out of createComposer: the queue surface
-// renderer (shared/shipped styles), the queue-show full-text handlers and the
+// renderer, the queue-show full-text handlers and the
 // renderer-local queue state. Pure DOM; reads the live composer state through
 // the port getters.
 
 import { h } from "./dom.js";
-import { queuedBadgeLabel, queuedChipAriaLabel } from "../presentation/queueText.js";
+import { canSendQueued, ON_ITS_WAY_TEXT, queuedBadgeLabel, queuedChipAriaLabel } from "../presentation/queueText.js";
 import { missingAttachmentsText, SEND_LATER_COPY, scheduledText } from "../presentation/sendLater.js";
 import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
+import { QUEUE_COPY } from "../presentation/queueActions.js";
+import { continueLabel, USAGE_LIMIT_COPY, usageLimitText } from "../presentation/usageLimit.js";
 import { messageText } from "../messages/catalog.js";
 import type { QueuedPromptsView } from "../client/chatModel.js";
-import type { QueuedPromptView } from "../wire/protocol.js";
+import type { QueuedPromptView, UsageLimitView } from "../wire/protocol.js";
 
 // Queue-surface copy —
 // module constants like COMPOSER_HELP_TEXT; only {n}/{i}/{k} interpolation.
 const QUEUED_STRIP_TITLE = "Queued";
 const QUEUED_PAUSED_TITLE = "Queued · paused";
-const QUEUED_CLEAR_ALL = "Clear all";
-const QUEUED_SEND = "Send queued";
-const QUEUED_DISCARD = "Discard";
-const QUEUED_SENT_ANNOUNCEMENT = "Sent queued message.";
-const NEXT_ROW_LABEL = "Sends next";
 const NEXT_ROW_REMOVED_SENTENCE = "Removed a message that was about to send.";
 const nextRemoveLabel = (i: number, n: number): string => `Remove next message ${i} of ${n}`;
 const queuedRemoveLabel = (i: number, n: number): string => `Remove queued message ${i} of ${n}`;
@@ -27,17 +24,8 @@ const queuedCancelLabel = (state: "delivering" | "sent", i: number): string =>
   state === "sent" ? `Cancel sent message ${i}` : `Cancel message ${i}`;
 const queuedFilesSuffix = (k: number): string => `+${k} file(s)`;
 
-// Browser-only shared copy and
-// names. Every one of these is selected by the sharedQueue capability; the
-// native mount keeps the shipped strings above byte-for-byte.
-const SHARED_QUEUED_STRIP_LABEL = "Queued messages";
-const SHARED_QUEUED_CLEAR_LABEL = "Clear all queued messages";
-const SHARED_SENDING_NOW = "Sending now";
-/** V9 (D6a): a v2 prompt is on the wire, not yet inserted. */
-const QUEUE_SENT_WAITING_LABEL = "Sent, waiting for the agent";
-
-/** Which queue copy and controls the composer draws: `shared` is the sharedQueue capability. */
-type QueueStyle = "shared" | "shipped";
+const QUEUED_STRIP_LABEL = "Queued messages";
+const QUEUED_CLEAR_LABEL = "Clear all queued messages";
 
 export const EMPTY_QUEUED_VIEW: QueuedPromptsView = { count: 0, items: [] };
 
@@ -58,7 +46,7 @@ function discardedAnnouncement(previous: QueuedPromptsView | null): string {
   return parts.join(" ");
 }
 
-function sharedQueueAnnouncement(
+function queueAnnouncement(
   delta: NonNullable<QueuedPromptsView["lastDelta"]>,
   n: number,
   previous: QueuedPromptsView | null,
@@ -87,9 +75,6 @@ const SCHEDULE_ANNOUNCEMENTS = {
   "schedule-late": "The time of a scheduled message has passed. It was not sent.",
   "schedule-removed": "Removed a scheduled message.",
 } as const;
-function scheduleAnnouncement(delta: QueuedPromptsView["lastDelta"]): string | undefined {
-  return delta !== undefined && Object.hasOwn(SCHEDULE_ANNOUNCEMENTS, delta) ? SCHEDULE_ANNOUNCEMENTS[delta as keyof typeof SCHEDULE_ANNOUNCEMENTS] : undefined;
-}
 
 /** The one pending focus restoration, user-initiated only. */
 type QueueFocusIntent =
@@ -113,6 +98,8 @@ type ComposerQueueState = {
   editor: { id: string; form: SendLaterForm } | null;
   /** The row whose full text the editor waits for. */
   editPendingId: string | null;
+  /** The question for a time after a usage limit without one. */
+  limitForm: SendLaterForm | null;
 };
 
 export type ComposerQueuePort = {
@@ -127,9 +114,11 @@ export type ComposerQueuePort = {
     queueShow(id: string): void;
     queueUpdate(id: string, change: { text?: string; sendAt?: number }): void;
     queueSend(id: string): void;
+    limitContinue(sendAt?: number): void;
+    limitDismiss(): void;
   };
   /** Live composer state; a getter, never a value copied at construction. */
-  getState(): { sharedQueue: boolean; queued: QueuedPromptsView };
+  getState(): { sendNowOffered: boolean; queued: QueuedPromptsView };
   /** Live disposed flag; a getter, never a value copied at construction. */
   isDisposed(): boolean;
   connectionLive?: () => boolean;
@@ -153,12 +142,22 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     queueShowPendingId: null,
     editor: null,
     editPendingId: null,
+    limitForm: null,
   };
 
+  /** What the strip shows, and its controls. A strip that would come out the same
+   * is not rebuilt: that would swallow a click under way and drop the focus. */
+  let strip: { key: string; form: SendLaterForm | undefined; removeButtons: HTMLButtonElement[]; showButtons: HTMLButtonElement[] } | undefined;
+  /** A pressed control is marked busy in place; the next answer draws it anew. */
+  function markBusy(button: HTMLButtonElement): void {
+    button.setAttribute("aria-busy", "true");
+    button.setAttribute("aria-disabled", "true");
+    strip = undefined;
+  }
+
   /** Chip + strip + live region — pure functions of the
-   * pushed projection; the strip DOM is rebuilt every push (no view-local
-   * queue facts, byte-identical across live/reload/replay). The capability selects the
-   * shared copy behind the capability; the shipped path is untouched. */
+   * pushed projection (no view-local
+   * queue facts, byte-identical across live/reload/replay). */
   function updateQueueSurfaces(queued: QueuedPromptsView): void {
     const ids = new Set(queued.items.map((item) => item.id));
     if (queueState.expandedQueueId !== null && !ids.has(queueState.expandedQueueId)) queueState.expandedQueueId = null;
@@ -166,8 +165,9 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     if (queueState.queueFullText !== null && !ids.has(queueState.queueFullText.id)) queueState.queueFullText = null;
     if (queueState.editPendingId !== null && !ids.has(queueState.editPendingId)) queueState.editPendingId = null;
     if (queueState.editor !== null && !queued.items.some((item) => item.id === queueState.editor!.id && item.state === "scheduled")) queueState.editor = null;
+    if (queued.limit === undefined) queueState.limitForm = null;
     if (queueState.expandedQueueId === null && queueState.queueFullText !== null) queueState.queueFullText = null;
-    renderQueueSurfaces(queued, stateOf().sharedQueue ? "shared" : "shipped");
+    renderQueueSurfaces(queued);
     queueState.lastQueued = {
       count: queued.count,
       items: [...queued.items],
@@ -214,8 +214,7 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
   function bindQueueRemove(button: HTMLButtonElement, index: number, id: string): void {
     button.addEventListener("click", () => {
       if (isDisposed() || !queueActionsLive()) return;
-      button.setAttribute("aria-busy", "true");
-      button.setAttribute("aria-disabled", "true");
+      markBusy(button);
       if (document.activeElement === button) queueState.queueFocusPending = { kind: "remove", id, index };
       intents.queueRemove(id);
     });
@@ -223,7 +222,7 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
 
   /** Re-render list-only changes (expansion/pending) from the last push. */
   function rerenderQueue(): void {
-    renderQueueSurfaces(stateOf().queued, stateOf().sharedQueue ? "shared" : "shipped");
+    renderQueueSurfaces(stateOf().queued);
   }
 
   /** Disclosure click for one row: untruncated rows expand locally from the
@@ -303,6 +302,62 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     form.focus();
   }
 
+  function openLimitForm(): void {
+    const close = (): void => {
+      queueState.limitForm = null;
+      rerenderQueue();
+      (queueStrip.querySelector<HTMLElement>(".limit-continue") ?? input).focus();
+    };
+    const form = createSendLaterForm({
+      confirm: USAGE_LIMIT_COPY.confirm,
+      submit({ at }) {
+        if (!queueActionsLive()) return "Not connected to the server.";
+        if (at !== undefined) intents.limitContinue(at);
+        close();
+        return undefined;
+      },
+      close,
+    });
+    queueState.limitForm = form;
+    rerenderQueue();
+    form.focus();
+  }
+
+  /** The agent stopped at a usage limit: go on after the reset, or not. */
+  function limitRow(limit: UsageLimitView, live: boolean): HTMLElement {
+    const row = h("div", "queue-item");
+    row.dataset.role = "usage-limit";
+    row.dataset.state = "limit";
+    const text = h("span", "queue-text");
+    text.textContent = usageLimitText(limit, Date.now());
+    row.append(text);
+    if (queueState.limitForm !== null) {
+      row.append(queueState.limitForm.el);
+      return row;
+    }
+    const action = (className: string, label: string, run: () => void): HTMLButtonElement => {
+      const button = h("button", `queue-action ${className}`) as HTMLButtonElement;
+      button.type = "button";
+      button.textContent = label;
+      if (!live) button.setAttribute("aria-disabled", "true");
+      button.addEventListener("click", () => { if (!isDisposed() && queueActionsLive()) run(); });
+      return button;
+    };
+    /** The answer takes the row away; the focus goes to the next control. */
+    const leave = (run: () => void): void => {
+      queueState.queueFocusPending = { kind: "header" };
+      run();
+    };
+    row.append(
+      action("limit-continue", continueLabel(limit, Date.now()), () => {
+        if (limit.continueAt === undefined) openLimitForm();
+        else leave(() => intents.limitContinue());
+      }),
+      action("limit-dismiss", USAGE_LIMIT_COPY.dismiss, () => leave(() => intents.limitDismiss())),
+    );
+    return row;
+  }
+
   /** A row with a time of its own: when, Send now, Edit and remove. */
   function scheduledRow(item: QueuedPromptView, position: number, total: number, removeButtons: HTMLButtonElement[], live: boolean): HTMLElement {
     const row = h("div", "queue-item");
@@ -348,6 +403,23 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     return row;
   }
 
+  /** Pull a queued row out of the queue and into the running turn. */
+  function sendNowButton(item: QueuedPromptView, position: number, total: number, index: number, live: boolean): HTMLButtonElement {
+    const button = h("button", "queue-action queue-send") as HTMLButtonElement;
+    button.type = "button";
+    button.dataset.queueId = item.id;
+    button.textContent = SEND_LATER_COPY.sendNow;
+    button.setAttribute("aria-label", `${SEND_LATER_COPY.sendNow}: queued message ${position} of ${total}`);
+    if (!live) button.setAttribute("aria-disabled", "true");
+    button.addEventListener("click", () => {
+      if (isDisposed() || !queueActionsLive()) return;
+      markBusy(button);
+      if (document.activeElement === button) queueState.queueFocusPending = { kind: "remove", id: item.id, index };
+      intents.queueSend(item.id);
+    });
+    return button;
+  }
+
   function noteElements(item: QueuedPromptView): HTMLElement[] {
     const note = (text: string): HTMLElement => {
       const el = h("span", "queue-files");
@@ -360,44 +432,32 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
     ];
   }
 
-  /** One renderer for both queue styles. `shared` is the browser capability (host-authoritative
-   * queue: shared aria copy, live-aware controls, focus follow); `shipped` is the native mount. */
-  function renderQueueSurfaces(queued: QueuedPromptsView, queueStyle: QueueStyle): void {
-    const shared = queueStyle === "shared";
-    // The host-projected count is the one queued (waiting) count — never
-    // recomputed from rows. A handoff row stays visible but is not counted.
+  /** The strip for these facts: the one on screen when it is the same. */
+  function drawStrip(queued: QueuedPromptsView, live: boolean): { removeButtons: HTMLButtonElement[]; showButtons: HTMLButtonElement[] } {
+    const form = queueState.editor?.form ?? queueState.limitForm ?? undefined;
+    const key = JSON.stringify([
+      live, stateOf().sendNowOffered, queued.count, queued.paused, queued.items,
+      queued.limit === undefined ? "" : [usageLimitText(queued.limit, Date.now()), continueLabel(queued.limit, Date.now())], queueState.limitForm !== null,
+      queueState.expandedQueueId, queueState.queueFullText, queueState.queueShowPendingId, queueState.editor?.id,
+      queued.items.map(item => item.state === "scheduled" ? scheduledText(item, Date.now()) : ""),
+    ]);
+    if (strip !== undefined && strip.key === key && strip.form === form) return strip;
     const n = queued.count;
-    queueChip.textContent = queuedBadgeLabel(n) ?? "";
-    // Hidden never carries a "0 messages queued" name.
-    if (n > 0) {
-      queueChip.setAttribute("aria-label", queuedChipAriaLabel(n));
-      queueChip.removeAttribute("hidden");
-    } else {
-      queueChip.setAttribute("hidden", "");
-      queueChip.removeAttribute?.("aria-label");
-    }
-
-    if (shared) {
-      queueLive.setAttribute("role", "status");
-      queueLive.setAttribute("aria-atomic", "true");
-    }
-
-    const live = shared ? queueActionsLive() : true;
     const removeButtons: HTMLButtonElement[] = [];
     const showButtons: HTMLButtonElement[] = [];
+    const focused = focusedControl();
     const scheduled = queued.items.filter((item) => item.state === "scheduled");
     const rows = queued.items.filter((item) => item.state !== "scheduled");
     // A rebuild takes the editor out of the page for a moment.
-    const editing = queueState.editor?.form.el.contains?.(document.activeElement) === true ? document.activeElement as HTMLElement : null;
+    const editing = form?.el.contains?.(document.activeElement) === true ? document.activeElement as HTMLElement : null;
     queueStrip.textContent = "";
-    if (queueState.expandedQueueId !== null || queueState.editor !== null) queueStrip.dataset.expanded = "true";
+    if (queueState.expandedQueueId !== null || queueState.editor !== null || queueState.limitForm !== null) queueStrip.dataset.expanded = "true";
     else delete queueStrip.dataset.expanded;
-    if (shared) {
-      queueStrip.setAttribute("role", "group");
-      queueStrip.setAttribute("aria-label", SHARED_QUEUED_STRIP_LABEL);
-    }
-    if (queued.items.length > 0) queueStrip.removeAttribute("hidden");
+    queueStrip.setAttribute("role", "group");
+    queueStrip.setAttribute("aria-label", QUEUED_STRIP_LABEL);
+    if (queued.items.length > 0 || queued.limit !== undefined) queueStrip.removeAttribute("hidden");
     else queueStrip.setAttribute("hidden", "");
+    if (queued.limit !== undefined) queueStrip.append(limitRow(queued.limit, live));
     if (rows.length > 0) {
       const head = h("div", "queue-preview-head");
       const title = h("span", "queue-preview-title");
@@ -412,23 +472,14 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
         const button = h("button", className) as HTMLButtonElement;
         button.type = "button";
         button.textContent = text;
-        if (shared) {
-          if (ariaLabel !== undefined) button.setAttribute("aria-label", ariaLabel);
-          if (!live) button.setAttribute("aria-disabled", "true");
-          button.addEventListener("click", () => {
-            if (isDisposed() || !queueActionsLive()) return;
-            button.setAttribute("aria-busy", "true");
-            button.setAttribute("aria-disabled", "true");
-            if (document.activeElement === button) queueState.queueFocusPending = { kind: "header" };
-            emit();
-          });
-        } else {
-          button.addEventListener("click", () => {
-            if (isDisposed()) return;
-            if (document.activeElement === button) queueState.queueFocusPending = { kind: "header" };
-            emit();
-          });
-        }
+        if (ariaLabel !== undefined) button.setAttribute("aria-label", ariaLabel);
+        if (!live) button.setAttribute("aria-disabled", "true");
+        button.addEventListener("click", () => {
+          if (isDisposed() || !queueActionsLive()) return;
+          markBusy(button);
+          if (document.activeElement === button) queueState.queueFocusPending = { kind: "header" };
+          emit();
+        });
         return button;
       };
       const hasNext = queued.items.some((item) => item.state === "next");
@@ -437,11 +488,11 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
       if (paused && (n > 0 || hasNext)) {
         head.append(
           title,
-          headerAction("queue-resume", QUEUED_SEND, () => intents.queueResume()),
-          headerAction("queue-discard", QUEUED_DISCARD, () => intents.queueClear(true)),
+          headerAction("queue-resume", QUEUE_COPY.send, () => intents.queueResume()),
+          headerAction("queue-discard", QUEUE_COPY.discard, () => intents.queueClear(true)),
         );
       } else if (!paused && n > 0) {
-        head.append(title, headerAction("queue-clear", QUEUED_CLEAR_ALL, () => intents.queueClear(false), shared ? SHARED_QUEUED_CLEAR_LABEL : undefined));
+        head.append(title, headerAction("queue-clear", QUEUE_COPY.clearAll, () => intents.queueClear(false), QUEUED_CLEAR_LABEL));
       } else {
         head.append(title);
       }
@@ -472,9 +523,7 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
           // may still hold it, so its cancel is advertised per row.
           row.dataset.state = item.state!;
           const stateText = h("span", "queue-item-state");
-          stateText.textContent = isNext
-            ? NEXT_ROW_LABEL
-            : item.state === "sent" ? QUEUE_SENT_WAITING_LABEL : SHARED_SENDING_NOW;
+          stateText.textContent = ON_ITS_WAY_TEXT[item.state as keyof typeof ON_ITS_WAY_TEXT];
           row.appendChild(stateText);
           if (isNext) nextPosition += 1;
         } else {
@@ -491,59 +540,30 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
         if (pending) {
           show.setAttribute("aria-busy", "true");
           show.setAttribute("aria-disabled", "true");
-        } else if (shared && !live) {
+        } else if (!live) {
           show.setAttribute("aria-disabled", "true");
         }
-        if (shared) {
-          show.addEventListener("click", () => {
-            if (isDisposed() || !queueActionsLive()) return;
-            toggleQueueShow(item, index);
-          });
-        } else {
-          show.addEventListener("click", () => { if (!isDisposed()) toggleQueueShow(item, index); });
-        }
+        show.addEventListener("click", () => {
+          if (isDisposed() || !queueActionsLive()) return;
+          toggleQueueShow(item, index);
+        });
         row.appendChild(show);
         showButtons.push(show);
+        if (canSendQueued(item, stateOf())) row.appendChild(sendNowButton(item, position, n, removeButtons.length, live));
 
-        const appendRemove = (): void => {
-          if (handoff && item.state !== undefined) {
-            if (item.cancelable !== true) return;
-            const cancel = h("button", "queue-remove") as HTMLButtonElement;
-            cancel.type = "button";
-            cancel.textContent = "×";
-            cancel.setAttribute("aria-label", queuedCancelLabel(item.state === "sent" ? "sent" : "delivering", index + 1));
-            if (shared) {
-              if (!live) cancel.setAttribute("aria-disabled", "true");
-              const cancelIndex = removeButtons.length;
-              bindQueueRemove(cancel, cancelIndex, item.id);
-              row.appendChild(cancel);
-              removeButtons.push(cancel);
-            } else {
-              cancel.addEventListener("click", () => { if (!isDisposed()) intents.queueRemove(item.id); });
-              row.appendChild(cancel);
-              removeButtons.push(cancel);
-            }
-            return;
-          }
+        // `removeButtons` follows DOM order across waiting and cancel controls;
+        // `position` numbers only waiting rows.
+        if (!handoff || item.cancelable === true) {
           const remove = h("button", "queue-remove") as HTMLButtonElement;
           remove.type = "button";
           remove.textContent = "×";
-          remove.setAttribute("aria-label", isNext ? nextRemoveLabel(nextPosition, nextTotal) : queuedRemoveLabel(position, n));
-          if (shared) {
-            // `removeButtons` follows DOM order across waiting and cancel controls;
-            // `position` numbers only waiting rows.
-            const removeIndex = removeButtons.length;
-            if (!live) remove.setAttribute("aria-disabled", "true");
-            bindQueueRemove(remove, removeIndex, item.id);
-            row.appendChild(remove);
-            removeButtons.push(remove);
-          } else {
-            remove.addEventListener("click", () => { if (!isDisposed()) intents.queueRemove(item.id); });
-            row.appendChild(remove);
-            removeButtons.push(remove);
-          }
-        };
-        appendRemove();
+          remove.setAttribute("aria-label", handoff ? queuedCancelLabel(item.state === "sent" ? "sent" : "delivering", index + 1)
+            : isNext ? nextRemoveLabel(nextPosition, nextTotal) : queuedRemoveLabel(position, n));
+          if (!live) remove.setAttribute("aria-disabled", "true");
+          bindQueueRemove(remove, removeButtons.length, item.id);
+          row.appendChild(remove);
+          removeButtons.push(remove);
+        }
         queueStrip.appendChild(row);
 
         if (expanded) {
@@ -566,52 +586,50 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
       queueStrip.append(head, ...scheduled.map((item, index) => scheduledRow(item, index + 1, scheduled.length, removeButtons, live)));
     }
     editing?.focus();
+    if (focused !== undefined && queueState.queueFocusPending === null) controlLike(focused)?.focus();
+    strip = { key, form, removeButtons, showButtons };
+    return strip;
+  }
 
-    if (shared) {
-      // One sentence per LIVE delta, never from a count
-      // comparison; a snapshot/tail frame only resets the baseline.
-      if (queued.live === true && queued.lastDelta !== undefined) {
-        queueLive.textContent = sharedQueueAnnouncement(queued.lastDelta, n, queueState.lastQueued);
-      }
-      resolveQueueFocus(queued, removeButtons, showButtons);
-      return;
+  /** The control of the strip with the focus, by its row and its kind. */
+  function focusedControl(): { row: string | undefined; kind: string } | undefined {
+    const active = document.activeElement as HTMLElement | null;
+    if (active === null || active.tagName !== "BUTTON" || !queueStrip.contains(active)) return undefined;
+    const kind = active.className.split(" ").at(-1);
+    if (kind === undefined || kind === "" || active.closest("form") !== null) return undefined;
+    return { row: (active.closest(".queue-item") as HTMLElement | null)?.dataset.queueId, kind };
+  }
+
+  function controlLike({ row, kind }: { row: string | undefined; kind: string }): HTMLElement | undefined {
+    return Array.from(queueStrip.querySelectorAll<HTMLElement>(`.${kind}`))
+      .find(button => (button.closest(".queue-item") as HTMLElement | null)?.dataset.queueId === row);
+  }
+
+  function renderQueueSurfaces(queued: QueuedPromptsView): void {
+    // The host-projected count is the one queued (waiting) count — never
+    // recomputed from rows. A handoff row stays visible but is not counted.
+    const n = queued.count;
+    queueChip.textContent = queuedBadgeLabel(n) ?? "";
+    // Hidden never carries a "0 messages queued" name.
+    if (n > 0) {
+      queueChip.setAttribute("aria-label", queuedChipAriaLabel(n));
+      queueChip.removeAttribute("hidden");
+    } else {
+      queueChip.setAttribute("hidden", "");
+      queueChip.removeAttribute?.("aria-label");
+    }
+
+    queueLive.setAttribute("role", "status");
+    queueLive.setAttribute("aria-atomic", "true");
+
+    const { removeButtons, showButtons } = drawStrip(queued, queueActionsLive());
+
+    // One sentence per LIVE delta, never from a count
+    // comparison; a snapshot/tail frame only resets the baseline.
+    if (queued.live === true && queued.lastDelta !== undefined) {
+      queueLive.textContent = queueAnnouncement(queued.lastDelta, n, queueState.lastQueued);
     }
     resolveQueueFocus(queued, removeButtons, showButtons);
-    // Live region: membership changes announced from snapshot deltas only.
-    if (queueState.lastQueued !== null) {
-      const prev = queueState.lastQueued;
-      const announced = scheduleAnnouncement(queued.lastDelta);
-      if (announced !== undefined) {
-        queueLive.textContent = announced;
-      } else if (queued.lastDelta === "next-removed") {
-        queueLive.textContent = NEXT_ROW_REMOVED_SENTENCE;
-      } else if (queued.lastDelta === "discarded") {
-        queueLive.textContent = discardedAnnouncement(prev);
-      } else if (queued.paused === true && prev.paused !== true) {
-        queueLive.textContent = `Queue paused. ${n} queued.`;
-      } else if (queued.paused !== true && prev.paused === true && queued.lastDelta === "resumed") {
-        queueLive.textContent = `Sending the queue. ${n} queued.`;
-      } else if (queued.lastDelta === "cleared" && prev.count > 0) {
-        queueLive.textContent = clearedQueuedSentence(prev.count);
-      } else if (n > prev.count) {
-        queueLive.textContent = `Queued message ${n}.`;
-      } else if (n < prev.count) {
-        // The host names the cause (delivery vs remove/clear)
-        // — a 1→0 delivery is indistinguishable from a removal via the delta
-        // alone. The head heuristic stays only as a fallback for pushes that
-        // predate the lastDelta field.
-        const headDeliveredFallback =
-          prev.count - n === 1 &&
-          prev.items.length > 0 &&
-          n > 0 &&
-          prev.items.slice(1).every((it, k) => queued.items[k]?.id === it.id);
-        const delivered = queued.lastDelta === "delivered" ||
-          (queued.lastDelta === undefined && headDeliveredFallback);
-        queueLive.textContent = delivered
-          ? QUEUED_SENT_ANNOUNCEMENT
-          : `Removed queued message. ${n} queued.`;
-      }
-    }
   }
 
   function dispose(): void {

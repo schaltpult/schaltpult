@@ -30,6 +30,9 @@ export type SubagentTreeRow = {
   ancestorIds?: readonly string[];
   unread: boolean;
   needsInput: boolean;
+  /** A question or permission request of it is open; `needsInput` can also be
+   * the agent's word for its state alone. */
+  asks?: true;
   cancelPermitted: boolean;
   /** The node belongs to a retired/historical generation —
    * rows keep the muted styling (the banner lives on the child
@@ -78,6 +81,9 @@ export type ChildRowJoin = {
   ancestorIds?: readonly string[];
   unread: boolean;
   needsInput: boolean;
+  /** A question or permission request of it is open; `needsInput` can also be
+   * the agent's word for its state alone. */
+  asks?: true;
   cancelPermitted: boolean;
   /** Join-computed inactive-membership
    * fact — a confirmed idle outcome AND !cancelPending AND !needsInput, OR
@@ -127,6 +133,7 @@ export function projectSubagentTree(rootChatId: string, joins: readonly ChildRow
       ...(join.ancestorIds !== undefined ? { ancestorIds: [...join.ancestorIds].reverse() } : {}),
       unread: join.unread,
       needsInput: join.needsInput,
+      ...(join.asks === true ? { asks: true as const } : {}),
       cancelPermitted: join.cancelPermitted,
       ...(join.historical === true ? { historical: true } : {}),
     };

@@ -181,6 +181,11 @@ export class Element {
 
   getAttribute(name: string): string | null { return this.attrs[name] ?? null; }
   setAttribute(name: string, value: string): void { this.attrs[name] = value; }
+  toggleAttribute(name: string, force = this.getAttribute(name) === null): boolean {
+    if (force) this.setAttribute(name, "");
+    else this.removeAttribute(name);
+    return force;
+  }
   removeAttribute(name: string): void { delete this.attrs[name]; }
   hasAttribute(name: string): boolean { return name in this.attrs; }
 
@@ -579,10 +584,6 @@ export function failFastRendererDispatch(
   };
 }
 
-/** Test seam: boots the VS Code entry with the native (legacy) chat presentation instead of the
- * refreshed one it ships with. Exists only while the legacy renderer branches do. */
-export const NATIVE_PRESENTATION: Readonly<Record<string, Record<string, unknown>>> = { "/webview/presentation.js": { CHAT_PRESENTATION: {} } };
-
 /** Minimal CommonJS vm loader for the compiled webview bundle: main.js
  * requires ./statusBar — relative imports are loaded into the SAME context so
  * the ambient `document` is identical for every module (a plain require would
@@ -632,10 +633,6 @@ export function renderer(
   mediaMatches = false,
   /** 15-03: per-test body class control (vscode-reduce-motion signal). */
   reduceMotionBodyClass = false,
-  /** The VS Code entry mounts the refreshed chat. The harness defaults to the native (legacy)
-   * presentation so the tests of the legacy renderer branches keep running until those
-   * branches are deleted; pass "refreshed" to boot the entry exactly as shipped. */
-  presentation: "native" | "refreshed" = "native",
   /** Further globals of the page, such as frames the test draws itself. */
   globals: Record<string, unknown> = {},
 ): {
@@ -709,7 +706,7 @@ export function renderer(
       }),
     },
   };
-  loadWebviewModule(moduleContext, undefined, presentation === "native" ? NATIVE_PRESENTATION : {});
+  loadWebviewModule(moduleContext, undefined);
   if (prime) receive({ data: { t: "view", view: "show-chat", chatId: "c", cwd: "/ws" } });
   return {
     receive: (data: unknown) => receive({ data }),

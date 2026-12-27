@@ -1,12 +1,11 @@
 // Shared client-side file-kind classification and per-kind size cap for the
 // composer's Attach picker and clipboard paste pre-gate.
 
+import { MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES } from "../src/attachments/limits.js";
 import assert from "node:assert/strict";
 import {
   fileSizeCap,
   isImageFile,
-  MAX_FILE_BYTES,
-  MAX_IMAGE_FILE_BYTES,
 } from "../src/webview/composerPaste.js";
 
 describe("composer file-kind classification", () => {
@@ -39,9 +38,9 @@ describe("composer file-kind classification", () => {
   });
 
   it("applies the 8 MiB image cap and the 2 MiB other cap", () => {
-    assert.equal(fileSizeCap({ name: "photo.png", type: "image/png" }), MAX_IMAGE_FILE_BYTES);
-    assert.equal(fileSizeCap({ name: "notes.txt", type: "text/plain" }), MAX_FILE_BYTES);
-    assert.equal(fileSizeCap({ name: "shot", type: "image/jpeg" }), MAX_IMAGE_FILE_BYTES);
-    assert.equal(fileSizeCap({ name: "shot", type: "" }), MAX_FILE_BYTES);
+    assert.equal(fileSizeCap({ name: "photo.png", type: "image/png" }), MAX_CLIENT_IMAGE_BYTES);
+    assert.equal(fileSizeCap({ name: "notes.txt", type: "text/plain" }), MAX_CLIENT_FILE_BYTES);
+    assert.equal(fileSizeCap({ name: "shot", type: "image/jpeg" }), MAX_CLIENT_IMAGE_BYTES);
+    assert.equal(fileSizeCap({ name: "shot", type: "" }), MAX_CLIENT_FILE_BYTES);
   });
 });

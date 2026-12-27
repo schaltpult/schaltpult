@@ -55,29 +55,64 @@ function readAgents(state: WorkspaceStateLike): Record<string, AgentFavorites> {
   return agents;
 }
 
+type FavoriteChange = { agentName: string; configId: string; value: string; favorite: boolean };
+
+/** The favorites after one change; the same object when it changes nothing. */
+function applyChange(agents: Record<string, AgentFavorites>, { agentName, configId, value, favorite }: FavoriteChange): Record<string, AgentFavorites> {
+  const currentConfigs = getOwnValue(agents, agentName);
+  const currentValues = getOwnValue(currentConfigs, configId) ?? [];
+  if (favorite === currentValues.includes(value)) return agents;
+  const nextValues = favorite
+    ? [...currentValues, value]
+    : currentValues.filter((v) => v !== value);
+  // Emptying a config deletes the config entry; emptying an agent deletes
+  // the agent entry (cleared-when-empty).
+  const nextConfigs = cloneDictionary(currentConfigs ?? {});
+  if (nextValues.length === 0) delete nextConfigs[configId];
+  else setOwnValue(nextConfigs, configId, nextValues);
+  const nextAgents = cloneDictionary(agents);
+  if (Object.keys(nextConfigs).length === 0) delete nextAgents[agentName];
+  else setOwnValue(nextAgents, agentName, nextConfigs);
+  return nextAgents;
+}
+
 export function createModelFavorites(
   state: WorkspaceStateLike,
   deps: { log?: Log } = {},
 ): ModelFavoritesStore & Latchable {
-  let agents = readAgents(state);
-  const writer: VersionedWriter = createVersionedWriter({
-    update: (key, value) => state.update(key, value),
-    log: deps.log ?? noopLog,
-  });
-  // Seed with the loaded state: re-writing identical data is a no-op.
-  let lastSerialized = JSON.stringify({ version: MODEL_FAVORITES_VERSION, agents });
+  /** What is really stored. */
+  let saved = readAgents(state);
+  /** Changes whose write has not ended, oldest first. */
+  const pending: FavoriteChange[] = [];
+  /** What is shown: `saved` with the pending changes. */
+  let agents = saved;
 
-  function persist(): Promise<ModelFavoriteSetResult> {
-    const payload = { version: MODEL_FAVORITES_VERSION, agents };
-    const serialized = JSON.stringify(payload);
-    if (serialized === lastSerialized) return Promise.resolve({ ok: true });
-    lastSerialized = serialized;
-    return writer.write(MODEL_FAVORITES_STORAGE_KEY, payload).then(
-      result => result.ok
-        ? { ok: true as const }
-        : { ok: false as const, reason: "write-failed" as const, diagnostic: errorMessage(result.error) },
-    );
+  function settle(next: Record<string, AgentFavorites>): void {
+    saved = next;
+    pending.shift();
+    agents = pending.reduce(applyChange, saved);
   }
+  /** Writes run one after the other, so this one is for the oldest pending
+   * change. It starts from what is stored by now: an earlier change that was
+   * refused is not saved along. */
+  function writeOldest(): Thenable<void> | void {
+    const before = saved;
+    const next = applyChange(before, pending[0]!);
+    if (next === before) return settle(before);
+    let write: Thenable<void> | void;
+    try {
+      write = state.update(MODEL_FAVORITES_STORAGE_KEY, { version: MODEL_FAVORITES_VERSION, agents: structuredClone(next) });
+    } catch (error) {
+      settle(before);
+      throw error;
+    }
+    if (write === undefined) return settle(next);
+    return write.then(() => settle(next), (error: unknown) => {
+      settle(before);
+      throw error;
+    });
+  }
+  const writer: VersionedWriter = createVersionedWriter({ update: writeOldest, log: deps.log ?? noopLog });
 
   return {
     get(agentName, configId) {
@@ -94,33 +129,15 @@ export function createModelFavorites(
       }
       return out;
     },
-    set(agentName, configId, value, favorite) {
-      const currentConfigs = getOwnValue(agents, agentName);
-      const currentValues = getOwnValue(currentConfigs, configId) ?? [];
-      const present = currentValues.includes(value);
+    async set(agentName, configId, value, favorite) {
+      const change = { agentName, configId, value, favorite };
+      const next = applyChange(agents, change);
       // Explicit-state no-op: adding a present value or removing an absent one.
-      if (favorite === present) return Promise.resolve({ ok: true });
-      const nextValues = favorite
-        ? [...currentValues, value]
-        : currentValues.filter((v) => v !== value);
-      // Emptying a config deletes the config entry; emptying an agent deletes
-      // the agent entry (cleared-when-empty).
-      const nextConfigs = cloneDictionary(currentConfigs ?? {});
-      if (nextValues.length === 0) delete nextConfigs[configId];
-      else setOwnValue(nextConfigs, configId, nextValues);
-      const nextAgents = cloneDictionary(agents);
-      if (Object.keys(nextConfigs).length === 0) delete nextAgents[agentName];
-      else setOwnValue(nextAgents, agentName, nextConfigs);
-      const previousAgents = agents;
-      const previousSerialized = lastSerialized;
-      agents = nextAgents;
-      return persist().then((result) => {
-        if (!result.ok && agents === nextAgents) {
-          agents = previousAgents;
-          lastSerialized = previousSerialized;
-        }
-        return result;
-      });
+      if (next === agents) return { ok: true };
+      agents = next;
+      pending.push(change);
+      const result = await writer.write(MODEL_FAVORITES_STORAGE_KEY, change);
+      return result.ok ? { ok: true } : { ok: false, reason: "write-failed", diagnostic: errorMessage(result.error) };
     },
     flush() {
       return writer.flush();

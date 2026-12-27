@@ -16,6 +16,7 @@ import type { InitializeResult } from "../connection/initializeTypes.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
 import { retireOwned, type RetirementReason } from "../host/ownedRetirement.js";
 import type { DiscoveryTarget } from "./discoveryIdentity.js";
+import { ANSWER_TIMEOUT_MS, NOT_ANSWERED, NOT_STARTED, START_TIMEOUT_MS, type AgentTimeouts } from "./agentTimeouts.js";
 import { fieldsOf, isObjectLike } from "../util/guards.js";
 import { prefixLog, type Log } from "../util/log.js";
 import { secretRedactor } from "../util/secretRedactor.js";
@@ -98,7 +99,7 @@ export function reduceListingEvent(prev: LiveListingState | undefined, event: Di
   }
 }
 
-export type DiscoveryDeps = {
+export type DiscoveryDeps = AgentTimeouts & {
   /** Refused BEFORE spawn when the workspace is untrusted. */
   isTrusted(): boolean;
   /** Fingerprint gate — refused BEFORE spawn when not consented. */
@@ -317,9 +318,11 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
     const gate = new Promise<DiscoveryOutcome>((resolve) => {
       resolveGate = resolve;
     });
+    let answerTimer: NodeJS.Timeout | undefined;
     const finish = (outcome: DiscoveryOutcome): DiscoveryOutcome => {
       if (settled) return outcome;
       settled = true;
+      clearTimeout(answerTimer);
       if (branch.abort === controller) branch.abort = undefined;
       branch.cancelPending = undefined;
       branch.fetching = false;
@@ -331,10 +334,15 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
     };
     branch.cancelPending = cancelPending;
     void (async (): Promise<DiscoveryOutcome> => {
-      const response = await branch.connection!.peer.listSessions(
-        { cwd: branch.cwd, ...(cursor !== null ? { cursor } : {}) },
-        controller.signal,
-      );
+      const response = await Promise.race([
+        branch.connection!.peer.listSessions(
+          { cwd: branch.cwd, ...(cursor !== null ? { cursor } : {}) },
+          controller.signal,
+        ),
+        new Promise<never>((_resolve, reject) => {
+          answerTimer = setTimeout(() => reject(new Error(NOT_ANSWERED)), deps.answerTimeoutMs ?? ANSWER_TIMEOUT_MS);
+        }),
+      ]);
       // A retired branch's late answer is inert — no page or
       // complete event, no cursor write, no teardown of a replacement branch.
       if (branch.closed || controller.signal.aborted) {
@@ -405,6 +413,13 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
     branches.set(key, branch);
     /** A process death during any attempt owns the listing error. */
     let died = false;
+    /** Ends the attempt under way as a process death does. */
+    let failAttempt: ((error: unknown) => void) | undefined;
+    let late = false;
+    const startTimer = setTimeout(() => {
+      late = true;
+      failAttempt?.(new Error(NOT_STARTED));
+    }, deps.startTimeoutMs ?? START_TIMEOUT_MS);
     /** Closed-branch epilogue: teardown, retire, then death-or-cancelled. */
     const settleClosedBranch = (deathError: () => Error): DiscoveryOutcome => {
       teardown(branch, { cancelPending: false });
@@ -436,6 +451,7 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
         // The branch can be closed while the v2 probe is being retired; a
         // fallback spawn after teardown would have no owner to kill it.
         if (branch.closed) throw new Error("listing retired before the agent was spawned");
+        if (late) throw new Error(NOT_STARTED);
         const process = deps.spawnAgent(agentDefinition, cwd);
         branch.process = process;
         // A discovery child is not a black box —
@@ -466,6 +482,7 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
           retire(key, branch);
           dead();
         };
+        failAttempt = failListing;
         const deathError = (info: CrashInfo): Error => {
           const redacted = branch.redact(info.stderr).trim();
           const stderr = redacted.length > CRASH_STDERR_MAX_CHARS
@@ -555,6 +572,7 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
         onFallback: () => deps.log.info(`discoveryListing[${agentName}]: agent speaks ACP v1; reconnected with v1`),
         log: prefixLog(deps.log, "discoveryListing"),
       });
+      clearTimeout(startTimer);
       const init = negotiated.init;
       if (branch.closed) {
         return settleClosedBranch(() => new Error("agent process died before initialize completed"));
@@ -584,6 +602,8 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
       teardown(branch);
       retire(key, branch);
       return { status: "error", error, authRequired };
+    } finally {
+      clearTimeout(startTimer);
     }
   }
 

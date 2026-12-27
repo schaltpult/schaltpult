@@ -15,7 +15,7 @@ import { waitForFrame } from "./support/wsClient.js";
 import { createRuntimeAuthorization } from "../src/server/auth.js";
 import { createViewChannel, sameAgentRemovalPlan } from "../src/server/channel.js";
 import type { ViewChannelDeps } from "../src/server/channelDeps.js";
-import type { AgentRemovalPlan } from "../src/server/confirmationState.js";
+import type { AgentRemovalPlan } from "../src/wire/standaloneFrames.js";
 import { createProjectEvents } from "../src/server/projectEvents.js";
 import { createProjectRuntimes, type ProjectRuntimes } from "../src/server/projects.js";
 import { createProjectCatalog } from "../src/server/projectCatalog.js";

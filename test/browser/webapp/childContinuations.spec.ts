@@ -316,7 +316,7 @@ test("a root view cannot open a child-only stored location, and a child stays is
       "webview/ready", "welcome/click", "consent/accept", "chat/send", "chat/draft",
       "chat/anchor", "chat/stop", "chat/close-stop", "chat/close-keep", "overview/activate",
       "overview/select-child", "child/select", "tool/open-location", "captured/body",
-      "captured/resolve", "captured/copy", "captured/copy-result", "chat/attach-client-file",
+      "captured/copy", "captured/copy-result", "chat/attach-client-file",
       "chat/attach-remove", "chat/attachment-ack", "overview/ack", "roots/ack",
       "receipt/ack", "receipt/read", "chat/resync", "overview/toggle-expand",
       "child/viewport",

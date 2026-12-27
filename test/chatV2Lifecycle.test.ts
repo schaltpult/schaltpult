@@ -8,6 +8,7 @@
 // definition still speaks v1.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
@@ -94,7 +95,7 @@ function makeFixture(options: { protocol?: "v1" | "v2" | "auto"; auth?: boolean 
       }
       assert.ok(v1 !== undefined, "a v1 definition needs the v1 mock");
       const app = v1Client({ name: "test" })
-        .onNotification(v1Methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params));
+        .onNotification(v1Methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params));
       return testV1Connection(app.connect(v1.app));
     },
     initialize: (peer: AcpPeer): Promise<InitializeResult> => peer.initialize(),

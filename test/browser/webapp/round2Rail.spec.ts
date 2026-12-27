@@ -347,7 +347,7 @@ test("the chat content shares the rail's inset at the pane split", async ({ page
       const timeline = document.querySelector("#chat-mount [data-role='timeline']") as HTMLElement;
       const style = getComputedStyle(timeline);
       const box = timeline.getBoundingClientRect();
-      const composer = rect("#app .composer[data-presentation='refreshed']");
+      const composer = rect("#app .composer");
       const scrollbar = timeline.offsetWidth - timeline.clientWidth;
       return {
         railInset: split.left - rect("#running-region .card").right,

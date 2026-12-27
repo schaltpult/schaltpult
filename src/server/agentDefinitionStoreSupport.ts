@@ -4,6 +4,7 @@
 // preservation, and per-entry content-hash compare-and-commit. A rejected
 // write reports the current facts and changes nothing.
 
+import type { StoreRejectionReason } from "../wire/standaloneFrames.js";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
@@ -29,7 +30,7 @@ export type MutationAccepted = {
 
 export type MutationRejected = {
   ok: false;
-  reason: "stale" | "not-found" | "write-failed" | "config-error" | "invalid";
+  reason: StoreRejectionReason;
   scope: AgentDefinitionScope;
   entryRevision: string | null;
   revision: string | null;
@@ -60,11 +61,9 @@ export function createMutationRejection(scope: AgentDefinitionScope) {
   });
 }
 
-export type SettingsRejectionReason = "stale" | "not-found" | "invalid" | "write-failed" | "config-error";
-
 export type SettingsMutationRejection = {
   ok: false;
-  reason: SettingsRejectionReason;
+  reason: StoreRejectionReason;
   entryRevision: string | null;
   revision: string | null;
   current: unknown;
@@ -73,7 +72,7 @@ export type SettingsMutationRejection = {
 
 /** Reject builder for the two settings stores (the shape has no scope field). */
 export function settingsMutationRejected(
-  reason: SettingsRejectionReason,
+  reason: StoreRejectionReason,
   current: unknown,
   entryRevision: string | null,
   revision: string | null,

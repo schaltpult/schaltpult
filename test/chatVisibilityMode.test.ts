@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { ChatVisibility, type VisibilityKey } from "../src/webview/chatVisibility.js";
 import type { VisibilityMode } from "../src/wire/visibilityMode.js";
-import { findAll, renderer, type Element } from "./support/fakeDom.js";
+import { findAll, renderer, textOf, type Element } from "./support/fakeDom.js";
 
 const root: VisibilityKey = { chatId: "c1", scope: "root" };
 const other: VisibilityKey = { chatId: "c1", scope: "child-1" };
@@ -617,7 +617,7 @@ describe("tool-call visibility (33-03 SC-3, D-04/D-10/D-11)", () => {
     assert.equal(noticeRows(r).length, 0, "notices clear on unhide");
     const row = toolRowsIn(r)[0];
     assert.equal(row.dataset.id, "v1");
-    assert.equal(row.querySelector(".status-failed")!.textContent, " — failed", "unhide restores the patched failed status");
+    assert.equal(textOf(row.querySelector(".status-failed")!), "failed", "unhide restores the patched failed status");
     assert.equal(row.querySelector(".content")!.innerHTML, "<p>boom</p>", "unhide restores the patched content");
   });
 
@@ -683,7 +683,7 @@ describe("tool-call visibility (33-03 SC-3, D-04/D-10/D-11)", () => {
     const rows = toolRowsIn(r);
     assert.equal(rows.length, 1, "the full .row.tool is back");
     assert.equal(rows[0].dataset.id, "f1");
-    assert.equal(rows[0].querySelector(".status-failed")!.textContent, " — failed", "normal B15 status suffix on the full row");
+    assert.equal(textOf(rows[0].querySelector(".status-failed")!), "failed", "normal B15 status suffix on the full row");
   });
 
   it("multiple failed hidden tools each get their own notice, in arrival order", () => {
@@ -827,7 +827,7 @@ describe("tool-call display modes (33-03 SC-3, D-05/B15)", () => {
     patchTool(folded, "f1", { status: "failed" });
     const row = toolRowsIn(folded)[0];
     assert.equal(isOpen(row), false, "a failure under Collapsed stays folded");
-    assert.equal(row.querySelector(".status-failed")!.textContent, " — failed", "the folded head still shows the failure");
+    assert.equal(textOf(row.querySelector(".status-failed")!), "failed", "the folded head still shows the failure");
 
     const shown = renderer();
     setTools(shown, "show");

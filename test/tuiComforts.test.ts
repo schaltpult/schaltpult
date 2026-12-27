@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKeymap } from "../src/tui/keymap.js";
 import { readLocalServer } from "../src/util/localServer.js";
+import { launchViaConsent } from "./support/standaloneApi.js";
 import { joinTui, startTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 
@@ -212,7 +213,7 @@ describe("terminal client: comforts", function () {
     terminal.type("2h");
     await pastGuard();
     await terminal.click("  Send later");
-    await terminal.waitForText(/1 scheduled \(F5: manage\)\s*[┃│\s]*\[Sends (today|tomorrow) at \d\d:\d\d\] for later/);
+    await terminal.waitForText(/1 scheduled\s*[┃│\s]*\[Sends (today|tomorrow) at \d\d:\d\d\] for later/);
     await menu(terminal, "Queued messages");
     await pick(terminal, "for later", "Change the text");
     await terminal.waitForText("Message text");
@@ -224,6 +225,32 @@ describe("terminal client: comforts", function () {
     await pick(terminal, "for later on", "Send now");
     await terminal.waitForText(/Agent  copy[\s┃]*\n.*for later on/);
     await terminal.waitForNoText("1 scheduled");
+  });
+
+  it("goes on after a usage limit from the menu", async () => {
+    const terminal = await open();
+    const { chatId } = await launchViaConsent(server.browser, server.projectId, "scripted", { fromPresentedChat: true });
+    await server.runtime.waitForChatReady(chatId);
+    server.send(chatId, "usage-limit please");
+    await terminal.waitForText("Conversation 1");
+    await terminal.click("Conversation 1  ");
+    await terminal.waitForText(/Usage limit reached\. It resets (today|tomorrow) at \d\d:\d\d\. \(F5: continue later\)/);
+    await menu(terminal, "Continue to");
+    await terminal.waitForText(/1 scheduled[\s\S]*\] Continue where you left off/);
+    await terminal.waitForNoText("Usage limit reached. It");
+  });
+
+  it("goes on by itself after a usage limit when the chat is set to", async () => {
+    const terminal = await open();
+    const { chatId } = await launchViaConsent(server.browser, server.projectId, "scripted", { fromPresentedChat: true });
+    await server.runtime.waitForChatReady(chatId);
+    await terminal.waitForText("Conversation 1");
+    await terminal.click("Conversation 1  ");
+    await menu(terminal, "Continue by itself");
+    await terminal.waitForNoText("Filter: Continue");
+    await pick(terminal, "Any limit");
+    server.send(chatId, "usage-limit please");
+    await terminal.waitForText(/1 scheduled[\s\S]*\] Continue where you left off/);
   });
 
   it("a text that the server gives back is not also kept on this computer", async () => {
@@ -332,6 +359,13 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText(/New since you left[\s\S]*while you were away/);
     await terminal.waitForText(/Ready \|/);
     assert.match(terminal.written(), /\x07\x1b\]9;Schaltpult: The agent finished\x07/);
+    const before = terminal.written().length;
+    Object.assign(terminal, { programStatusSupported: true });
+    server.send(chatId, "without a bell");
+    await terminal.waitForText("without a bell");
+    await terminal.waitForText(/Ready \|/);
+    assert.match(terminal.written().slice(before), /\x1b\]9;Schaltpult: The agent finished\x07/);
+    assert.doesNotMatch(terminal.written().slice(before), /\x07\x1b\]9;/, "such a terminal shows the end itself");
     terminal.press(KEYS.focusIn);
     terminal.type("answer");
     await terminal.waitForText("New since you left");

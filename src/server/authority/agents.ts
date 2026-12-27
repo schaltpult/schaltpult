@@ -3,9 +3,8 @@
 // against this connection's own last posted rows and strict keys (an envelope
 // carrying operationId/cwd/cursor is refused as an unknown key).
 import { validateAgentsIntent } from "../../agentsView/intentValidator.js";
-import type { AgentsIntent } from "../../agentsView/contract.js";
 import type { AgentsAuthorityCommand } from "./types.js";
-import { intentFields, projectBound, refuse } from "./shared.js";
+import { intentFields, intentVerdict, projectBound, refuse } from "./shared.js";
 
 const agentsIntent = projectBound<AgentsAuthorityCommand>((envelope, ctx) => {
   const { command, projectId, facts } = ctx;
@@ -31,14 +30,7 @@ const agentsIntent = projectBound<AgentsAuthorityCommand>((envelope, ctx) => {
       || typeof verdict.intent.cwd !== "string")) {
     return refuse("agents/forget-session without the full row identity");
   }
-  return {
-    ok: true,
-    command: {
-      command,
-      target: { kind: "project", projectId },
-      intent: verdict.intent as Extract<AgentsIntent, { command: AgentsAuthorityCommand }>,
-    },
-  };
+  return intentVerdict(command, { kind: "project", projectId }, verdict.intent);
 });
 
 export const AGENTS_AUTHORIZERS = {
@@ -50,5 +42,6 @@ export const AGENTS_AUTHORIZERS = {
   "agents/authenticate": agentsIntent,
   "agents/copy-result": agentsIntent,
   "agents/forget-session": agentsIntent,
+  "agents/delete-session": agentsIntent,
   "agents/open-session": agentsIntent,
 };

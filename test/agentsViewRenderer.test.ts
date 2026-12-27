@@ -3,6 +3,7 @@
 // renderer-side AV-03..AV-15 truths. No fixture spawns a child process, so
 // the suite holds no leaked handles and exits on its own.
 
+import { deletionQuestions } from "../src/presentation/sessionDeletionCopy.js";
 import assert from "node:assert/strict";
 import { agentsRenderer, Element, textOf } from "./support/fakeDom.js";
 import type { AgentsRowConfirm, AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
@@ -611,6 +612,40 @@ describe("agentsViewRenderer two-step actions, menus and focus (57-03 Task 2)", 
     forgetButton(native, localSessionRow.id).dispatch("click");
     assert.equal(intentsSent(native, "agents/forget-session").length, 1);
     assert.equal(rowById(native.root, localSessionRow.id).querySelector(".agents-inline"), undefined);
+  });
+
+  it("delete asks twice, swaps the buttons, and sends only after the second answer", () => {
+    const deletable: AgentsRowView = {
+      ...localSessionRow, source: "live",
+      deletion: deletionQuestions({ label: "Fix build", agent: "Claude", sessionId: "s2" }),
+    };
+    const view = boot([agentRow, deletable]);
+    const row = rowById(view.root, deletable.id);
+    const button = row.querySelector(".row-delete")!;
+    const block = () => row.querySelector(".agents-inline")!;
+    const order = () => block().querySelector(".agents-inline-actions")!.children.map(child => child.textContent);
+    button.dispatch("click");
+    assert.match(textOf(block()), /Delete 'Fix build' at Claude\?/);
+    assert.deepEqual(order(), ["Continue…", "Keep session"]);
+    block().querySelector(".agents-inline-action")!.dispatch("click");
+    assert.deepEqual(nonReady(view), [], "the first answer sends nothing");
+    assert.match(textOf(block()), /cannot be undone/);
+    assert.deepEqual(order(), ["Keep session", "Delete for good"]);
+
+    block().querySelector(".agents-inline-cancel")!.dispatch("click");
+    assert.equal(block().hasAttribute("hidden"), true);
+    button.dispatch("click");
+    assert.match(textOf(block()), /Delete 'Fix build' at Claude\?/, "it starts over");
+    assert.deepEqual(order(), ["Continue…", "Keep session"]);
+    block().querySelector(".agents-inline-action")!.dispatch("click");
+    block().querySelector(".agents-inline-action")!.dispatch("click");
+    assert.deepEqual(nonReady(view), [{ command: "agents/delete-session", agentName: "claude", cwd: "/ws", sessionId: "s2" }]);
+
+    // A chat opened the session while the question was on the screen.
+    button.dispatch("click");
+    const { deletion: _deletion, ...open } = deletable;
+    view.receive({ t: "agents", snapshot: snapshotOf(2, [agentRow, open]) });
+    assert.equal(row.querySelector(".agents-inline") ?? undefined, undefined);
   });
 
   it("Test 2: copy echoes the row identity; a host status appears once and clears with the next snapshot", () => {

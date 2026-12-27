@@ -10,7 +10,6 @@ describe("webapp chat capabilities (54 Nyquist)", () => {
     });
 
     assert.equal(caps.hostConfirmedCopy, true);
-    assert.equal(caps.enableDiffViewer, true);
     assert.equal(caps.hostDiffReview, undefined, "the browser never offers the host diff editor");
     assert.equal(caps.sharedQueue, true);
     assert.equal(caps.viewportReports, true);

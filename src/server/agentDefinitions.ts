@@ -2,6 +2,7 @@
 // file + one project's overrides are resolved at call time; nothing is cached
 // per connection. Mutations route by scope to the layer that owns the entry.
 
+import type { AgentDefinitionSource } from "../wire/standaloneFrames.js";
 import {
   resolveEffectiveAgentDefinitions,
   toCatalogEntry,
@@ -40,9 +41,7 @@ export type AgentDefinitionRemoveRequest = {
 export type AgentDefinitionStoreStatus = {
   state: "ready" | "error";
   diagnostics: string[];
-  source:
-    | { kind: "config-file"; path: string }
-    | { kind: "config-error"; path: string; diagnostics: string[] };
+  source: AgentDefinitionSource;
 };
 
 export type AgentDefinitionResolver = {

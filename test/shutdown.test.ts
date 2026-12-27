@@ -4,6 +4,7 @@
 // (the Phase 1 D-13 argv/observer pattern; no real processes here).
 
 import assert from "node:assert";
+import { deliverV1 } from "./support/v1Updates.js";
 import {
   client,
   methods,
@@ -34,7 +35,7 @@ function chatFixture(
   opts: {
     overrides?: MockAgentOverrides;
     onRetire?: () => void;
-    onDismiss?: () => void;
+    onSettled?: () => void;
     kill?: () => Promise<void>;
   } = {},
 ) {
@@ -71,15 +72,15 @@ function chatFixture(
     } satisfies SpawnedAgent & { forceKill(): void }),
     createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const app = client({ name: "shutdown-test" })
-        .onNotification(methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params))
+        .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params))
         .onRequest(methods.client.session.requestPermission, (ctx) =>
           new Promise((resolve) => {
-            hooks.trackAgentRequest<RequestPermissionResponse>(String(ctx.requestId), {
+            hooks.openRequest<RequestPermissionResponse>(String(ctx.requestId), {
               responder: { respond: (r) => resolve(r), respondWithError: (e) => resolve(e as unknown as RequestPermissionResponse) },
               cancelledResult: { outcome: { outcome: "cancelled" } },
               signal: ctx.signal,
               onAbort: "cancelled",
-              onDismiss: () => opts.onDismiss?.(),
+              onSettled: () => opts.onSettled?.(),
             });
           }),
         );
@@ -291,7 +292,7 @@ describe("shutdownAll (CON-09)", () => {
     const events: string[] = [];
     const f = chatFixture("a", [], false, 0, {
       onRetire: () => events.push("revoke"),
-      onDismiss: () => events.push("dismiss"),
+      onSettled: () => events.push("settled"),
     });
     const { chat } = registry.register({
       chatId: "a", agentName: "mock", cwd: "/ws",
@@ -308,7 +309,7 @@ describe("shutdownAll (CON-09)", () => {
     await registry.shutdownAll(3000);
     await settle();
 
-    assert.deepStrictEqual(events, ["revoke"], "authority revoked first; the retired owner's onDismiss never runs");
+    assert.deepStrictEqual(events, ["revoke"], "authority revoked first; the retired owner's onSettled never runs");
     assert.deepStrictEqual(await pending, { outcome: { outcome: "cancelled" } });
   });
 });

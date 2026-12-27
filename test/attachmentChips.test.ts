@@ -222,23 +222,6 @@ describe("ATT-01 renderer: attachment fallback notices (09-03)", () => {
     assert.ok(!textOf(err!).includes("file://"), "no paths in the error surface");
   });
 
-  it("renders host-pushed notice lines under the strip; absent when empty", () => {
-    const r = renderer(false);
-    chat(r);
-    r.receive({
-      t: "chat-attachments", chatId: "c", supported: true,
-      attachments: [{ id: "att-1", name: "pic.png" }],
-      notices: [{ id: "att-1", name: "pic.png", text: "Sent as a link — this client does not inline image or audio content." }],
-    });
-    const box = byId(r, "attachment-notices");
-    assert.ok(box, "#attachment-notices rendered");
-    const lines = box!.children.filter((c) => c.classList.contains("attachment-notice"));
-    assert.equal(lines.length, 1);
-    assert.match(textOf(lines[0]!), /Sent as a link/);
-
-    r.receive({ t: "chat-attachments", chatId: "c", supported: true, attachments: [] });
-    assert.equal(byId(r, "attachment-notices"), undefined, "notices clear with the strip");
-  });
 });
 
 // 09.1-02 (ATT-01-PI): pasted-image chips are first-class strip citizens —
@@ -391,5 +374,23 @@ describe("ATT-01 renderer: host byte states (55-08)", () => {
     const both = chips(r)[0];
     assert.equal(stateSpan(both, "attach-pending")!.textContent, PENDING_COPY_SENTENCE);
     assert.ok(!textOf(both).includes("Reading…"));
+  });
+
+  it("keeps the keyboard focus when the host's answer builds the row again", () => {
+    const r = renderer(false);
+    chat(r);
+    const third = { id: "att-3", name: "third.txt", size: 1 };
+    push(r, [...FILES, third]);
+    removes(r)[0]!.focus();
+    removes(r)[0]!.click();
+    push(r, [FILES[1]!, third]);
+    assert.ok(r.document.activeElement === removes(r)[0], "Remove of the next attachment");
+    push(r, [third]);
+    assert.ok(r.document.activeElement === removes(r)[0], "the focused one is gone: its neighbour");
+    push(r, []);
+    assert.ok(r.document.activeElement === attachButton(r));
+    input(r).focus();
+    push(r, FILES);
+    assert.ok(r.document.activeElement === input(r), "a push takes no focus");
   });
 });

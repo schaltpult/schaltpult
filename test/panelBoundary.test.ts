@@ -12,11 +12,11 @@ const setFrames = (posts: Record<string, unknown>[]): UserMessage[] =>
 describe("VS Code intent boundary (3B)", () => {
   it("an intent whose handler throws becomes internal.unexpected in chat scope, with a numbered client-log line", async () => {
     const h = loadHostPanel(undefined, undefined, {
-      pickAttachments: async () => { throw new Error("picker exploded"); },
+      editMessage: async () => { throw new Error("editor exploded"); },
     });
     try {
       const chatId = await startChat(h);
-      await h.receive({ command: "chat/attach", chatId });
+      await h.receive({ command: "chat/edit-message", chatId, text: "x" });
       const messages = setFrames(h.posts);
       assert.equal(messages.length, 1);
       const message = messages[0]!;
@@ -28,7 +28,7 @@ describe("VS Code intent boundary (3B)", () => {
       assert.equal(message.detail, undefined, "the error text is never shown");
       const line = h.log.find((l) => l.includes("error #1"));
       assert.ok(line, "the client log carries the ref");
-      assert.match(line, /^panel: error #1 \(chat\/attach\) unexpected: picker exploded$/);
+      assert.match(line, /^panel: error #1 \(chat\/edit-message\) unexpected: editor exploded$/);
       assert.deepEqual(
         h.logEntries.filter((entry) => entry.line.includes("error #1")),
         [{ level: "error", line }],
@@ -41,7 +41,7 @@ describe("VS Code intent boundary (3B)", () => {
 
   it("an intent that names no chat is raised in app scope, and refs are monotonic", async () => {
     const h = loadHostPanel(undefined, undefined, {
-      consent: { has: () => { throw new Error("consent store exploded"); }, grant: () => {}, flush: () => Promise.resolve() },
+      consent: { has: () => { throw new Error("consent store exploded"); }, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() },
     });
     try {
       await h.receive({ command: "welcome/click", name: "demo-agent" });

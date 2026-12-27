@@ -205,7 +205,7 @@ describe("a reconnect that needs sign-in keeps the chat", () => {
   it("a held prompt is delivered to the restored session", withFixture("web", [TERMINAL], async (f) => {
     await f.chat.prompt("one");
     f.spawns.at(-1)!.emitCrash({ code: 1, signal: null, stderr: "boom" });
-    f.chat.enqueuePrompt("held");
+    f.chat.enqueuePrompt({ text: "held" });
     f.refuse(true);
     await f.application.service.reconnect(f.chatId);
     await settle();

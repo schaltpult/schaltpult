@@ -2,7 +2,7 @@
 // ordering boundaries and removals never leave a stale queued patch behind.
 
 import assert from "node:assert/strict";
-import { createTimelineReducer } from "../src/timeline/reducer.js";
+import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { createPresentationScheduler, type PresentationPorts, type PresentationScheduler } from "../src/timeline/presentationScheduler.js";
 import type { AgentItem, Envelope, ThoughtItem, TimelineItem, UserItem } from "../src/timeline/types.js";
 import type { NormalizedMessage, NormalizedUpdate } from "../src/protocol/normalized.js";
@@ -12,7 +12,7 @@ const FIXED_NOW = 1_760_000_000_000;
 
 const text = (value: string) => ({ type: "text", text: value });
 const chunk = (role: "agent" | "thought" | "user", value: string, messageId = "m"): NormalizedUpdate => ({
-  kind: "messageChunk", role, messageId, append: text(value),
+  kind: "messageChunk", keyed: true, role, messageId, append: text(value),
 });
 const upsert = (role: "agent" | "thought" | "user", value: string, messageId = "m"): NormalizedMessage => ({
   kind: "message", role, messageId, content: { kind: "set", value: [text(value)] },
@@ -32,7 +32,7 @@ function manualPorts() {
 }
 
 type Harness = {
-  reducer: ReturnType<typeof createTimelineReducer>;
+  reducer: ReturnType<typeof createV1TimelineReducer>;
   step(update: unknown): Envelope | null;
   tick(): void;
   presented: Envelope[];
@@ -43,7 +43,7 @@ type Harness = {
 function makeHarness(opts: { scheduler?: PresentationScheduler; render?: (value: string) => string } = {}): Harness {
   const presented: Envelope[] = [];
   const events: Envelope[] = [];
-  const reducer = createTimelineReducer("coalesce", {
+  const reducer = createV1TimelineReducer("coalesce", {
     now: () => FIXED_NOW,
     ...(opts.render !== undefined ? { render: opts.render } : {}),
     ...(opts.scheduler !== undefined ? { scheduler: opts.scheduler } : {}),

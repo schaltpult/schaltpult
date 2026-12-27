@@ -6,6 +6,7 @@
 // forwarded unchanged. No second
 // copy helper exists — outcomes derive only from BrowserActions.
 
+import type { ClientCommand } from "../wire/clientCommands.js";
 import type { AgentsIntent } from "../agentsView/contract.js";
 import type { BrowserActions, CopyOutcome } from "./browserActions.js";
 
@@ -17,14 +18,14 @@ export type AgentsBridge = {
 };
 
 export function createAgentsBridge(args: {
-  post(message: Record<string, unknown>): void;
+  post(message: ClientCommand): void;
   actions: Pick<BrowserActions, "copyText">;
   /** The shell's agent-management entry; agents/add never reaches the host. */
   openAgentManagement?: () => void;
 }): AgentsBridge {
   let disposed = false;
 
-  function post(message: Record<string, unknown>): void {
+  function post(message: ClientCommand): void {
     if (disposed) return;
     try {
       args.post(message);

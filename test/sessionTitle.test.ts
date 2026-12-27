@@ -2,6 +2,7 @@
 // send/wait/refuse rules and the shared rename of both hosts.
 
 import assert from "node:assert/strict";
+import { deliverV1 } from "./support/v1Updates.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatHooks } from "../src/chat/chatTypes.js";
 import { createChatService, type ChatServiceDeps, type ChatTitles } from "../src/application/chatService.js";
@@ -126,7 +127,7 @@ describe("session title sync", () => {
     assert.deepEqual(f.published, ["Normalized"]);
     assert.equal(f.overlay(), undefined, "the local user title is dropped after the agent stored it");
     assert.equal(f.shownTitle(), "Normalized");
-    f.hooks().onUpdate({ sessionId: "s1", update: { sessionUpdate: "session_info_update", title: "Agent rename" } } as never);
+    deliverV1(f.hooks(), { sessionId: "s1", update: { sessionUpdate: "session_info_update", title: "Agent rename" } });
     await settle();
     assert.equal(f.shownTitle(), "Agent rename");
     assert.deepEqual(f.notices(), []);

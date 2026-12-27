@@ -36,7 +36,7 @@ describe("request-only restore", () => {
     try {
       await f.chat.start(); await f.chat.prompt("root turn"); await f.chat.reconnect();
       await f.chat.authenticate("login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => mock.received.load.length === 2, "restore in flight");
       mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
       await waitFor(() => f.chat.childNodes().length === 1, "child");
@@ -72,7 +72,7 @@ describe("request-only restore", () => {
         await f.chat.prompt("root turn");
         await f.chat.reconnect();
         await f.chat.authenticate("mock-login");
-        const retry = f.chat.retryEstablishment();
+        const retry = mode === "load" ? f.chat.retryEstablishment() : assert.rejects(f.chat.retryEstablishment());
         await waitFor(() => (mode === "load" ? mock.received.load : mock.received.resume).length === 2, "restore in flight");
         mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
         await waitFor(() => f.chat.childNodes().some((node) => node.childSessionId === "child-1"), "child announced");
@@ -116,7 +116,7 @@ describe("request-only restore", () => {
           await waitFor(() => child.snapshot().items.some((i) => i.type === "tool"), "historical tool");
           await f.chat.reconnect();
           await f.chat.authenticate("mock-login");
-          const retry = f.chat.retryEstablishment();
+          const retry = success ? f.chat.retryEstablishment() : assert.rejects(f.chat.retryEstablishment());
           await waitFor(() => (mode === "load" ? mock.received.load : mock.received.resume).length === 2, "restore in flight");
           mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
           await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")), "restored child");
@@ -156,7 +156,7 @@ describe("request-only restore", () => {
       try {
         await f.chat.start(); await f.chat.prompt("root turn"); await f.chat.reconnect();
         await f.chat.authenticate("mock-login");
-        const retry = f.chat.retryEstablishment();
+        const retry = assert.rejects(f.chat.retryEstablishment());
         await waitFor(() => mock.received.load.length === 2, "restore in flight");
         mock.announceSubagent("s1", "parent", { state: { state: "running" } });
         await waitFor(() => f.chat.childNodes().length === 1, "parent");
@@ -281,7 +281,7 @@ describe("request-only restore", () => {
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "auth gate");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => mock.received.load.length === 2, "load in flight");
       mock.announceSubagent("s1", "parent", { state: { state: "running" } });
       await waitFor(() => f.chat.childNodes().some((n) => n.childSessionId === "parent"), "parent");
@@ -340,7 +340,7 @@ describe("request-only restore", () => {
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "auth gate");
       await f.chat.authenticate("mock-login");
-      const retry = f.chat.retryEstablishment();
+      const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => mock.received.load.length === 2, "load in flight");
       mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
       await waitFor(() => f.chat.childNodes().some((node) => node.childSessionId === "child-1"), "child");

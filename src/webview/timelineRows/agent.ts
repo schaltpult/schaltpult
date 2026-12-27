@@ -1,19 +1,24 @@
-// The agent (markdown) row. Moved out of createTimelineView; it reads only
-// what its parameters carry.
+// The agent (markdown) row. It reads only what its parameters carry.
 
 import { h } from "../dom.js";
-import type { DecorateCodeBlocks, Item, TimelineEnv } from "../timelineView.js";
+import { createHtmlBody } from "../htmlBody.js";
+import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timelineView.js";
 import { appendRowActions } from "./rowActions.js";
 
-/** An agent message row: host-sanitized markdown html, code-block chrome in the refreshed presentation. */
-export function buildAgentRow(item: Item, env: TimelineEnv, refreshed: boolean, decorateCodeBlocks: DecorateCodeBlocks): HTMLElement {
-  const id = typeof item.id === "string" ? item.id : "";
+/** An agent message row: host-sanitized markdown html, with code-block chrome. */
+export function buildAgentRow(item: Item, env: TimelineEnv, decorateCodeBlocks: DecorateCodeBlocks): RowHandle {
   const row = h("div", "row md");
-  row.dataset.id = id;
-  // The ONLY innerHTML assignments — host-sanitized html from timeline/markdown.ts
-  row.innerHTML = String(item.html ?? "");
-  // 3d.7: chrome is added after the host sink, with DOM APIs only.
-  if (refreshed) decorateCodeBlocks(row, env.copyText);
-  appendRowActions(row, item, env);
-  return row;
+  row.dataset.id = typeof item.id === "string" ? item.id : "";
+  const showHtml = createHtmlBody(row, body => decorateCodeBlocks(body, env.copyText));
+  let actions: string | undefined;
+  const update = (next: Item): void => {
+    showHtml(String(next.html ?? ""));
+    const offered = JSON.stringify([next.forkAction, next.rewind]);
+    if (offered === actions) return;
+    actions = offered;
+    for (const old of row.querySelectorAll(".row-actions, .row-rewind-confirm")) old.remove();
+    appendRowActions(row, next, env);
+  };
+  update(item);
+  return { el: row, update };
 }

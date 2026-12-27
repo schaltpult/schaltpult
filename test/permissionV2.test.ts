@@ -15,37 +15,34 @@ import {
   type V2HandlerDeps,
 } from "../src/protocol/v2/handlers.js";
 import { initializeConnectionV2, v2ClientProfile } from "../src/protocol/v2/initialize.js";
-import type { AgentRequestPort, RegisterPendingInteraction } from "../src/connection/agentRequestTypes.js";
-import type { TrackOptions, TrackedRequest } from "../src/chat/requestTracker.js";
-import type { RequestOwnerScope } from "../src/subagents/interactions.js";
+import type { AgentRequestPort, OpenRequestOptions, RegisterPendingInteraction } from "../src/connection/agentRequestTypes.js";
+import type { TrackedRequest } from "../src/chat/requestTracker.js";
 import { noopLog } from "../src/util/log.js";
 
 
 type Tracked = {
   id: string | number;
-  options: TrackOptions<unknown>;
+  options: OpenRequestOptions<unknown>;
 };
 
 function makeHooks(overrides: Partial<AgentRequestPort> = {}) {
   const cards: RegisterPendingInteraction[] = [];
   const tracked: Tracked[] = [];
   const updates: unknown[] = [];
-  const dismissed: Array<string | number> = [];
   const hooks: AgentRequestPort = {
     requestScope: (incoming) =>
       incoming === "s1" || incoming === undefined
         ? { state: "session", sessionId: "s1" }
         : { state: "unknown-session" },
     onUpdate: (params) => updates.push(params),
-    trackAgentRequest<R>(requestId: string | number, options: TrackOptions<R>, _scope?: RequestOwnerScope): TrackedRequest<R> {
-      tracked.push({ id: requestId, options: options as TrackOptions<unknown> });
+    openRequest<R>(requestId: string | number, options: OpenRequestOptions<R>): TrackedRequest<R> {
+      if (options.card !== undefined) cards.push(options.card);
+      tracked.push({ id: requestId, options: options as OpenRequestOptions<unknown> });
       return {} as TrackedRequest<R>;
     },
-    registerInteraction: (card) => cards.push(card),
-    dismissInteraction: (id) => dismissed.push(id),
     ...overrides,
   };
-  return { hooks, cards, tracked, updates, dismissed };
+  return { hooks, cards, tracked, updates };
 }
 
 function makeAgent(
@@ -203,7 +200,7 @@ describe("v2 permission handler (V4)", () => {
 
   it("settles cancelled when the card cannot be constructed", async () => {
     const { hooks, tracked } = makeHooks({
-      registerInteraction: () => { throw new Error("card construction failed"); },
+      openRequest: () => { throw new Error("card construction failed"); },
     });
     let answer: unknown;
     const { app } = makeAgent(async (client) => {

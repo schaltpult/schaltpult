@@ -25,7 +25,7 @@ export type StopCapture = {
   generation: number;
   lifecycle: "establishing" | "ready" | "auth" | "crashed";
   turn: StopTurn;
-  /** Sorted pending root request identities (presence only). */
+  /** Sorted pending request identities, the root's and its subagents' (presence only). */
   requests: readonly string[];
   /** Sorted queued prompt identities (presence only). */
   queue: readonly string[];
@@ -46,6 +46,7 @@ export type StopCaptureInput = {
   queue: readonly string[];
   queueNext?: readonly string[];
   background?: readonly string[];
+  /** Text or files that were not sent. */
   draft: { kind: "absent" } | { kind: "present"; text: string };
 };
 
@@ -86,7 +87,7 @@ export function captureStop(input: StopCaptureInput): StopCapture {
     queue: [...input.queue].sort(),
     queueNext: [...(input.queueNext ?? [])].sort(),
     background: [...(input.background ?? [])].sort(),
-    draft: input.draft.kind === "present" && input.draft.text.length > 0 ? "present" : "absent",
+    draft: input.draft.kind,
   };
 }
 
@@ -108,9 +109,8 @@ export function captureChatStop(
     generation: chat.connectionIdentity()?.generation ?? 0,
     lifecycle: state.lifecycle.phase,
     turn: { phase: state.turn.phase, ...(identity.status === "active" ? { turnToken: identity.turnToken } : {}) },
-    requests: chat.pendingInteractions()
-      .filter(card => card.child === undefined)
-      .map(card => card.interactionId),
+    // Subagents' requests count too: closing cancels them all.
+    requests: chat.pendingInteractions().map(card => card.interactionId),
     queue: waitingPromptIds(chat.queuedProjection().items),
     queueNext: nextPromptIds(chat.queuedProjection().items),
     background: state.background.map(item => item.key),

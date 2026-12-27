@@ -2,7 +2,7 @@
 // card registration and request tracking shared by the v1 and v2 handlers.
 
 import assert from "node:assert/strict";
-import type { RegisterPendingInteraction } from "../src/connection/agentRequestTypes.js";
+import type { OpenRequestOptions, RegisterPendingInteraction } from "../src/connection/agentRequestTypes.js";
 import {
   createElicitationRequest,
   type ElicitationRequest,
@@ -10,20 +10,17 @@ import {
 } from "../src/protocol/elicitationRequest.js";
 import {
   createRequestTracker,
-  type TrackOptions,
   type TrackedRequest,
 } from "../src/chat/requestTracker.js";
 import type { RequestOwnerScope } from "../src/subagents/interactions.js";
 
 type ElicitationCard = Extract<RegisterPendingInteraction, { kind: "elicitation" }>;
 
-type CapturedTrack = {
+type CapturedOpen = {
   requestId: string | number;
-  options: TrackOptions<unknown>;
+  options: OpenRequestOptions<unknown>;
   scope: RequestOwnerScope | undefined;
 };
-
-type CapturedDismiss = { id: string | number; scope: RequestOwnerScope | undefined };
 
 const scope: RequestOwnerScope = { idKind: "string" };
 
@@ -40,28 +37,18 @@ function request(overrides: Partial<ElicitationRequest> = {}): ElicitationReques
   };
 }
 
-function fakeHooks(onRegister?: (card: RegisterPendingInteraction) => void) {
+function fakeHooks(onOpen?: () => void) {
   const cards: RegisterPendingInteraction[] = [];
-  const tracked: CapturedTrack[] = [];
-  const dismissed: CapturedDismiss[] = [];
+  const opened: CapturedOpen[] = [];
   const hooks: ElicitationRequestHooks = {
-    registerInteraction(card) {
-      if (onRegister) onRegister(card);
-      else cards.push(card);
-    },
-    trackAgentRequest<R>(
-      requestId: string | number,
-      options: TrackOptions<R>,
-      ownerScope?: RequestOwnerScope,
-    ): TrackedRequest<R> {
-      tracked.push({ requestId, options: options as TrackOptions<unknown>, scope: ownerScope });
+    openRequest<R>(requestId: string | number, options: OpenRequestOptions<R>, ownerScope?: RequestOwnerScope): TrackedRequest<R> {
+      onOpen?.();
+      opened.push({ requestId, options: options as OpenRequestOptions<unknown>, scope: ownerScope });
+      if (options.card !== undefined) cards.push(options.card);
       return { requestId, settled: false, resolveOnce: () => false };
     },
-    dismissInteraction(id, ownerScope) {
-      dismissed.push({ id, scope: ownerScope });
-    },
   };
-  return { hooks, cards, tracked, dismissed };
+  return { hooks, cards, opened };
 }
 
 function cardOf(cards: RegisterPendingInteraction[]): ElicitationCard {
@@ -132,7 +119,7 @@ describe("protocol elicitation tail (4B)", () => {
 
   for (const testCase of modeCases) {
     it(`registers ${testCase.title}`, async () => {
-      const { hooks, cards, tracked } = fakeHooks();
+      const { hooks, cards, opened } = fakeHooks();
       const pending = createElicitationRequest(hooks, request(testCase.overrides));
       const card = cardOf(cards);
       assert.equal(card.kind, "elicitation");
@@ -141,8 +128,8 @@ describe("protocol elicitation tail (4B)", () => {
       assert.equal(card.requestId, "request-1");
       assert.equal(card.wireRequestId, "request-1");
       testCase.check(card);
-      assert.equal(tracked.length, 1);
-      tracked[0]!.options.responder.respond({ action: "accept" });
+      assert.equal(opened.length, 1);
+      opened[0]!.options.responder.respond({ action: "accept" });
       assert.deepEqual(await pending, { action: "accept" });
     });
   }
@@ -155,10 +142,10 @@ describe("protocol elicitation tail (4B)", () => {
     assert.equal(cardOf(cards).unconstructable, "no-renderable-fields");
   });
 
-  it("resolves cancel without tracking when card registration throws", async () => {
-    const { hooks, tracked } = fakeHooks(() => { throw new Error("unconstructable"); });
+  it("resolves cancel when the card cannot be constructed", async () => {
+    const { hooks, opened } = fakeHooks(() => { throw new Error("unconstructable"); });
     assert.deepEqual(await createElicitationRequest(hooks, request()), { action: "cancel" });
-    assert.equal(tracked.length, 0);
+    assert.equal(opened.length, 0);
   });
 
   it("truncates elicitationId to 256 characters", () => {
@@ -188,26 +175,25 @@ describe("protocol elicitation tail (4B)", () => {
   });
 
   it("answers a responder error as cancel", async () => {
-    const { hooks, tracked } = fakeHooks();
+    const { hooks, opened } = fakeHooks();
     const pending = createElicitationRequest(hooks, request());
-    tracked[0]!.options.responder.respondWithError({ code: -32000, message: "failed" });
+    opened[0]!.options.responder.respondWithError({ code: -32000, message: "failed" });
     assert.deepEqual(await pending, { action: "cancel" });
   });
 
-  it("settles cancelled and dismisses the card when the request aborts", async () => {
-    const cards: RegisterPendingInteraction[] = [];
-    const dismissed: CapturedDismiss[] = [];
-    const tracker = createRequestTracker<{ action: string }>();
+  it("settles cancelled when the request aborts, under its owner's scope", async () => {
+    const scopes: unknown[] = [];
+    const tracker = createRequestTracker<unknown>();
     const hooks: ElicitationRequestHooks = {
-      registerInteraction: (card) => cards.push(card),
-      trackAgentRequest: ((requestId, options) =>
-        tracker.track(requestId, options as TrackOptions<{ action: string }>)) as ElicitationRequestHooks["trackAgentRequest"],
-      dismissInteraction: (id, ownerScope) => dismissed.push({ id, scope: ownerScope }),
+      openRequest: <R>(requestId: string | number, options: OpenRequestOptions<R>, ownerScope?: RequestOwnerScope) => {
+        scopes.push(ownerScope);
+        return tracker.track(requestId, options as OpenRequestOptions<unknown>) as TrackedRequest<R>;
+      },
     };
     const controller = new AbortController();
     const pending = createElicitationRequest(hooks, request({ signal: controller.signal }));
     controller.abort();
     assert.deepEqual(await pending, { action: "cancel" });
-    assert.deepEqual(dismissed, [{ id: "request-1", scope }]);
+    assert.deepEqual(scopes, [scope]);
   });
 });

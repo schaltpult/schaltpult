@@ -71,7 +71,7 @@ at `reference/acp/rfds/subagents.md`.
 | Protocol selection | Per-agent `protocol: "v1" \| "v2" \| "auto"`; missing defaults to v1. `auto` probes v2, falls back to a fresh v1 process, and caches the result. | `src/domain/agentProtocol.ts`, `src/protocol/negotiate.ts` |
 | v1 handshake | Advertises `subagents: {}` alongside terminal auth and elicitation. | `src/connection/connection.ts`, `src/server/standalonePorts.ts` |
 | v2 handshake | Sends no `subagents` marker; v2 is the experimental entrypoint. | `src/protocol/v2/initialize.ts` |
-| Wire parsing | v1 and v2 adapters normalize association, message, chunk, and `session` content fields into explicit unchanged/clear/set ops. | `src/protocol/subagentWire.ts`, `src/protocol/v2/subagentWire.ts` |
+| Wire parsing | v1 and v2 adapters normalize association, message, chunk, and `session` content fields into explicit keep/clear/set ops. | `src/protocol/subagentWire.ts` |
 | Routing | A generation-owned router maps the root session ID and announced child session IDs to the root or a child node. Unannounced traffic is diagnosed, not attached to the focused chat. | `src/subagents/router.ts`, `src/chat/chatAggregate.ts` |
 | Tree model | First association creates a child; later updates patch it. Self-parent, cycles, root-as-child, reparenting, and unknown parents are rejected. | `src/subagents/associations.ts` |
 | Child state | Each child owns an independent reducer, transcript, options, commands, usage, pending requests, view state, and work state. | `src/subagents/childNode.ts` |

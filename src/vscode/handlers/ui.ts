@@ -4,7 +4,7 @@
 import type { ChatDisplayStore } from "../../wire/panelState.js";
 import type { FamilyHandlers } from "./types.js";
 import type { PanelDeps, PanelUiState } from "../panelTypes.js";
-import type { createAgentManagementController } from "../../webview/agentManagementController.js";
+import type { createAgentManagementController } from "../agentManagementController.js";
 import { UI_COMMANDS } from "./families.js";
 
 
@@ -36,8 +36,12 @@ export function createUiHandlers(ctx: UiHandlerCtx): FamilyHandlers<typeof UI_CO
         await ctx.mgmt.submit(intent.values, false);
         return;
       },
-      "agent-form/override-accept": async () => {
-        await ctx.mgmt.overrideAccept(); // consume-once (validated, belt-and-braces)
+      "agent-form/override-accept": async (intent) => {
+        await ctx.mgmt.overrideAccept(intent.values); // consume-once (validated, belt-and-braces)
+        return;
+      },
+      "agent-form/override-cancel": () => {
+        ctx.mgmt.overrideCancel();
         return;
       },
       "agent-form/back": () => {

@@ -1,7 +1,6 @@
 import { mountChatView } from "../webview/chatMount.js";
 import { CHAT_FOCUS_COMMAND } from "../wire/chatFocus.js";
 import { isResetClearStateFrame, RESET_STATE_CLEARED_COMMAND } from "../wire/resetState.js";
-import { CHAT_PRESENTATION, VSCODE_DIFF_REVIEW } from "../webview/presentation.js";
 
 interface VsCodeApi {
   postMessage(message: Record<string, unknown>): void;
@@ -12,7 +11,7 @@ declare function acquireVsCodeApi(): VsCodeApi;
 
 const vscode = acquireVsCodeApi();
 mountChatView({
-  capabilities: { ...CHAT_PRESENTATION, ...VSCODE_DIFF_REVIEW, messageEditor: true },
+  capabilities: { hostDiffReview: true, messageEditor: true },
   root: document.getElementById("app")!,
   bridge: {
     post: (message) => vscode.postMessage(message),

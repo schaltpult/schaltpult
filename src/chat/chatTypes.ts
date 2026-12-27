@@ -1,7 +1,8 @@
+import type { AgentRequestPort } from "../connection/agentRequestTypes.js";
 import type { ChatPermissionRules } from "./permissionRules.js";
 import type { ChildProcess } from "node:child_process";
 import type { AgentRequestScope } from "../connection/agentRequestTypes.js";
-import type { NormalizedUpdate } from "../protocol/normalized.js";
+import type { NormalizedUpdate, SessionUpdateParams } from "../protocol/normalized.js";
 import type { AcpPeer } from "../protocol/peer.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import type { ProtocolVersionCache } from "../protocol/negotiate.js";
@@ -13,51 +14,47 @@ import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
 import type { TimelineItem, TimelineOp, UsageInfo, UserEchoAttachment } from "../timeline/types.js";
 import type { PresentationPorts } from "../timeline/presentationScheduler.js";
 import type { TitleLocal, TitleStored } from "./sessionTitle.js";
-import type { RequestTracker, TrackOptions, TrackedRequest } from "./requestTracker.js";
+import type { RequestTracker } from "./requestTracker.js";
 import type { AuthLifecycleEvent, LifecycleState } from "../connection/lifecycle.js";
 import type { RetirementReason } from "../host/ownedRetirement.js";
 import type { TurnHealth, TurnWatchdog } from "../host/turnWatchdog.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import type { Telemetry } from "../util/telemetry.js";
-import type { AttachmentNotice } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import type { PeerCapabilities } from "../connection/initializeTypes.js";
-import type { QueuedPromptProjection, QueuedPromptSettlement, UnsentRow } from "./promptQueue.js";
+import type { QueuedPromptProjection, RestoredRow, UnsentRow } from "./promptQueue.js";
+import type { Submission } from "./submission.js";
 import type { SessionRouter } from "../subagents/router.js";
 import type { ChildNode } from "../subagents/childNode.js";
 import type { DiagnosticEntry, DiagnosticKind } from "../subagents/associations.js";
 import {
   type DurableAutoApproveSetting,
-  type RequestOwnerScope,
 } from "../subagents/interactions.js";
 import type { CancelActivation } from "../subagents/cancellation.js";
 import type { SubagentTreeView } from "../agentOverview/treeProjection.js";
 import type { ChatMessagePort } from "../messages/chatPort.js";
-import type { RegisterPendingInteraction } from "../connection/agentRequestTypes.js";
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import type { AnsweredElicitation, AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
 import type { Log } from "../util/log.js";
-import type { AuthAccountView, BackgroundItemView } from "../wire/protocol.js";
+import type { AuthAccountView, AutoContinue, BackgroundItemView, QuotaView } from "../wire/protocol.js";
 import type { AuthStatus } from "../connection/authStatus.js";
+import type { QuotaStatus } from "../connection/quotaStatus.js";
 
 export type OutEnvelope = { chatId: string; rev: number; op: TimelineOp };
-export type UpdateParams = { sessionId?: unknown; update?: unknown };
 export type ChatConnection = { peer: AcpPeer; close(error?: Error): void };
 export type ChatHooks = {
   /** Resolves root-or-announced-child from the request's
    * incoming session id at the registerAgentRequestHandlers choke point. */
   requestScope(incomingSessionId?: unknown): AgentRequestScope;
-  onUpdate(params: unknown): void;
-  /** Child scope keys the tracker entry by the composite owner key. */
-  trackAgentRequest<R>(requestId: string | number, options: TrackOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;
-  /** Register a host-owned pending interaction card (permission/elicitation). */
-  registerInteraction(card: RegisterPendingInteraction): void;
-  /** Clear the card for a settled/cancelled request ($/cancel_request dismissal). */
-  dismissInteraction(requestId: string | number, scope?: RequestOwnerScope): void;
+  onUpdate(params: SessionUpdateParams): void;
+  /** An agent request with its card and its answer. A subagent's scope keys it by its owner. */
+  openRequest: AgentRequestPort["openRequest"];
   /** Elicitation/complete notification (URL cards, opaque id). */
   completeElicitation?(elicitationId: string): void;
   /** `auth/status_update`: the connection's new authentication status. */
   authStatusUpdated?(status: unknown): void;
+  /** `quota/status_update`. */
+  quotaStatusUpdated?(status: unknown): void;
 };
 
 export type ChatAggregateDeps = {
@@ -139,7 +136,7 @@ export type ChatAggregateDeps = {
   messages?: ChatMessagePort;
   log: Log;
   emit(envelope: OutEnvelope): void;
-  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work; empty = none/not reported. */ background?: readonly BackgroundItemView[]; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean; /** Host fact: the whole chat can be forked now. */ forkOffered?: boolean; /** Host fact: see `account()`. */ account?: AuthAccountView | null }): void;
+  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work; empty = none/not reported. */ background?: readonly BackgroundItemView[]; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean; /** Host fact: the whole chat can be forked now. */ forkOffered?: boolean; /** Host fact: see `account()`. */ account?: AuthAccountView | null; /** Host fact: the usage limits of the account. */ quota?: QuotaView | null }): void;
   /** Per-chat inactivity watchdog factory — the composition root
    * injects clock/timer/policy; absent = no watchdog (pure observation is
    * optional and never operational). */
@@ -161,8 +158,6 @@ export type ChatAggregateDeps = {
    * host takes the text out of its saved unsent work, so that a crash can never
    * bring back a message the agent may already have. */
   beforeHandOver?(text: string): Promise<void> | undefined;
-  /** A scheduled row under this acceptance action id got a new text. */
-  onQueuedItemEdited?(actionId: string, text: string): void;
   /** A queued item goes on the wire — the service records the first-prompt
    * history effects aggregate-internal delivery would otherwise miss. */
   onQueuedSent?(delivery: { text: string; firstPrompt: boolean; sessionId: string }): void;
@@ -171,18 +166,6 @@ export type ChatAggregateDeps = {
   /** A queued item was rejected whole (e.g. the frame budget) — hand
    * it back so presentation restores the consumed draft and chips. */
   onQueuedDeliveryFailure?(failure: { text: string; attachments: readonly AttachmentDraft[]; reason: string }): void;
-  /** A queued delivery settled under its acceptance action id.
-   * Ownerless items never call this (no acceptance record exists). */
-  onQueuedDeliverySettled?(settled: {
-    actionId: string;
-    outcome: "sent" | "failed" | "uncertain";
-    reason?: string;
-    failureKind?: string;
-  }): void;
-  /** 51 gap: an owner-carrying queued item was explicitly dropped (remove,
-   * clear, stop) before delivery. Unlike a delivery settlement it creates no
-   * failed-work row; the service releases the acceptance capture. */
-  onQueuedItemDropped?(actionId: string): void;
   /** Child state changed (association patch or child
    * session/update application). Payload is host identifiers only — never
    * wire ops, never timeline items; the consumer re-reads node state.
@@ -192,11 +175,6 @@ export type ChatAggregateDeps = {
   /** A child timeline op — the child reducer's own rev,
    * never the root's rev space. Host identifiers only. */
   onChildOp?(env: { rootChatId: string; childId: string; rev: number; op: TimelineOp }): void;
-  /** Send-time attachment read seam — injected tests need no real
-   * files; the default reads bytes under the draft's absolute fsPath. */
-  readAttachmentBytes?(fsPath: string): Promise<Uint8Array>;
-  /** Resolved-path seam (symlink targets compared). */
-  resolveAttachmentPath?(fsPath: string): Promise<string>;
   /** Serialized prompt-frame limit seam (tests inject a small limit). */
   maxPromptFrameBytes?: number;
 };
@@ -248,8 +226,7 @@ export type ChatAggregate = {
   /** Abort an in-flight load/resume — identical rollback, no error item. */
   cancelLoad(): void;
   /** Prompt + attachments — blocks are built here only. */
-  /** Resolves with the non-fatal per-attachment notices for the UI. */
-  prompt(text: string, attachments?: readonly AttachmentDraft[], options?: PromptSendOptions): Promise<AttachmentNotice[] | undefined>;
+  prompt(text: string, attachments?: readonly AttachmentDraft[], options?: PromptSendOptions): Promise<void>;
   /** Cancel the CAPTURED turn only — the expected identity is
    * revalidated against the live owning generation and turn token
    * immediately before the effect; false = stale/absent target, zero effects. */
@@ -365,6 +342,8 @@ export type ChatAggregate = {
     forkOffered?: boolean;
     /** Host fact: see `account()`. */
     account?: AuthAccountView | null;
+    /** Host fact: the usage limits of the account; null = nothing to show any more. */
+    quota?: QuotaView | null;
     /** The captured-cancel identity of the live turn. */
     turnIdentity: TurnIdentity;
   };
@@ -373,22 +352,10 @@ export type ChatAggregate = {
   firstPromptPending(): boolean;
   /** Enqueue into the chat-lifetime FIFO (host-owned,
    * unbounded, survives owner swaps). Returns the current projection.
-   * `actionId` is the immutable acceptance owner — host-side only.
-   * V9: `idempotencyKey` is the v2 submission key — host-side only. */
-  enqueuePrompt(text: string, attachments?: readonly AttachmentDraft[], actionId?: string, idempotencyKey?: string): QueuedPromptProjection;
+   */
+  enqueuePrompt(submission: Submission): QueuedPromptProjection;
   /** Enqueue one send-now next row waiting for the in-flight request. */
-  enqueueNextPrompt(
-    text: string,
-    attachments?: readonly AttachmentDraft[],
-    options?: {
-      actionId?: string;
-      idempotencyKey?: string;
-      /** Host-only settlement observer (retried next row). */
-      onSettled?: (outcome: QueuedPromptSettlement, detail?: { reason?: string; failureKind?: string }) => void;
-      /** V9 Retry: the duplicate-key acceptance may start no work. */
-      settleAfterAcceptance?: true;
-    },
-  ): QueuedPromptProjection;
+  enqueueNextPrompt(submission: Submission): QueuedPromptProjection;
   /** Remove one queued or next item by host id; the delivering row
    *  is cancelled instead when the agent advertises held-prompt cancel;
    *  false = unknown id. */
@@ -397,14 +364,23 @@ export type ChatAggregate = {
   clearQueued(includeNext?: boolean): void;
   /** Send a message at `sendAt` (epoch ms, the host's clock). The row blocks
    * nothing; when due it is sent, or queued while the chat is busy. */
-  schedulePrompt(text: string, attachments: readonly AttachmentDraft[] | undefined, sendAt: number, actionId?: string, idempotencyKey?: string): QueuedPromptProjection;
+  schedulePrompt(submission: Submission, sendAt: number): QueuedPromptProjection;
   /** New text or time for a scheduled row; false = no such row. */
   updateScheduled(id: string, change: { text?: string; sendAt?: number }): boolean;
-  /** Send a scheduled row now, past a paused queue; while the chat is busy it
-   * takes the route of a Send now. False = no such row. */
-  sendScheduled(id: string): boolean;
+  /** Send a waiting row now, past a paused queue; while the chat is busy it
+   * takes the route of a Send now. A queued row only on v2, a scheduled one
+   * always. False = no row that can be sent now. */
+  sendWaiting(id: string): boolean;
+  /** Take the offer to go on after a usage limit, at its own time or at
+   * `sendAt`. False = no offer, or no time. */
+  continueAfterLimit(sendAt?: number): boolean;
+  /** Drop that offer; false = none. A held queue stays paused. */
+  dismissLimit(): boolean;
+  /** Go on after a usage limit without being asked; undefined = ask. Lives as
+   * long as the chat. An offer that is open now is taken when it qualifies. */
+  setAutoContinue(mode: AutoContinue | undefined): void;
   /** Put back the rows of an earlier run: the queue paused, scheduled rows held. */
-  restoreUnsent(rows: readonly (UnsentRow & { actionId?: string; idempotencyKey?: string })[]): void;
+  restoreUnsent(rows: readonly RestoredRow[]): void;
   /** Every message no agent was given yet; undefined once the chat is closed. */
   unsentRows(): UnsentRow[] | undefined;
   /** Clear a user-Stop pause; true when the queue was paused. */
@@ -463,7 +439,7 @@ export type GenerationOwner = {
   exitedEarly?: true;
   connection?: ChatConnection;
   sessionId?: string;
-  pendingUpdates: UpdateParams[];
+  pendingUpdates: SessionUpdateParams[];
   /** V9 (D6a): the v2 submission whose insertion has not been observed yet;
    * user-message updates are buffered here until the response names the id. */
   pendingEcho?: PendingV2Echo;
@@ -478,12 +454,10 @@ export type GenerationOwner = {
   capabilities?: PeerCapabilities;
   /** The latest authentication status of this connection; a new one replaces it. */
   authStatus?: AuthStatus;
+  /** The latest usage limits of the account; a new report replaces them. */
+  quota?: QuotaStatus;
   /** The user signed out here, so the sign-in card is not offered unasked. */
   signedOutHere?: boolean;
-  /** RequestIds whose card was reachability-cancelled BEFORE the
-   * wire's trackAgentRequest landed — the tracker entry settles cancelled
-   * the moment it registers (never parked unreachable). */
-  cancelRequested: Set<string>;
   /** The generation-owned session routing table — created
    * with the owner and invalidated wholesale on generation swap. */
   router: SessionRouter;

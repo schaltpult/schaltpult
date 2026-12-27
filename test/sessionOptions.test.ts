@@ -205,6 +205,16 @@ describe("session options", () => {
       assert.ok(!pick({ command: "chat/option-select", chatId: "other", configId: "mode", value: "b" }).accepted);
     });
 
+    it("accepts an empty value only when the agent offers it", () => {
+      const intent = { command: "chat/option-select", chatId: "c1", configId: "mode", value: "" };
+      assert.ok(!pick(intent).accepted);
+      const offered: PanelHostState = { ...base, sessionOptions: { source: "configOptions", options: [
+        { id: "mode", name: "Mode", currentValue: "a", values: [{ value: "", label: "Default" }, { value: "a", label: "Ask" }] },
+      ] } };
+      const verdict = pick(intent, offered);
+      assert.ok(verdict.accepted, verdict.accepted ? "" : verdict.reason);
+    });
+
     it("rejects when the agent has no options or none captured yet", () => {
       const none: PanelHostState = { ...base, sessionOptions: { source: "none" } };
       assert.ok(!pick({ command: "chat/option-select", chatId: "c1", configId: "mode", value: "b" }, none).accepted);
@@ -511,6 +521,19 @@ describe("options panel", () => {
     assert.equal(timeline.style.display, "none", "timeline surface replaced while the panel is open");
     r.receive({ t: "op", chatId: "c", rev: 1, op: { kind: "append", item: { type: "user", id: "u1", text: "hi" } } });
     assert.ok(timeline.querySelector('[data-id="u1"]'), "the timeline still receives pushes underneath");
+  });
+
+  it("panel sets what happens after a usage limit", () => {
+    const r = renderer(false);
+    primeChat(r, VIEW_OPTIONS, true);
+    findId(r, "options-opener").click();
+    const boxes = () => findId(r, "options-panel").querySelector(".auto-continue")!.querySelectorAll("input") as (FakeElement & { checked: boolean })[];
+    const chosen = () => boxes().filter((box) => box.checked).map((box) => box.value);
+    assert.deepEqual(chosen(), ["off"]);
+    r.receive({ t: "queued-prompts", chatId: "c", count: 0, items: [], autoContinue: "short" });
+    assert.deepEqual(chosen(), ["short"]);
+    boxes()[2]!.dispatch("change");
+    assert.ok(r.sent.some((m) => m.command === "chat/limit-auto" && m.mode === "any"));
   });
 
   it("panel auto-approve toggle reflects and drives the host boolean (D-06)", () => {

@@ -34,8 +34,8 @@ export type PaletteFeatureCtx = {
   readonly signal: AbortSignal;
   readonly shell: ShellController;
   readonly escapeStack: EscapeStack;
-  
-  readonly session: Pick<ViewSessionState, "selection">;lastOverviewSnapshot(): OverviewSnapshot | undefined;
+  readonly session: Pick<ViewSessionState, "selection">;
+  lastOverviewSnapshot(): OverviewSnapshot | undefined;
   recentRecords(): readonly RecentRecord[];
   catalogEntries(): { readonly projectId: string; readonly entries: readonly CatalogRecord[] } | undefined;
   launcherEntries(entries: readonly CatalogRecord[]): LauncherCatalogEntry[];

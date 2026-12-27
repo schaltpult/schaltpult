@@ -1,12 +1,16 @@
-// "This chat" in the right column: context use, the plan, and what runs. The
+// "This chat" in the right column: context use, the plan, what runs, and what waits to be sent. The
 // content comes from `client/chatSidebar.ts`; host text goes in as text only.
 
 import { SIDEBAR_COPY, type ChatSidebar, type SidebarTarget } from "../client/chatSidebar.js";
+import type { QueueAction } from "../presentation/queueActions.js";
 import { h } from "../webview/dom.js";
 
 export type ChatSidebarHandlers = {
   onOpen(target: SidebarTarget): void;
   onStop(rowId: string): void;
+  onQueue(run: QueueAction["run"]): void;
+  /** Show the whole text of a queued message. */
+  onShowQueued(id: string): void;
 };
 
 export type ChatSidebarView = {
@@ -48,16 +52,33 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
     return node;
   }
 
+  function meterOf(share: number): HTMLElement {
+    const meter = h("div", "chat-sidebar-meter");
+    const fill = h("div", "chat-sidebar-meter-fill");
+    fill.style.width = `${Math.min(100, Math.round(share * 100))}%`;
+    meter.setAttribute("aria-hidden", "true");
+    meter.append(fill);
+    return meter;
+  }
+
+  function quota(limits: NonNullable<ChatSidebar["quota"]>): HTMLElement {
+    const list = h("ul", "chat-sidebar-work chat-sidebar-quota");
+    for (const { label, percent, share, about, warn } of limits) {
+      const row = h("li", "");
+      if (warn) row.dataset.full = "true";
+      const line = h("div", "chat-sidebar-quota-line");
+      line.append(text("span", "", label), text("span", "chat-sidebar-fact", percent));
+      row.append(line);
+      if (share !== undefined) row.append(meterOf(share));
+      if (about !== "") row.append(text("div", "chat-sidebar-about", about));
+      list.append(row);
+    }
+    return section("quota", SIDEBAR_COPY.quota, "", list);
+  }
+
   function context({ share, tokens, cost, full }: NonNullable<ChatSidebar["context"]>): HTMLElement {
     const lines: HTMLElement[] = [];
-    if (share !== undefined) {
-      const meter = h("div", "chat-sidebar-meter");
-      const fill = h("div", "chat-sidebar-meter-fill");
-      fill.style.width = `${Math.min(100, Math.round(share * 100))}%`;
-      meter.setAttribute("aria-hidden", "true");
-      meter.append(fill);
-      lines.push(meter);
-    }
+    if (share !== undefined) lines.push(meterOf(share));
     const facts = [tokens, cost].filter(fact => fact !== "").join(" · ");
     lines.push(text("div", "chat-sidebar-about", facts));
     if (full) lines.push(text("div", "chat-sidebar-warning", SIDEBAR_COPY.full));
@@ -104,6 +125,40 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
     return section("running", SIDEBAR_COPY.running, String(work.length), list);
   }
 
+  function queue({ total, actions, rows }: NonNullable<ChatSidebar["queue"]>): HTMLElement {
+    const named = (key: string, label: string, about: string, run: () => void): HTMLElement => {
+      const node = button("acp-btn", key, run);
+      node.textContent = label;
+      node.setAttribute("aria-label", about);
+      return node;
+    };
+    const bar = (...nodes: HTMLElement[]): HTMLElement => {
+      const node = h("div", "chat-sidebar-actions");
+      node.append(...nodes);
+      return node;
+    };
+    const list = h("ul", "chat-sidebar-work chat-sidebar-queue");
+    for (const { id, text: words, truncated, state, held, actions: own } of rows) {
+      const row = h("li", "");
+      const name = text("div", "chat-sidebar-queued", words);
+      name.title = words;
+      row.append(name);
+      if (state !== "") {
+        const about = text("div", "chat-sidebar-about", state);
+        if (held) about.dataset.needsInput = "true";
+        row.append(about);
+      }
+      row.append(bar(
+        ...own.map(({ label, run }) => named(`queued:${id}:${label}`, label, `${label}: ${words}`, () => on.onQueue(run))),
+        ...(truncated ? [named(`queued:${id}:all`, SIDEBAR_COPY.showAll, `${SIDEBAR_COPY.showAll}: ${words}`, () => on.onShowQueued(id))] : []),
+      ));
+      list.append(row);
+    }
+    return section("queue", SIDEBAR_COPY.queued, total,
+      ...(actions.length === 0 ? [] : [bar(...actions.map(({ label, run }) => named(`queue:${label}`, label, `${label} (${SIDEBAR_COPY.queued})`, () => on.onQueue(run))))]),
+      list);
+  }
+
   return {
     note(words) { note.textContent = words; },
     update(content) {
@@ -124,6 +179,8 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
       head.append(title, text("div", "chat-sidebar-about", content.facts.join(" · ")));
       const parts = [
         ...(content.context === undefined ? [] : [context(content.context)]),
+        ...(content.quota === undefined ? [] : [quota(content.quota)]),
+        ...(content.queue === undefined ? [] : [queue(content.queue)]),
         ...(content.plan === undefined ? [] : [plan(content.plan)]),
         ...(content.running.length === 0 ? [] : [running(content.running)]),
       ];

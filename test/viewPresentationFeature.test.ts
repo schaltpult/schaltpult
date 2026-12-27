@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadWebviewModule, minimalContext } from "./support/fakeDom.js";
 
-type Presented = { calls: string[]; starting: boolean; clears: number; display: string };
+type Presented = { calls: string[]; starting: boolean; clears: number; display: string; session: { currentChatId?: string; currentChildId?: string } };
 
 function setup(mounted: boolean): { state: Presented; present(record: Record<string, unknown>): string } {
   const env = minimalContext();
-  const state: Presented = { calls: [], starting: true, clears: 0, display: "consent" };
+  const state: Presented = { calls: [], starting: true, clears: 0, display: "consent", session: { currentChatId: "c1", currentChildId: "k1" } };
   const module = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "client", "viewPresentation.js"),
@@ -34,13 +34,7 @@ function setup(mounted: boolean): { state: Presented; present(record: Record<str
     projects: { renderRecents: () => {} },
     chatView: () => mounted ? {} : undefined,
     reconnect: () => undefined,
-    session: {
-      selection: { kind: "absent" },
-      currentChatId: undefined,
-      currentChildId: undefined,
-      restoring: false,
-      awaitingNextInput: false,
-    },
+    session: Object.assign(state.session, { selection: { kind: "absent" }, restoring: false, awaitingNextInput: false }),
     rememberChat: () => {},
     clearStoredChat: () => {},
     welcome: () => {},
@@ -58,6 +52,7 @@ describe("view presentation feature", () => {
     assert.equal(h.state.starting, false);
     assert.equal(h.state.clears, 1);
     assert.equal(h.state.display, "empty", "the consent display does not survive the welcome");
+    assert.deepEqual([h.state.session.currentChatId, h.state.session.currentChildId], [undefined, undefined], "the covered chat is not shown any more");
   });
 
   it("clears the pending launcher prompt and start on a welcome without a mounted chat", () => {

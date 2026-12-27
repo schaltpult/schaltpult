@@ -4,16 +4,16 @@
 // runtime object delegates to the members returned here. The `retrying` set and
 // the change emitter are runtime state and are passed in.
 
-import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import type { ChatApplication } from "../application/chatApplication.js";
-import type { FailedWorkChange, ProjectRuntime } from "./projectTypes.js";
+import type { FailedRetryResult, FailedWorkChange, ProjectRuntime } from "./projectTypes.js";
 import type { StoppedWorkRecord, createStoppedWorkStore } from "../application/stoppedWork.js";
 import type { FailedWorkStore, RecoveryDestination } from "../application/failedWork.js";
 import type { ByteOwnership, DraftOwner, FailedOwner } from "../application/byteOwnership.js";
 import { MAY_HAVE_RUN_REASON, NOT_SENT_CANCELLED_REASON } from "../domain/failedWorkReasons.js";
-import { classifyPromptFailure } from "../util/errors.js";
+import { promptFailureReason } from "../chat/promptFailureReason.js";
 import { routeChatSubmission } from "../application/submissionRouting.js";
 import type { createEmitter } from "../util/emitter.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 export type FailedWorkRecoveryDeps = {
   projectId: string;
@@ -109,7 +109,6 @@ export function createFailedWorkRecovery(deps: FailedWorkRecoveryDeps): FailedWo
             tabId: request.tabId,
             agentName: item?.agentName ?? "",
             draft: { kind: "present", text: payload.text, revision: previousRevision + 1 },
-            transcript: previous?.transcript ?? { rev: 0, items: [] },
           });
           // Destination first, source only after the retain succeeded.
           if (previous !== undefined) stoppedWork.discard(request.tabId, previous.recordId);
@@ -173,7 +172,7 @@ export function createFailedWorkRecovery(deps: FailedWorkRecoveryDeps): FailedWo
       }
       return outcome;
     },
-    async retryFailed(request) {
+    async retryFailed(request, later) {
       const item = failedWork.itemOf(request.chatId, request.itemId);
       if (item === undefined) {
         return { kind: "unknown", recoveryId: request.recoveryId, itemId: request.itemId };
@@ -230,67 +229,18 @@ export function createFailedWorkRecovery(deps: FailedWorkRecoveryDeps): FailedWo
         mode: "send-now",
         queueAvailable: true,
       });
-      if (route === "next") {
-        try {
-          chat.enqueueNextPrompt(item.text, drafts.length > 0 ? drafts : undefined, {
-            idempotencyKey: item.idempotencyKey,
-            settleAfterAcceptance: true,
-            onSettled: (outcome, detail) => {
-              retrying.delete(inflightKey);
-              if (outcome === "sent") {
-                bytes.releaseOwner(owner);
-                const retried = failedWork.retry({
-                  tabId: request.tabId,
-                  chatId: request.chatId,
-                  itemId: request.itemId,
-                  recoveryId: request.recoveryId,
-                });
-                if (retried.kind === "retried") notifyFailedWorkRemoved(retried.chatId, retried.itemId);
-                return;
-              }
-              if (outcome === "failed" || outcome === "uncertain") {
-                const reason = detail?.reason
-                  ?? (outcome === "uncertain" ? MAY_HAVE_RUN_REASON : NOT_SENT_CANCELLED_REASON);
-                const failed = failedWork.failRetry(item.chatId, item.itemId, reason);
-                if (failed.kind === "failed") {
-                  failedWorkListeners.emit({ kind: "updated", chatId: failed.chatId, itemId: failed.itemId });
-                }
-              }
-            },
-          });
-        } catch (error) {
-          retrying.delete(inflightKey);
-          return {
-            kind: "refused",
-            recoveryId: request.recoveryId,
-            itemId: item.itemId,
-            reason: error instanceof Error ? error.message : String(error),
-          };
+      const refused = (reason: string): FailedRetryResult =>
+        ({ kind: "refused", recoveryId: request.recoveryId, itemId: item.itemId, reason });
+      /** The row stays; only its reason moves to the new failure. */
+      const notSent = (reason: string): FailedRetryResult => {
+        const failed = failedWork.failRetry(item.chatId, item.itemId, reason);
+        if (failed.kind === "failed") {
+          failedWorkListeners.emit({ kind: "updated", chatId: failed.chatId, itemId: failed.itemId });
         }
-        return { kind: "pending", recoveryId: request.recoveryId, itemId: item.itemId, chatId: item.chatId };
-      }
-      try {
-        try {
-          await chat.prompt(
-            item.text,
-            drafts.length > 0 ? drafts : undefined,
-            { idempotencyKey: item.idempotencyKey, settleAfterAcceptance: true },
-          );
-        } catch (error) {
-          const outcomeClass = classifyPromptFailure(error).outcome;
-          const reason = outcomeClass === "cancelled"
-            ? NOT_SENT_CANCELLED_REASON
-            : outcomeClass === "uncertain" && !(error instanceof RequestError)
-              ? MAY_HAVE_RUN_REASON
-              : error instanceof Error ? error.message : String(error);
-          // The row stays; only its reason moves to the new failure.
-          const failed = failedWork.failRetry(item.chatId, item.itemId, reason);
-          if (failed.kind === "failed") {
-            failedWorkListeners.emit({ kind: "updated", chatId: failed.chatId, itemId: failed.itemId });
-          }
-          return { kind: "failed", recoveryId: request.recoveryId, itemId: item.itemId, reason };
-        }
-        // Insertion observed: the row and its bytes leave together.
+        return { kind: "failed", recoveryId: request.recoveryId, itemId: item.itemId, reason };
+      };
+      /** Insertion observed: the row and its bytes leave together. */
+      const sent = (): FailedRetryResult => {
         bytes.releaseOwner(owner);
         const outcome = failedWork.retry({
           tabId: request.tabId,
@@ -302,15 +252,41 @@ export function createFailedWorkRecovery(deps: FailedWorkRecoveryDeps): FailedWo
           return { kind: "unknown", recoveryId: request.recoveryId, itemId: request.itemId };
         }
         notifyFailedWorkRemoved(outcome.chatId, outcome.itemId);
-        return {
-          kind: "retried",
-          recoveryId: outcome.recoveryId,
-          itemId: outcome.itemId,
-          chatId: outcome.chatId,
-        };
+        return { kind: "retried", recoveryId: outcome.recoveryId, itemId: outcome.itemId, chatId: outcome.chatId };
+      };
+      if (route === "next") {
+        try {
+          chat.enqueueNextPrompt({
+            text: item.text,
+            attachments: drafts,
+            idempotencyKey: item.idempotencyKey,
+            settleAfterAcceptance: true,
+            owner: { settled: (outcome, detail) => {
+              retrying.delete(inflightKey);
+              const result = outcome === "sent" ? sent()
+                : outcome === "dropped" ? refused("it was withdrawn before it was sent")
+                  : notSent(detail?.reason ?? (outcome === "uncertain" ? MAY_HAVE_RUN_REASON : NOT_SENT_CANCELLED_REASON));
+              later?.(result);
+            } },
+          });
+        } catch (error) {
+          retrying.delete(inflightKey);
+          return refused(chat.redactText(errorMessage(error)));
+        }
+        return { kind: "pending", recoveryId: request.recoveryId, itemId: item.itemId, chatId: item.chatId };
+      }
+      try {
+        await chat.prompt(
+          item.text,
+          drafts.length > 0 ? drafts : undefined,
+          { idempotencyKey: item.idempotencyKey, settleAfterAcceptance: true },
+        );
+      } catch (error) {
+        return notSent(promptFailureReason(error, { v2: true, redact: text => chat.redactText(text) }));
       } finally {
         retrying.delete(inflightKey);
       }
+      return sent();
     },
     failedRecoveryState(tabId, recoveryId) {
       const outcome = failedWork.outcomeOf(tabId, recoveryId);

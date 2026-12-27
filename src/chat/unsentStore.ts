@@ -67,12 +67,19 @@ function entryOf(value: unknown): StoredEntry | undefined {
 function sizeOf(entry: UnsentEntry): number {
   return entry.rows.reduce((sum, row) => sum + row.text.length, entry.draft?.length ?? 0);
 }
-/** Newest first, within the limits. */
-function bounded(entries: readonly StoredEntry[]): StoredEntry[] {
+/** Newest first, within the limits. One that does not fit leaves its room to the older ones. */
+function bounded(entries: readonly StoredEntry[], leftOut: (entry: StoredEntry) => void): StoredEntry[] {
   let chars = 0;
-  return [...entries].sort((a, b) => b.at - a.at).slice(0, MAX_UNSENT_ENTRIES).filter(entry => {
-    chars += sizeOf(entry);
-    return chars <= MAX_UNSENT_CHARS;
+  let count = 0;
+  return [...entries].sort((a, b) => b.at - a.at).filter(entry => {
+    const size = sizeOf(entry);
+    if (count >= MAX_UNSENT_ENTRIES || chars + size > MAX_UNSENT_CHARS) {
+      leftOut(entry);
+      return false;
+    }
+    count += 1;
+    chars += size;
+    return true;
   });
 }
 
@@ -83,10 +90,19 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
   flushMs?: number;
 }): UnsentStore {
   const now = deps.now ?? Date.now;
-  const writer = createVersionedWriter({ update: (key, value) => state.update(key, value), log: deps.log ?? noopLog });
+  const log = deps.log ?? noopLog;
+  const writer = createVersionedWriter({ update: (key, value) => state.update(key, value), log });
+  const reported = new Set<string>();
+  /** Said once per session: a live chat is saved again with every change. Never its text. */
+  function leftOut(entry: StoredEntry): void {
+    const key = JSON.stringify([entry.agentName, entry.cwd, entry.sessionId]);
+    if (reported.has(key)) return;
+    reported.add(key);
+    log.warn(`unsent messages: ${sizeOf(entry)} characters of ${entry.agentName}, session ${entry.sessionId ?? "(none yet)"}, are not saved: the limit is ${MAX_UNSENT_ENTRIES} chats and ${MAX_UNSENT_CHARS} characters`);
+  }
   const stored = fieldsOf(state.get(UNSENT_STORAGE_KEY));
   let waiting: StoredEntry[] = stored.version === VERSION && Array.isArray(stored.entries)
-    ? bounded(stored.entries.map(entryOf).filter(entry => entry !== undefined)) : [];
+    ? bounded(stored.entries.map(entryOf).filter(entry => entry !== undefined), leftOut) : [];
   const live = new Map<string, readonly StoredEntry[]>();
   /** The content of the last write handed to the writer. */
   let written = JSON.stringify(waiting);
@@ -100,7 +116,7 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
     timer = undefined;
     if (!dirty) return;
     dirty = false;
-    const entries = deps.enabled() ? bounded([...waiting, ...[...live.values()].flat()]) : [];
+    const entries = deps.enabled() ? bounded([...waiting, ...[...live.values()].flat()], leftOut) : [];
     const content = JSON.stringify(entries);
     if (content === written) return;
     written = content;
@@ -150,7 +166,7 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
     },
     giveBack(chatId, entries) {
       live.delete(chatId);
-      if (deps.enabled()) waiting = bounded([...waiting, ...stamp(entries)]);
+      if (deps.enabled()) waiting = bounded([...waiting, ...stamp(entries)], leftOut);
       changed();
     },
     forget(agentName, cwd, sessionId) {

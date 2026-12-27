@@ -3,6 +3,7 @@ import { defaultAuthPath } from "./authFile.js";
 import { networkExposureWarning, resolveStartupCredential, startupAuthNotices } from "./startupAuth.js";
 import { runSetWebappAuth } from "./setWebappAuth.js";
 import { resolveStateDir } from "../util/stateDir.js";
+import { StateDirInUseError } from "./stateDirLock.js";
 import { resolveStandaloneClientVersion, type BrowserElicitationSupport } from "./standalonePorts.js";
 import { networkOrigins } from "./networkOrigins.js";
 import { isWildcardHost, parseBindHost, parseBindPort } from "../util/bindAddress.js";
@@ -260,4 +261,4 @@ async function main(args = process.argv.slice(2), env = process.env) {
   }
   return runtime;
 }
-if (require.main === module) void main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) void main().catch(error => { console.error(error instanceof StateDirInUseError ? error.message : error); process.exitCode = 1; });

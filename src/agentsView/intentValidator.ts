@@ -190,6 +190,7 @@ export function validateAgentsIntent(raw: unknown, state: AgentsValidatorState):
       if (!matches) return reject("session is not a current row for this agent and cwd");
       return { accepted: true, intent: { command, agentName, cwd, sessionId, outcome } };
     }
+    case "agents/delete-session":
     case "agents/open-session": {
       const agentName = nonEmptyString(raw, "agentName");
       if (typeof agentName !== "string") return agentName;

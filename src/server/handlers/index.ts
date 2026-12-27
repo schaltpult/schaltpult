@@ -6,8 +6,7 @@
 // A command with no registered family is not dispatched: the old switch had no
 // `default` and fell out silently, and this registry keeps that behaviour.
 import type { AuthorityCommand } from "../../protocol/commandTable.js";
-import type { AuthorizedCommand } from "../authority/types.js";
-import type { AuthorizedMemberFor } from "./authorizedMember.js";
+import type { AuthorizedCommand, AuthorizedOf } from "../authority/types.js";
 import { AGENTS_DISCOVERY_COMMANDS, type AgentsDiscoveryHandlers } from "./agentsDiscovery.js";
 import { CHAT_COMPOSER_COMMANDS, type ChatComposerHandlers } from "./chatComposer.js";
 import { CHAT_INTERACTIONS_COMMANDS, type ChatInteractionsHandlers } from "./chatInteractions.js";
@@ -57,7 +56,7 @@ export type HandlerFamilyDefinition<
 > = {
   readonly key: K;
   readonly commands: C;
-  readonly isAuthorized: (authorized: AuthorizedCommand) => authorized is AuthorizedMemberFor<C[number]>;
+  readonly isAuthorized: (authorized: AuthorizedCommand) => authorized is AuthorizedOf<C[number]>;
 };
 
 function defineFamily<K extends HandlerFamilyKey, const C extends readonly AuthorityCommand[]>(
@@ -68,7 +67,7 @@ function defineFamily<K extends HandlerFamilyKey, const C extends readonly Autho
   return {
     key,
     commands,
-    isAuthorized: (authorized): authorized is AuthorizedMemberFor<C[number]> => set.has(authorized.command),
+    isAuthorized: (authorized): authorized is AuthorizedOf<C[number]> => set.has(authorized.command),
   };
 }
 
@@ -115,7 +114,11 @@ const FAMILY_DEFINITIONS = [
   agentsBrowseFamily,
 ] as const;
 
-export const HANDLER_FAMILIES: readonly HandlerFamilyDefinition<HandlerFamilyKey, readonly AuthorityCommand[]>[] =
+export const HANDLER_FAMILIES: readonly {
+  readonly key: HandlerFamilyKey;
+  readonly commands: readonly AuthorityCommand[];
+  isAuthorized(authorized: AuthorizedCommand): boolean;
+}[] =
   FAMILY_DEFINITIONS;
 
 /** The command union every family tuple must stay inside (runtime mirror:

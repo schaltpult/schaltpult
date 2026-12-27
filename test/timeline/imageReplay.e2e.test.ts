@@ -5,6 +5,7 @@
 // intermediate frames. Teardown always closes the chat (mocha-hang rule).
 
 import assert from "node:assert";
+import { deliverV1 } from "../support/v1Updates.js";
 import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
@@ -46,7 +47,7 @@ function makeFixture(mock: ReturnType<typeof createMockAgent>): Harness {
     spawnAgent: () => spawned,
     createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const app = client({ name: "test" })
-        .onNotification(methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params));
+        .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params));
       const conn: ClientConnection = app.connect(mock.app);
       return testV1Connection(conn);
     },

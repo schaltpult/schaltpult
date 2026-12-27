@@ -47,7 +47,7 @@ test("a settings change while reconnecting is refused and reverted, and a later 
     await openChat(page, server.url, project, "smoke");
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "live", { timeout: 20_000 });
     await clickHeaderMenu(page, "Settings");
-    await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("ask");
+    await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("");
 
     // Drop the stream and reopen Settings while the machine is reconnecting.
     await streams[0]!.close({ code: 1011, reason: "transient test close" });
@@ -62,7 +62,7 @@ test("a settings change while reconnecting is refused and reverted, and a later 
     await expect(page.locator("#settings-status")).toHaveAttribute("data-result", "refused");
     await expect(page.locator("#settings-status")).toContainText(/reconnecting/i);
     await expect(page.locator("#settings-status")).not.toContainText(/Saving/);
-    await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("ask");
+    await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("");
 
     // Release the reconnect: nothing unsaved reached the socket.
     await expect.poll(() => held !== undefined, { timeout: 10_000 }).toBe(true);
@@ -72,7 +72,7 @@ test("a settings change while reconnecting is refused and reverted, and a later 
     await page.waitForTimeout(1000);
     expect(frames.filter(frame => frame.command === "settings/save" || frame.command === "settings/remove")).toEqual([]);
     await expect(page.locator("#settings-status")).toHaveAttribute("data-result", "refused");
-    await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("ask");
+    await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("");
 
     // Online, the same key saves globally and reaches server truth.
     await page.locator("#settings-scope-switch").getByRole("radio", { name: "Global", exact: true }).click();

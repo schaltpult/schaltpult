@@ -15,46 +15,31 @@ import { appendUrlText, mountCardMessage } from "./cardParts.js";
 export function buildSettledPermissionCard(
   c: SettledPermissionCard,
   onOpenLocation: (index: number) => void,
-  options: { openLocation?: boolean; presentation?: "refreshed" } = {},
+  options: { openLocation?: boolean } = {},
 ): HTMLElement {
   const card = h("div", "permission-card frozen");
   card.dataset.interactionId = c.interactionId;
-  if (options.presentation === "refreshed") {
-    // The settled card is a one-line receipt; the frozen option
-    // buttons and their chosen state stay in the tree (visually hidden).
-    card.dataset.presentation = "refreshed";
-    card.dataset.kind = String(c.toolKind ?? "other");
-    const { outcome, text: receiptText } = permissionReceipt(c);
-    card.dataset.outcome = outcome;
-    const receipt = h("div", "permission-receipt");
-    receipt.append(icon(outcome === "allowed" ? "check" : "x", 16));
-    const text = h("span", "permission-receipt-text");
-    text.textContent = receiptText;
-    receipt.appendChild(text);
-    card.appendChild(receipt);
-    // The audit keeps what was approved: affected locations and the raw input
-    // stay on the card, collapsed so the receipt remains one line.
-    appendPermissionBody(card, c, {
-      head: "none",
-      factsInDetails: true,
-      openLocation: options.openLocation,
-      onOpenLocation,
-      choices: { kind: "settled", chosenOptionId: c.chosenOptionId },
-      autoApproval: "settled",
-    });
-    return card;
-  }
+  // The settled card is a one-line receipt; the frozen option
+  // buttons and their chosen state stay in the tree (visually hidden).
+  card.dataset.kind = String(c.toolKind ?? "other");
+  const { outcome, text: receiptText } = permissionReceipt(c);
+  card.dataset.outcome = outcome;
+  const receipt = h("div", "permission-receipt");
+  receipt.append(icon(outcome === "allowed" ? "check" : "x", 16));
+  const text = h("span", "permission-receipt-text");
+  text.textContent = receiptText;
+  receipt.appendChild(text);
+  card.appendChild(receipt);
+  // The audit keeps what was approved: affected locations and the raw input
+  // stay on the card, collapsed so the receipt remains one line.
   appendPermissionBody(card, c, {
-    head: "normal",
+    head: false,
+    factsInDetails: true,
     openLocation: options.openLocation,
     onOpenLocation,
     choices: { kind: "settled", chosenOptionId: c.chosenOptionId },
     autoApproval: "settled",
   });
-  const footer = h("div", "frozen-line");
-  footer.textContent = c.outcome === "cancelled" ? "Cancelled"
-    : c.autoPicked ? "Answered — auto-approved" : "Answered";
-  card.appendChild(footer);
   return card;
 }
 

@@ -6,8 +6,8 @@ import type {
   AgentManagementEnvironment,
   AgentManagementRepository,
   AgentManagementView,
-} from "../../src/webview/agentManagementController.js";
-import { createAgentManagementController } from "../../src/webview/agentManagementController.js";
+} from "../../src/vscode/agentManagementController.js";
+import { createAgentManagementController } from "../../src/vscode/agentManagementController.js";
 import type { AgentDefinition } from "../../src/connection/spawnTypes.js";
 import { agentDefinitionToManagementForm } from "../../src/discovery/agentConfig.js";
 import { getCatalog } from "../../src/discovery/catalog.js";
@@ -149,7 +149,7 @@ function controllerOutcome(input: unknown): unknown {
     catalogEntry: (name) => ({ name, agentDefinition: input as AgentDefinition }),
     catalogHasName: () => false,
     liveChatsOf: () => 0,
-    teardownAgentChats: async () => ({ closedIds: [], shownChatId: "" }),
+    teardownAgentChats: async () => ({ closedIds: [], failedIds: [], shownChatId: "" }),
     confirm: async () => false,
     panelVisible: () => true,
     event: noop,

@@ -3,7 +3,7 @@
 // is persisted (no vscode.setState, no host round-trip), so webview
 // recreation resets every disclosure to its default.
 
-export type DisclosureKind = "tool" | "tool-run" | "raw-input" | "raw-output" | "prev" | "stderr" | "thought";
+export type DisclosureKind = "tool" | "tool-run" | "raw-input" | "raw-output" | "stderr" | "thought" | "compaction";
 
 export interface DisclosureKey {
   chatId: string;

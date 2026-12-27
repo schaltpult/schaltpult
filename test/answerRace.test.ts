@@ -257,25 +257,23 @@ function aggregateState(chat: ChatAggregate): PanelHostState {
 }
 
 function registerPermission(hooks: ChatHooks, requestId: string, wireRequestId: string | number): void {
-  // The wire handler tracks the agent request first; the card resolves through
-  // that exactly-once tracker entry.
-  hooks.trackAgentRequest(requestId, {
+  hooks.openRequest(requestId, {
+    card: {
+      kind: "permission",
+      requestId,
+      wireRequestId,
+      title: "Race permission",
+      toolKind: "execute",
+      rawInput: "{}",
+      locations: [],
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "reject", name: "Reject", kind: "reject_once" },
+      ],
+    },
     responder: { respond: () => {}, respondWithError: () => {} },
     cancelledResult: { outcome: { outcome: "cancelled" } },
     onAbort: "cancelled",
-  });
-  hooks.registerInteraction({
-    kind: "permission",
-    requestId,
-    wireRequestId,
-    title: "Race permission",
-    toolKind: "execute",
-    rawInput: "{}",
-    locations: [],
-    options: [
-      { optionId: "allow", name: "Allow", kind: "allow_once" },
-      { optionId: "reject", name: "Reject", kind: "reject_once" },
-    ],
   });
 }
 

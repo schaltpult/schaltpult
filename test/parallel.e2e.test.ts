@@ -6,6 +6,7 @@
 // surface the other chat's text in a timeline.
 
 import assert from "node:assert";
+import { deliverV1 } from "./support/v1Updates.js";
 import type { ChildProcess } from "node:child_process";
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
 import { createChatRegistry, createChatOpRouter } from "../src/chat/chatRegistry.js";
@@ -69,7 +70,7 @@ function makeChat(
     createConnection: (child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const stream = connectTransport(child, (_dir, frame) => frames.push(frame));
       const app = client({ name: "parallel-tracer" })
-        .onNotification(methods.client.session.update, (ctx) => hooks.onUpdate(ctx.params));
+        .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params));
       const conn = app.connect(stream);
       return testV1Connection(conn);
     },
